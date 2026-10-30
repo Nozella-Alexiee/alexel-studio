@@ -15,7 +15,7 @@ let child: ChildProcess;
 let rpc: Rpc;
 const events: { e: string; p: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
 const uiRequests: { m: string; p: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
-let quickPickAnswer: number[] | null = [1];
+const quickPickAnswer: number[] | null = [1];
 
 const waitFor = async (cond: () => boolean, ms = 5000) => {
   const t0 = Date.now();

@@ -137,9 +137,9 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest): Promise<
       redirected: res.redirected,
     };
   } catch (e) {
-    if (ac.signal.aborted) throw new Error(ac.signal.reason instanceof Error && ac.signal.reason.message === "timeout" ? `Tidak ada respons dalam ${Math.round(timeout / 1000)} detik.` : "Request dibatalkan.");
+    if (ac.signal.aborted) throw new Error(ac.signal.reason instanceof Error && ac.signal.reason.message === "timeout" ? `Tidak ada respons dalam ${Math.round(timeout / 1000)} detik.` : "Request dibatalkan.", { cause: e });
     const err = e as Error & { cause?: { code?: string; message?: string } };
-    throw new Error(err.cause?.code ? `${err.cause.code}: ${err.cause.message ?? err.message}` : err.message);
+    throw new Error(err.cause?.code ? `${err.cause.code}: ${err.cause.message ?? err.message}` : err.message, { cause: e });
   } finally {
     clearTimeout(timer);
     running.delete(id);

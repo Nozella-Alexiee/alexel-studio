@@ -87,7 +87,7 @@ async function getJson(url: string) {
     if (!r.ok) throw new Error(`Open VSX menjawab ${r.status}`);
     return await r.json();
   } catch (e) {
-    if (isTimeout(e)) throw new Error("Open VSX tidak merespons (batas waktu). Coba lagi.");
+    if (isTimeout(e)) throw new Error("Open VSX tidak merespons (batas waktu). Coba lagi.", { cause: e });
     throw e;
   }
 }
@@ -405,7 +405,7 @@ async function download(url: string, timeoutMs = DOWNLOAD_TIMEOUT_MS): Promise<U
     if (buf.length > MAX_VSIX) throw new Error("Ekstensi terlalu besar.");
     return buf;
   } catch (e) {
-    if (isTimeout(e)) throw new Error("Unduhan ekstensi melebihi batas waktu. Coba lagi.");
+    if (isTimeout(e)) throw new Error("Unduhan ekstensi melebihi batas waktu. Coba lagi.", { cause: e });
     throw e;
   }
 }
@@ -451,7 +451,12 @@ async function installInto(dir: string, namespace: string, name: string, version
   pkg.displayName = nl(pkg.displayName);
   pkg.description = nl(pkg.description);
   const c = pkg.contributes ?? {};
-  if (Array.isArray(c.commands)) for (const x of c.commands) if (x && typeof x === "object") ((x.title = nl(x.title)), (x.category = nl(x.category)));
+  if (Array.isArray(c.commands))
+    for (const x of c.commands)
+      if (x && typeof x === "object") {
+        x.title = nl(x.title);
+        x.category = nl(x.category);
+      }
   const id = `${namespace}.${name}`;
   const copy = (rel: string, data: Uint8Array | undefined = files[inPkg(rel)]): string | null => {
     if (!data) return null;
@@ -580,7 +585,7 @@ function localizedManifest(ctx: Ctx, n: string, m: InstalledExt, lang: string): 
 
 export function extList(ctx: Ctx, lang = "en"): InstalledExt[] {
   const root = extRoot(ctx);
-  let names: string[] = [];
+  let names: string[];
   try {
     names = fs.readdirSync(root);
   } catch {

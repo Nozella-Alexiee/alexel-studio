@@ -245,7 +245,7 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
   try {
     await s.ready;
   } catch (e) {
-    throw new Error(authHint(e));
+    throw new Error(authHint(e), { cause: e });
   }
   s.started = Date.now();
   s.tools.clear();

@@ -230,7 +230,11 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
   const counts = useStore((s) => {
     let e = 0;
     let w = 0;
-    for (const l of Object.values(s.problems)) for (const p of l) p.severity === "error" ? e++ : w++;
+    for (const l of Object.values(s.problems))
+      for (const p of l) {
+        if (p.severity === "error") e++;
+        else w++;
+      }
     return `${e}:${w}`;
   });
   const [errors, warnings] = counts.split(":").map(Number);

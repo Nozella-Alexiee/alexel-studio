@@ -86,6 +86,7 @@ export function serializeNotebook(nb: Notebook): string {
 export const textOf = (v: unknown) => join(v);
 
 /** Buang kode warna ANSI dari traceback/stream. */
+// eslint-disable-next-line no-control-regex -- kode warna ANSI diawali karakter ESC
 export const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
 
 /** Gabung output stream berurutan dengan nama sama (seperti Jupyter). */

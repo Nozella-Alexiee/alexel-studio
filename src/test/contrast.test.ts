@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-// @ts-ignore — skrip Node murni tanpa tipe, dipakai bersama CLI `node scripts/contrast.mjs`.
+// @ts-expect-error — skrip Node murni tanpa tipe, dipakai bersama CLI `node scripts/contrast.mjs`.
 import { audit } from "../../scripts/contrast.mjs";
 
 interface Row {

@@ -137,7 +137,7 @@ export function managedRemove(ctx: Ctx, id: string) {
   const s = managedById(id);
   if (!s) throw new Error("Server bahasa tidak dikenal.");
   // Semua versi server ini (termasuk sisa pemasangan lama).
-  let names: string[] = [];
+  let names: string[];
   try {
     names = fs.readdirSync(root(ctx));
   } catch {

@@ -36,21 +36,24 @@ export function SqlBar({ path, group }: { path: string; group: number }) {
     if (!useDb.getState().conns.length) void refreshConns();
   }, []);
   // Pilih otomatis bila hanya ada satu koneksi yang cocok.
+  const onlyId = usable.length === 1 ? usable[0].id : null;
   useEffect(() => {
-    if (!sel && usable.length === 1) setFileConn(path, usable[0].id);
-  }, [sel, usable.length, path]);
+    if (!sel && onlyId) setFileConn(path, onlyId);
+  }, [sel, onlyId, path]);
   useEffect(() => {
     if (sel) void loadSchema(sel);
   }, [sel]);
+  const connId = conn?.id;
+  const connKind = conn?.kind;
   useEffect(() => {
-    if (!conn || conn.kind === "redis") return docs.setAuxExtension(path, null);
+    if (!connId || !connKind || connKind === "redis") return docs.setAuxExtension(path, null);
     let alive = true;
     // Mongo memakai bahasa JS; SQL: dialek + skema untuk autocomplete.
-    if (isSql(conn.kind)) void fileSchemaCompletion(conn.kind, schemas).then((ext) => alive && docs.setAuxExtension(path, ext));
+    if (isSql(connKind)) void fileSchemaCompletion(connKind, schemas).then((ext) => alive && docs.setAuxExtension(path, ext));
     return () => {
       alive = false;
     };
-  }, [conn?.id, conn?.kind, schemas, path]);
+  }, [connId, connKind, schemas, path]);
   useEffect(() => () => docs.setAuxExtension(path, null), [path]);
 
   // Mod+Enter di editor berkas ini (fase capture: sebelum keymap CodeMirror).

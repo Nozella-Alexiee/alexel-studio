@@ -34,7 +34,7 @@ export function answerServerRequest(message: string, ctx: ShimContext): string |
     return null;
   }
   if (m.id === undefined || !m.method) return null;
-  let result: unknown = null;
+  let result: unknown;
   switch (m.method) {
     case "workspace/configuration":
       result = (m.params?.items ?? []).map((i) => section(ctx.settings, i.section));

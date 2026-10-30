@@ -94,7 +94,7 @@ export function buildRegex(query: string, isRegex: boolean, caseSensitive: boole
   try {
     return new RegExp(pat, caseSensitive ? "g" : "gi");
   } catch (e) {
-    throw new Error(`Regex tidak valid: ${(e as Error).message}`);
+    throw new Error(`Regex tidak valid: ${(e as Error).message}`, { cause: e });
   }
 }
 
@@ -139,7 +139,7 @@ function scanBatch(files: string[], re: RegExp, max: number): [number, number, n
   try {
     return vm.runInContext("__scan(__args)", scanCtx, { timeout: SCAN_TIMEOUT_MS }) as [number, number, number, number][];
   } catch (e) {
-    if ((e as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new Error("Pencarian dihentikan: regex terlalu lambat untuk berkas ini. Sederhanakan polanya.");
+    if ((e as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new Error("Pencarian dihentikan: regex terlalu lambat untuk berkas ini. Sederhanakan polanya.", { cause: e });
     throw e;
   } finally {
     scanCtx.__args = null;
@@ -224,7 +224,7 @@ export async function replaceInFiles(ctx: Ctx, paths: string[], query: string, r
     try {
       if (replaceOne(text, re, replacement, literal, true, timeoutMs)[0]) todo.push(p);
     } catch (e) {
-      if (isTimeout(e)) throw new Error(REPLACE_TIMEOUT_MSG);
+      if (isTimeout(e)) throw new Error(REPLACE_TIMEOUT_MSG, { cause: e });
       throw e;
     }
   }
@@ -238,7 +238,7 @@ export async function replaceInFiles(ctx: Ctx, paths: string[], query: string, r
     try {
       [n, out] = replaceOne(text, re, replacement, literal, false, timeoutMs);
     } catch (e) {
-      if (isTimeout(e)) throw new Error(total ? REPLACE_STOPPED_MSG : REPLACE_TIMEOUT_MSG);
+      if (isTimeout(e)) throw new Error(total ? REPLACE_STOPPED_MSG : REPLACE_TIMEOUT_MSG, { cause: e });
       throw e;
     }
     if (!n || out === null) continue;

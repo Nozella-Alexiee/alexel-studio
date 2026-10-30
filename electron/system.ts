@@ -154,6 +154,6 @@ export function killProcess(pid: number, force: boolean, ownPids: number[] = [])
   try {
     process.kill(pid, force ? "SIGKILL" : "SIGTERM");
   } catch (e) {
-    throw new Error(`Gagal menghentikan proses ${pid}: ${(e as Error).message}`);
+    throw new Error(`Gagal menghentikan proses ${pid}: ${(e as Error).message}`, { cause: e });
   }
 }

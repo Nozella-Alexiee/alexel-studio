@@ -196,6 +196,8 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const baseCaps = agentInfo(agent).caps;
   // Pilihan per agen (Claude memakai claudeModel dsb., agen lain agentPrefs).
   const choice = useStore((s) => (s.settings.agent === "claude" ? `${s.settings.claudeModel}|${s.settings.claudeEffort}|${s.settings.claudeMode}` : JSON.stringify(s.settings.agentPrefs[s.settings.agent] ?? {})));
+  // agentChoice membaca store langsung; `choice` hanya pemicu hitung ulang saat pilihan berubah.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const { model, effort, mode } = useMemo(() => agentChoice(agent), [agent, choice]);
   const models = useStore((s) => s.claudeModels);
   const claudeInfo = useStore((s) => s.claude);

@@ -156,7 +156,7 @@ export async function writeAtomic(p: string, data: string | Buffer) {
       }
     }
     await fsp.rm(tmp, { force: true });
-    throw new Error(`Gagal menyimpan berkas: ${(e as Error).message}`);
+    throw new Error(`Gagal menyimpan berkas: ${(e as Error).message}`, { cause: e });
   }
 }
 
@@ -185,7 +185,7 @@ export async function createFile(p: string) {
   try {
     await (await fsp.open(p, "wx")).close();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Sudah ada berkas atau folder dengan nama itu.");
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Sudah ada berkas atau folder dengan nama itu.", { cause: e });
     throw e;
   }
 }
@@ -273,7 +273,7 @@ export async function deleteEntry(ctx: Ctx, p: string): Promise<string | null> {
     await ctx.trash(p);
   } catch (e) {
     if (token) await fsp.rm(path.join(ctx.userData, "undo-trash", token), { recursive: true, force: true }).catch(() => {});
-    throw new Error(`Gagal memindahkan ke Trash: ${(e as Error).message}`);
+    throw new Error(`Gagal memindahkan ke Trash: ${(e as Error).message}`, { cause: e });
   }
   return token;
 }

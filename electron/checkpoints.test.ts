@@ -63,12 +63,12 @@ describe("checkpoint agen", () => {
     observe("chat-2", line({ type: "result" }));
 
     // Pulihkan ke sebelum giliran kedua: a = v2, b dihapus.
-    let r = await checkpointRestore(ctx, root, "chat-2", "t2");
+    const r = await checkpointRestore(ctx, root, "chat-2", "t2");
     expect(fs.readFileSync(a, "utf8")).toBe("v2");
     expect(fs.existsSync(b)).toBe(false);
     expect(r.removed).toEqual([b]);
     // Pulihkan ke sebelum giliran pertama: a = v1.
-    r = await checkpointRestore(ctx, root, "chat-2", "t1");
+    await checkpointRestore(ctx, root, "chat-2", "t1");
     expect(fs.readFileSync(a, "utf8")).toBe("v1");
   });
 

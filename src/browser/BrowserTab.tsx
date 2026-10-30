@@ -31,9 +31,10 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
   useEffect(() => {
     void ensureView(tabId);
   }, [tabId]);
+  const url = b?.url;
   useEffect(() => {
-    if (!editing && b) setAddr(b.url === "about:blank" ? "" : b.url);
-  }, [b?.url, editing]);
+    if (!editing && url !== undefined) setAddr(url === "about:blank" ? "" : url);
+  }, [url, editing]);
 
   // Overlay (dialog, menu, palette) → sembunyikan view supaya tidak menutupi.
   useEffect(() => {
@@ -123,7 +124,11 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
             onChange={(e) => setAddr(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") go();
-              if (e.key === "Escape") (setEditing(false), setAddr(b.url), e.currentTarget.blur());
+              if (e.key === "Escape") {
+                setEditing(false);
+                setAddr(b.url);
+                e.currentTarget.blur();
+              }
             }}
             aria-label={tl("Alamat")}
             spellCheck={false}

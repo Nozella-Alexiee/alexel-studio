@@ -56,7 +56,7 @@ describe("pasang agen dari VSIX", () => {
     fs.mkdirSync(extDir, { recursive: true });
     const dummy = path.join(extDir, process.platform === "win32" ? "claude.exe" : "claude");
     fs.writeFileSync(dummy, "#!/bin/sh\n", { mode: 0o755 });
-    const res = installedAgent({ userData: tmp } as any, "claude");
+    const res = installedAgent({ userData: tmp } as never, "claude");
     expect(res).not.toBeNull();
     expect(res?.version).toBe("extension");
     expect(res?.binary).toBe(dummy);

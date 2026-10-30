@@ -174,7 +174,7 @@ export default function Dashboard() {
     setOv(null);
     let alive = true;
     api.overview(root).then((o) => alive && setOv(o)).catch(() => {});
-    if (todos === null) void refreshTodos();
+    if (useStore.getState().todos === null) void refreshTodos();
     return () => {
       alive = false;
     };

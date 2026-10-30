@@ -14,7 +14,7 @@ export function parseEnvLines(text: string): EnvLine[] {
       continue;
     }
     let rest = m[4];
-    let value = rest;
+    let value: string;
     let quote: "" | '"' | "'" = "";
     let comment = "";
     let full = raw;

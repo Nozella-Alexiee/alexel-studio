@@ -67,19 +67,20 @@ export function CommitViewHost() {
   const [data, setData] = useState<{ header: string; files: FilePatch[]; truncated: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useFocusTrap(box, close, req);
+  const sha = req?.sha;
   useEffect(() => {
     setData(null);
     setErr(null);
-    if (!req) return;
+    if (!sha) return;
     let alive = true;
     api
-      .gitShowCommit(G.repoDir(), req.sha)
+      .gitShowCommit(G.repoDir(), sha)
       .then((r) => alive && setData({ ...splitShow(r.text), truncated: r.truncated }))
       .catch((e) => alive && setErr(errMsg(e)));
     return () => {
       alive = false;
     };
-  }, [req?.sha]);
+  }, [sha]);
   if (!req) return null;
   const act = (fn: () => Promise<void>) => () => {
     close();

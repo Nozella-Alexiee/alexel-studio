@@ -350,7 +350,10 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
       const act = String(a.action);
       if (act === "fullscreen") win.setFullScreen(!win.isFullScreen());
       else if (act === "minimize") win.minimize();
-      else if (act === "maximize") (win.isMaximized() ? win.unmaximize() : win.maximize());
+      else if (act === "maximize") {
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+      }
       else if (act === "close") win.close();
       else if (act === "devtools") win.webContents.toggleDevTools();
       else if (act === "zoomIn") win.webContents.setZoomLevel(Math.min(5, win.webContents.getZoomLevel() + 0.5));

@@ -11,6 +11,13 @@ import { activeTab, ask, getState, newChatKey, setLayout, setState, toast, useSt
 import { claudeEffortLevels, claudeModesAvailable, selectedModel } from "./options";
 import { tl } from "../i18n";
 
+/**
+ * Event JSON mentah dari CLI agen (stream-json / ACP). Bentuknya tidak dijamin antar versi CLI,
+ * jadi setiap akses di bawah dicek di tempat (`?.`, `typeof`, `Array.isArray`).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- batas protokol eksternal, divalidasi di tempat
+type Wire = any;
+
 let listening = false;
 let msgId = 0;
 const nid = () => `m${Date.now()}-${++msgId}`;
@@ -102,7 +109,7 @@ const stripTags = (t: string) => t.replace(/<\/?local-command-std(out|err)>/g, "
 
 function handleLine(key: string, line: string) {
   if (key !== getState().chatKey) return;
-  let ev: any;
+  let ev: Wire;
   try {
     ev = JSON.parse(line);
   } catch {
@@ -137,13 +144,13 @@ function handleLine(key: string, line: string) {
   }
 }
 
-function onControlResponse(key: string, r: any) {
+function onControlResponse(key: string, r: Wire) {
   if (!r) return;
   if (r.request_id === `init-${key}`) {
     const res = r.response ?? {};
-    const models = Array.isArray(res.models) ? res.models.filter((m: any) => typeof m?.value === "string" && typeof m?.displayName === "string") : [];
-    const commands = Array.isArray(res.commands) ? res.commands.filter((x: any) => typeof x?.name === "string").map((x: any) => ({ name: x.name, description: String(x.description ?? "") })) : [];
-    const modes = Array.isArray(res.modes) ? res.modes.filter((m: any) => typeof m?.id === "string").map((m: any) => ({ id: m.id, label: String(m.label ?? m.id), hint: String(m.hint ?? "") })) : [];
+    const models = Array.isArray(res.models) ? res.models.filter((m: Wire) => typeof m?.value === "string" && typeof m?.displayName === "string") : [];
+    const commands = Array.isArray(res.commands) ? res.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
+    const modes = Array.isArray(res.modes) ? res.modes.filter((m: Wire) => typeof m?.id === "string").map((m: Wire) => ({ id: m.id, label: String(m.label ?? m.id), hint: String(m.hint ?? "") })) : [];
     setState({ claudeModels: models, claudeCommands: commands, agentModes: modes });
     // Model baru dimuat: perbarui daftar pilihan yang valid (mis. mode auto hanya untuk model yang mendukung).
     // Proses baru (sesi dilanjutkan) menghitung biaya dari nol lagi.
@@ -153,7 +160,7 @@ function onControlResponse(key: string, r: any) {
     return;
   }
   if (r.request_id === `cmds-${key}`) {
-    const commands = Array.isArray(r.response?.commands) ? r.response.commands.filter((x: any) => typeof x?.name === "string").map((x: any) => ({ name: x.name, description: String(x.description ?? "") })) : [];
+    const commands = Array.isArray(r.response?.commands) ? r.response.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
     setState({ claudeCommands: commands });
     return;
   }
@@ -168,7 +175,7 @@ function onControlResponse(key: string, r: any) {
   }
 }
 
-function onControlRequest(key: string, ev: any) {
+function onControlRequest(key: string, ev: Wire) {
   const req = ev.request ?? {};
   if (req.subtype !== "can_use_tool") {
     // hook / MCP dari host tidak didukung: jawab supaya CLI tidak menunggu.
@@ -187,7 +194,7 @@ function onControlRequest(key: string, ev: any) {
   void import("../components/CrabMascot").then((m) => m.flashKepi("melambai", 2500));
 }
 
-function onStream(t: Turn, e: any) {
+function onStream(t: Turn, e: Wire) {
   if (!e) return;
   if (e.type === "message_start") {
     t.curMsg = e.message?.id ?? null;
@@ -210,7 +217,7 @@ function onStream(t: Turn, e: any) {
   }
 }
 
-function onAssistant(c: Conv, message: any) {
+function onAssistant(c: Conv, message: Wire) {
   const t = c.turn;
   const apiId: string = message?.id ?? "";
   for (const part of message?.content ?? []) {
@@ -237,9 +244,9 @@ function onAssistant(c: Conv, message: any) {
   }
 }
 
-function upsertTodo(input: any) {
+function upsertTodo(input: Wire) {
   const todos = Array.isArray(input?.todos) ? input.todos : [];
-  const text = JSON.stringify(todos.map((x: any) => ({ content: String(x?.content ?? ""), status: String(x?.status ?? "pending") })));
+  const text = JSON.stringify(todos.map((x: Wire) => ({ content: String(x?.content ?? ""), status: String(x?.status ?? "pending") })));
   const last = [...getState().chat].reverse().find((m) => m.role === "todo");
   if (last && getState().chat.indexOf(last) >= getState().chat.length - 12) update(last.id, { text });
   else push({ role: "todo", text });
@@ -247,7 +254,7 @@ function upsertTodo(input: any) {
 
 const DENIED = /permission|denied|rejected|not allowed|user (said no|doesn't want|declined)|menolak|ditolak/i;
 
-function onUser(c: Conv, message: any) {
+function onUser(c: Conv, message: Wire) {
   const content = message?.content;
   if (typeof content === "string") {
     if (/<local-command-std(out|err)>/.test(content)) push({ role: "info", text: stripTags(content) });
@@ -278,7 +285,7 @@ function pushChanges(key: string, turnId: string | undefined) {
   void import("../editor/agentReview").then((m) => m.reviewOpenFiles(files, key));
 }
 
-function onResult(key: string, c: Conv, ev: any) {
+function onResult(key: string, c: Conv, ev: Wire) {
   const t = c.turn;
   c.turn = null;
   pushChanges(key, t?.id);
@@ -706,7 +713,7 @@ export async function answerPermission(id: string, decision: PermDecision, opts:
   if (opts.mode) {
     const { updateSettings } = await import("../app/actions");
     updateSettings({ claudeMode: opts.mode });
-  } else if (decision === "always" && (p.suggestions ?? []).some((x: any) => x?.type === "setMode" && x.mode === "acceptEdits")) {
+  } else if (decision === "always" && (p.suggestions ?? []).some((x: Wire) => x?.type === "setMode" && x.mode === "acceptEdits")) {
     const { updateSettings } = await import("../app/actions");
     updateSettings({ claudeMode: "acceptEdits" });
   }
@@ -835,7 +842,7 @@ export async function resumeSession(id: string) {
   setState({ chat: [], chatSession: id, chatRunning: null, chatKey: key, chatUsage: null });
   const c = conv(key);
   for (const line of lines) {
-    let ev: any;
+    let ev: Wire;
     try {
       ev = JSON.parse(line);
     } catch {
@@ -844,15 +851,15 @@ export async function resumeSession(id: string) {
     if (ev.type === "assistant") onAssistant(c, ev.message);
     else if (ev.type === "user") {
       const content = ev.message?.content;
-      const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.filter((p: any) => p?.type === "text").map((p: any) => String(p.text ?? "")) : [];
-      const images = Array.isArray(content) ? content.filter((p: any) => p?.type === "image").length : 0;
+      const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.filter((p: Wire) => p?.type === "text").map((p: Wire) => String(p.text ?? "")) : [];
+      const images = Array.isArray(content) ? content.filter((p: Wire) => p?.type === "image").length : 0;
       if (texts.length && !/^<(command|local-command|system)/.test(texts[0].trim())) {
         const text = texts[texts.length - 1];
         // Penanda permintaan ditulis dalam bahasa UI saat dikirim (sesi lama: Indonesia).
         const m = /### (?:Permintaan|Request)\n(?![\s\S]*### (?:Permintaan|Request)\n)/.exec(text);
         push({ role: "user", text: m ? text.slice(m.index + m[0].length) : text, context: m ? tl("konteks") : undefined, images: images || undefined });
       }
-      if (Array.isArray(content) && content.some((p: any) => p?.type === "tool_result")) onUser(c, ev.message);
+      if (Array.isArray(content) && content.some((p: Wire) => p?.type === "tool_result")) onUser(c, ev.message);
     }
   }
   for (const m of getState().chat) if (m.tool?.status === "running") update(m.id, { tool: { ...m.tool, status: "ok" } });

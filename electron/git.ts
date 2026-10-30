@@ -280,6 +280,7 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
 
 /** Nama ref aman: bukan opsi, tanpa `..`, spasi, atau karakter yang ditolak git. */
 export function validRef(name: string): boolean {
+  // eslint-disable-next-line no-control-regex -- git check-ref-format melarang karakter kontrol
   return /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[^\s~^:?*[\\\x00-\x1f\x7f]+$/.test(name) && !name.endsWith(".lock") && !name.endsWith("/") && !name.endsWith(".");
 }
 const validSha = (s: string) => /^[0-9a-f]{4,64}$/i.test(s);

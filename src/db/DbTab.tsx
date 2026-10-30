@@ -230,9 +230,10 @@ function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
   useEffect(() => {
     void loadSchema(r.conn);
   }, [r.conn]);
+  const kind = conn?.kind;
   useEffect(() => {
-    if (conn) void queryLanguage(conn.kind, schemas).then(setLang);
-  }, [conn?.kind, schemas]);
+    if (kind) void queryLanguage(kind, schemas).then(setLang);
+  }, [kind, schemas]);
   if (!conn) return <Empty title={tl("Koneksi tidak ditemukan")} />;
 
   const replace = (q: string) => {

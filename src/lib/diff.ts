@@ -147,7 +147,6 @@ export function diffRows(before: string, after: string, limit = 80): { rows: Dif
   const rows: DiffRow[] = [];
   let added = 0;
   let removed = 0;
-  let total = 0;
   let lastEnd = -1;
   for (const h of hunks) {
     const ctxFrom = Math.max(0, h.oldStart - 2, lastEnd);
@@ -161,7 +160,7 @@ export function diffRows(before: string, after: string, limit = 80): { rows: Dif
     for (let i = h.oldStart + h.oldCount; i < end; i++) rows.push({ k: " ", t: a[i] });
     lastEnd = end;
   }
-  total = rows.length;
+  const total = rows.length;
   return { rows: rows.slice(0, limit), added, removed, more: Math.max(0, total - limit) };
 }
 

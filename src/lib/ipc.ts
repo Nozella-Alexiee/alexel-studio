@@ -61,6 +61,7 @@ export const isMac = platform === "darwin";
 export const isWindows = platform === "win32";
 
 type Handler = (args: Record<string, unknown>) => unknown | Promise<unknown>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- tiap event punya bentuk payload sendiri; pemanggil yang menetapkan tipenya
 type Listener = (payload: any) => void;
 
 let mockHandlers: Record<string, Handler> | null = null;

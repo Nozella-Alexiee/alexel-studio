@@ -165,7 +165,7 @@ export async function agentOnce(ctx: Ctx, id: unknown, runId: string, cwd: strin
   try {
     return await claude.claudeOnce(runId, cwd, prompt, "fast");
   } catch (e) {
-    if (id !== "claude" && /belum terpasang/.test((e as Error).message)) throw new Error("Agen ini belum bisa menjawab permintaan singkat. Pasang Claude Code atau Codex untuk fitur ini.");
+    if (id !== "claude" && /belum terpasang/.test((e as Error).message)) throw new Error("Agen ini belum bisa menjawab permintaan singkat. Pasang Claude Code atau Codex untuk fitur ini.", { cause: e });
     throw e;
   }
 }

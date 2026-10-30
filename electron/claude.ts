@@ -415,7 +415,7 @@ const configDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(),
 /** Folder sesi Claude Code sebuah project: path dengan semua karakter non-alfanumerik jadi "-". */
 export function projectSessionDirs(cwd: string, base = path.join(configDir(), "projects")): string[] {
   const enc = cwd.replace(/[^A-Za-z0-9]/g, "-");
-  let names: string[] = [];
+  let names: string[];
   try {
     names = fs.readdirSync(base);
   } catch {
@@ -451,7 +451,7 @@ export interface SessionInfo {
 export function claudeSessionsList(cwd: string, base?: string): SessionInfo[] {
   const out: SessionInfo[] = [];
   for (const dir of projectSessionDirs(cwd, base)) {
-    let files: string[] = [];
+    let files: string[];
     try {
       files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
     } catch {
@@ -461,15 +461,18 @@ export function claudeSessionsList(cwd: string, base?: string): SessionInfo[] {
       const id = f.slice(0, -6);
       if (!validId(id)) continue;
       const full = path.join(dir, f);
-      let mtime = 0;
-      let head = "";
+      let mtime: number;
+      let head: string;
       try {
         const st = fs.statSync(full);
         mtime = st.mtimeMs;
         const fd = fs.openSync(full, "r");
         const buf = Buffer.alloc(Math.min(st.size, 256 * 1024));
-        fs.readSync(fd, buf, 0, buf.length, 0);
-        fs.closeSync(fd);
+        try {
+          fs.readSync(fd, buf, 0, buf.length, 0);
+        } finally {
+          fs.closeSync(fd);
+        }
         head = buf.toString("utf8");
       } catch {
         continue;

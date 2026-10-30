@@ -167,7 +167,7 @@ export function observe(chatKey: string, line: string) {
 function manifests(ctx: Ctx, root: string, chatKey: string): (Manifest & { dir: string })[] {
   if (!ID_RE.test(chatKey)) throw new Error("Percakapan tidak valid.");
   const base = chatDir(ctx, root, chatKey);
-  let names: string[] = [];
+  let names: string[];
   try {
     names = fs.readdirSync(base);
   } catch {

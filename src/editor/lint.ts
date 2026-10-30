@@ -52,7 +52,7 @@ export function jsonDiagnostics(doc: string): Diagnostic[] {
     return [];
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    let pos = 0;
+    let pos: number;
     const p = msg.match(/position\s+(\d+)/i);
     const lc = msg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
     if (p) pos = Number(p[1]);

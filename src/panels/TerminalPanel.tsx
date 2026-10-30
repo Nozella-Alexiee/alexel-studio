@@ -17,15 +17,19 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
   const sess = terminals.find((t) => t.key === active) ?? terminals[terminals.length - 1];
   const right = split && split !== sess?.key ? terminals.find((t) => t.key === split) : undefined;
 
+  const sessKey = sess?.key;
+  const rightKey = right?.key;
+  // Pasang ulang terminal utama saat layout belah berubah (host-nya ikut berubah ukuran/posisi).
+  const hasRight = !!right;
   useEffect(() => {
-    if (!sess || !host.current) return;
-    const detach = T.attachTerminal(sess.key, host.current);
+    if (!sessKey || !host.current) return;
+    const detach = T.attachTerminal(sessKey, host.current);
     return detach;
-  }, [sess?.key, !!right]);
+  }, [sessKey, hasRight]);
   useEffect(() => {
-    if (!right || !host2.current) return;
-    return T.attachTerminal(right.key, host2.current);
-  }, [right?.key]);
+    if (!rightKey || !host2.current) return;
+    return T.attachTerminal(rightKey, host2.current);
+  }, [rightKey]);
 
   if (!terminals.length) {
     return (

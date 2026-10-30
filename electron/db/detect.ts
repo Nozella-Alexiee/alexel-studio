@@ -48,7 +48,7 @@ function fromUrl(url: string, source: string, root: string): Full | null {
   }
   if (/\$\{|\{\{/.test(url)) return null;
   const s = splitUrlPassword(url);
-  let name = kind as string;
+  let name: string;
   try {
     const u = new URL(s.url);
     name = `${u.hostname}${u.port ? ":" + u.port : ""}${u.pathname && u.pathname !== "/" ? u.pathname : ""}`;
@@ -186,7 +186,7 @@ function walkSqlite(root: string, depth: number, out: Full[]) {
 
 export function detectFull(root: string): Full[] {
   const out: Full[] = [];
-  let names: string[] = [];
+  let names: string[];
   try {
     names = fs.readdirSync(root);
   } catch {

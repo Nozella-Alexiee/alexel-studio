@@ -20,7 +20,7 @@ const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 
 export const historyDir = (ctx: Ctx, file: string) => path.join(ctx.userData, "history", hash(file));
 
 function listSorted(dir: string): { t: number; p: string; size: number }[] {
-  let names: string[] = [];
+  let names: string[];
   try {
     names = fs.readdirSync(dir);
   } catch {

@@ -54,8 +54,7 @@ export class CancellationTokenSource {
     onCancellationRequested: ((l, t, d) => this.emitter.event(l as Listener<void>, t, d)) as Event<unknown>,
   } as { isCancellationRequested: boolean; onCancellationRequested: Event<unknown> };
   constructor() {
-    const self = this;
-    Object.defineProperty(this.token, "isCancellationRequested", { get: () => self.cancelled });
+    Object.defineProperty(this.token, "isCancellationRequested", { get: () => this.cancelled });
   }
   cancel() {
     if (this.cancelled) return;

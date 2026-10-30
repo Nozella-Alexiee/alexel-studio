@@ -195,6 +195,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     return out;
   };
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock IPC untuk pratinjau browser; argumen tiap perintah berbeda
   const handlers: Record<string, (a: any) => unknown> = {
     list_dir: ({ dirPath }) => {
       const out: FileEntry[] = [];

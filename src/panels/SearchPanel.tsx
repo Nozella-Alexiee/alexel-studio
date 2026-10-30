@@ -84,6 +84,9 @@ export default function SearchPanel() {
       }
     }, 280);
     return () => clearTimeout(t);
+    // Hanya masukan pencarian yang memicu ulang. `res` cuma dibaca untuk cache, setter useKept
+    // tidak dijamin stabil, dan `seq` adalah ref modul; memasukkannya akan mengulang pencarian tiap render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root, extraRoots, q, opts, include]);
 
   const byFile = useMemo(() => {
