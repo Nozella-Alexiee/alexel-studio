@@ -15,6 +15,7 @@ async function initRepo() {
   await git(repo, ["init", "-q"], "init");
   await git(repo, ["config", "user.email", "test@alexel.dev"], "cfg");
   await git(repo, ["config", "user.name", "Test"], "cfg");
+  await git(repo, ["config", "core.autocrlf", "false"], "cfg");
   fs.writeFileSync(path.join(repo, "app.ts"), "export const v = 1;\n");
   await git(repo, ["add", "-A"], "add");
   await git(repo, ["commit", "-q", "-m", "init"], "commit");
