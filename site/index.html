@@ -295,7 +295,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
 <section class="hero">
   <div class="wrap grid">
     <div>
-      <span class="sticker"><i></i><span data-en="v1.0 · free &amp; open source" data-id="v1.0 · gratis &amp; open source">v1.0 · free &amp; open source</span></span>
+      <span class="sticker"><i></i><span data-en="v1.2.0 · free &amp; open source" data-id="v1.2.0 · gratis &amp; open source">v1.2.0 · free &amp; open source</span></span>
       <h1 id="h1"></h1>
       <p class="lead" data-en="Your AI agent of choice, a database client, an API client, Docker, notebooks, and a browser — in one lightweight editor. You stay in control: every change an agent proposes waits for your approval." data-id="Agen AI pilihan Anda, klien database, klien API, Docker, notebook, dan browser — dalam satu editor yang ringan. Kendali tetap di tangan Anda: setiap perubahan dari agen menunggu persetujuan Anda."></p>
       <div class="cta-row">
@@ -739,7 +739,8 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
   /* perbandingan jujur */
   const AHEAD = [
-    ["AI agents (Claude Code, Codex, Gemini, and more) with per-change review, checkpoints, and undo.", "Agen AI (Claude Code, Codex, Gemini, dan lainnya) dengan peninjauan per perubahan, checkpoint, dan undo."],
+    ["AI agents (Claude Code, Codex, Gemini CLI, Antigravity, BYOK / Ollama / Local LLM) with multi-tab &amp; Git Worktree isolation, MCP manager, Project Rules, and per-change review.", "Agen AI (Claude Code, Codex, Gemini CLI, Antigravity, BYOK / Ollama / Local LLM) dengan sesi multi-tab &amp; isolasi Git Worktree, manajer MCP, Project Rules, dan peninjauan per perubahan."],
+    ["Multi-window workspaces, inline 3-way Git merge conflict resolver with AI, Ripgrep project search, and terminal problem matcher.", "Dukungan multi-jendela, resolver konflik merge Git 3-arah inline dengan AI, pencarian proyek Ripgrep, dan deteksi error terminal."],
     ["A database client for five engines, with AI-assisted queries and ER diagrams.", "Klien database untuk lima engine, lengkap dengan query berbantuan AI dan diagram ER."],
     ["An HTTP client with .http files and encrypted secrets.", "Klien HTTP dengan berkas .http dan penyimpanan rahasia terenkripsi."],
     ["A Docker panel, and a .env editor that warns you before secrets get committed.", "Panel Docker, serta editor .env yang memberi peringatan sebelum rahasia ikut ter-commit."],
@@ -759,7 +760,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   const FAQ = [
     [["Is Alexel Studio free?", "Yes. It's open source, needs no account, and has no paid plan. AI agents use your own subscription or API key with each provider."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source, tanpa akun, dan tanpa paket berbayar. Agen AI menggunakan langganan atau API key Anda sendiri di masing-masing penyedia."]],
     [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Agents only receive table and column names, and only when you ask."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Agen hanya menerima nama tabel dan kolom, itu pun hanya ketika Anda memintanya."]],
-    [["Which AI agents are supported?", "Claude Code, Codex, Gemini CLI, Antigravity, any agent that supports ACP, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Gemini CLI, Antigravity, agen apa pun yang mendukung ACP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
+    [["Which AI agents are supported?", "Claude Code, Codex, Gemini CLI, Antigravity, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) with MCP servers, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Gemini CLI, Antigravity, agen apa pun yang mendukung ACP, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) lengkap dengan server MCP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
     [["Can I install extensions?", "Yes, from Open VSX. Themes, language packs, tree views, webviews, tests, and debuggers run in the extension host; extensions that rely on unsupported APIs may only partly work."], ["Apakah saya bisa memasang ekstensi?", "Bisa, dari Open VSX. Tema, paket bahasa, tree view, webview, test, dan debugger berjalan di extension host; ekstensi yang memerlukan API yang belum didukung mungkin hanya berfungsi sebagian."]],
     [["Do I need Jupyter or Docker installed?", "Only for those features. Everything else works without them; notebooks still open and edit, and Alexel Studio shows how to install what's missing."], ["Apakah Jupyter atau Docker wajib dipasang?", "Hanya untuk fitur terkait. Tanpa keduanya, fitur lain tetap berjalan normal; notebook tetap dapat dibuka dan diedit, dan Alexel Studio akan menampilkan panduan pemasangan."]],
     [["Does it work offline?", "Yes. Everything runs locally except AI agents and the extension catalog."], ["Apakah bisa digunakan secara offline?", "Bisa. Semua fitur berjalan lokal, kecuali agen AI dan katalog ekstensi."]],
