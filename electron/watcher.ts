@@ -17,13 +17,25 @@ export function classify(p: string): [boolean, boolean] {
   return [NOISY.some((n) => s.includes(n)), false];
 }
 
-let subs: AsyncSubscription[] = [];
-let token = 0;
+interface WatcherSlot {
+  subs: AsyncSubscription[];
+  token: number;
+}
 
-/** Pantau folder project (plus folder workspace tambahan); semua perubahan dilaporkan atas nama `root`. */
+const slots = new Map<number, WatcherSlot>();
+
+function slotOf(winId: number): WatcherSlot {
+  let s = slots.get(winId);
+  if (!s) slots.set(winId, (s = { subs: [], token: 0 }));
+  return s;
+}
+
+/** Pantau folder project per jendela (plus folder workspace tambahan); semua perubahan dilaporkan atas nama `root`. */
 export async function watchProject(ctx: Ctx, root: string, debounceMs: number, extra: string[] = []) {
-  const my = ++token;
-  await release();
+  const winId = ctx.windowId ?? 0;
+  const slot = slotOf(winId);
+  const my = ++slot.token;
+  await release(slot);
   if (!root) return;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const watcher = require("@parcel/watcher") as typeof import("@parcel/watcher");
@@ -33,7 +45,7 @@ export async function watchProject(ctx: Ctx, root: string, debounceMs: number, e
   const wait = Math.min(5000, Math.max(100, debounceMs));
   const flush = () => {
     timer = null;
-    if (my !== token) return;
+    if (my !== slot.token) return;
     ctx.emit("fs-changed", { root, paths: [...paths].slice(0, 500), git });
     paths.clear();
     git = false;
@@ -44,7 +56,7 @@ export async function watchProject(ctx: Ctx, root: string, debounceMs: number, e
       const s = await watcher.subscribe(
         dir,
         (err, events) => {
-          if (err || my !== token) return;
+          if (err || my !== slot.token) return;
           for (const e of events) {
             const [ign, isGit] = classify(e.path);
             git ||= isGit;
@@ -60,18 +72,27 @@ export async function watchProject(ctx: Ctx, root: string, debounceMs: number, e
       if (dir === root) throw e;
     }
   }
-  if (my !== token) await Promise.all(mine.map((s) => s.unsubscribe().catch(() => {})));
-  else subs = mine;
+  if (my !== slot.token) await Promise.all(mine.map((s) => s.unsubscribe().catch(() => {})));
+  else slot.subs = mine;
 }
 
-/** Berhenti memantau. Menaikkan token supaya watchProject yang masih berjalan tidak memasang langganan lagi. */
-export async function unwatch() {
-  token++;
-  await release();
+/** Berhenti memantau untuk satu jendela. Menaikkan token supaya watchProject yang masih berjalan tidak memasang langganan lagi. */
+export async function unwatch(target?: Ctx | number) {
+  const winId = typeof target === "number" ? target : (target?.windowId ?? 0);
+  const slot = slots.get(winId);
+  if (!slot) return;
+  slot.token++;
+  await release(slot);
 }
 
-async function release() {
-  const s = subs;
-  subs = [];
+/** Berhenti memantau semua jendela. */
+export async function unwatchAll() {
+  await Promise.all([...slots.keys()].map((id) => unwatch(id)));
+  slots.clear();
+}
+
+async function release(slot: WatcherSlot) {
+  const s = slot.subs;
+  slot.subs = [];
   await Promise.all(s.map((x) => x.unsubscribe().catch(() => {})));
 }

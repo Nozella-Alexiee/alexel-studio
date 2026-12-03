@@ -95,6 +95,8 @@ export const COMMANDS: Command[] = [
   { id: "expandSelection", label: tl("Perluas seleksi"), group: tl("Seleksi"), shownKeys: "Ctrl+Shift+Right", run: E.expandSelection, when: hasText },
   { id: "selectLine", label: tl("Pilih baris"), group: tl("Seleksi"), run: E.selectCurrentLine, when: hasText },
   { id: "openFolder", label: tl("Buka folder…"), group: tl("Berkas"), keys: "Mod+O", run: A.openProjectDialog },
+  { id: "openFolderNewWindow", label: tl("Buka folder di jendela baru…"), group: tl("Berkas"), run: A.openFolderInNewWindow },
+  { id: "newWindow", label: tl("Jendela baru"), group: tl("Berkas"), keys: "Mod+Shift+N", run: () => void api.windowNew() },
   { id: "openWorkspace", label: tl("Buka workspace (.code-workspace)…"), group: tl("Berkas"), run: () => void A.openWorkspaceFile() },
   { id: "addWorkspaceFolder", label: tl("Tambah folder ke workspace…"), group: tl("Berkas"), run: () => void A.addWorkspaceFolder(), when: () => !!getState().root },
   { id: "saveWorkspaceAs", label: tl("Simpan workspace sebagai…"), group: tl("Berkas"), run: () => void A.saveWorkspaceAs(), when: () => !!getState().root },
@@ -263,7 +265,7 @@ export function recordCombo(e: KeyboardEvent): string | null {
  * Di Windows/Linux Mod = Ctrl, jadi Ctrl+R (cari riwayat), Ctrl+L (bersihkan), Ctrl+B dan Ctrl+J milik readline/shell
  * dan tidak boleh dicuri; di macOS Mod = ⌘ sehingga aman.
  */
-const TERMINAL_SAFE = new Set(["palette", "splitTerminal", ...(isMac ? ["run", "runNoDebug", "askClaude2", "sidebar", "panel"] : []), "stopRun", "runTarget", "debugRestart", "debugStart", "debugStop", "debugStepOver", "debugStepInto", "debugStepOut", "debugPause", "askClaude", "quickOpen", "palette2", "terminal", "newTerminal", "settings", "cycleDesign", "explorer", "search", "git", "extensions"]);
+const TERMINAL_SAFE = new Set(["palette", "splitTerminal", ...(isMac ? ["run", "runNoDebug", "askClaude2", "sidebar", "panel", "newWindow"] : []), "stopRun", "runTarget", "debugRestart", "debugStart", "debugStop", "debugStepOver", "debugStepInto", "debugStepOut", "debugPause", "askClaude", "quickOpen", "palette2", "terminal", "newTerminal", "settings", "cycleDesign", "explorer", "search", "git", "extensions"]);
 
 /** Global key handler (fase capture, supaya didahulukan dari CodeMirror). */
 export function handleGlobalKey(e: KeyboardEvent) {

@@ -1,12 +1,135 @@
-import { CaseSensitive, ChevronDown, ChevronRight, Regex, Replace, WholeWord } from "lucide-react";
+import { CaseSensitive, ChevronDown, ChevronRight, FileText, Regex, Replace, WholeWord } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { FileIcon } from "../components/FileIcon";
 import { Empty, IconButton, Spinner } from "../components/ui";
+import * as docs from "../editor/documents";
+import { globMatch } from "../lib/glob";
 import { api, errMsg } from "../lib/ipc";
+import { basename, isInside, relative } from "../lib/paths";
 import type { SearchMatch, SearchResult } from "../lib/types";
-import { confirmDialog, toast, useStore } from "../state/store";
+import { confirmDialog, getState, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
+
+const MAX_MATCHES = 3000;
+
+export function splitGlobPatterns(raw: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let braces = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "{") braces++;
+    else if (ch === "}" && braces > 0) braces--;
+    else if (ch === "," && braces === 0) {
+      const t = cur.trim();
+      if (t) out.push(t);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  const t = cur.trim();
+  if (t) out.push(t);
+  return out;
+}
+
+export function parseSearchGlobs(include?: string | null): { includes: string[]; excludes: string[] } {
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  if (!include) return { includes, excludes };
+  for (const tok of splitGlobPatterns(include)) {
+    const isExclude = tok.startsWith("!");
+    const pat = (isExclude ? tok.slice(1) : tok).trim().replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+    if (!pat) continue;
+    const hasGlob = /[*?[{]/.test(pat);
+    if (pat.endsWith("/")) {
+      const norm = pat.slice(0, -1).includes("/") ? `${pat}**` : `**/${pat}**`;
+      (isExclude ? excludes : includes).push(norm);
+    } else if (pat.startsWith(".") && !hasGlob && !pat.includes("/")) {
+      (isExclude ? excludes : includes).push(`*${pat}`);
+    } else if (!hasGlob && !pat.includes("/")) {
+      if (isExclude) excludes.push(pat, `**/${pat}/**`);
+      else includes.push(`*${pat}*`, `**/*${pat}*/**`);
+    } else {
+      (isExclude ? excludes : includes).push(pat);
+    }
+  }
+  return { includes, excludes };
+}
+
+export function matchSearchGlob(relPath: string, parsed: { includes: string[]; excludes: string[] }): boolean {
+  if (parsed.includes.length && !parsed.includes.some((g) => globMatch(g, relPath))) return false;
+  if (parsed.excludes.length && parsed.excludes.some((g) => globMatch(g, relPath))) return false;
+  return true;
+}
+
+function splitScanLines(text: string): string[] {
+  const lines: string[] = [];
+  let pos = 0;
+  while (pos < text.length) {
+    const nl = text.indexOf("\n", pos);
+    if (nl < 0) {
+      lines.push(text.slice(pos));
+      break;
+    }
+    const hasCr = nl > pos && text.charCodeAt(nl - 1) === 13;
+    lines.push(text.slice(pos, hasCr ? nl - 1 : nl));
+    pos = nl + 1;
+  }
+  return lines;
+}
+
+/** Cari langsung di daftar editor terbuka (memakai isi live di memori + filter glob). */
+export function searchOpenEditorTexts(
+  items: { path: string; rel: string; text: string }[],
+  query: string,
+  o: { isRegex: boolean; caseSensitive: boolean; wholeWord: boolean; include?: string | null }
+): SearchResult {
+  if (!query) return { matches: [], files_searched: 0, truncated: false };
+  let pat = o.isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (o.wholeWord) pat = `(?<!\\w)(?:${pat})(?!\\w)`;
+  let re: RegExp;
+  try {
+    re = new RegExp(pat, o.caseSensitive ? "gm" : "gim");
+  } catch (e) {
+    throw new Error(`Regex tidak valid: ${(e as Error).message}`, { cause: e });
+  }
+  const globs = parseSearchGlobs(o.include);
+  const matches: SearchMatch[] = [];
+  let filesSearched = 0;
+  for (const item of items) {
+    if (!matchSearchGlob(item.rel, globs)) continue;
+    filesSearched++;
+    const lines = splitScanLines(item.text);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(line))) {
+        const col = m.index;
+        const len = m[0].length;
+        const start = Math.max(0, col - 60);
+        matches.push({
+          path: item.path,
+          rel: item.rel,
+          line: i + 1,
+          col: col + 1,
+          len,
+          text: line.length > 240 ? line.slice(start, start + 240) : line,
+        });
+        if (matches.length >= MAX_MATCHES) {
+          return { matches, files_searched: filesSearched, truncated: true };
+        }
+        if (len === 0 || re.lastIndex <= col) {
+          re.lastIndex = col + 1;
+          if (re.lastIndex > line.length) break;
+        }
+      }
+    }
+  }
+  return { matches, files_searched: filesSearched, truncated: false };
+}
 
 // State pencarian disimpan di luar komponen: panel ini di-unmount saat pindah ke Explorer/Git,
 // dan kata kunci, opsi, serta hasilnya harus tetap ada saat kembali.
@@ -37,14 +160,41 @@ async function searchAll(q: string, o: Parameters<typeof api.search>[2]): Promis
   };
 }
 
+async function openEditorItems(): Promise<{ path: string; rel: string; text: string }[]> {
+  const s = getState();
+  const roots = A.workspaceRoots(s);
+  const ids = [...new Set(s.groups.flatMap((g) => g.tabs))].filter((id) => s.tabs[id]?.kind === "text");
+  return Promise.all(
+    ids.map(async (id) => {
+      let relPath = basename(id);
+      for (let i = 0; i < roots.length; i++) {
+        if (isInside(roots[i], id)) {
+          const r = relative(roots[i], id);
+          relPath = i === 0 ? r : `${basename(roots[i])}/${r}`;
+          break;
+        }
+      }
+      const live = docs.currentText(id);
+      const text = live !== null ? live : await api.readText(id).then((t) => t.content).catch(() => "");
+      return { path: id, rel: relPath, text };
+    })
+  );
+}
+
 export default function SearchPanel() {
   const root = useStore((s) => s.root);
   const extraRoots = useStore((s) => s.extraRoots);
+  const tabs = useStore((s) => s.tabs);
+  const groups = useStore((s) => s.groups);
   const [q, setQ] = useKept("q", "");
   const [rep, setRep] = useKept("rep", "");
   const [showRep, setShowRep] = useKept("showRep", false);
   const [opts, setOpts] = useKept("opts", { isRegex: false, caseSensitive: false, wholeWord: false });
   const [include, setInclude] = useKept("include", "");
+  const [openOnly, setOpenOnly] = useKept("openOnly", false);
+  const [docTick, setDocTick] = useState(0);
+  const mountId = useRef(0);
+  if (!mountId.current) mountId.current = Date.now() + Math.random();
   const [res, setRes] = useKept<SearchResult | null>("res", null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useKept<string | null>("err", null);
@@ -52,13 +202,30 @@ export default function SearchPanel() {
   const seq = seqRef;
   const lastKey = useRef(kept.get("key") as string | undefined);
 
+  const openTabSig = useMemo(
+    () =>
+      [...new Set(groups.flatMap((g) => g.tabs))]
+        .filter((id) => tabs[id]?.kind === "text")
+        .join("\0"),
+    [groups, tabs]
+  );
+
   useEffect(() => {
-    // Kembali ke panel dengan pencarian yang sama: pakai hasil yang tersimpan, jangan cari ulang.
-    const key = JSON.stringify([root, extraRoots, q, opts, include]);
+    if (!openOnly) return;
+    const off = docs.onDocTextChange(() => setDocTick((n) => n + 1));
+    return () => {
+      off();
+    };
+  }, [openOnly]);
+
+  useEffect(() => {
+    const canSearch = !!q && (!!root || (openOnly && !!openTabSig));
+    // Kembali ke panel dengan pencarian yang sama (mode project): pakai cache. Mode openOnly selalu segar per mount/edit.
+    const key = JSON.stringify([root, extraRoots, q, opts, include, openOnly, openOnly ? openTabSig : "", openOnly ? docTick : 0, openOnly ? mountId.current : 0]);
     if (key === lastKey.current && res) return;
     lastKey.current = key;
     kept.set("key", key);
-    if (!root || !q) {
+    if (!canSearch) {
       ++seq.current; // batalkan pencarian yang masih berjalan
       setRes(null);
       setErr(null);
@@ -69,7 +236,7 @@ export default function SearchPanel() {
     const t = setTimeout(async () => {
       setBusy(true);
       try {
-        const r = await searchAll(q, { ...opts, include });
+        const r = openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include });
         if (id === seq.current) {
           setRes(r);
           setErr(null);
@@ -82,12 +249,12 @@ export default function SearchPanel() {
       } finally {
         if (id === seq.current) setBusy(false);
       }
-    }, 280);
+    }, openOnly ? 120 : 280);
     return () => clearTimeout(t);
     // Hanya masukan pencarian yang memicu ulang. `res` cuma dibaca untuk cache, setter useKept
     // tidak dijamin stabil, dan `seq` adalah ref modul; memasukkannya akan mengulang pencarian tiap render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, extraRoots, q, opts, include]);
+  }, [root, extraRoots, q, opts, include, openOnly, openTabSig, docTick]);
 
   const byFile = useMemo(() => {
     const m = new Map<string, SearchMatch[]>();
@@ -96,7 +263,7 @@ export default function SearchPanel() {
   }, [res]);
 
   const replaceAll = async () => {
-    if (!res?.matches.length || !root) return;
+    if (!res?.matches.length || (!root && !openOnly)) return;
     const files = byFile.map(([p]) => p);
     if (!(await confirmDialog(tl("Ganti {n} kecocokan di {files} berkas?", { n: res.matches.length, files: files.length }), tl("Berkas yang sedang terbuka akan dimuat ulang. Versi lama tersimpan di time-travel."), tl("Ganti semua"), true))) return;
     try {
@@ -104,14 +271,13 @@ export default function SearchPanel() {
       if (dirtyOpen.length) return toast(tl("Simpan dulu berkas yang sedang diedit sebelum mengganti."), "error");
       const n = await api.replace(files, q, rep, opts);
       toast(`${n} kecocokan diganti`, "success");
-      setQ((x) => x + "");
-      setRes(await searchAll(q, { ...opts, include }));
+      setRes(openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include }));
     } catch (e) {
       toast(tl(errMsg(e)), "error");
     }
   };
 
-  if (!root) return <Empty title={tl("Buka folder dulu")}>{tl("Pencarian berjalan di seluruh project.")}</Empty>;
+  if (!root && !openTabSig) return <Empty title={tl("Buka folder dulu")}>{tl("Pencarian berjalan di seluruh project.")}</Empty>;
 
   const toggle = (k: keyof typeof opts) => setOpts((o) => ({ ...o, [k]: !o[k] }));
   return (
@@ -145,7 +311,10 @@ export default function SearchPanel() {
           </div>
         )}
         <div className="search-row indent">
-          <input className="input input-sm" placeholder={tl("Hanya berkas (mis. .ts, src/)")} value={include} onChange={(e) => setInclude(e.target.value)} aria-label={tl("Filter berkas")} />
+          <input className="input input-sm" placeholder={tl("Sertakan / kecualikan (mis. *.tsx, !dist/**)")} value={include} onChange={(e) => setInclude(e.target.value)} aria-label={tl("Filter berkas")} spellCheck={false} />
+          <IconButton label={tl("Cari hanya di berkas terbuka")} active={openOnly} onClick={() => setOpenOnly((v) => !v)}>
+            <FileText size={14} />
+          </IconButton>
         </div>
       </div>
       <div className="search-meta">
@@ -169,16 +338,22 @@ export default function SearchPanel() {
             </button>
             {!collapsed[path] &&
               ms.map((m, i) => {
-                const before = m.text.slice(0, Math.max(0, m.col - 1)).trimStart();
-                const hit = m.text.slice(m.col - 1, m.col - 1 + m.len);
-                const after = m.text.slice(m.col - 1 + m.len);
+                const offset = Math.max(0, m.col - 1);
+                const outOfSnippet = offset > m.text.length;
+                const before = outOfSnippet ? "" : m.text.slice(0, offset).trimStart();
+                const hit = outOfSnippet ? "" : m.text.slice(offset, offset + m.len);
+                const after = outOfSnippet ? m.text : m.text.slice(offset + m.len);
                 return (
                   <button key={i} className="search-hit" onClick={() => void A.openFile(m.path, { line: m.line, col: m.col, len: m.len })}>
                     <span className="search-ln">{m.line}</span>
                     <span className="search-text">
-                      {before.length > 40 ? "…" + before.slice(-40) : before}
-                      <mark>{hit}</mark>
-                      {after}
+                      {!before && !hit && !after ? "\u00a0" : (
+                        <>
+                          {before.length > 40 ? "…" + before.slice(-40) : before}
+                          <mark>{hit}</mark>
+                          {after}
+                        </>
+                      )}
                     </span>
                   </button>
                 );

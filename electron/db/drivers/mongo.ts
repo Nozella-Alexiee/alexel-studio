@@ -19,7 +19,7 @@ export interface MongoCommand {
 
 /** Urai `db.users.find({a:1}).limit(5)` (tanpa eval). */
 export function parseMongo(text: string): MongoCommand {
-  const t = text.trim().replace(/;\s*$/, "");
+  const t = stripMongoComments(text).trim().replace(/;\s*$/, "");
   const m = /^db\.(?:getCollection\(\s*(["'])(.+?)\1\s*\)|([\w$-]+(?:\.[\w$-]+)*?))\.(\w+)\(/.exec(t);
   const rc = /^db\.(runCommand|adminCommand)\(/.exec(t);
   if (!m && !rc) throw new Error("Format: db.<koleksi>.find({...}) / aggregate([...]) / db.runCommand({...})");
@@ -51,15 +51,77 @@ export function parseMongo(text: string): MongoCommand {
     i += cm[0].length;
     chain.push({ method: cm[1], args: splitArgs(readCall()) });
   }
+  if (t.slice(i).trim()) throw new Error("Satu perintah MongoDB per eksekusi.");
   if (rc) return { coll: null, method: rc[1], args: splitArgs(first), chain };
   return { coll: m![2] ?? m![3], method: m![4], args: splitArgs(first), chain };
 }
+
+/** Hapus komentar `/* ... * /` dan `// ...` di luar literal string. */
+export function stripMongoComments(src: string): string {
+  let out = "";
+  let q: string | null = null;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const n = src[i + 1];
+    if (q) {
+      out += c;
+      if (c === "\\") {
+        out += src[++i] ?? "";
+        continue;
+      }
+      if (c === q) q = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      q = c;
+      out += c;
+      continue;
+    }
+    if (c === "/" && n === "*") {
+      const end = src.indexOf("*/", i + 2);
+      i = end < 0 ? src.length - 1 : end + 1;
+      out += " ";
+      continue;
+    }
+    if (c === "/" && n === "/") {
+      const end = src.indexOf("\n", i + 2);
+      i = end < 0 ? src.length - 1 : end - 1;
+      out += " ";
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+const isEmptyFilter = (arg: string | undefined) => {
+  const clean = stripMongoComments(arg ?? "").trim();
+  return !clean || /^\{\s*\}$/.test(clean);
+};
+
+const DANGER_RUN_CMD = /^(drop|dropDatabase|dropIndexes|dropUser|dropAllUsersFromDatabase|dropRole|delete|shutdown|fsyncUnlock|collMod)$/i;
 
 export function mongoRisk(text: string): string | null {
   try {
     const c = parseMongo(text);
     if (/^drop/.test(c.method)) return "drop menghapus koleksi/database secara permanen.";
-    if (/^(deleteMany|updateMany)$/.test(c.method) && (!c.args[0] || /^\{\s*\}$/.test(c.args[0]))) return "Filter kosong mengenai semua dokumen di koleksi.";
+    if (c.method === "bulkWrite") return "bulkWrite menjalankan banyak operasi tulis sekaligus.";
+    if (c.method === "findOneAndReplace") return "findOneAndReplace menimpa seluruh dokumen.";
+    if (/^(deleteMany|updateMany|findOneAndDelete|findOneAndUpdate|replaceOne)$/.test(c.method) && isEmptyFilter(c.args[0])) {
+      return "Filter kosong mengenai semua/sembarang dokumen di koleksi.";
+    }
+    if (c.method === "runCommand" || c.method === "adminCommand") {
+      const raw = stripMongoComments(c.args[0] ?? "{}").trim();
+      try {
+        const obj = JSON.parse(looseToJson(raw)) as Record<string, unknown>;
+        const badKey = Object.keys(obj).find((k) => DANGER_RUN_CMD.test(k));
+        if (badKey) return `Perintah runCommand "${badKey}" dapat menghapus atau mengubah data secara permanen.`;
+      } catch {
+        if (/["']?(?:drop|dropDatabase|dropIndexes|delete|shutdown)\b["']?\s*:/i.test(raw)) {
+          return "Perintah runCommand berisiko mengubah atau menghapus data secara permanen.";
+        }
+      }
+    }
   } catch {
     /* format salah: ditolak saat dijalankan */
   }
@@ -67,7 +129,7 @@ export function mongoRisk(text: string): string | null {
 }
 
 /** aggregate dengan tahap $out/$merge menulis koleksi; runCommand/adminCommand bisa melakukan apa saja. */
-const writesData = (c: MongoCommand, text: string) => WRITE.test(c.method) || c.method === "runCommand" || c.method === "adminCommand" || (c.method === "aggregate" && /\$(out|merge)\b/.test(text));
+const writesData = (c: MongoCommand, text: string) => WRITE.test(c.method) || c.method === "runCommand" || c.method === "adminCommand" || (c.method === "aggregate" && /\$(out|merge)\b/.test(stripMongoComments(text)));
 
 /** Perintah mengubah data (atau perintah mentah yang bisa melakukannya); format salah = bukan tulis. */
 export function mongoIsWrite(text: string): boolean {
@@ -84,7 +146,7 @@ export async function mongoDriver(url: string, database: string | undefined, rea
   const client: MongoClient = new MongoClient(url, { serverSelectionTimeoutMS: 10_000, appName: "Alexel Studio" });
   await client.connect();
   const db = client.db(database || undefined);
-  const parse = (s: string | undefined): Document => (s ? (BSON.EJSON.parse(looseToJson(s), { relaxed: true }) as Document) : {});
+  const parse = (s: string | undefined): Document => (s ? (BSON.EJSON.parse(looseToJson(stripMongoComments(s)), { relaxed: true }) as Document) : {});
   const toRows = (docs: Document[], limit: number, t0: number): QueryResult => {
     const keys: string[] = [];
     for (const d of docs.slice(0, 200)) for (const k of Object.keys(d)) if (!keys.includes(k)) keys.push(k);

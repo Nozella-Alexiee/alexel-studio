@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { childEnv, findExecutable, isWin, posixShell, refreshPath, type Ctx } from "./util";
 
 interface Session {
+  winId: number;
   pty: IPty;
   buf: string;
   timer: NodeJS.Timeout | null;
@@ -81,7 +82,7 @@ export function ptySpawn(ctx: Ctx, cwd: string, cols: number, rows: number, comm
   const env = childEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "AlexelStudio", ...(process.env.LANG ? {} : { LANG: "en_US.UTF-8" }), ...extra }) as Record<string, string>;
   const p = pty.spawn(shell, args, { name: "xterm-256color", cols: Math.max(10, cols), rows: Math.max(2, rows), cwd: dir, env });
   const id = ++next;
-  const s: Session = { pty: p, buf: "", timer: null, started: Date.now() };
+  const s: Session = { winId: ctx.windowId ?? 0, pty: p, buf: "", timer: null, started: Date.now() };
   sessions.set(id, s);
   let gotData = false;
   // Shell interaktif selalu mencetak prompt. Tidak ada keluaran sama sekali di Windows berarti ConPTY gagal start:
@@ -160,6 +161,10 @@ export function ptyKill(id: number) {
       }
     }
   }, 1500);
+}
+
+export function ptyKillWindow(winId: number) {
+  for (const [id, s] of [...sessions.entries()]) if (s.winId === winId) ptyKill(id);
 }
 
 export function killAllPtys() {

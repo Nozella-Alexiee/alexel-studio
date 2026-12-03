@@ -4,7 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { snapshot } from "./history";
-import { ensureCleanPath, type Ctx } from "./util";
+import { ensureCleanPath, isWithin, type Ctx } from "./util";
 
 const MAX_TEXT_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -20,6 +20,7 @@ export interface FileEntry {
 
 export const mtimeMs = async (p: string) => {
   try {
+    ensureCleanPath(p);
     return Math.floor((await fsp.stat(p)).mtimeMs);
   } catch {
     return 0;
@@ -27,6 +28,7 @@ export const mtimeMs = async (p: string) => {
 };
 
 export async function listDir(dir: string): Promise<FileEntry[]> {
+  ensureCleanPath(dir);
   let dirents: fs.Dirent[];
   try {
     dirents = await fsp.readdir(dir, { withFileTypes: true });
@@ -57,6 +59,7 @@ export async function listDir(dir: string): Promise<FileEntry[]> {
 }
 
 export async function readText(p: string): Promise<{ content: string; mtime_ms: number; eol: "lf" | "crlf" }> {
+  ensureCleanPath(p);
   let st;
   try {
     st = await fsp.stat(p);
@@ -91,6 +94,7 @@ const MIME: Record<string, string> = {
 };
 
 export async function readImage(p: string) {
+  ensureCleanPath(p);
   const st = await fsp.stat(p).catch(() => null);
   if (!st || !st.isFile()) throw new Error("Gambar tidak ditemukan.");
   if (st.size > MAX_IMAGE_BYTES) throw new Error("Gambar lebih dari 25 MB.");
@@ -101,6 +105,7 @@ export async function readImage(p: string) {
 
 /** Awal berkas (maks `max` byte) sebagai base64, untuk penampil hex berkas biner. */
 export async function readHead(p: string, max = 1024 * 1024) {
+  ensureCleanPath(p);
   const st = await fsp.stat(p).catch(() => null);
   if (!st || !st.isFile()) throw new Error("Berkas tidak ditemukan.");
   const n = Math.min(st.size, Math.max(0, Math.min(max, 4 * 1024 * 1024)));
@@ -116,9 +121,11 @@ export async function readHead(p: string, max = 1024 * 1024) {
 
 /** Tulis atomik: berkas sementara di folder yang sama lalu rename. Izin & target symlink dipertahankan. */
 export async function writeAtomic(p: string, data: string | Buffer) {
+  ensureCleanPath(p);
   let target = p;
   try {
     target = await fsp.realpath(p);
+    ensureCleanPath(target);
   } catch {
     /* berkas baru */
   }
@@ -197,6 +204,7 @@ export async function createDir(p: string) {
 }
 
 export async function renameEntry(from: string, to: string) {
+  ensureCleanPath(from);
   ensureCleanPath(to);
   if (!fs.existsSync(from)) throw new Error("Berkas asal tidak ada.");
   if (fs.existsSync(to)) {
@@ -210,6 +218,7 @@ export async function renameEntry(from: string, to: string) {
 }
 
 export async function duplicateEntry(p: string): Promise<string> {
+  ensureCleanPath(p);
   const st = await fsp.stat(p);
   const dir = path.dirname(p);
   const ext = st.isDirectory() ? "" : path.extname(p);
@@ -253,6 +262,8 @@ export async function pruneUndo(ctx: Ctx) {
  * Mengembalikan token urungkan, atau null bila terlalu besar.
  */
 export async function deleteEntry(ctx: Ctx, p: string): Promise<string | null> {
+  ensureCleanPath(p);
+  if (path.dirname(path.resolve(p)) === path.resolve(p)) throw new Error("Tidak dapat menghapus direktori akar.");
   try {
     await fsp.lstat(p);
   } catch {
@@ -280,9 +291,14 @@ export async function deleteEntry(ctx: Ctx, p: string): Promise<string | null> {
 
 /** Kembalikan berkas/folder yang baru dihapus dari salinan sementara. */
 export async function restoreDeleted(ctx: Ctx, token: string, original: string) {
+  ensureCleanPath(original);
+  const base = path.basename(original);
+  if (!base || base === "." || base === "..") throw new Error("Path tujuan tidak valid.");
   if (!/^[\w-]+$/.test(token)) throw new Error("Token tidak valid.");
-  const dir = path.join(ctx.userData, "undo-trash", token);
-  const src = path.join(dir, path.basename(original));
+  const trashRoot = path.join(ctx.userData, "undo-trash");
+  const dir = path.join(trashRoot, token);
+  if (!isWithin(trashRoot, dir)) throw new Error("Token tidak valid.");
+  const src = path.join(dir, base);
   if (!fs.existsSync(src)) throw new Error("Salinan sudah kedaluwarsa. Ambil dari Trash sistem.");
   if (fs.existsSync(original)) throw new Error("Sudah ada berkas dengan nama itu di tempat asalnya.");
   await fsp.mkdir(path.dirname(original), { recursive: true });

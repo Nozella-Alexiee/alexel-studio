@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getSecret, setSecret } from "./secrets";
-import type { Ctx } from "./util";
+import { storeLoad } from "./store";
+import { isWithin, type Ctx } from "./util";
 import { parseEnv } from "./db/detect";
 import type { HttpRequest, HttpResponse } from "./httpTypes";
 
@@ -38,12 +39,84 @@ export function listHttpSecrets(ctx: Ctx): string[] {
   }
 }
 
+function resolveOrReal(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+export function isTrustedWorkspace(ctx: Ctx, root: string): boolean {
+  try {
+    const raw = storeLoad(ctx, "settings");
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { trustedFolders?: unknown };
+    if (!Array.isArray(parsed?.trustedFolders)) return false;
+    const realRoot = resolveOrReal(root);
+    return parsed.trustedFolders.some((t) => typeof t === "string" && t.length > 0 && isWithin(resolveOrReal(t), realRoot, true));
+  } catch {
+    return false;
+  }
+}
+
+function resolveBodyFile(ctx: Ctx, req: HttpRequest & { trusted?: boolean }): string {
+  if (req.trusted === false) throw new Error("Workspace belum dipercaya: pengiriman berkas lokal diblokir.");
+  if (req.root && !isTrustedWorkspace(ctx, req.root)) {
+    throw new Error("Workspace belum dipercaya: pengiriman berkas lokal diblokir di mode terbatas.");
+  }
+  const boundaryRaw = req.root ?? req.baseDir;
+  if (!boundaryRaw) throw new Error("Folder kerja tidak diketahui untuk membaca berkas body.");
+  let realBoundary: string;
+  try {
+    realBoundary = fs.realpathSync(boundaryRaw);
+  } catch {
+    throw new Error("Folder project tidak ditemukan.");
+  }
+  if (req.root && req.baseDir) {
+    let realBase: string;
+    try {
+      realBase = fs.realpathSync(req.baseDir);
+    } catch {
+      throw new Error("Folder berkas tidak ditemukan.");
+    }
+    if (!isWithin(realBoundary, realBase, true)) {
+      throw new Error("Akses ditolak: folder asal berkas berada di luar folder project.");
+    }
+  }
+  const candidate = path.resolve(req.baseDir ?? req.root!, req.bodyFile!);
+  if (!isWithin(path.resolve(boundaryRaw), candidate, false)) {
+    throw new Error("Akses ditolak: berkas body berada di luar folder project.");
+  }
+  let realTarget: string;
+  try {
+    realTarget = fs.realpathSync(candidate);
+  } catch {
+    throw new Error("Berkas body tidak ditemukan.");
+  }
+  if (!isWithin(realBoundary, realTarget, false)) {
+    throw new Error("Akses ditolak: berkas body berada di luar folder project.");
+  }
+  const st = fs.statSync(realTarget);
+  if (!st.isFile()) throw new Error("Berkas body harus berupa berkas biasa.");
+  if (st.size > MAX_BODY) throw new Error("Berkas body lebih dari 20 MB.");
+  return realTarget;
+}
+
 function dotenv(root: string | null | undefined): Record<string, string> {
   if (!root) return {};
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(root);
+  } catch {
+    return {};
+  }
   const out: Record<string, string> = {};
   for (const n of [".env", ".env.local"]) {
     try {
-      Object.assign(out, parseEnv(fs.readFileSync(path.join(root, n), "utf8")));
+      const p = fs.realpathSync(path.join(realRoot, n));
+      if (!isWithin(realRoot, p, false)) continue;
+      Object.assign(out, parseEnv(fs.readFileSync(p, "utf8")));
     } catch {
       /* tidak ada */
     }
@@ -88,9 +161,7 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest): Promise<
   if (!headers.has("user-agent")) headers.set("user-agent", "AlexelStudio-HTTP/1.0");
   let body: RequestInit["body"];
   if (req.bodyFile) {
-    const p = path.resolve(req.baseDir ?? req.root ?? ".", req.bodyFile);
-    const st = fs.statSync(p);
-    if (st.size > MAX_BODY) throw new Error("Berkas body lebih dari 20 MB.");
+    const p = resolveBodyFile(ctx, req);
     body = new Uint8Array(fs.readFileSync(p));
   } else if (req.body !== undefined && req.body !== null && req.body !== "") body = fill(req.body);
   if (body !== undefined && (method === "GET" || method === "HEAD")) body = undefined;

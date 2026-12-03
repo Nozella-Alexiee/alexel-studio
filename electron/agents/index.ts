@@ -1,16 +1,48 @@
-// Router agen AI: Claude Code (stream-json), Codex (app-server), Gemini & agen lain (ACP).
+// Router agen AI: Claude Code (stream-json), Codex (app-server), Gemini & agen lain (ACP),
+// Antigravity (`agy`), dan BYOK / Local LLM.
 // Setiap agen menulis event berbentuk stream-json Claude ke kanal `agent-event`, sehingga
 // panel di renderer cukup memahami satu format (teks, alat, kartu izin, hasil).
 
 import * as claude from "../claude";
-import { agyClose, agyControl, agySend, agyStatus, killAllAgy } from "./antigravity";
-import { acpClose, acpControl, acpLogin, acpSend, acpStatus, killAllAcp } from "./acp";
+import { agyClose, agyControl, agyOnce, agyOnceCancel, agySend, agyStatus, killAllAgy } from "./antigravity";
+import { acpClose, acpControl, acpLogin, acpOnce, acpOnceCancel, acpSend, acpStatus, killAllAcp } from "./acp";
+import {
+  byokClose,
+  byokControl,
+  byokOnce,
+  byokOnceCancel,
+  byokSend,
+  byokSessionLoad,
+  byokSessions,
+  byokStatus,
+  byokWarm,
+  getByokPublicConfig,
+  killAllByok,
+  listByokModels,
+  saveByokConfig,
+  setByokKey,
+  testByokConnection,
+} from "./byok";
 import { codexClose, codexControl, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, killAllCodex } from "./codex";
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
+import {
+  callMcpTool,
+  killAllMcp,
+  listAllMcpTools,
+  listProjectRules,
+  loadMcpServers,
+  mcpServersForAcp,
+  probeMcpServer,
+  readProjectRulesContext,
+  saveGlobalMcpServers,
+  saveProjectMcpServers,
+  saveProjectRule,
+} from "./mcp";
+import { createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
 import { beginTurn, endTurn, observe } from "../checkpoints";
 import type { Ctx } from "../util";
 
-export type AgentId = "claude" | "codex" | "gemini" | "antigravity" | "acp";
+export type AgentId = "claude" | "codex" | "gemini" | "antigravity" | "acp" | "byok";
 
 export interface AgentStatus {
   installed: boolean;
@@ -90,6 +122,16 @@ drivers.antigravity = {
   killAll: () => killAllAgy(),
 };
 
+drivers.byok = {
+  status: (ctx, cfg) => byokStatus(ctx, cfg),
+  send: (ctx, key, cfg, content) => byokSend(ctx, key, cfg, content),
+  control: (ctx, key, msg) => byokControl(ctx, key, msg),
+  close: (key) => byokClose(key),
+  sessions: (cwd, ctx) => byokSessions(ctx, cwd),
+  sessionLoad: (cwd, id, ctx) => byokSessionLoad(ctx, cwd, id),
+  killAll: () => killAllByok(),
+};
+
 export function registerDriver(id: AgentId, d: AgentDriver) {
   drivers[id] = d;
 }
@@ -119,7 +161,7 @@ function withCheckpoints(ctx: Ctx): Ctx {
           if (p.run_id && p.line) observe(p.run_id, p.line);
         } else if (event === "agent-done") {
           const p = payload as { run_id?: string; replaced?: boolean };
-          if (p.run_id && !p.replaced) endTurn(p.run_id);
+          if (p.run_id && !p.replaced) void endTurn(p.run_id);
         }
         ctx.emit(event, payload);
       },
@@ -129,17 +171,18 @@ function withCheckpoints(ctx: Ctx): Ctx {
   return w;
 }
 
-/** Siapkan proses agen sebelum pesan pertama (hanya Claude: memuat daftar model & kemampuan). */
+/** Siapkan proses/daftar model agen sebelum pesan pertama (Claude CLI & BYOK). */
 export function agentWarm(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>) {
+  if (id === "byok") return byokWarm(withCheckpoints(ctx), key, cfg ?? {});
   if (id !== "claude") return;
   useExtClaude(ctx);
   claude.claudeSessionWarm(withCheckpoints(ctx), key, cfg ?? {});
 }
 
-export function agentSend(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>, content: unknown) {
+export async function agentSend(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>, content: unknown) {
   const d = driver(id);
   const w = withCheckpoints(ctx);
-  beginTurn(w, key, cfg?.turnId, cfg?.cwd);
+  await beginTurn(w, key, cfg?.turnId, cfg?.cwd, cfg?.extraRoots);
   return d.send(w, key, cfg ?? {}, content);
 }
 export const agentControl = (ctx: Ctx, id: unknown, key: string, msg: unknown) => (drivers[id as AgentId] ? driver(id).control(withCheckpoints(ctx), key, msg) : false);
@@ -152,26 +195,36 @@ export function agentSessionLoad(ctx: Ctx, id: unknown, cwd: string, sid: string
 }
 export function killAllAgents() {
   for (const d of Object.values(drivers)) d?.killAll();
+  killAllMcp();
 }
 
 /**
- * Satu permintaan tanpa percakapan (pesan commit dsb.), baca saja. Claude & Codex didukung langsung;
- * agen lain memakai Claude Code bila terpasang.
+ * Satu permintaan tanpa percakapan (Cmd+K, pesan commit, DB/HTTP AI), baca saja.
+ * Mendukung semua agen: Claude, Codex, Gemini/ACP, Antigravity, dan BYOK.
  */
-export async function agentOnce(ctx: Ctx, id: unknown, runId: string, cwd: string, prompt: string): Promise<string> {
+export async function agentOnce(ctx: Ctx, id: unknown, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>): Promise<string> {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(runId)) throw new Error("Permintaan tidak valid.");
   if (id === "codex") return codexOnce(ctx, runId, cwd, prompt);
+  if (id === "byok") return byokOnce(ctx, runId, cwd, prompt, cfg);
+  if (id === "gemini" || id === "acp") return acpOnce(ctx, id, runId, cwd, prompt, typeof cfg?.command === "string" ? cfg.command : undefined);
+  if (id === "antigravity") return agyOnce(runId, cwd, prompt);
   useExtClaude(ctx);
   try {
-    return await claude.claudeOnce(runId, cwd, prompt, "fast");
+    return await claude.claudeOnce(runId, cwd, prompt, cfg?.model === "default" ? "default" : "fast");
   } catch (e) {
-    if (id !== "claude" && /belum terpasang/.test((e as Error).message)) throw new Error("Agen ini belum bisa menjawab permintaan singkat. Pasang Claude Code atau Codex untuk fitur ini.", { cause: e });
+    if (id !== "claude" && /belum terpasang/.test((e as Error).message)) {
+      throw new Error("Agen ini belum bisa menjawab permintaan singkat. Pasang agen aktif atau atur BYOK untuk fitur ini.", { cause: e });
+    }
     throw e;
   }
 }
 
 export function agentOnceCancel(runId: string) {
-  if (!codexOnceCancel(runId)) claude.claudeCancel(runId);
+  if (codexOnceCancel(runId)) return;
+  if (acpOnceCancel(runId)) return;
+  if (agyOnceCancel(runId)) return;
+  if (byokOnceCancel(runId)) return;
+  claude.claudeCancel(runId);
 }
 
 export const agentInstall = (ctx: Ctx, id: unknown) => (NPM_PACKAGES[String(id)] ? installNpmAgent(ctx, String(id)) : installAgentPackage(ctx, String(id)));
@@ -182,3 +235,27 @@ export const agentLogin = (ctx: Ctx, id: unknown, cfg?: Record<string, unknown>)
   return acpLogin(ctx, id, cfg?.command as string | undefined);
 };
 export const agentInstalled = (ctx: Ctx, id: unknown) => installedAgent(ctx, String(id));
+
+// Ekspor bersih helper MCP, BYOK, Worktree, dan Project Rules untuk integrasi commands.ts.
+export {
+  getByokPublicConfig,
+  saveByokConfig,
+  setByokKey,
+  listByokModels,
+  testByokConnection,
+  loadMcpServers,
+  saveGlobalMcpServers,
+  saveProjectMcpServers,
+  probeMcpServer,
+  listAllMcpTools,
+  callMcpTool,
+  mcpServersForAcp,
+  listProjectRules,
+  saveProjectRule,
+  readProjectRulesContext,
+  createAgentWorktree,
+  listAgentWorktrees,
+  diffAgentWorktree,
+  mergeAgentWorktree,
+  removeAgentWorktree,
+};

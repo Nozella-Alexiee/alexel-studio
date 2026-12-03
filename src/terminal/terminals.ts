@@ -11,7 +11,8 @@ import "@xterm/xterm/css/xterm.css";
 import { api, errMsg, isMac, isWindows, on, openExternal } from "../lib/ipc";
 import { formatDuration, stripAnsi } from "../lib/format";
 import { basename } from "../lib/paths";
-import { getState, setState, toast, useStore, type TermSession } from "../state/store";
+import { clearProblemsByPrefix, clearProblemsFrom, getState, setProblemsFrom, setState, toast, useStore, type TermSession } from "../state/store";
+import { TerminalProblemMatcher } from "./problemMatcher";
 import { tl } from "../i18n";
 
 interface Runtime {
@@ -21,6 +22,7 @@ interface Runtime {
   host: HTMLDivElement;
   ptyId: number | null;
   plain: string;
+  matcher: TerminalProblemMatcher;
   ro: ResizeObserver | null;
   /** Variabel lingkungan tambahan untuk proses (dipakai ulang saat Run ulang). */
   env?: Record<string, string>;
@@ -69,6 +71,7 @@ function patch(key: string, p: Partial<TermSession>) {
 function feed(rt: Runtime, data: string) {
   rt.term.write(data);
   rt.plain = (rt.plain + data).slice(-24_000);
+  rt.matcher.feed(data);
 }
 
 /** Nomor build Windows (dibutuhkan xterm untuk perilaku ConPTY); 0 = tidak diketahui. */
@@ -96,6 +99,7 @@ function init() {
     // Ctrl+C di Windows: STATUS_CONTROL_C_EXIT, setara interupsi (130) di POSIX.
     if (code === 3221225786) code = 130;
     if (rt) {
+      rt.matcher.flush();
       rt.ptyId = null;
       const ok = code === 0;
       const label = stopped ? tl("Dihentikan") : sess?.kind === "shell" ? tl("Shell selesai") : ok ? tl("Selesai") : tl("Berhenti");
@@ -164,7 +168,18 @@ function createRuntime(key: string): Runtime {
   term.loadAddon(new WebLinksAddon((_e, uri) => void openExternal(uri)));
   registerLocationLinks(term, () => getState().terminals.find((t) => t.key === key)?.cwd ?? "");
   term.open(host);
-  const rt: Runtime = { key, term, fit, host, ptyId: null, plain: "", ro: null };
+  const sourceKey = `terminal:${key}`;
+  const matcher = new TerminalProblemMatcher(
+    () => ({
+      cwd: getState().terminals.find((t) => t.key === key)?.cwd ?? "",
+      root: getState().root ?? "",
+    }),
+    {
+      onProblem: (absPath, list) => setProblemsFrom(sourceKey, absPath, list),
+      onClear: () => clearProblemsFrom(sourceKey),
+    }
+  );
+  const rt: Runtime = { key, term, fit, host, ptyId: null, plain: "", matcher, ro: null };
   // Windows/Linux: Ctrl+C menyalin bila ada seleksi (tanpa seleksi tetap Ctrl+C ke program); Ctrl+V / Ctrl+Shift+V menempel.
   if (!isMac) {
     term.attachCustomKeyEventHandler((e) => {
@@ -274,6 +289,7 @@ export async function rerun(key: string) {
     rt.ptyId = null;
     await api.ptyKill(old).catch(() => {});
   }
+  rt.matcher.reset();
   rt.term.write(`\r\n\x1b[36m$ ${sess.command ?? ""}\x1b[0m\r\n`);
   setState({ activeTerminal: key });
   await spawn(rt, sess.cwd, sess.command);
@@ -296,6 +312,7 @@ export async function closeTerminal(key: string) {
       await api.ptyKill(rt.ptyId).catch(() => {});
     }
     userStopped.delete(key);
+    rt.matcher.reset();
     rt.ro?.disconnect();
     rt.term.dispose();
     rt.host.remove();
@@ -331,7 +348,16 @@ export function focusTerminal(key: string | null) {
 export function clearTerminal(key: string) {
   const rt = runtimes.get(key);
   rt?.term.clear();
-  if (rt) rt.plain = "";
+  if (rt) {
+    rt.plain = "";
+    rt.matcher.reset();
+  }
+}
+
+/** Reset semua matcher masalah terminal & bersihkan masalah terminal dari store. */
+export function resetProblemMatchers() {
+  for (const rt of runtimes.values()) rt.matcher.reset();
+  clearProblemsByPrefix("terminal:");
 }
 
 export function recentOutput(key: string, max = 6000): string {

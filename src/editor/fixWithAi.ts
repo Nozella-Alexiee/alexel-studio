@@ -23,6 +23,7 @@ export function problemsAtCursor(view: EditorView): Problem[] {
 }
 
 export async function fixProblem(path: string, p: Problem) {
+  if (!docs.currentText(path)) await docs.openDocument(path).catch(() => null);
   const { fixProblemWithAgent } = await import("../claude/claude");
   await fixProblemWithAgent(path, p);
 }

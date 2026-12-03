@@ -319,11 +319,45 @@ export function runCapture(cmd: string, args: string[], opts: { cwd?: string; ti
 }
 
 /** `child` berada di dalam `parent` (netral OS: pemisah / atau \\, tidak tertipu /proj vs /proj2). */
-export function isWithin(parent: string, child: string, allowSame = false): boolean {
-  const rel = path.relative(path.resolve(parent), path.resolve(child));
+export function isWithin(parent: string, child: string, allowSame = false, caseInsensitive = isWin): boolean {
+  const p = path.resolve(parent);
+  const c = path.resolve(child);
+  const rel = caseInsensitive ? path.relative(p.toLowerCase(), c.toLowerCase()) : path.relative(p, c);
   if (!rel) return allowSame;
   // Bukan sekadar startsWith(".."): berkas bernama "..catatan" tetap di dalam folder.
   return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+}
+
+/** Canonicalize path lewat fs.realpathSync, naik ke induk terdekat bila berkas belum ada di disk. */
+export function resolveRealPath(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    const parts: string[] = [];
+    let cur = abs;
+    for (;;) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      parts.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(fs.realpathSync(cur), ...parts);
+      } catch {
+        /* lanjut ke induk berikutnya */
+      }
+    }
+  }
+}
+
+/** Cek batas folder untuk protokol lokal (mendukung case-insensitivity Windows dan drive root). */
+export function isPathWithin(file: string, root: string, allowSame = true, win = isWin): boolean {
+  const norm = (s: string) => (win ? path.win32.resolve(s).toLowerCase() : path.resolve(s));
+  const a = norm(file);
+  const b = norm(root);
+  const sep = win ? "\\" : path.sep;
+  const prefix = b.endsWith(sep) ? b : b + sep;
+  return (allowSame && a === b) || a.startsWith(prefix);
 }
 
 /** Env git: prompt kredensial mati, ssh batch mode, lock opsional mati. */
@@ -336,8 +370,10 @@ export function gitEnv(): NodeJS.ProcessEnv {
   });
 }
 
-/** Tolak path relatif atau yang mengandung '..'. */
+/** Tolak path relatif, karakter null/kontrol, device namespace Windows, atau '..'. */
 export function ensureCleanPath(p: string) {
+  if (typeof p !== "string" || !p || /[\0\r\n]/.test(p)) throw new Error("Path tidak valid.");
+  if (isWin && /^\\\\[.?]\\/.test(p)) throw new Error("Path perangkat tidak diizinkan.");
   if (!path.isAbsolute(p)) throw new Error("Path harus absolut.");
   if (p.split(/[\\/]+/).includes("..")) throw new Error("Path tidak boleh mengandung '..'.");
 }
@@ -366,6 +402,8 @@ export const HEAVY_DIRS = new Set([
 /** Konteks yang diberikan main process ke setiap modul (supaya modul bisa dites tanpa Electron). */
 export interface Ctx {
   userData: string;
+  /** ID internal jendela pemilik konteks ini (opsional; 0/undefined untuk konteks default/tes). */
+  windowId?: number;
   emit: (event: string, payload: unknown) => void;
   /** Pindahkan ke Trash (shell.trashItem di Electron). */
   trash: (p: string) => Promise<void>;

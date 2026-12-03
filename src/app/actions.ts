@@ -12,10 +12,12 @@ import {
   DEFAULT_LAYOUTS,
   DEFAULT_SETTINGS,
   ask,
+  clearAllProblems,
   confirmDialog,
   getState,
   isFileTab,
   isSaver,
+  newChatKey,
   promptDialog,
   setLayout,
   setState,
@@ -42,13 +44,27 @@ export async function openProjectDialog() {
   if (p) await openProject(p);
 }
 
+export async function openFolderInNewWindow() {
+  const p = await pickFolder();
+  if (p) await api.windowNew(p);
+}
+
 export async function openProject(root: string, opts: { restoreTabs?: { groups: Group[]; focused: number; pinned?: string[] }; extraRoots?: string[]; workspaceFile?: string | null } = {}) {
-  const prev = getState().root;
+  const prevState = getState();
+  const prev = prevState.root;
+  const prevAgent = prevState.settings.agent;
+  const prevChatKey = prevState.chatKey;
   if (prev && prev !== root) {
     const ok = await closeAllTabs();
     if (!ok) return;
     void import("../editor/lsp").then((m) => m.stopAllLsp());
+    void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
   }
+  const switching = prev !== root;
+  if (switching && (prev || prevState.chatRunning || prevState.chat.length || prevState.chatSession)) {
+    void api.agentClose(prevAgent, prevChatKey).catch(() => {});
+  }
+  clearAllProblems();
   const extraRoots = (opts.extraRoots ?? []).filter((r, i, a) => r && r !== root && a.indexOf(r) === i);
   setState({
     root,
@@ -66,6 +82,10 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
     problems: {},
     chat: [],
     chatSession: null,
+    chatRunning: null,
+    chatUsage: null,
+    chatHistoryOpen: false,
+    ...(switching ? { chatKey: newChatKey() } : {}),
   });
   const recents = [root, ...getState().recents.filter((r) => r !== root)].slice(0, 12);
   setState({ recents });
@@ -186,10 +206,17 @@ export async function saveWorkspaceAs() {
 }
 
 export async function closeProject() {
+  const prevState = getState();
+  const prevAgent = prevState.settings.agent;
+  const prevChatKey = prevState.chatKey;
   if (!(await closeAllTabs())) return;
+  void api.agentClose(prevAgent, prevChatKey).catch(() => {});
+  void import("../editor/lsp").then((m) => m.stopAllLsp());
+  void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
+  clearAllProblems();
   void api.unwatch().catch(() => {});
   void api.previewRoot(null).catch(() => {});
-  setState({ root: null, extraRoots: [], workspaceFile: null, dirs: {}, expanded: {}, selectedTreePath: null, git: null, gitMarks: {}, gitDirs: {}, runTargets: [], todos: null, chat: [], chatSession: null });
+  setState({ root: null, extraRoots: [], workspaceFile: null, dirs: {}, expanded: {}, selectedTreePath: null, git: null, gitMarks: {}, gitDirs: {}, runTargets: [], todos: null, problems: {}, chat: [], chatSession: null, chatRunning: null, chatKey: newChatKey(), chatUsage: null, chatHistoryOpen: false });
   persistSession();
 }
 
@@ -373,7 +400,9 @@ function removeFromGroup(id: string, g: number) {
   // Grup kiri akan kosong sementara grup kanan masih ada → isi grup kanan pindah ke kiri
   // beserta state editornya (undo, kursor, LSP).
   const before = getState().groups;
-  if (g === 0 && before.length > 1 && before[0].tabs.length === 1 && before[0].tabs[0] === id) {
+  const collapseLeft = g === 0 && before.length > 1 && before[0].tabs.length === 1 && before[0].tabs[0] === id;
+  if (collapseLeft) {
+    docs.forgetGroupState(0, id);
     for (const t of before[1].tabs) docs.moveGroupState(t, 1, 0);
   }
   setState((s) => {
@@ -392,7 +421,7 @@ function removeFromGroup(id: string, g: number) {
     if (!stillOpen) delete tabs[id];
     return { groups, tabs, focusedGroup: Math.min(s.focusedGroup, groups.length - 1) };
   });
-  docs.forgetGroupState(g, id);
+  if (!collapseLeft) docs.forgetGroupState(g, id);
   if (!getState().groups.some((grp) => grp.tabs.includes(id))) docs.closeDocument(id);
 }
 
@@ -579,6 +608,26 @@ export async function saveAll() {
 }
 
 let gitTimer = 0;
+let autoCommitQueue: Promise<void> = Promise.resolve();
+
+/** Antrekan auto-commit Git Bot satu per satu supaya Save All tidak memicu race `.git/index.lock`. */
+export function enqueueGitAutoCommit(repoRoot: string, path: string, push: boolean, expectedProjectRoot: string | null = getState().root): Promise<void> {
+  const task = async () => {
+    if (expectedProjectRoot && getState().root !== expectedProjectRoot) return;
+    try {
+      const m = await api.gitAutoCommit(repoRoot, path, push);
+      toast(`Git Bot: ${m}`, "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      void refreshGit();
+    }
+  };
+  const next = autoCommitQueue.then(task, task);
+  autoCommitQueue = next.catch(() => {});
+  return next;
+}
+
 export function afterSave(path: string, quiet?: boolean) {
   if (!quiet) toast(tl("{name} tersimpan", { name: basename(path) }), "success");
   void import("./persist").then((m) => m.settingsFileSaved(path));
@@ -592,11 +641,7 @@ export function afterSave(path: string, quiet?: boolean) {
   clearTimeout(gitTimer);
   gitTimer = window.setTimeout(() => void refreshGit(), 400);
   if (s.settings.gitBot !== "off" && s.root && s.git?.is_repo && isInside(s.root, path)) {
-    void api
-      .gitAutoCommit(s.git.root || s.root, path, s.settings.gitBot === "push")
-      .then((m) => toast(`Git Bot: ${m}`, "success"))
-      .catch((e) => toast(errMsg(e), "error"))
-      .finally(() => void refreshGit());
+    void enqueueGitAutoCommit(s.git.root || s.root, path, s.settings.gitBot === "push", s.root);
   }
 }
 
@@ -801,7 +846,13 @@ async function refreshGitOnce() {
       return;
     }
     const marks: Record<string, string> = {};
-    if (st.is_repo) for (const f of st.files) marks[join(st.root, f.path)] = f.untracked ? "U" : f.conflicted ? "!" : f.xy.includes("D") ? "D" : f.xy.trim()[0] === "A" ? "A" : "M";
+    if (st.is_repo) {
+      for (const f of st.files) {
+        const cleanRel = f.path.replace(/[\\/]+$/, "");
+        if (!cleanRel) continue;
+        marks[join(st.root, cleanRel)] = f.untracked ? "U" : f.conflicted ? "!" : f.xy.includes("D") ? "D" : f.xy.trim()[0] === "A" ? "A" : "M";
+      }
+    }
     const gitDirs: Record<string, true> = {};
     for (const f of Object.keys(marks)) {
       let d = dirname(f);

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as G from "./git";
+import type { Ctx } from "./util";
 
 const hasGit = (() => {
   try {
@@ -153,5 +154,117 @@ describe.skipIf(!hasGit)("git lanjutan", () => {
     await G.gitCheckout(d, "fitur", true);
     expect((await G.gitBranches(d)).current).toBe("fitur");
     expect(fs.readFileSync(path.join(d, "fitur"), "utf8")).toBe("belum disimpan ke git\n");
+  });
+
+  it("direktori untracked dir/: status normal, stage, discard ke trash, dan aman di head/index", async () => {
+    const d = await repo("untracked-dir");
+    write(d, "init.txt", "0\n");
+    await commitAll(d, "awal");
+    fs.mkdirSync(path.join(d, "baru", "sub"), { recursive: true });
+    write(d, "baru/sub/file.ts", "export const x = 1;\n");
+
+    const st = await G.gitStatus(d);
+    expect(st.files).toEqual([
+      expect.objectContaining({ path: "baru/", untracked: true, staged: false, unstaged: true }),
+    ]);
+    expect(await G.gitHeadContent(path.join(d, "baru/"))).toBeNull();
+    expect(await G.gitHeadContent(path.join(d, "baru"))).toBeNull();
+    expect(await G.gitShowIndex(d, "baru/")).toBeNull();
+    expect(await G.gitDiffFile(d, "baru/", false)).toBe("");
+
+    const trashed: string[] = [];
+    const fakeCtx = { userData: d, emit: () => {}, reveal: () => {}, trash: async (p: string) => { trashed.push(p); fs.rmSync(p, { recursive: true, force: true }); } } as Ctx;
+    await G.gitDiscard(fakeCtx, d, [], ["baru/"]);
+    expect(trashed).toEqual([path.join(d, "baru")]);
+    expect(fs.existsSync(path.join(d, "baru"))).toBe(false);
+
+    fs.mkdirSync(path.join(d, "baru"), { recursive: true });
+    write(d, "baru/a.ts", "1\n");
+    await G.gitStage(d, ["baru/"]);
+    expect((await G.gitStatus(d)).files).toEqual([
+      expect.objectContaining({ path: "baru/a.ts", staged: true, untracked: false }),
+    ]);
+  });
+
+  it("gitShowIndex membedakan HEAD, index (:0:file), dan working tree serta menangani berkas/folder terhapus", async () => {
+    const d = await repo("index-head");
+    fs.mkdirSync(path.join(d, "nested", "deep"), { recursive: true });
+    write(d, "nested/deep/a.ts", "v1\n");
+    write(d, "b.ts", "b1\n");
+    await commitAll(d, "awal");
+
+    // Modifikasi staged berbeda dari working tree
+    write(d, "nested/deep/a.ts", "v2-staged\n");
+    await G.gitStage(d, ["nested/deep/a.ts"]);
+    write(d, "nested/deep/a.ts", "v3-worktree\n");
+
+    expect(await G.gitHeadContent(path.join(d, "nested/deep/a.ts"), d)).toBe("v1\n");
+    expect(await G.gitShowIndex(d, "nested/deep/a.ts")).toBe("v2-staged\n");
+    expect(await G.gitIndex(d, "nested/deep/a.ts")).toBe("v2-staged\n");
+
+    // Hapus berkas & seluruh foldernya dari disk, lalu stage penghapusan
+    fs.rmSync(path.join(d, "nested"), { recursive: true, force: true });
+    expect(await G.gitHeadContent(path.join(d, "nested/deep/a.ts"))).toBe("v1\n");
+    await G.gitStage(d, ["nested/deep/a.ts"]);
+    expect(await G.gitShowIndex(d, "nested/deep/a.ts")).toBeNull();
+    expect(await G.gitHeadContent(path.join(d, "nested"), d)).toBeNull();
+
+    // Berkas baru di-stage (belum ada di HEAD)
+    write(d, "baru.ts", "hello\n");
+    await G.gitStage(d, ["baru.ts"]);
+    expect(await G.gitHeadContent(path.join(d, "baru.ts"), d)).toBeNull();
+    expect(await G.gitShowIndex(d, "baru.ts")).toBe("hello\n");
+  });
+
+  it("gitCommit amend menolak jika belum ada HEAD dan berhasil jika sudah ada", async () => {
+    const d = await repo("amend");
+    expect(await G.gitHasHead(d)).toBe(false);
+    await expect(G.gitCommit(d, "pesan", true)).rejects.toThrow(/Belum ada commit/);
+    write(d, "a.txt", "1\n");
+    await G.gitStage(d, ["a.txt"]);
+    await G.gitCommit(d, "awal", false);
+    expect(await G.gitHasHead(d)).toBe(true);
+    await G.gitCommit(d, "awal-revisi", true);
+    expect((await G.gitLog(d, 1))[0].subject).toBe("awal-revisi");
+  });
+
+  it("gitAutoCommitFile memakai fallback push -u saat branch belum punya upstream", async () => {
+    const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nozel-bare-")));
+    await G.git(remote, ["init", "--bare", "-q", "-b", "main"], "init bare");
+    const d = await repo("autocommit");
+    write(d, "a.txt", "v1\n");
+    await commitAll(d, "awal");
+    await G.git(d, ["remote", "add", "origin", remote], "remote add");
+
+    write(d, "a.txt", "v2\n");
+    const msg = await G.gitAutoCommitFile(d, path.join(d, "a.txt"), true);
+    expect(msg).toMatch(/push berhasil/);
+    // Upstream @{u} sekarang sudah terpasang dan commit sampai di remote
+    const up = (await G.git(d, ["rev-parse", "--abbrev-ref", "@{u}"], "up")).trim();
+    expect(up).toBe("origin/main");
+    const remoteLog = await G.git(remote, ["log", "-n1", "--format=%s", "main"], "remote log");
+    expect(remoteLog.trim()).toBe("auto: perbarui a.txt");
+
+    // Detached HEAD saat push harus gagal dengan pesan jelas namun commit tetap aman
+    await G.git(d, ["checkout", "--detach", "HEAD"], "detach");
+    write(d, "a.txt", "v3\n");
+    await expect(G.gitAutoCommitFile(d, path.join(d, "a.txt"), true)).rejects.toThrow(/detached HEAD/);
+  });
+
+  it("gitShowIndex & gitHeadContent toleran terhadap perbedaan symlink projectDir/file", async () => {
+    const real = await repo("sym");
+    const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "nozel-syml-"));
+    const link = path.join(linkParent, "repo-link");
+    fs.symlinkSync(real, link);
+    fs.mkdirSync(path.join(real, "sub"), { recursive: true });
+    write(real, "sub/x.ts", "v1\n");
+    await commitAll(real, "awal");
+    write(real, "sub/x.ts", "v2\n");
+    await G.gitStage(real, ["sub/x.ts"]);
+    fs.rmSync(path.join(real, "sub"), { recursive: true, force: true });
+
+    expect(await G.gitHeadContent(path.join(real, "sub/x.ts"), link)).toBe("v1\n");
+    expect(await G.gitShowIndex(link, path.join(real, "sub/x.ts"))).toBe("v2\n");
+    fs.rmSync(linkParent, { recursive: true, force: true });
   });
 });

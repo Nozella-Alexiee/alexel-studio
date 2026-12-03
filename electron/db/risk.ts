@@ -1,75 +1,253 @@
 // Deteksi query berisiko yang butuh konfirmasi, dan query yang menulis (diblok di mode read-only).
 // Dipakai main process (penegakan) dan renderer (dialog) supaya aturannya satu.
 
-/** Buang komentar & isi string supaya kata kunci di dalamnya tidak terhitung. */
-export function stripSql(sql: string): string {
-  return sql
-    .replace(/--[^\n]*/g, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/"(?:[^"]|"")*"/g, '""')
-    .replace(/`[^`]*`/g, "``");
+export type SqlDialect = "postgres" | "mysql" | "sqlite";
+
+interface ScannedStmt {
+  raw: string;
+  stripped: string;
 }
 
-/** Pecah skrip SQL jadi statement (titik koma di luar string/komentar). */
-export function splitStatements(sql: string): string[] {
-  const out: string[] = [];
+/**
+ * Pindai skrip SQL sekaligus menjadi statement mentah dan versi tanpa komentar/literal string.
+ * Menangani komentar `--` & `/* * /`, escape `\'` (MySQL & Postgres `E'...'`), dollar-quoting
+ * PostgreSQL (`$$...$$` / `$tag$...$tag$`), serta penggandaan kutip `''` / `""`.
+ */
+function scanSql(sql: string, backslashEscape: boolean): ScannedStmt[] {
+  const out: ScannedStmt[] = [];
   let cur = "";
-  let q: string | null = null;
+  let stripped = "";
+  const flush = () => {
+    const raw = cur.trim();
+    if (raw) out.push({ raw, stripped: stripped.trim() });
+    cur = "";
+    stripped = "";
+  };
   for (let i = 0; i < sql.length; i++) {
     const c = sql[i];
     const n = sql[i + 1];
-    if (!q && c === "-" && n === "-") {
+    // Komentar baris: -- ...
+    if (c === "-" && n === "-") {
       const e = sql.indexOf("\n", i);
       const end = e < 0 ? sql.length : e;
       cur += sql.slice(i, end);
+      stripped += " ";
       i = end - 1;
       continue;
     }
-    if (!q && c === "/" && n === "*") {
+    // Komentar blok: /* ... */ (kecuali komentar bersyarat MySQL /*! ... */ yang tetap dieksekusi)
+    if (c === "/" && n === "*") {
+      if (sql[i + 2] === "!") {
+        const m = /^\/\*!\d*/.exec(sql.slice(i));
+        const headLen = m ? m[0].length : 3;
+        cur += sql.slice(i, i + headLen);
+        stripped += " ";
+        i += headLen - 1;
+        continue;
+      }
       const e = sql.indexOf("*/", i + 2);
       const end = e < 0 ? sql.length : e + 2;
       cur += sql.slice(i, end);
+      stripped += " ";
       i = end - 1;
       continue;
     }
-    if (q) {
-      if (c === q) q = null;
-    } else if (c === "'" || c === '"' || c === "`") q = c;
-    if (c === ";" && !q) {
-      if (cur.trim()) out.push(cur.trim());
-      cur = "";
+    if (c === "*" && n === "/") {
+      cur += "*/";
+      stripped += " ";
+      i++;
+      continue;
+    }
+    // PostgreSQL dollar-quoting: $$...$$ atau $tag$...$tag$
+    if (c === "$") {
+      const m = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (m) {
+        const tag = m[0];
+        const close = sql.indexOf(tag, i + tag.length);
+        const end = close < 0 ? sql.length : close + tag.length;
+        cur += sql.slice(i, end);
+        stripped += "''";
+        i = end - 1;
+        continue;
+      }
+    }
+    // String kutip tunggal '...' (termasuk E'...' / e'...' di Postgres)
+    if (c === "'") {
+      const isEscStr = i > 0 && (sql[i - 1] === "E" || sql[i - 1] === "e") && (i === 1 || !/[A-Za-z0-9_$]/.test(sql[i - 2]));
+      const esc = isEscStr || backslashEscape;
+      let j = i + 1;
+      while (j < sql.length) {
+        const ch = sql[j];
+        if (esc && ch === "\\") {
+          j += 2;
+          continue;
+        }
+        if (ch === "'" && sql[j + 1] === "'") {
+          j += 2;
+          continue;
+        }
+        if (ch === "'") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      cur += sql.slice(i, j);
+      stripped += "''";
+      i = j - 1;
+      continue;
+    }
+    // Kutip ganda "..."
+    if (c === '"') {
+      let j = i + 1;
+      while (j < sql.length) {
+        const ch = sql[j];
+        if (backslashEscape && ch === "\\") {
+          j += 2;
+          continue;
+        }
+        if (ch === '"' && sql[j + 1] === '"') {
+          j += 2;
+          continue;
+        }
+        if (ch === '"') {
+          j++;
+          break;
+        }
+        j++;
+      }
+      cur += sql.slice(i, j);
+      stripped += '""';
+      i = j - 1;
+      continue;
+    }
+    // Backtick `...`
+    if (c === "`") {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === "`" && sql[j + 1] === "`") {
+          j += 2;
+          continue;
+        }
+        if (sql[j] === "`") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      cur += sql.slice(i, j);
+      stripped += "``";
+      i = j - 1;
+      continue;
+    }
+    if (c === ";") {
+      flush();
       continue;
     }
     cur += c;
+    stripped += c;
   }
-  if (cur.trim()) out.push(cur.trim());
+  flush();
   return out;
 }
 
+const useBackslash = (dialect?: SqlDialect) => dialect === "mysql";
+
+function scanVariants(sql: string, dialect?: SqlDialect): ScannedStmt[][] {
+  if (dialect) return [scanSql(sql, useBackslash(dialect))];
+  const primary = scanSql(sql, true);
+  // Tanpa info dialek: cek juga interpretasi standar SQL (tanpa `\'` di luar `E'...'`) bila ada `\'`,
+  // agar serangan Postgres/SQLite seperti `SELECT '\'; DROP TABLE x;--'` tetap tertangkap.
+  if (sql.includes("\\'")) return [primary, scanSql(sql, false)];
+  return [primary];
+}
+
+/** Buang komentar & isi string supaya kata kunci di dalamnya tidak terhitung. */
+export function stripSql(sql: string, dialect?: SqlDialect): string {
+  return scanSql(sql, dialect ? useBackslash(dialect) : true)
+    .map((s) => s.stripped)
+    .join("; ");
+}
+
+/** Pecah skrip SQL jadi statement (titik koma di luar string/komentar/dollar-quote). */
+export function splitStatements(sql: string, dialect?: SqlDialect): string[] {
+  return scanSql(sql, dialect ? useBackslash(dialect) : true).map((s) => s.raw);
+}
+
+/** Pisahkan EXPLAIN [ANALYZE] / EXPLAIN (...) untuk memeriksa apakah query dieksekusi dan apa statement dalamnya. */
+function unwrapExplain(s: string): { executes: boolean; inner: string } | null {
+  if (!/^EXPLAIN\b/.test(s)) return null;
+  let rest = s.slice(7).trim();
+  let executes = false;
+  if (rest.startsWith("(")) {
+    let depth = 0;
+    let end = -1;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "(") depth++;
+      else if (rest[i] === ")" && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    const opts = end >= 0 ? rest.slice(1, end) : rest.slice(1);
+    if (/\bANALY[SZ]E\b/.test(opts) && !/\bANALY[SZ]E\s+(?:FALSE|OFF|0)\b/.test(opts)) executes = true;
+    rest = end >= 0 ? rest.slice(end + 1).trim() : "";
+  } else {
+    while (/^(?:ANALY[SZ]E|VERBOSE)\b/.test(rest)) {
+      if (/^ANALY[SZ]E\b/.test(rest)) executes = true;
+      rest = rest.replace(/^(?:ANALY[SZ]E|VERBOSE)\b\s*/, "");
+    }
+  }
+  return { executes, inner: rest };
+}
+
+function norm(s: string): string {
+  return s.trim().toUpperCase().replace(/\s+/g, " ");
+}
+
+function stmtIsWrite(s: string): boolean {
+  const ex = unwrapExplain(s);
+  if (ex) return ex.executes && (ex.inner ? stmtIsWrite(ex.inner) : false);
+  if (/^(SELECT|SHOW|DESCRIBE|DESC|PRAGMA TABLE_INFO|VALUES|TABLE)\b/.test(s)) return false;
+  if (/^WITH\b/.test(s)) return /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(s);
+  return true;
+}
+
+function stmtRisk(s: string): string | null {
+  const ex = unwrapExplain(s);
+  if (ex) {
+    if (!ex.executes || !ex.inner) return null;
+    const innerRisk = stmtRisk(ex.inner);
+    if (innerRisk) return innerRisk;
+    if (stmtIsWrite(ex.inner)) return "EXPLAIN ANALYZE benar-benar mengeksekusi query tulis ini.";
+    return null;
+  }
+  if (/^DROP\b/.test(s)) return "DROP menghapus objek database secara permanen.";
+  if (/^TRUNCATE\b/.test(s)) return "TRUNCATE menghapus semua baris tabel.";
+  if (/^ALTER\b/.test(s)) return "ALTER mengubah struktur tabel.";
+  if (/^(GRANT|REVOKE)\b/.test(s)) return "Perintah ini mengubah hak akses.";
+  if (/^DELETE\b/.test(s) && !/\bWHERE\b/.test(s)) return "DELETE tanpa WHERE menghapus semua baris.";
+  if (/^UPDATE\b/.test(s) && !/\bWHERE\b/.test(s)) return "UPDATE tanpa WHERE mengubah semua baris.";
+  if (/^WITH\b/.test(s) && /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(s)) return "CTE menjalankan perintah tulis (INSERT/UPDATE/DELETE/MERGE).";
+  if (/^DO\b/.test(s)) return "Blok DO menjalankan skrip yang dapat mengubah database.";
+  return null;
+}
+
 /** Alasan query perlu konfirmasi, atau null. */
-export function riskOf(sql: string): string | null {
-  for (const st of splitStatements(sql)) {
-    const s = stripSql(st).trim().toUpperCase().replace(/\s+/g, " ");
-    if (/^DROP\b/.test(s)) return "DROP menghapus objek database secara permanen.";
-    if (/^TRUNCATE\b/.test(s)) return "TRUNCATE menghapus semua baris tabel.";
-    if (/^ALTER\b/.test(s)) return "ALTER mengubah struktur tabel.";
-    if (/^(GRANT|REVOKE)\b/.test(s)) return "Perintah ini mengubah hak akses.";
-    if (/^DELETE\b/.test(s) && !/\bWHERE\b/.test(s)) return "DELETE tanpa WHERE menghapus semua baris.";
-    if (/^UPDATE\b/.test(s) && !/\bWHERE\b/.test(s)) return "UPDATE tanpa WHERE mengubah semua baris.";
+export function riskOf(sql: string, dialect?: SqlDialect): string | null {
+  for (const variant of scanVariants(sql, dialect)) {
+    for (const st of variant) {
+      const r = stmtRisk(norm(st.stripped));
+      if (r) return r;
+    }
   }
   return null;
 }
 
 /** Query mengubah data/struktur (bukan baca saja). */
-export function isWrite(sql: string): boolean {
-  return splitStatements(sql).some((st) => {
-    const s = stripSql(st).trim().toUpperCase();
-    if (/^(SELECT|SHOW|DESCRIBE|DESC|EXPLAIN|PRAGMA TABLE_INFO|VALUES|TABLE)\b/.test(s)) return false;
-    if (/^WITH\b/.test(s)) return /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(s);
-    return true;
-  });
+export function isWrite(sql: string, dialect?: SqlDialect): boolean {
+  return scanVariants(sql, dialect).some((variant) => variant.some((st) => stmtIsWrite(norm(st.stripped))));
 }
 
 /** Statement pertama adalah query baca (hasilnya tabel). */
-export const isReadQuery = (sql: string) => !isWrite(sql);
+export const isReadQuery = (sql: string, dialect?: SqlDialect) => !isWrite(sql, dialect);

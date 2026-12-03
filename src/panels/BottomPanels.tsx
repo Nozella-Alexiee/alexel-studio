@@ -1,6 +1,6 @@
 // Isi panel bawah: Masalah, Port & proses, Papan TODO.
 
-import { AlertCircle, AlertTriangle, ExternalLink, Info, RefreshCw, Square, Wand2, Zap } from "lucide-react";
+import { AlertCircle, AlertTriangle, ExternalLink, Info, RefreshCw, Square, Trash2, Wand2, Zap } from "lucide-react";
 import { CrabMascot } from "../components/CrabMascot";
 import { useEffect, useMemo, useState } from "react";
 import * as A from "../app/actions";
@@ -10,19 +10,37 @@ import { api, errMsg, openExternal } from "../lib/ipc";
 import { relative } from "../lib/paths";
 import { openCopyMenu } from "../components/textMenu";
 import type { ListeningPort, TodoItem } from "../lib/types";
-import { confirmDialog, isSaver, toast, useStore } from "../state/store";
+import { confirmDialog, hasProblemsWithPrefix, isSaver, toast, useStore, type Problem } from "../state/store";
 import { refreshTodos } from "./todoData";
 import { tl } from "../i18n";
 
 // ---------------- Masalah ----------------
 
+async function runProblemAi(path: string, p: Problem, fn: () => Promise<void>) {
+  const docs = await import("../editor/documents");
+  if (!docs.currentText(path)) {
+    await A.openFile(path, { line: p.line, col: p.col, quiet: true }).catch(() => {});
+  }
+  await fn();
+}
+
 export function ProblemsPanel() {
   const problems = useStore((s) => s.problems);
   const root = useStore((s) => s.root) ?? "";
   const files = Object.entries(problems).filter(([, l]) => l.length);
-  if (!files.length) return <Empty icon={<Zap size={22} />} title={tl("Tidak ada masalah")}>{tl("Error sintaks dari berkas yang terbuka akan muncul di sini.")}</Empty>;
+  const hasTerminal = hasProblemsWithPrefix("terminal:");
+  if (!files.length) return <Empty icon={<Zap size={22} />} title={tl("Tidak ada masalah")}>{tl("Error sintaks dari berkas terbuka maupun terminal akan muncul di sini.")}</Empty>;
+  const totalCount = files.reduce((sum, [, l]) => sum + l.length, 0);
   return (
     <div className="problems">
+      {hasTerminal && (
+        <div className="panel-toolbar">
+          <span className="hint">{tl("{n} masalah terdeteksi", { n: totalCount })}</span>
+          <IconButton label={tl("Bersihkan masalah terminal")} onClick={() => void import("../terminal/terminals").then((m) => m.resetProblemMatchers())}>
+            <Trash2 size={13} />
+          </IconButton>
+        </div>
+      )}
       {files.map(([path, list]) => (
         <div key={path} className="prob-file">
           <div className="prob-file-head">
@@ -39,10 +57,10 @@ export function ProblemsPanel() {
                   {p.source} · {p.line}:{p.col}
                 </span>
               </button>
-              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void import("../claude/claude").then((m) => m.explainProblem(path, p))} title={tl("Minta agen AI menjelaskan dan memperbaiki")}>
+              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => import("../claude/claude").then((m) => m.explainProblem(path, p)))} title={tl("Minta agen AI menjelaskan dan memperbaiki")}>
                 <CrabMascot size={14} /> {tl("Jelaskan")}
               </button>
-              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void import("../editor/fixWithAi").then((m) => m.fixProblem(path, p))} title={tl("Perbaiki dengan AI")}>
+              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => import("../editor/fixWithAi").then((m) => m.fixProblem(path, p)))} title={tl("Perbaiki dengan AI")}>
                 <Wand2 size={13} /> {tl("Perbaiki")}
               </button>
             </div>

@@ -1,0 +1,658 @@
+// Manajemen MCP server (stdio, HTTP/Streamable-HTTP, SSE; global & per-project),
+// client JSON-RPC MCP untuk penemuan & eksekusi alat, serta pengelola Project Rules
+// (CLAUDE.md, AGENTS.md, .alexel/rules).
+
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { writeAtomic } from "../fsOps";
+import { childEnv, findExecutable, isWithin, killTree, spawnable, type Ctx } from "../util";
+import { LineRpc } from "./rpc";
+
+export type McpTransport = "stdio" | "http" | "sse";
+export type McpScope = "global" | "project";
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  enabled: boolean;
+  scope?: McpScope;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  url?: string;
+  headers?: Record<string, string>;
+}
+
+export interface McpToolDef {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface McpToolCallResult {
+  content: { type: string; text?: string }[];
+  isError?: boolean;
+}
+
+export interface McpProbeResult {
+  ok: boolean;
+  tools: McpToolDef[];
+  error?: string;
+}
+
+const VALID_ID = /^[A-Za-z0-9._-]{1,64}$/;
+const VALID_TRANSPORTS = new Set<McpTransport>(["stdio", "http", "sse"]);
+const MCP_TOOL_TIMEOUT_MS = 60_000;
+const MCP_INIT_TIMEOUT_MS = 15_000;
+
+export function sanitizeMcpServer(raw: Partial<McpServerConfig>, defaultScope: McpScope = "global"): McpServerConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const id = typeof raw.id === "string" && VALID_ID.test(raw.id.trim()) ? raw.id.trim() : "";
+  if (!id) return null;
+  const transport: McpTransport = VALID_TRANSPORTS.has(raw.transport as McpTransport) ? (raw.transport as McpTransport) : "stdio";
+  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 100) : id;
+  const enabled = raw.enabled !== false;
+  const scope: McpScope = raw.scope === "project" || raw.scope === "global" ? raw.scope : defaultScope;
+  const cleanMap = (m: unknown): Record<string, string> | undefined => {
+    if (!m || typeof m !== "object" || Array.isArray(m)) return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(m)) {
+      if (typeof k === "string" && k.trim() && typeof v === "string") out[k.trim()] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
+  if (transport === "stdio") {
+    const command = typeof raw.command === "string" ? raw.command.trim() : "";
+    if (!command) return null;
+    const args = Array.isArray(raw.args) ? raw.args.filter((a): a is string => typeof a === "string").slice(0, 100) : [];
+    const cwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : undefined;
+    return { id, name, transport, enabled, scope, command, args, env: cleanMap(raw.env), cwd };
+  }
+  const url = typeof raw.url === "string" ? raw.url.trim() : "";
+  if (!isValidHttpUrl(url)) return null;
+  return { id, name, transport, enabled, scope, url, headers: cleanMap(raw.headers) };
+}
+
+export function isValidHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function parseServerList(jsonText: string, scope: McpScope): McpServerConfig[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return [];
+  }
+  const out: McpServerConfig[] = [];
+  const seen = new Set<string>();
+  const push = (item: Partial<McpServerConfig>) => {
+    const s = sanitizeMcpServer(item, scope);
+    if (s && !seen.has(s.id)) {
+      seen.add(s.id);
+      out.push(s);
+    }
+  };
+  if (Array.isArray(parsed)) {
+    for (const it of parsed) push(it as Partial<McpServerConfig>);
+  } else if (parsed && typeof parsed === "object") {
+    const obj = parsed as { servers?: unknown; mcpServers?: Record<string, unknown> };
+    if (Array.isArray(obj.servers)) {
+      for (const it of obj.servers) push(it as Partial<McpServerConfig>);
+    } else if (obj.mcpServers && typeof obj.mcpServers === "object") {
+      for (const [id, v] of Object.entries(obj.mcpServers)) {
+        if (v && typeof v === "object") push({ ...(v as Partial<McpServerConfig>), id, transport: (v as Partial<McpServerConfig>).url ? "http" : "stdio" });
+      }
+    }
+  }
+  return out;
+}
+
+const globalMcpPath = (ctx: Ctx) => path.join(ctx.userData, "mcp.json");
+const projectMcpPath = (root: string) => path.join(path.resolve(root), ".alexel", "mcp.json");
+
+export function loadGlobalMcpServers(ctx: Ctx): McpServerConfig[] {
+  try {
+    return parseServerList(fs.readFileSync(globalMcpPath(ctx), "utf8"), "global");
+  } catch {
+    return [];
+  }
+}
+
+export function loadProjectMcpServers(root?: string | null): McpServerConfig[] {
+  if (!root || !fs.existsSync(root)) return [];
+  try {
+    return parseServerList(fs.readFileSync(projectMcpPath(root), "utf8"), "project");
+  } catch {
+    return [];
+  }
+}
+
+/** Gabungan server MCP global + per-project (server project menimpa id yang sama). */
+export function loadMcpServers(ctx: Ctx, root?: string | null): McpServerConfig[] {
+  const map = new Map<string, McpServerConfig>();
+  for (const s of loadGlobalMcpServers(ctx)) map.set(s.id, s);
+  for (const s of loadProjectMcpServers(root)) map.set(s.id, s);
+  return [...map.values()];
+}
+
+export async function saveGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
+  const servers = raw.map((s) => sanitizeMcpServer(s, "global")).filter((s): s is McpServerConfig => !!s);
+  await writeAtomic(globalMcpPath(ctx), JSON.stringify({ servers }, null, 2) + "\n");
+  closePooledScope("global");
+  return servers;
+}
+
+export async function saveProjectMcpServers(root: string, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
+  if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
+  const servers = raw.map((s) => sanitizeMcpServer(s, "project")).filter((s): s is McpServerConfig => !!s);
+  await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
+  closePooledScope("project");
+  return servers;
+}
+
+/**
+ * Format server MCP untuk ACP `session/new` (`mcpServers`).
+ * Hanya server aktif (`enabled !== false`) yang diteruskan.
+ */
+export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const s of loadMcpServers(ctx, cwd)) {
+    if (!s.enabled) continue;
+    if (s.transport === "stdio" && s.command) {
+      out.push({
+        name: s.name || s.id,
+        command: s.command,
+        args: s.args ?? [],
+        env: Object.entries(s.env ?? {}).map(([name, value]) => ({ name, value })),
+      });
+    } else if ((s.transport === "http" || s.transport === "sse") && s.url) {
+      out.push({
+        type: s.transport,
+        name: s.name || s.id,
+        url: s.url,
+        headers: Object.entries(s.headers ?? {}).map(([name, value]) => ({ name, value })),
+      });
+    }
+  }
+  return out;
+}
+
+// ---------------- Client MCP (stdio + HTTP/SSE JSON-RPC 2.0) ----------------
+
+export interface McpClientHandle {
+  listTools(): Promise<McpToolDef[]>;
+  callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult>;
+  close(): void;
+}
+
+function resolveStdioCommand(command: string): string {
+  if (path.isAbsolute(command) || command.includes("/") || command.includes("\\")) return command;
+  return findExecutable(command) ?? command;
+}
+
+function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null): Promise<McpClientHandle> {
+  return new Promise((resolve, reject) => {
+    const cmd = resolveStdioCommand(server.command!);
+    const sp = spawnable(cmd, server.args ?? []);
+    const cwd = server.cwd && fs.existsSync(server.cwd) ? server.cwd : fallbackCwd && fs.existsSync(fallbackCwd) ? fallbackCwd : os.homedir();
+    let child: ChildProcess;
+    try {
+      child = spawn(sp.cmd, sp.args, {
+        cwd,
+        env: childEnv(server.env ?? {}),
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        windowsVerbatimArguments: sp.verbatim,
+      });
+    } catch (e) {
+      return reject(e instanceof Error ? e : new Error(String(e)));
+    }
+    let stderr = "";
+    child.stderr?.on("data", (b: Buffer) => {
+      if (stderr.length < 4000) stderr += b.toString("utf8");
+    });
+    const rpc = new LineRpc(
+      child,
+      {
+        onNotify: () => {},
+        onRequest: (id) => rpc.respondError(id, "Metode client MCP tidak didukung."),
+      },
+      true
+    );
+    const close = () => {
+      try {
+        child.stdin?.end();
+      } catch {
+        /* abaikan */
+      }
+      killTree(child);
+    };
+    void rpc
+      .request(
+        "initialize",
+        {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "alexel_studio", version: "1.2.0" },
+        },
+        MCP_INIT_TIMEOUT_MS
+      )
+      .then(() => {
+        rpc.notify("notifications/initialized");
+        resolve({
+          async listTools() {
+            const res = await rpc.request<{ tools?: McpToolDef[] }>("tools/list", {}, MCP_INIT_TIMEOUT_MS);
+            return Array.isArray(res?.tools) ? res.tools : [];
+          },
+          async callTool(name, args) {
+            const res = await rpc.request<McpToolCallResult>("tools/call", { name, arguments: args }, MCP_TOOL_TIMEOUT_MS);
+            return { content: Array.isArray(res?.content) ? res.content : [], isError: !!res?.isError };
+          },
+          close,
+        });
+      })
+      .catch((e) => {
+        close();
+        const detail = stderr.trim() ? ` (${stderr.trim().slice(0, 200)})` : "";
+        reject(new Error(`${e instanceof Error ? e.message : String(e)}${detail}`, { cause: e }));
+      });
+  });
+}
+
+async function parseSseJsonRpc(bodyText: string, reqId: number): Promise<unknown> {
+  const blocks = bodyText.split(/\r?\n\r?\n/);
+  for (const b of blocks) {
+    const dataLines = b
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trimStart());
+    if (!dataLines.length) continue;
+    try {
+      const msg = JSON.parse(dataLines.join("\n")) as { id?: number; result?: unknown; error?: { message?: string } };
+      if (msg.id === reqId) {
+        if (msg.error) throw new Error(msg.error.message || "MCP HTTP error");
+        return msg.result;
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message !== "Unexpected end of JSON input" && !/JSON/i.test(e.message)) throw e;
+    }
+  }
+  throw new Error("Respons SSE MCP tidak berisi hasil JSON-RPC.");
+}
+
+async function connectHttpMcp(server: McpServerConfig): Promise<McpClientHandle> {
+  const url = server.url!;
+  let seq = 0;
+  let sessionId: string | null = null;
+  const ctrl = new AbortController();
+
+  const post = async <T = unknown>(method: string, params?: unknown, notify = false, timeoutMs = MCP_INIT_TIMEOUT_MS): Promise<T> => {
+    const id = notify ? undefined : ++seq;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...(server.headers ?? {}),
+    };
+    if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", ...(id !== undefined ? { id } : {}), method, ...(params !== undefined ? { params } : {}) }),
+      signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
+    });
+    const sid = res.headers.get("mcp-session-id");
+    if (sid) sessionId = sid;
+    if (notify) return undefined as T;
+    if (!res.ok) throw new Error(`MCP HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+    const raw = await res.text();
+    if (ct.includes("text/event-stream")) return (await parseSseJsonRpc(raw, id!)) as T;
+    const msg = JSON.parse(raw) as { result?: T; error?: { message?: string } };
+    if (msg.error) throw new Error(msg.error.message || "MCP error");
+    return msg.result as T;
+  };
+
+  await post("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "1.2.0" } }, false, MCP_INIT_TIMEOUT_MS);
+  await post("notifications/initialized", {}, true).catch(() => {});
+
+  return {
+    async listTools() {
+      const res = await post<{ tools?: McpToolDef[] }>("tools/list", {}, false, MCP_INIT_TIMEOUT_MS);
+      return Array.isArray(res?.tools) ? res.tools : [];
+    },
+    async callTool(name, args) {
+      const res = await post<McpToolCallResult>("tools/call", { name, arguments: args }, false, MCP_TOOL_TIMEOUT_MS);
+      return { content: Array.isArray(res?.content) ? res.content : [], isError: !!res?.isError };
+    },
+    close() {
+      ctrl.abort();
+    },
+  };
+}
+
+async function connectSseMcp(server: McpServerConfig): Promise<McpClientHandle> {
+  const sseUrl = server.url!;
+  const ctrl = new AbortController();
+  const res = await fetch(sseUrl, {
+    method: "GET",
+    headers: { Accept: "text/event-stream", ...(server.headers ?? {}) },
+    signal: ctrl.signal,
+  });
+  if (!res.ok || !res.body) {
+    ctrl.abort();
+    throw new Error(`MCP SSE ${res.status}`);
+  }
+  let seq = 0;
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  let endpointResolve!: (u: string) => void;
+  let endpointReject!: (e: Error) => void;
+  const endpointReady = new Promise<string>((r, j) => {
+    endpointResolve = r;
+    endpointReject = j;
+  });
+  const epTimer = setTimeout(() => endpointReject(new Error("MCP SSE endpoint timeout.")), MCP_INIT_TIMEOUT_MS);
+
+  const failAll = (err: Error) => {
+    clearTimeout(epTimer);
+    endpointReject(err);
+    for (const p of pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(err);
+    }
+    pending.clear();
+  };
+
+  void (async () => {
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx).replace(/^\r?\n\r?\n/, "");
+          let evName = "message";
+          const dataLines: string[] = [];
+          for (const l of block.split(/\r?\n/)) {
+            if (l.startsWith("event:")) evName = l.slice(6).trim();
+            else if (l.startsWith("data:")) dataLines.push(l.slice(5).trimStart());
+          }
+          const data = dataLines.join("\n");
+          if (!data) continue;
+          if (evName === "endpoint") {
+            clearTimeout(epTimer);
+            try {
+              const resolved = new URL(data, sseUrl);
+              if (!isValidHttpUrl(resolved.toString())) throw new Error("Endpoint SSE tidak valid.");
+              endpointResolve(resolved.toString());
+            } catch (e) {
+              endpointReject(e instanceof Error ? e : new Error(String(e)));
+            }
+          } else if (evName === "message") {
+            try {
+              const msg = JSON.parse(data) as { id?: number; result?: unknown; error?: { message?: string } };
+              if (msg.id !== undefined && pending.has(msg.id)) {
+                const p = pending.get(msg.id)!;
+                pending.delete(msg.id);
+                clearTimeout(p.timer);
+                if (msg.error) p.reject(new Error(msg.error.message || "MCP SSE error"));
+                else p.resolve(msg.result);
+              }
+            } catch {
+              /* bukan JSON-RPC */
+            }
+          }
+        }
+      }
+      failAll(new Error("Aliran SSE MCP terputus."));
+    } catch (e) {
+      failAll(e instanceof Error ? e : new Error(String(e)));
+    }
+  })();
+
+  const postUrl = await endpointReady;
+  const sendRpc = async <T = unknown>(method: string, params?: unknown, notify = false, timeoutMs = MCP_INIT_TIMEOUT_MS): Promise<T> => {
+    const id = notify ? undefined : ++seq;
+    const body = JSON.stringify({ jsonrpc: "2.0", ...(id !== undefined ? { id } : {}), method, ...(params !== undefined ? { params } : {}) });
+    const resp = await fetch(postUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(server.headers ?? {}) },
+      body,
+      signal: ctrl.signal,
+    });
+    if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
+    if (notify) return undefined as T;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id!);
+        reject(new Error(`${method}: timeout`));
+      }, timeoutMs);
+      pending.set(id!, { resolve: resolve as (v: unknown) => void, reject, timer });
+    });
+  };
+
+  try {
+    await sendRpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "1.2.0" } });
+    await sendRpc("notifications/initialized", {}, true);
+  } catch (e) {
+    ctrl.abort();
+    throw e;
+  }
+
+  return {
+    listTools: async () => {
+      const r = await sendRpc<{ tools?: McpToolDef[] }>("tools/list");
+      return Array.isArray(r?.tools) ? r.tools : [];
+    },
+    callTool: async (name, args) => {
+      const r = await sendRpc<McpToolCallResult>("tools/call", { name, arguments: args }, false, MCP_TOOL_TIMEOUT_MS);
+      return { content: Array.isArray(r?.content) ? r.content : [], isError: !!r?.isError };
+    },
+    close: () => {
+      ctrl.abort();
+    },
+  };
+}
+
+export function connectMcpServer(server: McpServerConfig, cwd?: string | null): Promise<McpClientHandle> {
+  if (server.transport === "stdio") {
+    if (!server.command) return Promise.reject(new Error("Perintah server stdio kosong."));
+    return connectStdioMcp(server, cwd);
+  }
+  if (!server.url || !isValidHttpUrl(server.url)) return Promise.reject(new Error("URL server MCP tidak valid."));
+  if (server.transport === "sse") return connectSseMcp(server);
+  return connectHttpMcp(server);
+}
+
+/** Uji satu konfigurasi MCP server dan ambil daftar tool-nya, lalu tutup koneksi. */
+export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string | null): Promise<McpProbeResult> {
+  const s = sanitizeMcpServer(raw, raw.scope ?? "global");
+  if (!s) return { ok: false, tools: [], error: "Konfigurasi MCP tidak valid." };
+  let client: McpClientHandle | null = null;
+  try {
+    client = await connectMcpServer(s, cwd);
+    const tools = await client.listTools();
+    return { ok: true, tools };
+  } catch (e) {
+    return { ok: false, tools: [], error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    client?.close();
+  }
+}
+
+interface PooledClient {
+  scope: McpScope;
+  promise: Promise<McpClientHandle>;
+}
+const clientPool = new Map<string, PooledClient>();
+
+function closePooledScope(scope: McpScope) {
+  for (const [k, v] of clientPool) {
+    if (v.scope === scope) {
+      clientPool.delete(k);
+      void v.promise.then((c) => c.close()).catch(() => {});
+    }
+  }
+}
+
+export function killAllMcp() {
+  for (const [, v] of clientPool) {
+    void v.promise.then((c) => c.close()).catch(() => {});
+  }
+  clientPool.clear();
+}
+
+async function getPooledClient(server: McpServerConfig, cwd?: string | null): Promise<McpClientHandle> {
+  const key = `${server.scope ?? "global"}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}:${cwd ?? ""}`;
+  const hit = clientPool.get(key);
+  if (hit) {
+    try {
+      return await hit.promise;
+    } catch {
+      clientPool.delete(key);
+    }
+  }
+  const promise = connectMcpServer(server, cwd);
+  clientPool.set(key, { scope: server.scope ?? "global", promise });
+  try {
+    return await promise;
+  } catch (e) {
+    clientPool.delete(key);
+    throw e;
+  }
+}
+
+export interface DiscoveredMcpTool {
+  serverId: string;
+  serverName: string;
+  tool: McpToolDef;
+}
+
+/** Ambil daftar seluruh tool dari semua server MCP yang aktif; server yang gagal tidak memblokir lainnya. */
+export async function listAllMcpTools(ctx: Ctx, cwd?: string | null): Promise<{ tools: DiscoveredMcpTool[]; errors: { serverId: string; error: string }[] }> {
+  const servers = loadMcpServers(ctx, cwd).filter((s) => s.enabled);
+  const tools: DiscoveredMcpTool[] = [];
+  const errors: { serverId: string; error: string }[] = [];
+  await Promise.all(
+    servers.map(async (s) => {
+      try {
+        const c = await getPooledClient(s, cwd);
+        const list = await c.listTools();
+        for (const t of list) tools.push({ serverId: s.id, serverName: s.name, tool: t });
+      } catch (e) {
+        errors.push({ serverId: s.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    })
+  );
+  return { tools, errors };
+}
+
+export async function callMcpTool(ctx: Ctx, serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null): Promise<McpToolCallResult> {
+  const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
+  if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
+  const client = await getPooledClient(server, cwd);
+  return client.callTool(toolName, args);
+}
+
+// ---------------- Project Rules (CLAUDE.md, AGENTS.md, .alexel/rules) ----------------
+
+export interface ProjectRuleFile {
+  id: string;
+  rel: string;
+  path: string;
+  exists: boolean;
+  content: string;
+}
+
+const MAX_RULE_BYTES = 128 * 1024;
+const MAX_RULE_CONTEXT_CHARS = 32_000;
+
+export function listProjectRules(root?: string | null): ProjectRuleFile[] {
+  if (!root || !fs.existsSync(root)) return [];
+  const base = path.resolve(root);
+  const out: ProjectRuleFile[] = [];
+  const readOne = (rel: string, id = rel) => {
+    const abs = path.resolve(base, rel);
+    if (!isWithin(base, abs)) return;
+    let exists = false;
+    let content = "";
+    try {
+      const st = fs.statSync(abs);
+      if (st.isFile() && st.size <= MAX_RULE_BYTES) {
+        exists = true;
+        content = fs.readFileSync(abs, "utf8");
+      }
+    } catch {
+      /* belum ada */
+    }
+    out.push({ id, rel, path: abs, exists, content });
+  };
+  readOne("CLAUDE.md");
+  readOne("AGENTS.md");
+  const alexelRules = path.join(base, ".alexel", "rules");
+  try {
+    if (fs.existsSync(alexelRules) && fs.statSync(alexelRules).isDirectory()) {
+      const files = fs.readdirSync(alexelRules).filter((f) => /\.(md|txt|rules)$/i.test(f)).sort();
+      if (files.length) {
+        for (const f of files) readOne(`.alexel/rules/${f}`, `.alexel/rules/${f}`);
+      } else {
+        readOne(".alexel/rules/default.md", ".alexel/rules/default.md");
+      }
+    } else {
+      readOne(".alexel/rules");
+    }
+  } catch {
+    readOne(".alexel/rules");
+  }
+  return out;
+}
+
+const ALLOWED_RULE_REL = /^(CLAUDE\.md|AGENTS\.md|\.alexel\/rules(\.md|\/[\w.-]+\.(md|txt|rules))?)$/;
+
+export async function saveProjectRule(root: string, relPath: string, content: string): Promise<ProjectRuleFile> {
+  if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
+  const normRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!ALLOWED_RULE_REL.test(normRel)) throw new Error("Path aturan project tidak diizinkan.");
+  const base = path.resolve(root);
+  let target = path.resolve(base, normRel);
+  if (!isWithin(base, target)) throw new Error("Path keluar dari folder project.");
+  // Jika .alexel/rules sudah berupa direktori, tulis ke .alexel/rules/default.md.
+  if (normRel === ".alexel/rules" && fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+    target = path.join(target, "default.md");
+  }
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  await writeAtomic(target, content);
+  const rel = path.relative(base, target).split(path.sep).join("/");
+  return { id: rel, rel, path: target, exists: true, content };
+}
+
+/** Gabungkan semua aturan project yang ada untuk disuntikkan ke prompt sistem agen BYOK. */
+export function readProjectRulesContext(root?: string | null): string {
+  const rules = listProjectRules(root).filter((r) => r.exists && r.content.trim());
+  if (!rules.length) return "";
+  let out = "";
+  for (const r of rules) {
+    const block = `## Project Rules (${r.rel})\n${r.content.trim()}\n\n`;
+    if (out.length + block.length > MAX_RULE_CONTEXT_CHARS) {
+      out += block.slice(0, Math.max(0, MAX_RULE_CONTEXT_CHARS - out.length)) + "\n…(truncated)\n";
+      break;
+    }
+    out += block;
+  }
+  return out.trim();
+}

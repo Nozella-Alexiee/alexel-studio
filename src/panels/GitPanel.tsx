@@ -1,18 +1,18 @@
-import { Archive, ArrowDown, ArrowUp, Check, GitBranch, Minus, MoreHorizontal, Plus, RefreshCw, Sparkles, Undo2, ChevronDown } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GitBranch, Minus, MoreHorizontal, Plus, RefreshCw, Sparkles, Undo2 } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import * as G from "../app/gitOps";
 import { layoutGraph, type GraphRow } from "../lib/gitGraph";
 import { openCommit } from "./CommitView";
 import { refreshHeads } from "../editor/documents";
-import { FileIcon } from "../components/FileIcon";
+import { FileIcon, FolderIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
 import { Empty, IconButton, Spinner } from "../components/ui";
-import { api, errMsg } from "../lib/ipc";
-import { join } from "../lib/paths";
+import { api, call, errMsg } from "../lib/ipc";
+import { basename, join } from "../lib/paths";
 import { timeAgo } from "../lib/format";
 import type { Commit, GitFile, GitOp, StashEntry } from "../lib/types";
-import { ask, confirmDialog, getState, toast, toastOnError, useStore } from "../state/store";
+import { ask, confirmDialog, getState, toast, toastOnError, useLayout, useStore } from "../state/store";
 import { prettyKeys, modKey } from "../lib/keys";
 import { tl } from "../i18n";
 
@@ -25,16 +25,94 @@ function letter(f: GitFile, staged: boolean): string {
   return c === "?" ? "U" : c;
 }
 
+/** Rekonstruksi isi berkas dari diff unified bila IPC `git_show_index` belum tersambung. */
+export function applyUnifiedDiff(base: string, diff: string): string | null {
+  if (!diff.trim()) return base;
+  if (/^(?:Binary files .* differ|GIT binary patch)$/m.test(diff)) return null;
+  if (/^deleted file mode /m.test(diff)) return "";
+  const isNewFile = /^new file mode /m.test(diff) || /^--- \/dev\/null$/m.test(diff);
+  const baseText = isNewFile ? "" : base;
+  const hadBaseTrail = baseText.endsWith("\n") || baseText.endsWith("\r\n");
+  const lines = diff.split(/\r?\n/);
+  const src = baseText ? baseText.split(/\r?\n/) : [];
+  if (hadBaseTrail) src.pop();
+  const out: string[] = [];
+  let cursor = 0;
+  let i = 0;
+  let hasHunk = false;
+  let lastNewNoEol = false;
+  let lastOldNoEol = false;
+  while (i < lines.length && !lines[i].startsWith("@@ ")) i++;
+  while (i < lines.length) {
+    const hdr = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[i]);
+    if (!hdr) {
+      i++;
+      continue;
+    }
+    hasHunk = true;
+    const oldStart = Number(hdr[1]);
+    const copyTo = oldStart === 0 ? 0 : oldStart - 1;
+    while (cursor < copyTo && cursor < src.length) out.push(src[cursor++]);
+    i++;
+    let prevTag = "";
+    lastNewNoEol = false;
+    lastOldNoEol = false;
+    while (i < lines.length && !lines[i].startsWith("@@ ") && !lines[i].startsWith("diff --git ")) {
+      const l = lines[i];
+      if (l.startsWith(" ")) {
+        out.push(l.slice(1));
+        cursor++;
+        prevTag = " ";
+        lastNewNoEol = false;
+        lastOldNoEol = false;
+      } else if (l.startsWith("-")) {
+        cursor++;
+        prevTag = "-";
+        lastOldNoEol = false;
+      } else if (l.startsWith("+")) {
+        out.push(l.slice(1));
+        prevTag = "+";
+        lastNewNoEol = false;
+      } else if (l.startsWith("\\ No newline")) {
+        if (prevTag === "-") lastOldNoEol = true;
+        else if (prevTag === "+" || prevTag === " ") lastNewNoEol = true;
+      }
+      i++;
+    }
+  }
+  if (!hasHunk) return isNewFile ? "" : null;
+  const touchedEnd = cursor >= src.length;
+  while (cursor < src.length) out.push(src[cursor++]);
+  if (!out.length) return "";
+  const wantTrail = touchedEnd ? !lastNewNoEol && (isNewFile || hadBaseTrail || lastOldNoEol) : hadBaseTrail;
+  return out.join("\n") + (wantTrail ? "\n" : "");
+}
+
+const MAX_RENDER = 300;
+let savedHistoryOpen = true;
+
 export default function GitPanel() {
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
+  const layout = useLayout();
   const gitBot = useStore((s) => s.settings.gitBot);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [log, setLog] = useState<Commit[]>([]);
+  const [hasHead, setHasHead] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(savedHistoryOpen);
   const [writing, setWriting] = useState<string | null>(null);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [op, setOp] = useState<{ op: GitOp | null; conflicts: number }>({ op: null, conflicts: 0 });
+  const [rev, setRev] = useState(0);
+  const [docVisible, setDocVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   /** ✨ Tulis pesan commit dengan agen AI dari diff yang di-stage (atau semua perubahan). */
   const writeMessage = async () => {
@@ -64,16 +142,88 @@ export default function GitPanel() {
   };
 
   const repo = git?.root || root || "";
+  const isPanelActive = (layout.sidebar && layout.sideView === "git") || (layout.right && layout.rightView === "git");
+  const filesSig = git?.files.map((f) => `${f.xy}:${f.path}`).join("\0") ?? "";
+  const filesCount = git?.files.length ?? 0;
+  const stagedCount = git?.files.filter((f) => f.staged).length ?? 0;
+  const conflictCount = git?.files.filter((f) => f.conflicted).length ?? 0;
+  const prevCountsRef = useRef({ files: filesCount, staged: stagedCount });
+  const [dropEpoch, setDropEpoch] = useState(0);
   useEffect(() => {
-    if (!git?.is_repo || !repo) return setLog([]);
+    const prev = prevCountsRef.current;
+    if (filesCount < prev.files || stagedCount < prev.staged) {
+      setDropEpoch((n) => n + 1);
+    }
+    prevCountsRef.current = { files: filesCount, staged: stagedCount };
+  }, [filesCount, stagedCount]);
+
+  // Reset saat repo ditutup/berubah
+  useEffect(() => {
+    if (!git?.is_repo || !repo) {
+      setLog([]);
+      setStashes([]);
+      setOp({ op: null, conflicts: 0 });
+      setHasHead(false);
+    }
+  }, [git?.is_repo, repo]);
+
+  // Riwayat commit: hanya diambil bila panel Git aktif, jendela terlihat, dan seksi Riwayat dibuka.
+  useEffect(() => {
+    if (!git?.is_repo || !repo || !isPanelActive || !docVisible) return;
+    if (!historyOpen) return;
     let alive = true;
-    api.gitLog(repo, 80, true).then((l) => alive && setLog(l)).catch(() => {});
-    api.gitStashList(repo).then((l) => alive && setStashes(l)).catch(() => alive && setStashes([]));
-    api.gitOpState(repo).then((o) => alive && setOp(o)).catch(() => {});
+    const t = window.setTimeout(() => {
+      api
+        .gitLog(repo, 80, true)
+        .then((l) => alive && setLog(l))
+        .catch(() => {});
+    }, 150);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [git?.is_repo, repo, git?.ahead, git?.behind, git?.branch, rev, isPanelActive, historyOpen, docVisible, dropEpoch]);
+
+  // Cek ketersediaan HEAD untuk status menu Amend dan tampilan seksi Riwayat (akurat juga di orphan branch).
+  useEffect(() => {
+    if (!git?.is_repo || !repo || !isPanelActive || !docVisible) return;
+    let alive = true;
+    call<boolean>("git_has_head", { projectDir: repo })
+      .catch(() => api.gitLog(repo, 1, false).then((l) => l.length > 0))
+      .then((ok) => alive && setHasHead(!!ok))
+      .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [git?.is_repo, repo, git?.ahead, git?.behind, git?.branch, git?.files]);
+  }, [git?.is_repo, repo, git?.branch, git?.ahead, rev, isPanelActive, docVisible, dropEpoch]);
+
+  // Daftar stash: jangan dipanggil ulang tiap ketikan/simpan berkas; hanya saat repo/branch berubah, aksi Git, atau berkas berkurang.
+  useEffect(() => {
+    if (!git?.is_repo || !repo || !isPanelActive || !docVisible) return;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      api.gitStashList(repo).then((l) => alive && setStashes(l)).catch(() => alive && setStashes([]));
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [git?.is_repo, repo, git?.branch, rev, isPanelActive, docVisible, dropEpoch]);
+
+  // Status operasi merge/rebase/cherry-pick/revert: hanya saat ada konflik, operasi aktif, atau aksi Git/branch berubah.
+  const opActive = op.op !== null;
+  const activeFilesSig = opActive ? filesSig : "";
+  useEffect(() => {
+    if (!git?.is_repo || !repo || !isPanelActive || !docVisible) return;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      api.gitOpState(repo).then((o) => alive && setOp(o)).catch(() => {});
+    }, 150);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [git?.is_repo, repo, git?.branch, conflictCount, opActive, rev, isPanelActive, docVisible, activeFilesSig]);
 
   const run = async (label: string, fn: () => Promise<unknown>, okMsg?: string) => {
     setBusy(label);
@@ -88,6 +238,7 @@ export default function GitPanel() {
       return false;
     } finally {
       setBusy(null);
+      setRev((n) => n + 1);
       await A.refreshGit();
     }
   };
@@ -120,11 +271,58 @@ export default function GitPanel() {
     }
   };
 
-  const showDiff = async (f: GitFile) => {
-    const path = join(repo, f.path);
-    const [head, cur] = await Promise.all([api.gitHead(repo, path).catch(() => null), api.readText(path).then((t) => t.content).catch(() => "")]);
+  const readIndexContent = async (f: GitFile, headContent: string | null): Promise<string | null> => {
+    if (f.path.endsWith("/")) return null;
+    try {
+      return await call<string | null>("git_show_index", { projectDir: repo, path: f.path });
+    } catch {
+      if (f.xy[0] === "D") return "";
+      const diff = await api.gitDiff(repo, f.path, true).catch(() => "");
+      if (diff) {
+        const applied = applyUnifiedDiff(headContent ?? "", diff);
+        if (applied !== null) return applied;
+      } else if (f.xy[0] !== "A" && headContent !== null) {
+        return headContent;
+      }
+      return await api.readText(join(repo, f.path)).then((t) => t.content).catch(() => null);
+    }
+  };
+
+  const showDiff = async (f: GitFile, isStaged = false) => {
+    if (f.path.endsWith("/")) return;
+    const fullPath = join(repo, f.path);
+    const headPath = f.orig_path ? join(repo, f.orig_path) : fullPath;
+    const needHead = f.xy[0] !== "A" && !f.untracked;
+    const head = needHead ? await api.gitHead(repo, headPath).catch(() => null) : null;
     const { openCompare } = await import("./compare");
-    openCompare({ title: f.path, leftLabel: "HEAD", rightLabel: tl("Sekarang"), left: head ?? "", right: cur });
+    const displayTitle = f.orig_path ? `${f.orig_path} → ${f.path}` : f.path;
+    if (isStaged) {
+      const idx = f.xy[0] === "D" ? "" : (await readIndexContent(f, head)) ?? "";
+      openCompare({
+        title: displayTitle,
+        filename: basename(f.path),
+        leftLabel: "HEAD",
+        rightLabel: tl("Di-stage"),
+        left: head ?? "",
+        right: idx,
+      });
+      return;
+    }
+    if (f.untracked) {
+      const cur = await api.readText(fullPath).then((t) => t.content).catch(() => "");
+      openCompare({ title: f.path, filename: basename(f.path), leftLabel: "HEAD", rightLabel: tl("Sekarang"), left: "", right: cur });
+      return;
+    }
+    const left = f.staged ? ((await readIndexContent(f, head)) ?? head ?? "") : (head ?? "");
+    const cur = f.xy[1] === "D" ? "" : await api.readText(fullPath).then((t) => t.content).catch(() => "");
+    openCompare({
+      title: displayTitle,
+      filename: basename(f.path),
+      leftLabel: f.staged ? tl("Di-stage") : "HEAD",
+      rightLabel: tl("Sekarang"),
+      left,
+      right: cur,
+    });
   };
 
   const discard = async (fs: GitFile[]) => {
@@ -149,29 +347,67 @@ export default function GitPanel() {
     ]);
   };
 
+  const bump = () => setRev((n) => n + 1);
+
   const moreMenu = (e: React.MouseEvent) =>
     openMenu(e, [
-      { label: "Fetch", run: () => void G.fetchAll() },
-      { label: tl("Merge branch ke {branch}…", { branch: git.branch || "HEAD" }), run: () => void G.mergeBranch() },
-      { label: tl("Rebase ke…"), run: () => void G.rebaseBranch() },
+      { label: "Fetch", run: () => void G.fetchAll().finally(bump) },
+      { label: tl("Merge branch ke {branch}…", { branch: git.branch || "HEAD" }), run: () => void G.mergeBranch().finally(bump) },
+      { label: tl("Rebase ke…"), run: () => void G.rebaseBranch().finally(bump) },
       { separator: true, label: "" },
-      { label: tl("Stash perubahan…"), disabled: !git.files.length, run: () => void G.stashChanges() },
-      { label: tl("Terapkan stash terakhir (pop)"), disabled: !stashes.length, run: () => void G.popLatestStash() },
+      { label: tl("Stash perubahan…"), disabled: !git.files.length, run: () => void G.stashChanges().finally(bump) },
+      { label: tl("Terapkan stash terakhir (pop)"), disabled: !stashes.length, run: () => void G.popLatestStash().finally(bump) },
       { separator: true, label: "" },
-      { label: tl("Buat tag…"), run: () => void G.createTag() },
-      { label: tl("Hapus tag…"), run: () => void G.deleteTag() },
+      { label: tl("Buat tag…"), run: () => void G.createTag().finally(bump) },
+      { label: tl("Hapus tag…"), run: () => void G.deleteTag().finally(bump) },
       { separator: true, label: "" },
-      { label: tl("Commit ulang (amend) dengan pesan ini"), run: () => void run("commit", () => api.gitCommit(repo, msg.trim(), true), tl("Commit diperbarui")).then((ok) => ok && setMsg("")) },
+      {
+        label: tl("Commit ulang (amend) dengan pesan ini"),
+        disabled: !hasHead,
+        run: () =>
+          void run("commit", () => api.gitCommit(repo, msg.trim(), true), tl("Commit diperbarui")).then((ok) => {
+            if (ok) {
+              setMsg("");
+              refreshHeads();
+            }
+          }),
+      },
     ]);
 
   const Item = ({ f, isStaged }: { f: GitFile; isStaged: boolean }) => {
     const l = letter(f, isStaged);
-    const name = f.path.split("/").pop()!;
-    const dir = f.path.split("/").slice(0, -1).join("/");
+    const isDir = f.path.endsWith("/");
+    const cleanPath = isDir ? f.path.slice(0, -1) : f.path;
+    const parts = cleanPath.split("/");
+    const name = parts.pop() || cleanPath;
+    const dir = parts.join("/");
+    const fullPath = join(repo, cleanPath);
+    const deletedOnDisk = !isDir && (f.xy[1] === "D" || (f.xy[0] === "D" && f.xy[1] === " "));
     return (
-      <div className={`git-row git-${l}`} onContextMenu={(e) => openMenu(e, [{ label: tl("Buka berkas"), run: () => void A.openFile(join(repo, f.path)) }, { label: tl("Lihat perubahan"), run: () => void showDiff(f) }, ...(!isStaged ? [{ label: tl("Buang perubahan"), danger: true, run: () => void discard([f]) }] : [])])}>
-        <button className="git-file" onClick={() => void showDiff(f)} title={`${STATUS[l] ?? l} — ${tl("klik untuk melihat perubahan")}`}>
-          <FileIcon filename={name} size={14} />
+      <div
+        className={`git-row git-${l}`}
+        onContextMenu={(e) =>
+          openMenu(
+            e,
+            isDir
+              ? [
+                  { label: tl("Tampilkan di Explorer"), run: () => void A.revealInTree(fullPath) },
+                  ...(!isStaged ? [{ label: tl("Buang perubahan"), danger: true, run: () => void discard([f]) }] : []),
+                ]
+              : [
+                  ...(!deletedOnDisk ? [{ label: tl("Buka berkas"), run: () => void A.openFile(fullPath) }] : []),
+                  { label: tl("Lihat perubahan"), run: () => void showDiff(f, isStaged) },
+                  ...(!isStaged ? [{ label: tl("Buang perubahan"), danger: true, run: () => void discard([f]) }] : []),
+                ]
+          )
+        }
+      >
+        <button
+          className="git-file"
+          onClick={() => (isDir ? void A.revealInTree(fullPath) : void showDiff(f, isStaged))}
+          title={isDir ? `${STATUS[l] ?? l} — ${tl("Tampilkan di Explorer")}` : `${STATUS[l] ?? l} — ${tl("klik untuk melihat perubahan")}`}
+        >
+          {isDir ? <FolderIcon name={name} open={false} size={14} /> : <FileIcon filename={name} size={14} />}
           <span className="git-name">{name}</span>
           <span className="git-dir">{dir}</span>
         </button>
@@ -207,7 +443,7 @@ export default function GitPanel() {
             <ArrowUp size={14} />
             {git.ahead > 0 && <span className="mini-count">{git.ahead}</span>}
           </IconButton>
-          <IconButton label={tl("Muat ulang")} onClick={() => void A.refreshGit()}>
+          <IconButton label={tl("Muat ulang")} onClick={() => { bump(); void A.refreshGit(); }}>
             {busy ? <Spinner size={12} /> : <RefreshCw size={14} />}
           </IconButton>
           <IconButton label={tl("Aksi Git lainnya")} onClick={moreMenu}>
@@ -222,10 +458,10 @@ export default function GitPanel() {
             {tl("{op} sedang berjalan", { op: op.op })}
             {op.conflicts > 0 ? ` · ${tl("{n} berkas konflik", { n: op.conflicts })}` : ` · ${tl("konflik selesai, stage lalu lanjutkan")}`}
           </span>
-          <button className="btn btn-primary btn-sm" onClick={() => void G.continueOp()} disabled={op.conflicts > 0}>
+          <button className="btn btn-primary btn-sm" onClick={() => void G.continueOp().finally(bump)} disabled={op.conflicts > 0}>
             {tl("Lanjutkan")}
           </button>
-          <button className="btn btn-ghost btn-sm" onClick={() => void G.abortOp()}>
+          <button className="btn btn-ghost btn-sm" onClick={() => void G.abortOp().finally(bump)}>
             {tl("Batalkan")}
           </button>
         </div>
@@ -272,9 +508,14 @@ export default function GitPanel() {
               <Minus size={13} />
             </IconButton>
           </div>
-          {staged.map((f) => (
+          {staged.slice(0, MAX_RENDER).map((f) => (
             <Item key={"s" + f.path} f={f} isStaged />
           ))}
+          {staged.length > MAX_RENDER && (
+            <div className="hint pad-x">
+              {tl("Menampilkan {shown} dari {total} berkas staged.", { shown: MAX_RENDER, total: staged.length })}
+            </div>
+          )}
         </section>
       )}
       <section className="git-section">
@@ -292,9 +533,14 @@ export default function GitPanel() {
             </>
           )}
         </div>
-        {changes.map((f) => (
+        {changes.slice(0, MAX_RENDER).map((f) => (
           <Item key={"c" + f.path} f={f} isStaged={false} />
         ))}
+        {changes.length > MAX_RENDER && (
+          <div className="hint pad-x">
+            {tl("Menampilkan {shown} dari {total} berkas perubahan.", { shown: MAX_RENDER, total: changes.length })}
+          </div>
+        )}
         {!changes.length && !staged.length && <div className="hint pad-x">{tl("Bersih. Tidak ada perubahan.")}</div>}
       </section>
 
@@ -305,17 +551,17 @@ export default function GitPanel() {
             <span className="count-badge">{stashes.length}</span>
           </div>
           {stashes.map((st) => (
-            <div key={st.ref} className="git-row" onContextMenu={(e) => openMenu(e, [{ label: tl("Terapkan"), run: () => void G.applyStash(st.ref, false) }, { label: tl("Terapkan & buang (pop)"), run: () => void G.applyStash(st.ref, true) }, { label: tl("Buang"), danger: true, run: () => void G.dropStash(st.ref) }])}>
+            <div key={st.ref} className="git-row" onContextMenu={(e) => openMenu(e, [{ label: tl("Terapkan"), run: () => void G.applyStash(st.ref, false).finally(bump) }, { label: tl("Terapkan & buang (pop)"), run: () => void G.applyStash(st.ref, true).finally(bump) }, { label: tl("Buang"), danger: true, run: () => void G.dropStash(st.ref).finally(bump) }])}>
               <span className="git-file git-stash" title={st.ref}>
                 <Archive size={13} aria-hidden />
                 <span className="git-name">{st.message || st.ref}</span>
                 <span className="git-dir">{timeAgo(st.time_s * 1000)}</span>
               </span>
               <div className="git-row-actions">
-                <IconButton label={tl("Terapkan & buang (pop)")} onClick={() => void G.applyStash(st.ref, true)}>
+                <IconButton label={tl("Terapkan & buang (pop)")} onClick={() => void G.applyStash(st.ref, true).finally(bump)}>
                   <ArrowUp size={13} />
                 </IconButton>
-                <IconButton label={tl("Buang")} onClick={() => void G.dropStash(st.ref)}>
+                <IconButton label={tl("Buang")} onClick={() => void G.dropStash(st.ref).finally(bump)}>
                   <Minus size={13} />
                 </IconButton>
               </div>
@@ -324,7 +570,19 @@ export default function GitPanel() {
         </section>
       )}
 
-      {log.length > 0 && <History log={log} />}
+      {(log.length > 0 || hasHead) && (
+        <History
+          log={log}
+          open={historyOpen}
+          onToggle={() =>
+            setHistoryOpen((v) => {
+              savedHistoryOpen = !v;
+              return savedHistoryOpen;
+            })
+          }
+          onRefresh={bump}
+        />
+      )}
     </div>
   );
 }
@@ -355,45 +613,48 @@ function GraphCell({ row, width, head }: { row: GraphRow; width: number; head: b
   );
 }
 
-function History({ log }: { log: Commit[] }) {
-  const rows = React.useMemo(() => layoutGraph(log), [log]);
+function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: boolean; onToggle: () => void; onRefresh: () => void }) {
+  const rows = React.useMemo(() => (open ? layoutGraph(log) : []), [log, open]);
   const width = Math.min(8, Math.max(1, ...rows.map((r) => r.width)));
   return (
     <section className="git-section">
-      <div className="git-section-head">
+      <button type="button" className="git-section-head" style={{ width: "100%" }} aria-expanded={open} onClick={onToggle}>
+        {open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
         <span>{tl("Riwayat")}</span>
-      </div>
-      <ol className="git-log git-graph">
-        {log.map((c, i) => {
-          const refs = c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 "));
-          return (
-            <li key={c.sha}>
-              <button
-                className="git-commit-row"
-                title={`${c.short} · ${c.author}\n${c.subject}`}
-                onClick={() => openCommit(c.sha, c.subject)}
-                onContextMenu={(e) =>
-                  openMenu(e, [
-                    { label: tl("Lihat commit"), run: () => openCommit(c.sha, c.subject) },
-                    { label: tl("Cherry-pick"), run: () => void G.cherryPick(c.sha, c.subject) },
-                    { label: tl("Revert"), run: () => void G.revertCommit(c.sha, c.subject) },
-                    { label: tl("Branch dari sini…"), run: () => void G.createBranch(c.sha) },
-                    { label: tl("Tag di sini…"), run: () => void G.createTag(c.sha) },
-                    { label: tl("Salin sha"), run: () => void navigator.clipboard.writeText(c.sha) },
-                  ])
-                }
-              >
-                <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !log.some((x) => /HEAD/.test(x.refs)))} />
-                {refs.map((r) => (
-                  <span key={r} className="git-ref">{r}</span>
-                ))}
-                <span className="git-subject">{c.subject}</span>
-                <span className="git-time">{timeAgo(c.time_s * 1000)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
+      </button>
+      {open && (
+        <ol className="git-log git-graph">
+          {log.map((c, i) => {
+            const refs = c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 "));
+            return (
+              <li key={c.sha}>
+                <button
+                  className="git-commit-row"
+                  title={`${c.short} · ${c.author}\n${c.subject}`}
+                  onClick={() => openCommit(c.sha, c.subject)}
+                  onContextMenu={(e) =>
+                    openMenu(e, [
+                      { label: tl("Lihat commit"), run: () => openCommit(c.sha, c.subject) },
+                      { label: tl("Cherry-pick"), run: () => void G.cherryPick(c.sha, c.subject).finally(onRefresh) },
+                      { label: tl("Revert"), run: () => void G.revertCommit(c.sha, c.subject).finally(onRefresh) },
+                      { label: tl("Branch dari sini…"), run: () => void G.createBranch(c.sha).finally(onRefresh) },
+                      { label: tl("Tag di sini…"), run: () => void G.createTag(c.sha).finally(onRefresh) },
+                      { label: tl("Salin sha"), run: () => void navigator.clipboard.writeText(c.sha) },
+                    ])
+                  }
+                >
+                  <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !log.some((x) => /HEAD/.test(x.refs)))} />
+                  {refs.map((r) => (
+                    <span key={r} className="git-ref">{r}</span>
+                  ))}
+                  <span className="git-subject">{c.subject}</span>
+                  <span className="git-time">{timeAgo(c.time_s * 1000)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </section>
   );
 }

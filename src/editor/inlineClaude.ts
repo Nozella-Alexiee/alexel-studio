@@ -1,4 +1,4 @@
-// Claude inline (⌘K di editor): seleksi kode → tulis permintaan → Claude menulis pengganti →
+// AI inline (⌘K di editor): seleksi kode → tulis permintaan → agen aktif menulis pengganti →
 // setiap blok perubahan tampil merah/hijau dan bisa diterima atau ditolak satu per satu.
 // Dokumen tidak diubah sampai pengguna menekan Terima.
 
@@ -6,8 +6,10 @@ import { Prec, StateEffect, StateField, type EditorState, type Extension } from 
 import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { agentOnceCall, agentOnceCancelCall } from "../claude/agentIpc";
+import { activeSessionTab, agentMeta, agentNow, effectiveCwd, ensureConsent, useAgentSessions } from "../claude/claude";
 import { CrabMascot, flashKepi } from "../components/CrabMascot";
-import { api, errMsg } from "../lib/ipc";
+import { errMsg } from "../lib/ipc";
 import { lineHunks } from "../lib/diff";
 import { relative } from "../lib/paths";
 import { confirmDialog, getState, setState, toast } from "../state/store";
@@ -159,6 +161,7 @@ class AddedWidget extends WidgetType {
 
 function button(text: string, cls: string, run: () => void, kbd?: string) {
   const b = document.createElement("button");
+  b.type = "button";
   b.className = cls;
   b.textContent = tl(text);
   if (kbd) b.title = kbd;
@@ -196,7 +199,7 @@ export function openInline(view: EditorView) {
 
 function cancelInline(view: EditorView) {
   const st = get(view);
-  if (st?.runId) void api.claudeCancel(st.runId).catch(() => {});
+  if (st?.runId) void agentOnceCancelCall(st.runId).catch(() => {});
   setState({ inlineClaudeBusy: false });
   view.dispatch({ effects: setInline.of(null) });
   view.focus();
@@ -207,14 +210,19 @@ async function runInline(view: EditorView, prompt: string) {
   const st = get(view);
   if (!st) return;
   const s = getState();
+  const activeAgent = agentNow();
+  const { byokProfileName, byokProfileId } = useAgentSessions.getState();
+  const tabByokId = activeSessionTab()?.byokProfileId ?? byokProfileId;
+  const meta = agentMeta(activeAgent, byokProfileName);
+  const cwd = effectiveCwd() || s.root || "";
   const tab = s.tabs[s.groups[s.focusedGroup]?.active ?? ""];
   const path = tab?.id ?? "";
-  const rel = s.root ? relative(s.root, path) : path;
+  const rel = cwd ? relative(cwd, path) : path;
   const original = view.state.sliceDoc(st.from, st.to);
   const startLine = view.state.doc.lineAt(st.from).number;
   const endLine = view.state.doc.lineAt(st.to).number;
-  if (!(await import("../claude/claude").then((m) => m.ensureConsent()))) return;
-  if (s.settings.claudeConfirm && !(await confirmDialog(tl("Kirim ke Claude?"), tl("Baris {from}–{to} dari {file} (plus isi berkas sebagai konteks) dan permintaanmu akan dikirim ke Claude Code. Claude tidak mengubah berkas apa pun; kamu yang memilih perubahan.", { from: startLine, to: endLine, file: rel || tl("berkas ini") }), tl("Kirim")))) return;
+  if (!(await ensureConsent())) return;
+  if (s.settings.claudeConfirm && !(await confirmDialog(tl("Kirim ke {name}?", { name: meta.name }), tl("Baris {from}–{to} dari {file} (plus isi berkas sebagai konteks) dan permintaanmu akan dikirim ke {name}. Agen tidak mengubah berkas apa pun; kamu yang memilih perubahan.", { from: startLine, to: endLine, file: rel || tl("berkas ini"), name: meta.name }), tl("Kirim")))) return;
   const full = view.state.doc.toString();
   const context = full.length > 40_000 ? full.slice(0, 40_000) + "\n…(dipotong)" : full;
   const payload = [
@@ -227,8 +235,16 @@ async function runInline(view: EditorView, prompt: string) {
   const runId = `inline-${Date.now()}-${++seq}`;
   view.dispatch({ effects: setInline.of({ ...st, phase: "busy", prompt, runId }) });
   setState({ inlineClaudeBusy: true });
+  const cfg =
+    activeAgent === "claude"
+      ? { model: s.settings.claudeInlineModel }
+      : activeAgent === "acp"
+        ? { command: s.settings.acpCommand }
+        : activeAgent === "byok" && tabByokId
+          ? { profileId: tabByokId }
+          : undefined;
   try {
-    const result = stripFences(await api.claudeInline(runId, s.root ?? "", payload, s.settings.claudeInlineModel));
+    const result = stripFences(await agentOnceCall(activeAgent, runId, cwd, payload, cfg));
     const cur = get(view);
     if (!cur || cur.runId !== runId) return; // dibatalkan
     const hunks: InlineHunk[] = lineHunks(original, result).map((h) => {
@@ -242,7 +258,7 @@ async function runInline(view: EditorView, prompt: string) {
       return { id: ++seq, from: first.from, to: last.to, oldCount: h.oldCount, newLines: h.newLines };
     });
     if (!hunks.length) {
-      toast(tl("Claude tidak menyarankan perubahan untuk bagian ini."));
+      toast(tl("{name} tidak menyarankan perubahan untuk bagian ini.", { name: meta.short }));
       view.dispatch({ effects: setInline.of(null) });
     } else {
       view.dispatch({ effects: setInline.of({ ...cur, phase: "diff", hunks, runId: null }) });
@@ -250,7 +266,7 @@ async function runInline(view: EditorView, prompt: string) {
     }
   } catch (e) {
     if (get(view)?.runId === runId) {
-      toast(`Claude: ${errMsg(e)}`, "error");
+      toast(`${meta.short}: ${errMsg(e)}`, "error");
       flashKepi("error", 4000);
       view.dispatch({ effects: setInline.of(null) });
     }

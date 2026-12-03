@@ -287,3 +287,78 @@ export function killAllAgy() {
   for (const s of sessions.values()) killTree(s.child);
   sessions.clear();
 }
+
+const onceRuns = new Map<string, () => void>();
+
+/** Satu permintaan tanpa percakapan (mode plan baca saja) lewat Antigravity `agy`. */
+export function agyOnce(runId: string, cwd: string, prompt: string, binOverride?: string): Promise<string> {
+  const bin = binOverride ?? findAgy();
+  if (!bin) throw new Error("Antigravity belum terpasang.");
+  const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
+  const args = agyArgs({ cwd: dir, model: null, effort: null, mode: "plan", resume: null });
+  const sp = spawnable(bin, args);
+  return new Promise((resolve, reject) => {
+    const child = spawn(sp.cmd, sp.args, { cwd: dir, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+    let text = "";
+    const stepTexts = new Map<string, string>();
+    let stderr = "";
+    let settled = false;
+    const finish = (err: Error | null, value?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      onceRuns.delete(runId);
+      killTree(child);
+      if (err) reject(err);
+      else resolve(value ?? "");
+    };
+    onceRuns.set(runId, () => finish(new Error("Dibatalkan.")));
+    const timer = setTimeout(() => finish(new Error("Antigravity tidak menjawab dalam 3 menit.")), 180_000);
+    readline.createInterface({ input: child.stdout! }).on("line", (line) => {
+      try {
+        const ev = JSON.parse(line);
+        if (ev.event === "step_update") {
+          const u = ev.step_update ?? {};
+          if (u.step_type === "agent_response") {
+            const id = String(u.step_index ?? "0");
+            if (u.text_delta) stepTexts.set(id, (stepTexts.get(id) ?? "") + String(u.text_delta));
+            if (u.state === "DONE") text = stepTexts.get(id) ?? text;
+          }
+        } else if (ev.event === "result") {
+          const r = ev.result ?? {};
+          if (r.status === "SUCCESS") finish(null, (text || [...stepTexts.values()].pop() || "").replace(/\n$/, ""));
+          else finish(new Error(r.error || "Antigravity berhenti dengan error."));
+        }
+      } catch {
+        if (isAuthText(line)) {
+          authFailed = true;
+          finish(new Error("Antigravity: authentication required. Masuk dulu dengan akun Google (klik Masuk di panel)."));
+        }
+      }
+    });
+    child.stderr?.on("data", (b: Buffer) => {
+      const t = b.toString("utf8");
+      if (stderr.length < 4000) stderr += t;
+      if (isAuthText(t)) {
+        authFailed = true;
+        finish(new Error("Antigravity: authentication required. Masuk dulu dengan akun Google (klik Masuk di panel)."));
+      }
+    });
+    child.on("error", (e) => finish(e));
+    child.on("close", (code) => {
+      if (!settled) {
+        if (code === 0 && (text || stepTexts.size)) finish(null, (text || [...stepTexts.values()].pop() || "").replace(/\n$/, ""));
+        else finish(new Error(stderr.trim() || `Antigravity keluar dengan kode ${code}.`));
+      }
+    });
+    child.stdin?.on("error", () => {});
+    child.stdin?.write(JSON.stringify({ event: "user", message: { content: prompt } }) + "\n");
+    child.stdin?.end();
+  });
+}
+
+export function agyOnceCancel(runId: string): boolean {
+  const c = onceRuns.get(runId);
+  c?.();
+  return !!c;
+}

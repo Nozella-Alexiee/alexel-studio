@@ -15,6 +15,10 @@ export interface DbConnection {
   /** Berkas SQLite. */
   file?: string;
   ssl?: boolean;
+  /** Verifikasi sertifikat SSL server (CA) pada Postgres; false/kosong menerima sertifikat self-signed. */
+  sslVerify?: boolean;
+  /** Konten PEM atau path berkas sertifikat CA kustom untuk SSL Postgres. */
+  sslCa?: string;
   readOnly?: boolean;
   /** Tanda lingkungan: produksi ditandai merah di UI. */
   env?: "dev" | "staging" | "prod";

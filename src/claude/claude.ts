@@ -1,63 +1,368 @@
-// Percakapan dengan Claude Code CLI (seperti ekstensi Claude Code di VS Code).
-// Satu proses stream-json per percakapan: teks mengalir per token, permintaan izin muncul
-// sebagai kartu di panel, dan model / mode izin bisa diganti tanpa memulai ulang.
+// Percakapan & manajemen multi-tab sesi agen AI (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK).
+// Setiap tab memiliki kunci sesi (`chatKey`), riwayat pesan, checkpoint, dan opsi isolasi Git Worktree
+// yang bisa berjalan paralel di latar belakang.
 
+import { create } from "zustand";
+import { agentInfo, type AgentInfo, type AgentMode } from "../agents/registry";
 import * as docs from "../editor/documents";
+import { tl } from "../i18n";
 import { api, errMsg, on } from "../lib/ipc";
 import { basename, relative, uiPath } from "../lib/paths";
-import type { ClaudeContent, ClaudePermMode } from "../lib/types";
-import { agentInfo, type AgentId } from "../agents/registry";
-import { activeTab, ask, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type Problem } from "../state/store";
+import type { ClaudeContent, ClaudeModel, ClaudePermMode } from "../lib/types";
+import { activeTab, ask, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type ChatUsage, type Problem } from "../state/store";
+import { byokGetConfig, worktreeCreate, type ActiveAgentId, type WorktreeInfo } from "./agentIpc";
 import { claudeEffortLevels, claudeModesAvailable, selectedModel } from "./options";
-import { tl } from "../i18n";
 
-/**
- * Event JSON mentah dari CLI agen (stream-json / ACP). Bentuknya tidak dijamin antar versi CLI,
- * jadi setiap akses di bawah dicek di tempat (`?.`, `typeof`, `Array.isArray`).
- */
+export type { ActiveAgentId, WorktreeInfo };
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- batas protokol eksternal, divalidasi di tempat
 type Wire = any;
+
+export const BYOK_MODES: AgentMode[] = [
+  { id: "default", label: tl("Tanya dulu"), hint: tl("Agen meminta izin di panel sebelum mengedit berkas atau menjalankan perintah.") },
+  { id: "acceptEdits", label: tl("Edit otomatis"), hint: tl("Edit berkas langsung diterapkan. Perintah shell tetap ditanyakan dulu.") },
+  { id: "plan", label: tl("Rencana"), hint: tl("Agen hanya membaca dan menyusun rencana, tanpa mengubah apa pun.") },
+  { id: "auto", label: tl("Otomatis"), hint: tl("Edit dan perintah workspace aman berjalan otomatis.") },
+];
+
+export function agentMeta(id: string, byokProfileName?: string | null): AgentInfo | (Omit<AgentInfo, "id"> & { id: "byok" }) {
+  if (id === "byok") {
+    return {
+      id: "byok",
+      name: byokProfileName ? `BYOK · ${byokProfileName}` : "BYOK / Local LLM",
+      short: byokProfileName || "BYOK",
+      vendor: "API / Local",
+      description: tl("Gunakan Ollama, LM Studio, OpenAI, Anthropic, atau Gemini dengan API key sendiri."),
+      caps: { models: true, effort: false, modes: BYOK_MODES, history: true, images: true },
+    };
+  }
+  return agentInfo(id);
+}
+
+// ---------------- Multi-Tab Session Store ----------------
+
+export interface AgentSessionTab {
+  key: string;
+  title: string;
+  agent: ActiveAgentId;
+  byokProfileId?: string | null;
+  worktree: WorktreeInfo | null;
+  chat: ChatMessage[];
+  chatRunning: boolean;
+  chatSession: string | null;
+  chatHistoryOpen: boolean;
+  chatTouched: Record<string, { path: string; created: boolean }[]>;
+  chatUsage: ChatUsage | null;
+  claudeModels: ClaudeModel[];
+  claudeUltracodeAvailable: boolean;
+  claudeFastInfo: { state: string; reason?: string } | null;
+  claudeActiveModel: string | null;
+  claudeCommands: { name: string; description: string }[];
+  agentModes: { id: string; label: string; hint: string }[];
+  pendingNote: string | null;
+  unread: boolean;
+  hasPendingPerm: boolean;
+  createdAt: number;
+}
+
+let tabCounter = 1;
+
+function makeTab(opts: { key?: string; title?: string; agent?: ActiveAgentId; worktree?: WorktreeInfo | null; byokProfileId?: string | null } = {}): AgentSessionTab {
+  const key = opts.key || newChatKey();
+  return {
+    key,
+    title: opts.title?.trim() || tl("Sesi {n}", { n: tabCounter++ }),
+    agent: opts.agent ?? (getState().settings.agent as ActiveAgentId),
+    byokProfileId: opts.byokProfileId ?? null,
+    worktree: opts.worktree ?? null,
+    chat: [],
+    chatRunning: false,
+    chatSession: null,
+    chatHistoryOpen: false,
+    chatTouched: {},
+    chatUsage: null,
+    claudeModels: [],
+    claudeUltracodeAvailable: false,
+    claudeFastInfo: null,
+    claudeActiveModel: null,
+    claudeCommands: [],
+    agentModes: [],
+    pendingNote: null,
+    unread: false,
+    hasPendingPerm: false,
+    createdAt: Date.now(),
+  };
+}
+
+interface AgentSessionsStore {
+  tabs: AgentSessionTab[];
+  activeTabKey: string;
+  byokProfileId: string | null;
+  byokProfileName: string | null;
+}
+
+const initialKey = getState().chatKey;
+export const useAgentSessions = create<AgentSessionsStore>(() => ({
+  tabs: [makeTab({ key: initialKey, agent: getState().settings.agent as ActiveAgentId })],
+  activeTabKey: initialKey,
+  byokProfileId: null,
+  byokProfileName: null,
+}));
+
+let syncingStore = false;
+let lastObservedRoot = getState().root;
+let lastObservedAgent: string = getState().settings.agent;
+
+function findTab(key: string): AgentSessionTab | undefined {
+  return useAgentSessions.getState().tabs.find((t) => t.key === key);
+}
+
+export function activeSessionTab(): AgentSessionTab {
+  const st = useAgentSessions.getState();
+  return st.tabs.find((t) => t.key === st.activeTabKey) ?? st.tabs[0];
+}
+
+function syncMainStoreFromTab(tab: AgentSessionTab) {
+  syncingStore = true;
+  try {
+    setState((s) => ({
+      chat: tab.chat,
+      chatKey: tab.key,
+      chatRunning: tab.chatRunning ? tab.key : null,
+      chatSession: tab.chatSession,
+      chatHistoryOpen: tab.chatHistoryOpen,
+      chatTouched: tab.chatTouched,
+      chatUsage: tab.chatUsage,
+      claudeModels: tab.claudeModels,
+      claudeUltracodeAvailable: tab.claudeUltracodeAvailable,
+      claudeFastInfo: tab.claudeFastInfo,
+      claudeActiveModel: tab.claudeActiveModel,
+      claudeCommands: tab.claudeCommands,
+      agentModes: tab.agentModes,
+      settings: tab.agent !== s.settings.agent ? { ...s.settings, agent: tab.agent as typeof s.settings.agent } : s.settings,
+    }));
+    lastObservedAgent = tab.agent;
+  } finally {
+    syncingStore = false;
+  }
+}
+
+function patchTab(key: string, patch: Partial<AgentSessionTab> | ((t: AgentSessionTab) => Partial<AgentSessionTab>)) {
+  let updated: AgentSessionTab | null = null;
+  useAgentSessions.setState((st) => ({
+    tabs: st.tabs.map((t) => {
+      if (t.key !== key) return t;
+      const p = typeof patch === "function" ? patch(t) : patch;
+      updated = { ...t, ...p };
+      return updated;
+    }),
+  }));
+  if (updated && useAgentSessions.getState().activeTabKey === key) {
+    const tab = updated as AgentSessionTab;
+    syncingStore = true;
+    try {
+      setState({
+        chat: tab.chat,
+        chatKey: tab.key,
+        chatRunning: tab.chatRunning ? tab.key : null,
+        chatSession: tab.chatSession,
+        chatHistoryOpen: tab.chatHistoryOpen,
+        chatTouched: tab.chatTouched,
+        chatUsage: tab.chatUsage,
+        claudeModels: tab.claudeModels,
+        claudeUltracodeAvailable: tab.claudeUltracodeAvailable,
+        claudeFastInfo: tab.claudeFastInfo,
+        claudeActiveModel: tab.claudeActiveModel,
+        claudeCommands: tab.claudeCommands,
+        agentModes: tab.agentModes,
+      });
+    } finally {
+      syncingStore = false;
+    }
+  }
+}
+
+// Pantau perubahan project (`root`) atau pergantian agen eksternal dari Pengaturan/Ekstensi.
+useStore.subscribe((s) => {
+  if (syncingStore) return;
+  if (s.root !== lastObservedRoot) {
+    lastObservedRoot = s.root;
+    lastObservedAgent = s.settings.agent;
+    const prevTabs = useAgentSessions.getState().tabs;
+    for (const t of prevTabs) {
+      const c = convs.get(t.key);
+      if (c) c.closing = true;
+      void api.agentClose(t.agent, t.key).catch(() => {});
+      convs.delete(t.key);
+      warmed.delete(t.key);
+    }
+    tabCounter = 1;
+    const fresh = makeTab({ key: s.chatKey, agent: s.settings.agent as ActiveAgentId });
+    useAgentSessions.setState({ tabs: [fresh], activeTabKey: fresh.key });
+    return;
+  }
+  if (s.settings.agent !== lastObservedAgent) {
+    lastObservedAgent = s.settings.agent;
+    const cur = activeSessionTab();
+    if (cur && cur.agent !== s.settings.agent) {
+      patchTab(cur.key, {
+        agent: s.settings.agent as ActiveAgentId,
+        claudeModels: [],
+        claudeCommands: [],
+        claudeActiveModel: null,
+        agentModes: [],
+        chatSession: null,
+      });
+    }
+  }
+});
+
+export function effectiveCwd(key?: string): string {
+  const tab = key ? findTab(key) : activeSessionTab();
+  return tab?.worktree?.path || getState().root || "";
+}
+
+export async function refreshByokMeta() {
+  try {
+    const pub = await byokGetConfig();
+    const prof = pub.profiles.find((p) => p.id === pub.activeProfileId) ?? pub.profiles[0] ?? null;
+    useAgentSessions.setState({
+      byokProfileId: prof?.id ?? null,
+      byokProfileName: prof?.name ?? null,
+    });
+  } catch {
+    /* abaikan bila backend belum siap */
+  }
+}
+
+export function switchAgentTab(key: string) {
+  const tab = findTab(key);
+  if (!tab) return;
+  useAgentSessions.setState((st) => ({
+    activeTabKey: key,
+    tabs: st.tabs.map((t) => (t.key === key ? { ...t, unread: false } : t)),
+  }));
+  syncMainStoreFromTab({ ...tab, unread: false });
+  if (!getState().agentStatus[tab.agent]) void detectAgent(tab.agent);
+  if (tab.agent === "claude" || tab.agent === "byok") void warmClaude();
+}
+
+export function createAgentTab(opts: { agent?: ActiveAgentId; title?: string; worktree?: WorktreeInfo | null; byokProfileId?: string | null } = {}): string {
+  const cur = activeSessionTab();
+  const tab = makeTab({
+    agent: opts.agent ?? cur?.agent ?? (getState().settings.agent as ActiveAgentId),
+    title: opts.title,
+    worktree: opts.worktree ?? null,
+    byokProfileId: opts.byokProfileId ?? null,
+  });
+  useAgentSessions.setState((st) => ({ tabs: [...st.tabs, tab], activeTabKey: tab.key }));
+  syncMainStoreFromTab(tab);
+  if (tab.agent === "claude" || tab.agent === "byok") void warmClaude();
+  return tab.key;
+}
+
+export async function createWorktreeTab(label?: string): Promise<string | null> {
+  const root = getState().root;
+  if (!root) {
+    toast(tl("Buka folder project dulu."), "info");
+    return null;
+  }
+  try {
+    const wt = await worktreeCreate(root, label);
+    const title = label?.trim() || wt.branch.replace(/^alexel\//, "").slice(0, 24);
+    const key = createAgentTab({ title, worktree: wt });
+    toast(tl("Worktree siap: {branch}", { branch: wt.branch }), "success");
+    return key;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return null;
+  }
+}
+
+export function updateTabWorktree(key: string, worktree: WorktreeInfo | null) {
+  patchTab(key, { worktree });
+}
+
+export function renameAgentTab(key: string, title: string) {
+  const clean = title.trim().slice(0, 40);
+  if (clean) patchTab(key, { title: clean });
+}
+
+export function closeAgentTab(key: string) {
+  const st = useAgentSessions.getState();
+  const idx = st.tabs.findIndex((t) => t.key === key);
+  if (idx < 0) return;
+  const target = st.tabs[idx];
+  const c = convs.get(key);
+  if (c) c.closing = true;
+  void api.agentClose(target.agent, key).catch(() => {});
+  convs.delete(key);
+  warmed.delete(key);
+
+  if (st.tabs.length <= 1) {
+    const fresh = makeTab({ agent: target.agent });
+    useAgentSessions.setState({ tabs: [fresh], activeTabKey: fresh.key });
+    syncMainStoreFromTab(fresh);
+    return;
+  }
+  const remaining = st.tabs.filter((t) => t.key !== key);
+  const nextActive = st.activeTabKey === key ? remaining[Math.min(idx, remaining.length - 1)] : remaining.find((t) => t.key === st.activeTabKey) ?? remaining[0];
+  useAgentSessions.setState({ tabs: remaining, activeTabKey: nextActive.key });
+  if (st.activeTabKey === key) syncMainStoreFromTab(nextActive);
+}
+
+// ---------------- Pesan & State Per-Tab ----------------
 
 let listening = false;
 let msgId = 0;
 const nid = () => `m${Date.now()}-${++msgId}`;
 
-function push(m: Omit<ChatMessage, "id" | "time">): string {
+function tabChat(key: string): ChatMessage[] {
+  return findTab(key)?.chat ?? getState().chat;
+}
+
+function pushTo(key: string, m: Omit<ChatMessage, "id" | "time">): string {
   const id = nid();
-  setState((s) => ({ chat: [...s.chat, { ...m, id, time: Date.now() }] }));
+  const msg: ChatMessage = { ...m, id, time: Date.now() };
+  const isBg = useAgentSessions.getState().activeTabKey !== key;
+  patchTab(key, (t) => ({
+    chat: [...t.chat, msg],
+    unread: isBg && (m.role === "assistant" || m.role === "error" || m.role === "permission") ? true : t.unread,
+    hasPendingPerm: m.role === "permission" && m.perm?.state === "pending" ? true : t.hasPendingPerm,
+  }));
   return id;
 }
 
-function update(id: string, patch: Partial<ChatMessage> | ((m: ChatMessage) => Partial<ChatMessage>)) {
-  setState((s) => ({ chat: s.chat.map((m) => (m.id === id ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m)) }));
+function updateIn(key: string, id: string, patch: Partial<ChatMessage> | ((m: ChatMessage) => Partial<ChatMessage>)) {
+  patchTab(key, (t) => {
+    const nextChat = t.chat.map((m) => (m.id === id ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m));
+    return {
+      chat: nextChat,
+      hasPendingPerm: nextChat.some((m) => m.perm?.state === "pending"),
+    };
+  });
 }
 
-const findMsg = (id: string) => getState().chat.find((m) => m.id === id);
+const findMsgIn = (key: string, id: string) => tabChat(key).find((m) => m.id === id);
 
 /** Keadaan satu giliran jawaban. */
 interface Turn {
   started: number;
-  /** id pesan API → id gelembung teks (urut sesuai blok teks). */
   streamed: Map<string, string[]>;
-  /** blok yang sedang mengalir di pesan API saat ini: index blok → id gelembung. */
   blocks: Map<number, string>;
   texts: Map<string, string>;
   curMsg: string | null;
-  /** jumlah blok teks dari event "assistant" per pesan API. */
   seen: Map<string, number>;
   lastBubble: string | null;
   errored: boolean;
   context: number;
-  /** Id giliran (checkpoint berkas). */
   id: string;
 }
 
 /** Keadaan per proses percakapan (kunci = chatKey). */
 interface Conv {
   turn: Turn | null;
-  /** tool_use id → id pesan alat. */
   tools: Map<string, string>;
-  /** Biaya yang sudah terhitung dari proses sebelumnya (sesi yang dilanjutkan di proses baru). */
   costBase: number;
   lastCost: number;
   closing: boolean;
@@ -68,7 +373,7 @@ const convs = new Map<string, Conv>();
 function conv(key: string): Conv {
   let c = convs.get(key);
   if (!c) {
-    const prev = getState().chatUsage?.cost ?? 0;
+    const prev = findTab(key)?.chatUsage?.cost ?? 0;
     c = { turn: null, tools: new Map(), costBase: prev, lastCost: 0, closing: false };
     convs.set(key, c);
   }
@@ -79,21 +384,21 @@ const newTurn = (): Turn => ({ id: `t${Date.now().toString(36)}-${Math.random().
 
 // ---------------- Teks alat ----------------
 
-export function toolTarget(name: string, input: Record<string, unknown> | undefined): string {
-  const root = getState().root ?? "";
+export function toolTarget(name: string, input: Record<string, unknown> | undefined, cwd?: string): string {
+  const root = cwd ?? effectiveCwd();
   const raw = (input?.file_path ?? input?.notebook_path ?? input?.path ?? input?.pattern ?? input?.url ?? input?.query ?? "") as string;
   if (name === "Bash") return String(input?.command ?? "");
   const f = typeof raw === "string" ? uiPath(raw) : "";
   return f ? (f.startsWith("/") || /^[A-Za-z]:/.test(f) ? relative(root, f) : f) : "";
 }
 
-export function describeTool(name: string, input: Record<string, unknown> | undefined): string {
+export function describeTool(name: string, input: Record<string, unknown> | undefined, cwd?: string): string {
   const verbs: Record<string, string> = {
     Read: tl("Membaca"), Grep: tl("Mencari"), Glob: tl("Mencari berkas"), Bash: tl("Menjalankan"), Edit: tl("Mengedit"), MultiEdit: tl("Mengedit"), Write: tl("Menulis"),
     NotebookEdit: tl("Mengedit notebook"), WebFetch: tl("Membuka"), WebSearch: tl("Mencari di web"), Task: tl("Menjalankan sub-agen"), Agent: tl("Menjalankan sub-agen"),
     TodoWrite: tl("Mencatat rencana"), ExitPlanMode: tl("Menyerahkan rencana"), AskUserQuestion: tl("Bertanya"), ApplyPatch: tl("Mengubah"), MCP: tl("Memakai alat"),
   };
-  const target = name === "Bash" ? "" : toolTarget(name, input);
+  const target = name === "Bash" ? "" : toolTarget(name, input, cwd);
   return `${verbs[name] ?? tl("Memakai {name}", { name })}${target ? ` ${target}` : ""}`;
 }
 
@@ -105,10 +410,10 @@ function resultText(content: unknown): string {
 
 const stripTags = (t: string) => t.replace(/<\/?local-command-std(out|err)>/g, "").trim();
 
-// ---------------- Event dari CLI ----------------
+// ---------------- Event dari CLI / Driver ----------------
 
 function handleLine(key: string, line: string) {
-  if (key !== getState().chatKey) return;
+  if (!findTab(key)) return;
   let ev: Wire;
   try {
     ev = JSON.parse(line);
@@ -122,22 +427,28 @@ function handleLine(key: string, line: string) {
     case "control_request":
       return onControlRequest(key, ev);
     case "control_cancel_request":
-      for (const m of getState().chat) {
+      for (const m of tabChat(key)) {
         const p = m.perm;
-        if (p && p.requestId === ev.request_id && p.state === "pending") update(m.id, { perm: { ...p, state: "expired" } });
+        if (p && p.requestId === ev.request_id && p.state === "pending") updateIn(key, m.id, { perm: { ...p, state: "expired" } });
       }
       return;
     case "system":
-      if (ev.subtype === "init") setState({ chatSession: ev.session_id ?? getState().chatSession, claudeActiveModel: ev.model ?? null, claudeFastInfo: typeof ev.fast_mode_state === "string" ? { state: ev.fast_mode_state, reason: ev.fast_mode_disabled_reason } : null });
+      if (ev.subtype === "init") {
+        patchTab(key, (t) => ({
+          chatSession: ev.session_id ?? t.chatSession,
+          claudeActiveModel: ev.model ?? null,
+          claudeFastInfo: typeof ev.fast_mode_state === "string" ? { state: ev.fast_mode_state, reason: ev.fast_mode_disabled_reason } : null,
+        }));
+      }
       return;
     case "stream_event":
-      if (!ev.parent_tool_use_id && c.turn) onStream(c.turn, ev.event);
+      if (!ev.parent_tool_use_id && c.turn) onStream(key, c.turn, ev.event);
       return;
     case "assistant":
-      if (!ev.parent_tool_use_id) onAssistant(c, ev.message);
+      if (!ev.parent_tool_use_id) onAssistant(key, c, ev.message);
       return;
     case "user":
-      if (!ev.parent_tool_use_id) onUser(c, ev.message);
+      if (!ev.parent_tool_use_id) onUser(key, c, ev.message);
       return;
     case "result":
       return onResult(key, c, ev);
@@ -146,14 +457,14 @@ function handleLine(key: string, line: string) {
 
 function onControlResponse(key: string, r: Wire) {
   if (!r) return;
+  const tab = findTab(key);
+  if (!tab) return;
   if (r.request_id === `init-${key}`) {
     const res = r.response ?? {};
     const models = Array.isArray(res.models) ? res.models.filter((m: Wire) => typeof m?.value === "string" && typeof m?.displayName === "string") : [];
     const commands = Array.isArray(res.commands) ? res.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
     const modes = Array.isArray(res.modes) ? res.modes.filter((m: Wire) => typeof m?.id === "string").map((m: Wire) => ({ id: m.id, label: String(m.label ?? m.id), hint: String(m.hint ?? "") })) : [];
-    setState({ claudeModels: models, claudeCommands: commands, agentModes: modes });
-    // Model baru dimuat: perbarui daftar pilihan yang valid (mis. mode auto hanya untuk model yang mendukung).
-    // Proses baru (sesi dilanjutkan) menghitung biaya dari nol lagi.
+    patchTab(key, { claudeModels: models, claudeCommands: commands, agentModes: modes });
     const c = conv(key);
     c.costBase += c.lastCost;
     c.lastCost = 0;
@@ -161,40 +472,41 @@ function onControlResponse(key: string, r: Wire) {
   }
   if (r.request_id === `cmds-${key}`) {
     const commands = Array.isArray(r.response?.commands) ? r.response.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
-    setState({ claudeCommands: commands });
+    patchTab(key, { claudeCommands: commands });
     return;
   }
   if (r.request_id === `settings-${key}`) {
-    // get_settings: apakah Ultracode bisa aktif untuk akun/model ini.
-    setState({ claudeUltracodeAvailable: r.response?.applied?.ultracodeAvailable === true });
+    patchTab(key, { claudeUltracodeAvailable: r.response?.applied?.ultracodeAvailable === true });
     return;
   }
   if (r.subtype === "error") {
-    toast(`Claude: ${r.error ?? tl("permintaan ditolak")}`, "error");
+    const name = agentMeta(tab.agent, useAgentSessions.getState().byokProfileName).short;
+    toast(`${name}: ${r.error ?? tl("permintaan ditolak")}`, "error");
     void import("../app/output").then((m) => m.logOutput("Agen AI", tl("Kontrol ditolak: {error}", { error: r.error ?? "?" })));
   }
 }
 
 function onControlRequest(key: string, ev: Wire) {
   const req = ev.request ?? {};
+  const tab = findTab(key);
+  const agent = tab?.agent ?? agentNow();
   if (req.subtype !== "can_use_tool") {
-    // hook / MCP dari host tidak didukung: jawab supaya CLI tidak menunggu.
-    void api.agentControl(agentNow(), key, { type: "control_response", response: { subtype: "error", request_id: ev.request_id, error: "Not supported by Alexel Studio." } }).catch(() => {});
+    void api.agentControl(agent, key, { type: "control_response", response: { subtype: "error", request_id: ev.request_id, error: "Not supported by Alexel Studio." } }).catch(() => {});
     return;
   }
   const c = conv(key);
   const toolMsg = req.tool_use_id ? c.tools.get(req.tool_use_id) : undefined;
-  if (toolMsg) update(toolMsg, (m) => ({ tool: m.tool ? { ...m.tool, status: "running" } : m.tool, meta: tl("menunggu izin") }));
-  push({
+  if (toolMsg) updateIn(key, toolMsg, (m) => ({ tool: m.tool ? { ...m.tool, status: "running" } : m.tool, meta: tl("menunggu izin") }));
+  pushTo(key, {
     role: "permission",
-    text: describeTool(req.tool_name, req.input),
+    text: describeTool(req.tool_name, req.input, effectiveCwd(key)),
     perm: { requestId: ev.request_id, toolName: req.tool_name, input: req.input ?? {}, suggestions: req.permission_suggestions, state: "pending" },
   });
   if (c.turn) c.turn.lastBubble = null;
   void import("../components/CrabMascot").then((m) => m.flashKepi("melambai", 2500));
 }
 
-function onStream(t: Turn, e: Wire) {
+function onStream(key: string, t: Turn, e: Wire) {
   if (!e) return;
   if (e.type === "message_start") {
     t.curMsg = e.message?.id ?? null;
@@ -204,7 +516,7 @@ function onStream(t: Turn, e: Wire) {
   } else if (e.type === "content_block_delta" && e.delta?.type === "text_delta" && t.curMsg) {
     let id = t.blocks.get(e.index);
     if (!id) {
-      id = push({ role: "assistant", text: "" });
+      id = pushTo(key, { role: "assistant", text: "" });
       t.blocks.set(e.index, id);
       const list = t.streamed.get(t.curMsg) ?? [];
       list.push(id);
@@ -213,51 +525,53 @@ function onStream(t: Turn, e: Wire) {
     const text = (t.texts.get(id) ?? "") + e.delta.text;
     t.texts.set(id, text);
     t.lastBubble = id;
-    update(id, { text });
+    updateIn(key, id, { text });
   }
 }
 
-function onAssistant(c: Conv, message: Wire) {
+function onAssistant(key: string, c: Conv, message: Wire) {
   const t = c.turn;
   const apiId: string = message?.id ?? "";
+  const cwd = effectiveCwd(key);
   for (const part of message?.content ?? []) {
     if (part.type === "text" && part.text) {
       const n = t?.seen.get(apiId) ?? 0;
       t?.seen.set(apiId, n + 1);
       const bubble = t?.streamed.get(apiId)?.[n];
-      if (bubble) update(bubble, { text: part.text });
+      if (bubble) updateIn(key, bubble, { text: part.text });
       else {
-        const id = push({ role: "assistant", text: part.text });
+        const id = pushTo(key, { role: "assistant", text: part.text });
         if (t) t.lastBubble = id;
       }
     } else if (part.type === "tool_use") {
       if (part.name === "TodoWrite") {
-        upsertTodo(part.input);
+        upsertTodo(key, part.input);
         continue;
       }
       if (part.id && c.tools.has(part.id)) continue;
       const tool: ChatTool = { useId: part.id, name: part.name, input: part.input ?? {}, status: "running" };
-      const id = push({ role: "tool", text: describeTool(part.name, part.input), tool });
+      const id = pushTo(key, { role: "tool", text: describeTool(part.name, part.input, cwd), tool });
       if (part.id) c.tools.set(part.id, id);
       if (t) t.lastBubble = null;
     }
   }
 }
 
-function upsertTodo(input: Wire) {
+function upsertTodo(key: string, input: Wire) {
   const todos = Array.isArray(input?.todos) ? input.todos : [];
   const text = JSON.stringify(todos.map((x: Wire) => ({ content: String(x?.content ?? ""), status: String(x?.status ?? "pending") })));
-  const last = [...getState().chat].reverse().find((m) => m.role === "todo");
-  if (last && getState().chat.indexOf(last) >= getState().chat.length - 12) update(last.id, { text });
-  else push({ role: "todo", text });
+  const chat = tabChat(key);
+  const last = [...chat].reverse().find((m) => m.role === "todo");
+  if (last && chat.indexOf(last) >= chat.length - 12) updateIn(key, last.id, { text });
+  else pushTo(key, { role: "todo", text });
 }
 
 const DENIED = /permission|denied|rejected|not allowed|user (said no|doesn't want|declined)|menolak|ditolak/i;
 
-function onUser(c: Conv, message: Wire) {
+function onUser(key: string, c: Conv, message: Wire) {
   const content = message?.content;
   if (typeof content === "string") {
-    if (/<local-command-std(out|err)>/.test(content)) push({ role: "info", text: stripTags(content) });
+    if (/<local-command-std(out|err)>/.test(content)) pushTo(key, { role: "info", text: stripTags(content) });
     return;
   }
   for (const part of content ?? []) {
@@ -266,58 +580,66 @@ function onUser(c: Conv, message: Wire) {
     if (!msg) continue;
     const raw = resultText(part.content);
     const status: ChatTool["status"] = part.is_error ? (DENIED.test(raw) ? "denied" : "error") : "ok";
-    update(msg, (m) => ({ tool: m.tool ? { ...m.tool, status, result: raw.slice(0, 4000) } : m.tool, meta: status === "denied" ? tl("ditolak") : status === "error" ? raw.slice(0, 200) : undefined }));
+    updateIn(key, msg, (m) => ({ tool: m.tool ? { ...m.tool, status, result: raw.slice(0, 4000) } : m.tool, meta: status === "denied" ? tl("ditolak") : status === "error" ? raw.slice(0, 200) : undefined }));
   }
 }
 
 /** Turn/proses selesai: izin yang belum dijawab kedaluwarsa, alat yang belum selesai ditutup. */
-function settleCards(ok = false) {
-  for (const m of getState().chat) if (m.perm?.state === "pending") update(m.id, { perm: { ...m.perm, state: "expired" } });
-  for (const m of getState().chat) if (m.tool?.status === "running") update(m.id, ok ? { tool: { ...m.tool, status: "ok" } } : { tool: { ...m.tool, status: "error" }, meta: tl("terhenti") });
+function settleCards(key: string, ok = false) {
+  for (const m of tabChat(key)) if (m.perm?.state === "pending") updateIn(key, m.id, { perm: { ...m.perm, state: "expired" } });
+  for (const m of tabChat(key)) if (m.tool?.status === "running") updateIn(key, m.id, ok ? { tool: { ...m.tool, status: "ok" } } : { tool: { ...m.tool, status: "error" }, meta: tl("terhenti") });
 }
 
 /** Giliran selesai: kartu "berkas berubah" (tinjau / pulihkan) bila agen mengubah berkas. */
 function pushChanges(key: string, turnId: string | undefined) {
-  if (!turnId || key !== getState().chatKey) return;
-  const files = getState().chatTouched[turnId];
-  if (!files?.length || getState().chat.some((m) => m.changes?.turnId === turnId)) return;
-  push({ role: "changes", text: "", changes: { turnId, key, files } });
-  void import("../editor/agentReview").then((m) => m.reviewOpenFiles(files, key));
+  const tab = findTab(key);
+  if (!turnId || !tab) return;
+  const files = tab.chatTouched[turnId];
+  if (!files?.length || tab.chat.some((m) => m.changes?.turnId === turnId)) return;
+  pushTo(key, { role: "changes", text: "", changes: { turnId, key, files } });
+  if (useAgentSessions.getState().activeTabKey === key) {
+    void import("../editor/agentReview").then((m) => m.reviewOpenFiles(files, key, effectiveCwd(key)));
+  }
 }
 
 function onResult(key: string, c: Conv, ev: Wire) {
+  const tab = findTab(key);
+  if (!tab) return;
   const t = c.turn;
   c.turn = null;
   pushChanges(key, t?.id);
-  if (key === getState().chatKey) settleCards(!(ev.is_error || String(ev.subtype ?? "").startsWith("error")));
+  const errored = !!(ev.is_error || String(ev.subtype ?? "").startsWith("error"));
+  settleCards(key, !errored);
   if (c.cancelTimer) clearTimeout(c.cancelTimer);
-  if (getState().chatRunning === key) setState({ chatRunning: null });
-  if (ev.session_id) setState({ chatSession: ev.session_id });
-  // Biaya & konteks
   if (typeof ev.total_cost_usd === "number") c.lastCost = ev.total_cost_usd;
-  const model = getState().claudeActiveModel;
+  const model = tab.claudeActiveModel;
   const mu = ev.modelUsage && model ? ev.modelUsage[model] : null;
-  const window = mu?.contextWindow ?? getState().chatUsage?.window ?? 200_000;
-  setState({ chatUsage: { cost: c.costBase + c.lastCost, context: t?.context || getState().chatUsage?.context || 0, window } });
+  const window = mu?.contextWindow ?? tab.chatUsage?.window ?? 200_000;
+  patchTab(key, (cur) => ({
+    chatRunning: false,
+    chatSession: ev.session_id || cur.chatSession,
+    chatUsage: { cost: c.costBase + c.lastCost, context: t?.context || cur.chatUsage?.context || 0, window },
+  }));
   const secs = ((ev.duration_ms ?? Date.now() - (t?.started ?? Date.now())) / 1000).toFixed(1);
   const meta = `${tl("{n} dtk", { n: secs })}${ev.num_turns ? ` · ${tl("{n} langkah", { n: ev.num_turns })}` : ""}`;
-  if (ev.is_error || String(ev.subtype ?? "").startsWith("error")) {
-    if (ev.subtype === "error_during_execution" && /interrupt/i.test(String(ev.result ?? "")) ) {
-      push({ role: "info", text: tl("Dihentikan.") });
+  const info = agentMeta(tab.agent, useAgentSessions.getState().byokProfileName);
+  if (errored) {
+    if (ev.subtype === "error_during_execution" && /interrupt/i.test(String(ev.result ?? ""))) {
+      pushTo(key, { role: "info", text: tl("Dihentikan.") });
       return;
     }
-    const text = ev.result || (ev.subtype === "error_max_turns" ? tl("{name} berhenti: batas langkah tercapai.", { name: agentInfo(agentNow()).short }) : tl("{name} berhenti dengan error.", { name: agentInfo(agentNow()).short }));
+    const text = ev.result || (ev.subtype === "error_max_turns" ? tl("{name} berhenti: batas langkah tercapai.", { name: info.short }) : tl("{name} berhenti dengan error.", { name: info.short }));
     const needLogin = isAuthError(text);
-    const hint = needLogin ? "\n\n" + tl("Kamu perlu masuk ke {name} dulu. Klik **Masuk** di atas panel.", { name: agentInfo(agentNow()).name }) : "";
-    if (needLogin) void detectAgent(agentNow()); // status jadi "belum masuk" → panel menampilkan tombol Masuk
-    push({ role: "error", text: text + hint, meta });
+    const hint = needLogin ? "\n\n" + tl("Kamu perlu masuk ke {name} dulu. Klik **Masuk** di atas panel.", { name: info.name }) : "";
+    if (needLogin) void detectAgent(tab.agent);
+    pushTo(key, { role: "error", text: text + hint, meta });
     void import("../components/PenguinMascot").then((m) => m.flashPenguin("error", 6000));
     void import("../components/CrabMascot").then((m) => m.flashKepi("error", 5000));
     return;
   }
-  const bubble = t?.lastBubble ?? [...getState().chat].reverse().find((m) => m.role === "assistant")?.id;
-  if (bubble && findMsg(bubble)?.role === "assistant") update(bubble, { meta });
-  else if (ev.result) push({ role: "assistant", text: ev.result, meta });
+  const bubble = t?.lastBubble ?? [...tabChat(key)].reverse().find((m) => m.role === "assistant")?.id;
+  if (bubble && findMsgIn(key, bubble)?.role === "assistant") updateIn(key, bubble, { meta });
+  else if (ev.result) pushTo(key, { role: "assistant", text: ev.result, meta });
   void import("../components/PenguinMascot").then((m) => m.flashPenguin("sukses", 4000));
   void import("../components/CrabMascot").then((m) => m.flashKepi("sukses", 3500));
 }
@@ -326,11 +648,27 @@ function ensureListeners() {
   if (listening) return;
   listening = true;
   void on<{ run_id: string; line: string }>("agent-event", ({ run_id, line }) => handleLine(run_id, line));
-  void on<{ chat_key: string; turn_id: string; path: string; created: boolean }>("checkpoint-touched", ({ turn_id, path, created }) => {
-    setState((s) => ({ chatTouched: { ...s.chatTouched, [turn_id]: [...(s.chatTouched[turn_id] ?? []).filter((f) => f.path !== path), { path, created }] } }));
+  void on<{ chat_key?: string; turn_id: string; path: string; created: boolean }>("checkpoint-touched", ({ chat_key, turn_id, path, created }) => {
+    const key = chat_key && findTab(chat_key) ? chat_key : useAgentSessions.getState().activeTabKey;
+    const tab = findTab(key);
+    if (!tab) return;
+    const nextList = [...(tab.chatTouched[turn_id] ?? []).filter((f) => f.path !== path), { path, created }];
+    patchTab(key, (t) => ({ chatTouched: { ...t.chatTouched, [turn_id]: nextList } }));
+    // Jika shadow snapshot Git selesai setelah event `result`, perbarui atau tambahkan kartu perubahan.
+    const c = convs.get(key);
+    if (!c?.turn) {
+      const existingCard = tabChat(key).find((m) => m.changes?.turnId === turn_id);
+      if (existingCard) {
+        updateIn(key, existingCard.id, (m) => ({ changes: m.changes ? { ...m.changes, files: nextList } : m.changes }));
+      } else if (tabChat(key).some((m) => m.turn?.id === turn_id)) {
+        pushTo(key, { role: "changes", text: "", changes: { turnId: turn_id, key, files: nextList } });
+      }
+      if (useAgentSessions.getState().activeTabKey === key) {
+        void import("../editor/agentReview").then((m) => m.reviewOpenFiles([{ path: uiPath(path) }], key, effectiveCwd(key)));
+      }
+    }
   });
   void on<{ run_id: string; code: number | null; stderr: string; replaced?: boolean }>("agent-done", ({ run_id, code, stderr, replaced }) => {
-    // Proses lama yang digantikan (mis. effort diganti) tidak memengaruhi percakapan.
     if (replaced) return;
     const c = convs.get(run_id);
     if (c?.cancelTimer) clearTimeout(c.cancelTimer);
@@ -340,22 +678,23 @@ function ensureListeners() {
       c.costBase += c.lastCost;
       c.lastCost = 0;
     }
-    if (run_id !== getState().chatKey) {
+    const tab = findTab(run_id);
+    if (!tab) {
       convs.delete(run_id);
       return;
     }
-    settleCards();
-    const wasRunning = getState().chatRunning === run_id;
-    if (wasRunning) setState({ chatRunning: null });
+    settleCards(run_id);
+    const wasRunning = tab.chatRunning;
+    if (wasRunning) patchTab(run_id, { chatRunning: false });
     if (c?.closing) return;
     if (code === 130) {
-      if (wasRunning) push({ role: "info", text: tl("Dihentikan.") });
+      if (wasRunning) pushTo(run_id, { role: "info", text: tl("Dihentikan.") });
     } else if (code !== 0 && wasRunning && !c?.turn?.errored) {
-      const name = agentInfo(agentNow()).name;
+      const name = agentMeta(tab.agent, useAgentSessions.getState().byokProfileName).name;
       const needLogin = isAuthError(stderr);
       const hint = needLogin ? ` ${tl("Kamu perlu masuk ke {name} dulu.", { name })}` : "";
-      if (needLogin) void detectAgent(agentNow());
-      push({ role: "error", text: `${tl("{name} berhenti (kode {code}).", { name, code: String(code) })}${hint}\n\n${stderr.trim()}`.trim() });
+      if (needLogin) void detectAgent(tab.agent);
+      pushTo(run_id, { role: "error", text: `${tl("{name} berhenti (kode {code}).", { name, code: String(code) })}${hint}\n\n${stderr.trim()}`.trim() });
     }
   });
 }
@@ -375,24 +714,65 @@ export async function detectClaude() {
 }
 
 /** Periksa status agen (terpasang, versi, login). Claude juga mengisi state.claude. */
-export async function detectAgent(agent: AgentId = agentNow()) {
+export async function detectAgent(agent: ActiveAgentId = agentNow()) {
   try {
-    const st = await api.agentStatus(agent, agent === "acp" ? { command: getState().settings.acpCommand } : undefined);
+    const cfg = agent === "acp" ? { command: getState().settings.acpCommand } : agent === "byok" ? { profileId: activeSessionTab().byokProfileId ?? useAgentSessions.getState().byokProfileId ?? undefined } : undefined;
+    const st = await api.agentStatus(agent, cfg);
     if (agent === "claude") setState({ claude: st });
+    if (agent === "byok" && st.plan) useAgentSessions.setState({ byokProfileName: st.plan });
     setState((s) => ({ agentStatus: { ...s.agentStatus, [agent]: st } }));
   } catch (e) {
     setState((s) => ({ agentStatus: { ...s.agentStatus, [agent]: { installed: false, error: errMsg(e) } } }));
   }
 }
 
-/** Ganti agen panel. Percakapan berjalan ditutup; agen baru mulai dari percakapan kosong. */
-export async function selectAgent(agent: AgentId) {
-  if (agent === agentNow()) return;
+/** Ganti agen di tab aktif. Percakapan berjalan ditutup; tab memulai percakapan kosong dengan agen baru. */
+export async function selectAgent(agent: ActiveAgentId) {
+  const tab = activeSessionTab();
+  if (agent === tab.agent && agent === agentNow()) return;
   closeCurrent();
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ agent }, { agentSwitched: true });
-  setState({ chat: [], chatSession: null, chatRunning: null, chatKey: newChatKey(), chatUsage: null, claudeModels: [], claudeCommands: [], claudeActiveModel: null, agentModes: [] });
+  const nextKey = newChatKey();
+  const nextTab: AgentSessionTab = {
+    ...makeTab({ key: nextKey, title: tab.title, agent, worktree: tab.worktree }),
+  };
+  useAgentSessions.setState((st) => ({
+    activeTabKey: nextKey,
+    tabs: st.tabs.map((t) => (t.key === tab.key ? nextTab : t)),
+  }));
+  syncMainStoreFromTab(nextTab);
+  lastObservedAgent = agent;
+  if (agent !== "byok") {
+    const { updateSettings } = await import("../app/actions");
+    updateSettings({ agent }, { agentSwitched: true });
+  }
   await detectAgent(agent);
+  if (agent === "byok") {
+    await refreshByokMeta();
+    await warmClaude();
+  }
+}
+
+/** Segarkan metadata, status login/key, dan daftar model BYOK (termasuk saat tab aktif sudah memakai BYOK). */
+export async function refreshByokSession(opts: { profileId?: string; resetModel?: boolean } = {}) {
+  await refreshByokMeta();
+  const profileId = opts.profileId ?? useAgentSessions.getState().byokProfileId;
+  const tab = activeSessionTab();
+  if (opts.resetModel) {
+    const prefs = getState().settings.agentPrefs;
+    if (prefs.byok?.model && prefs.byok.model !== "default") {
+      const { updateSettings } = await import("../app/actions");
+      updateSettings({ agentPrefs: { ...prefs, byok: { ...prefs.byok, model: "default" } } });
+    }
+  }
+  if (tab?.agent === "byok") {
+    patchTab(tab.key, {
+      byokProfileId: profileId ?? null,
+      ...(opts.resetModel ? { claudeModels: [], claudeActiveModel: null } : {}),
+    });
+    warmed.delete(tab.key);
+  }
+  await detectAgent("byok");
+  if (tab?.agent === "byok") await warmClaude();
 }
 
 /** Perintah pemasangan resmi Claude Code untuk OS ini. */
@@ -401,8 +781,7 @@ export function installCommand(): string {
   return p === "win32" ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash";
 }
 
-/** Buka terminal yang menjalankan `claude auth login`, lalu periksa ulang setelah selesai. */
-const LOGIN_ARGS: Record<AgentId, string> = { claude: "auth login", codex: "login", gemini: "", antigravity: "", acp: "" };
+const LOGIN_ARGS: Record<ActiveAgentId, string> = { claude: "auth login", codex: "login", gemini: "", antigravity: "", acp: "", byok: "" };
 
 export async function loginClaude() {
   const agent = agentNow();
@@ -417,11 +796,11 @@ export async function loginClaude() {
     await detectAgent(agent);
     return;
   }
+  const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
   const info = getState().agentStatus[agent] ?? (agent === "claude" ? getState().claude : null);
-  if (!info?.path) return toast(tl("{name} belum terpasang.", { name: agentInfo(agent).name }));
+  if (!info?.path) return toast(tl("{name} belum terpasang.", { name: meta.name }));
   const { runInTerminal, shellExe } = await import("../app/run");
-  const key = await runInTerminal(`${shellExe(info.path)} ${LOGIN_ARGS[agent]}`.trim(), tl("Masuk ke {name}", { name: agentInfo(agent).short }));
-  // Terminal login ditutup → periksa lagi otomatis (agy tetap terbuka sampai Ctrl+D, jadi juga cek saat jendela kembali fokus).
+  const key = await runInTerminal(`${shellExe(info.path)} ${LOGIN_ARGS[agent]}`.trim(), tl("Masuk ke {name}", { name: meta.short }));
   const unsub = useStore.subscribe((s) => {
     const t = s.terminals.find((x) => x.key === key);
     if (!t || t.status === "exited") {
@@ -458,6 +837,7 @@ const MAX_FILE_CHARS = 60_000;
 /** Bangun teks persis yang akan dikirim ke CLI. */
 export function buildPayload(prompt: string, o: SendOptions): { payload: string; summary: string } {
   const s = getState();
+  const cwd = effectiveCwd();
   const parts: string[] = [];
   const summary: string[] = [];
   const tab = activeTab();
@@ -466,7 +846,7 @@ export function buildPayload(prompt: string, o: SendOptions): { payload: string;
     summary.push(x.label);
   }
   if (tab?.kind === "text") {
-    const rel = s.root ? relative(s.root, tab.id) : tab.id;
+    const rel = cwd ? relative(cwd, tab.id) : tab.id;
     const sel = docs.selectionInfo(s.focusedGroup);
     if (o.includeSelection && sel?.text.trim()) {
       parts.push(`### ${tl("Seleksi dari {file} (baris {from}–{to})", { file: rel, from: sel.from, to: sel.to })}\n\`\`\`\n${sel.text}\n\`\`\``);
@@ -483,24 +863,23 @@ export function buildPayload(prompt: string, o: SendOptions): { payload: string;
   return { payload, summary: summary.join(", ") };
 }
 
-/** Agen percakapan yang sedang aktif. */
-export const agentNow = (): AgentId => getState().settings.agent;
+/** Agen percakapan yang sedang aktif pada tab aktif. */
+export const agentNow = (): ActiveAgentId => activeSessionTab()?.agent ?? (getState().settings.agent as ActiveAgentId);
 
 /** Model / effort / mode yang dipilih untuk agen aktif. */
 export function agentChoice(agent = agentNow()): { model: string; effort: string; mode: string } {
   const st = getState().settings;
   if (agent === "claude") return { model: st.claudeModel, effort: st.claudeEffort, mode: st.claudeMode };
   const p = st.agentPrefs[agent] ?? {};
-  return { model: p.model ?? "default", effort: p.effort ?? "auto", mode: p.mode ?? agentInfo(agent).caps.modes[0]?.id ?? "default" };
+  return { model: p.model ?? "default", effort: p.effort ?? "auto", mode: p.mode ?? agentMeta(agent).caps.modes[0]?.id ?? "default" };
 }
 
-/** Pilihan Claude yang valid untuk model & CLI saat ini (tidak pernah mengirim yang akan dibuang/ditolak CLI). */
+/** Pilihan Claude yang valid untuk model & CLI saat ini. */
 export function effectiveClaudeChoice() {
   const s = getState();
   const c = agentChoice("claude");
   const m = selectedModel(s.claudeModels, c.model);
   const levels = claudeEffortLevels(m, s.claude?.efforts);
-  // Effort tersimpan yang tidak didukung model terpilih: jangan dikirim (UI juga menampilkannya "Otomatis").
   const effort = c.effort !== "auto" && levels && levels.includes(c.effort) ? c.effort : null;
   const allowed = claudeModesAvailable(s.claude, m, s.settings.allowDangerousModes).map((x) => x.id as string);
   const mode = allowed.includes(c.mode) ? c.mode : "default";
@@ -508,36 +887,45 @@ export function effectiveClaudeChoice() {
   return { effort, mode, ultracode };
 }
 
-const cfgNow = () => {
+const cfgNow = (key?: string) => {
   const s = getState();
-  const c = agentChoice();
-  const claude = s.settings.agent === "claude" ? effectiveClaudeChoice() : null;
+  const tab = key ? findTab(key) : activeSessionTab();
+  const agent = tab?.agent ?? agentNow();
+  const c = agentChoice(agent);
+  const claude = agent === "claude" ? effectiveClaudeChoice() : null;
+  const cwd = tab?.worktree?.path || s.root || "";
+  const extraRoots = tab?.worktree ? [] : s.extraRoots;
+  const byokModelValid = agent !== "byok" || c.model === "default" || !tab?.claudeModels.length || tab.claudeModels.some((m) => m.value === c.model);
+  const effectiveModel = c.model === "default" || !byokModelValid ? null : c.model;
   return {
-    cwd: s.root ?? "",
-    model: c.model === "default" ? null : c.model,
+    cwd,
+    extraRoots,
+    model: effectiveModel,
     effort: claude ? claude.effort : c.effort === "auto" ? null : c.effort,
     mode: claude ? claude.mode : c.mode,
-    resume: s.chatSession,
-    command: s.settings.agent === "acp" ? s.settings.acpCommand : undefined,
+    resume: tab?.chatSession ?? null,
+    command: agent === "acp" ? s.settings.acpCommand : undefined,
+    ...(agent === "byok" ? { profileId: tab?.byokProfileId ?? useAgentSessions.getState().byokProfileId ?? undefined } : {}),
     ...(claude ? { ultracode: claude.ultracode, allowDangerous: s.settings.allowDangerousModes, fast: s.settings.claudeFast, thinking: s.settings.claudeThinking ? undefined : false } : {}),
   };
 };
 
 const warmed = new Set<string>();
 
-/** Claude siap dipakai: mulai prosesnya diam-diam supaya model/Ultracode/mode langsung tampil benar. */
+/** Siapkan proses/daftar model agen sebelum pesan pertama (Claude CLI & BYOK). */
 export async function warmClaude() {
-  const s = getState();
-  const key = s.chatKey;
-  if (s.settings.agent !== "claude" || warmed.has(key) || s.chatRunning) return;
-  const st = s.claude;
-  if (!st?.installed || st.loggedIn === false) return;
+  const tab = activeSessionTab();
+  const key = tab.key;
+  const agent = tab.agent;
+  if ((agent !== "claude" && agent !== "byok") || warmed.has(key) || tab.chatRunning) return;
+  const st = agent === "claude" ? getState().claude : getState().agentStatus.byok;
+  if (agent === "claude" && (!st?.installed || st.loggedIn === false)) return;
   warmed.add(key);
   ensureListeners();
   try {
-    await api.agentWarm("claude", key, cfgNow());
+    await api.agentWarm(agent, key, cfgNow(key));
   } catch {
-    warmed.delete(key); // dicoba lagi lain kali; pesan pertama tetap memulai proses
+    warmed.delete(key);
   }
 }
 
@@ -558,36 +946,37 @@ export async function ensureConsent(): Promise<boolean> {
 }
 
 export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise<boolean> {
-  const s = getState();
+  const tab = activeSessionTab();
+  const key = tab.key;
+  const agent = tab.agent;
   if (!prompt.trim() && !o.images?.length) return false;
-  if (s.chatRunning) {
-    toast(tl("{name} masih menjawab. Tunggu atau hentikan dulu.", { name: agentInfo(agentNow()).short }));
+  const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
+  if (tab.chatRunning) {
+    toast(tl("{name} masih menjawab. Tunggu atau hentikan dulu.", { name: meta.short }));
     return false;
   }
   setLayout({ right: true, rightView: "claude" });
-  const agent = agentNow();
-  const name = agentInfo(agent).name;
+  const name = meta.name;
   if (!getState().agentStatus[agent]?.installed) {
     await detectAgent(agent);
     if (!getState().agentStatus[agent]?.installed) {
-      push({ role: "error", text: tl("{name} belum terpasang. Pasang dari panel Ekstensi → Agen AI.", { name }) });
+      pushTo(key, { role: "error", text: tl("{name} belum terpasang. Pasang dari panel Ekstensi → Agen AI.", { name }) });
       return false;
     }
   }
   if (getState().agentStatus[agent]?.loggedIn === false) {
-    push({ role: "error", text: tl("Kamu belum masuk ke {name}. Klik **Masuk** di panel.", { name }) });
+    pushTo(key, { role: "error", text: agent === "byok" ? tl("API key untuk {name} belum diatur. Buka pengaturan BYOK di panel ini.", { name }) : tl("Kamu belum masuk ke {name}. Klik **Masuk** di panel.", { name }) });
     return false;
   }
   if (!(await ensureConsent())) return false;
-  // Slash command CLI (/compact, /review, …) harus dikirim apa adanya: dibungkus konteks, CLI tidak
-  // mengenalinya sebagai perintah dan memperlakukannya sebagai teks biasa.
   const slashName = /^\/([A-Za-z][\w:-]*)(?:\s|$)/.exec(prompt.trim())?.[1];
-  const cliSlash = (agent === "claude" || agent === "gemini" || agent === "acp") && !!slashName && getState().claudeCommands.some((c) => c.name === slashName);
+  const cliSlash = (agent === "claude" || agent === "gemini" || agent === "acp") && !!slashName && tab.claudeCommands.some((c) => c.name === slashName);
+  const cwd = effectiveCwd(key);
   if (!cliSlash) {
     const { resolveMentions } = await import("./mentions");
-    const mentioned = await resolveMentions(prompt);
+    const mentioned = await resolveMentions(prompt, { cwd });
     if (mentioned.length) o = { ...o, extraContexts: [...(o.extraContexts ?? []), ...mentioned] };
-    if (pendingNote) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Catatan dari editor"), body: pendingNote }] };
+    if (tab.pendingNote) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Catatan dari editor"), body: tab.pendingNote }] };
   }
   const { payload, summary } = cliSlash ? { payload: prompt.trim(), summary: "" } : buildPayload(prompt, o);
   if (getState().settings.claudeConfirm) {
@@ -601,32 +990,37 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
     if (ok !== true) return false;
   }
   ensureListeners();
-  const key = getState().chatKey;
   const c = conv(key);
   c.turn = newTurn();
-  push({ role: "user", text: prompt, context: summary || undefined, images: o.images?.length || undefined, turn: { id: c.turn.id, key } });
-  setState({ chatRunning: key });
+  const isDefaultTitle = /^(Sesi|Session) \d+$/.test(tab.title);
+  if (isDefaultTitle && prompt.trim()) {
+    const snippet = prompt.trim().replace(/\s+/g, " ").slice(0, 28);
+    patchTab(key, { title: snippet });
+  }
+  pushTo(key, { role: "user", text: prompt, context: summary || undefined, images: o.images?.length || undefined, turn: { id: c.turn.id, key } });
+  patchTab(key, { chatRunning: true });
   const content: ClaudeContent[] = [
     ...(o.images ?? []).map((im) => ({ type: "image" as const, source: { type: "base64" as const, media_type: im.media_type, data: im.data } })),
     { type: "text", text: payload || "(lihat gambar)" },
   ];
   try {
-    await api.agentSend(agentNow(), key, { ...cfgNow(), turnId: c.turn.id }, content);
-    pendingNote = null;
+    await api.agentSend(agent, key, { ...cfgNow(key), turnId: c.turn.id }, content);
+    patchTab(key, { pendingNote: null });
     return true;
   } catch (e) {
     c.turn = null;
-    setState({ chatRunning: null });
-    push({ role: "error", text: errMsg(e) });
+    patchTab(key, { chatRunning: false });
+    pushTo(key, { role: "error", text: errMsg(e) });
     return false;
   }
 }
 
 /** Kembalikan berkas ke keadaan sebelum giliran ini (dan semua giliran sesudahnya). */
 export async function restoreTurn(turn: { id: string; key: string }, paths?: string[]) {
-  const root = getState().root;
+  const root = effectiveCwd(turn.key);
   if (!root) return;
-  if (getState().chatRunning) return toast(tl("Tunggu agen selesai dulu."));
+  const tab = findTab(turn.key);
+  if (tab?.chatRunning || getState().chatRunning === turn.key) return toast(tl("Tunggu agen selesai dulu."));
   const list = await api.checkpointList(root, turn.key).catch(() => []);
   const from = list.findIndex((t) => t.turnId === turn.id);
   if (from < 0) return toast(tl("Tidak ada berkas yang diubah sejak pesan ini."));
@@ -635,7 +1029,7 @@ export async function restoreTurn(turn: { id: string; key: string }, paths?: str
   const ok = await ask({
     kind: "confirm",
     title: tl("Pulihkan {n} berkas?", { n: files.length }),
-    message: tl("Berkas dikembalikan ke keadaan sebelum pesan ini. Berkas buatan agen dipindah ke Trash. Isi sekarang tetap tersimpan di panel Riwayat. Perubahan lewat perintah terminal tidak ikut dipulihkan."),
+    message: tl("Berkas dikembalikan ke keadaan sebelum pesan ini. Berkas buatan agen dipindah ke Trash. Isi sekarang tetap tersimpan di panel Riwayat."),
     detail: files.map(rel).join("\n"),
     okLabel: tl("Pulihkan"),
     danger: true,
@@ -645,10 +1039,12 @@ export async function restoreTurn(turn: { id: string; key: string }, paths?: str
     const r = await api.checkpointRestore(root, turn.key, turn.id, paths);
     for (const p of [...r.restored, ...r.removed]) await docs.reloadFromDisk(uiPath(p)).catch(() => {});
     void import("../editor/agentReview").then((m) => [...r.restored, ...r.removed].forEach((p) => m.stopReview(uiPath(p))));
-    setState((s) => ({ chat: s.chat.map((m) => (m.changes && list.slice(from).some((t) => t.turnId === m.changes!.turnId) ? { ...m, changes: { ...m.changes, restored: true } } : m)) }));
+    patchTab(turn.key, (t) => ({
+      chat: t.chat.map((m) => (m.changes && list.slice(from).some((x) => x.turnId === m.changes!.turnId) ? { ...m, changes: { ...m.changes, restored: true } } : m)),
+      pendingNote: tl("Catatan: pengguna memulihkan {files} ke keadaan sebelum salah satu pesan sebelumnya. Baca ulang berkas itu sebelum mengubahnya.", { files: files.map(rel).join(", ") }),
+    }));
     const n = r.restored.length + r.removed.length;
-    push({ role: "info", text: tl("{n} berkas dipulihkan ke sebelum pesan ini.", { n }) + (r.failed.length ? ` ${tl("Gagal: {list}", { list: r.failed.map(rel).join(", ") })}` : "") });
-    pendingNote = tl("Catatan: pengguna memulihkan {files} ke keadaan sebelum salah satu pesan sebelumnya. Baca ulang berkas itu sebelum mengubahnya.", { files: files.map(rel).join(", ") });
+    pushTo(turn.key, { role: "info", text: tl("{n} berkas dipulihkan ke sebelum pesan ini.", { n }) + (r.failed.length ? ` ${tl("Gagal: {list}", { list: r.failed.map(rel).join(", ") })}` : "") });
   } catch (e) {
     toast(errMsg(e), "error");
   }
@@ -657,27 +1053,32 @@ export async function restoreTurn(turn: { id: string; key: string }, paths?: str
 /** Tinjau perubahan agen di editor (diff per bagian). */
 export async function reviewTurn(files: { path: string; created: boolean }[], key: string) {
   const { reviewFile } = await import("../editor/agentReview");
+  const cwd = effectiveCwd(key);
   let any = false;
-  for (const f of files) if (await reviewFile(uiPath(f.path), { chatKey: key, quiet: files.length > 1 })) any = true;
+  for (const f of files) if (await reviewFile(uiPath(f.path), { chatKey: key, root: cwd, quiet: files.length > 1 })) any = true;
   if (!any && files.length > 1) toast(tl("Tidak ada perubahan agen yang bisa ditinjau."));
 }
 
-/** Catatan untuk agen di pesan berikutnya (mis. berkas dipulihkan). */
-let pendingNote: string | null = null;
-
 /** Hentikan jawaban yang sedang berjalan (interrupt; bila macet, proses ditutup). */
 export async function cancelClaude() {
-  const key = getState().chatRunning;
-  if (!key) return;
+  const tab = activeSessionTab();
+  if (!tab.chatRunning) return;
+  const key = tab.key;
+  const agent = tab.agent;
   const c = conv(key);
-  const ok = await api.agentControl(agentNow(), key, { type: "control_request", request: { subtype: "interrupt" } }).catch(() => false);
+  const ok = await api.agentControl(agent, key, { type: "control_request", request: { subtype: "interrupt" } }).catch(() => false);
   if (c.cancelTimer) clearTimeout(c.cancelTimer);
   c.cancelTimer = setTimeout(() => {
-    if (getState().chatRunning !== key) return;
+    if (!findTab(key)?.chatRunning) return;
     c.closing = true;
-    void api.agentClose(agentNow(), key).catch(() => {});
-    setState({ chatRunning: null, chatKey: newChatKey() });
-    push({ role: "info", text: tl("Dihentikan.") });
+    void api.agentClose(agent, key).catch(() => {});
+    const freshKey = newChatKey();
+    useAgentSessions.setState((st) => ({
+      activeTabKey: st.activeTabKey === key ? freshKey : st.activeTabKey,
+      tabs: st.tabs.map((t) => (t.key === key ? { ...t, key: freshKey, chatRunning: false } : t)),
+    }));
+    if (useAgentSessions.getState().activeTabKey === freshKey) syncMainStoreFromTab(findTab(freshKey)!);
+    pushTo(freshKey, { role: "info", text: tl("Dihentikan.") });
   }, ok ? 5000 : 0);
 }
 
@@ -685,13 +1086,11 @@ export async function cancelClaude() {
 
 export type PermDecision = "allow" | "always" | "deny";
 
-/**
- * Jawab kartu izin. `updatedInput` dipakai untuk AskUserQuestion (jawaban pengguna),
- * `mode` untuk persetujuan rencana (ExitPlanMode) yang sekaligus mengganti mode izin.
- */
 export async function answerPermission(id: string, decision: PermDecision, opts: { reason?: string; updatedInput?: Record<string, unknown>; mode?: ClaudePermMode } = {}) {
-  const m = findMsg(id);
-  const key = getState().chatKey;
+  const tab = activeSessionTab();
+  const key = tab.key;
+  const agent = tab.agent;
+  const m = findMsgIn(key, id);
   if (!m?.perm || m.perm.state !== "pending") return;
   const p = m.perm;
   let response: Record<string, unknown>;
@@ -701,15 +1100,15 @@ export async function answerPermission(id: string, decision: PermDecision, opts:
     if (opts.mode) response.updatedPermissions = [{ type: "setMode", mode: opts.mode, destination: "session" }];
     else if (decision === "always" && Array.isArray(p.suggestions) && p.suggestions.length) response.updatedPermissions = p.suggestions;
   }
-  const sent = await api.agentControl(agentNow(), key, { type: "control_response", response: { subtype: "success", request_id: p.requestId, response } }).catch((e: unknown) => {
+  const sent = await api.agentControl(agent, key, { type: "control_response", response: { subtype: "success", request_id: p.requestId, response } }).catch((e: unknown) => {
     toast(errMsg(e), "error");
     return false;
   });
   if (!sent) {
-    update(id, { perm: { ...p, state: "expired" } });
+    updateIn(key, id, { perm: { ...p, state: "expired" } });
     return;
   }
-  update(id, { perm: { ...p, state: decision === "deny" ? "denied" : decision === "always" ? "always" : "allowed", reason: opts.reason } });
+  updateIn(key, id, { perm: { ...p, state: decision === "deny" ? "denied" : decision === "always" ? "always" : "allowed", reason: opts.reason } });
   if (opts.mode) {
     const { updateSettings } = await import("../app/actions");
     updateSettings({ claudeMode: opts.mode });
@@ -719,7 +1118,6 @@ export async function answerPermission(id: string, decision: PermDecision, opts:
   }
 }
 
-/** Isi berkas setelah edit yang diminta Claude (untuk pratinjau diff sebelum diizinkan). */
 export async function proposedEdit(input: Record<string, unknown>, toolName: string): Promise<{ path: string; before: string; after: string } | null> {
   const path = uiPath(String(input.file_path ?? ""));
   if (!path) return null;
@@ -758,55 +1156,52 @@ async function savePref(key: "model" | "effort" | "mode", value: string) {
 
 export async function setClaudeMode(mode: string) {
   await savePref("mode", mode);
-  await api.agentControl(agentNow(), getState().chatKey, { type: "control_request", request: { subtype: "set_permission_mode", mode } }).catch(() => false);
+  const tab = activeSessionTab();
+  await api.agentControl(tab.agent, tab.key, { type: "control_request", request: { subtype: "set_permission_mode", mode } }).catch(() => false);
 }
 
 export async function setClaudeModel(model: string) {
   await savePref("model", model);
-  await api.agentControl(agentNow(), getState().chatKey, { type: "control_request", request: { subtype: "set_model", model } }).catch(() => false);
+  const tab = activeSessionTab();
+  await api.agentControl(tab.agent, tab.key, { type: "control_request", request: { subtype: "set_model", model } }).catch(() => false);
 }
 
-/** Effort diterapkan langsung ke sesi yang berjalan (apply_flag_settings); tanpa memulai ulang proses. */
 export async function setClaudeEffort(effort: string) {
   await savePref("effort", effort);
-  if (agentNow() !== "claude") return;
+  const tab = activeSessionTab();
+  if (tab.agent !== "claude") return;
   const next = effectiveClaudeChoice().effort;
-  await api.agentControl(agentNow(), getState().chatKey, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { effortLevel: next } } }).catch(() => false);
+  await api.agentControl("claude", tab.key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { effortLevel: next } } }).catch(() => false);
 }
 
-/** Ultracode: saklar sesi di bawah Effort. Berlaku langsung bila sesi berjalan, dan untuk sesi berikutnya. */
 export async function setClaudeUltracode(on: boolean) {
   const { updateSettings } = await import("../app/actions");
   updateSettings({ claudeUltracode: on });
-  await api.agentControl("claude", getState().chatKey, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { ultracode: on ? true : null } } }).catch(() => false);
+  await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { ultracode: on ? true : null } } }).catch(() => false);
 }
 
-/** Mode cepat: berlaku langsung pada sesi berjalan dan sesi berikutnya. */
 export async function setClaudeFast(on: boolean) {
   const { updateSettings } = await import("../app/actions");
   updateSettings({ claudeFast: on });
-  await api.agentControl("claude", getState().chatKey, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { fastMode: on ? true : null } } }).catch(() => false);
+  await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { fastMode: on ? true : null } } }).catch(() => false);
 }
 
-/** Thinking Claude: dimatikan lewat alwaysThinkingEnabled=false, dinyalakan kembali ke bawaan. */
 export async function setClaudeThinking(on: boolean) {
   const { updateSettings } = await import("../app/actions");
   updateSettings({ claudeThinking: on });
-  await api.agentControl("claude", getState().chatKey, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { alwaysThinkingEnabled: on ? null : false } } }).catch(() => false);
+  await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { alwaysThinkingEnabled: on ? null : false } } }).catch(() => false);
 }
 
-/** Mode izin yang bisa dipilih agen terpilih saat ini (Claude: dibatasi CLI, model, dan izin mode berbahaya). */
-export function modesAvailable(agent = agentNow()) {
+export function modesAvailable(agent: string = agentNow()) {
   const s = getState();
-  if (agent === "claude") return claudeModesAvailable(s.claude, selectedModel(s.claudeModels, s.settings.claudeModel), s.settings.allowDangerousModes);
-  const base = agentInfo(agent).caps.modes;
-  const modes = base.length ? base : s.agentModes;
-  // Modes "tanpa bertanya" (yolo, full access, bypass) hanya bila diizinkan di Pengaturan → Izinkan mode berbahaya.
+  const tab = activeSessionTab();
+  if (agent === "claude") return claudeModesAvailable(s.claude, selectedModel(tab.claudeModels, s.settings.claudeModel), s.settings.allowDangerousModes);
+  const base = agentMeta(agent).caps.modes;
+  const modes = base.length ? base : tab.agentModes;
   return s.settings.allowDangerousModes ? modes : modes.filter((m) => !/yolo|bypass|danger|full-?access/i.test(m.id));
 }
 
 export function cycleClaudeMode() {
-  // Mode berbahaya tidak ikut siklus Shift+Tab: harus dipilih sengaja dari pemilih.
   const order = modesAvailable().map((m) => m.id).filter((id) => id !== "bypassPermissions");
   if (!order.length) return;
   const cur = agentChoice().mode;
@@ -816,30 +1211,49 @@ export function cycleClaudeMode() {
 // ---------------- Percakapan & riwayat ----------------
 
 function closeCurrent() {
-  const key = getState().chatKey;
+  const tab = activeSessionTab();
+  const key = tab.key;
   const c = convs.get(key);
   if (c) c.closing = true;
-  void api.agentClose(agentNow(), key).catch(() => {});
+  void api.agentClose(tab.agent, key).catch(() => {});
 }
 
 export function newConversation() {
   closeCurrent();
-  setState({ chat: [], chatSession: null, chatRunning: null, chatKey: newChatKey(), chatUsage: null });
+  const tab = activeSessionTab();
+  const freshKey = newChatKey();
+  const nextTab: AgentSessionTab = {
+    ...makeTab({ key: freshKey, title: tab.worktree ? tab.title : undefined, agent: tab.agent, worktree: tab.worktree, byokProfileId: tab.byokProfileId }),
+  };
+  useAgentSessions.setState((st) => ({
+    activeTabKey: freshKey,
+    tabs: st.tabs.map((t) => (t.key === tab.key ? nextTab : t)),
+  }));
+  syncMainStoreFromTab(nextTab);
 }
 
-/** Lanjutkan sesi lama: tampilkan ulang isinya, pesan berikutnya memakai --resume. */
+/** Lanjutkan sesi lama pada tab aktif. */
 export async function resumeSession(id: string) {
-  const root = getState().root ?? "";
+  const tab = activeSessionTab();
+  const cwd = effectiveCwd(tab.key);
   let lines: string[];
   try {
-    lines = await api.agentSessionLoad(agentNow(), root, id);
+    lines = await api.agentSessionLoad(tab.agent, cwd, id);
   } catch (e) {
     toast(errMsg(e), "error");
     return;
   }
   closeCurrent();
   const key = newChatKey();
-  setState({ chat: [], chatSession: id, chatRunning: null, chatKey: key, chatUsage: null });
+  const nextTab: AgentSessionTab = {
+    ...makeTab({ key, title: tab.title, agent: tab.agent, worktree: tab.worktree, byokProfileId: tab.byokProfileId }),
+    chatSession: id,
+  };
+  useAgentSessions.setState((st) => ({
+    activeTabKey: key,
+    tabs: st.tabs.map((t) => (t.key === tab.key ? nextTab : t)),
+  }));
+  syncMainStoreFromTab(nextTab);
   const c = conv(key);
   for (const line of lines) {
     let ev: Wire;
@@ -848,22 +1262,21 @@ export async function resumeSession(id: string) {
     } catch {
       continue;
     }
-    if (ev.type === "assistant") onAssistant(c, ev.message);
+    if (ev.type === "assistant") onAssistant(key, c, ev.message);
     else if (ev.type === "user") {
       const content = ev.message?.content;
       const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.filter((p: Wire) => p?.type === "text").map((p: Wire) => String(p.text ?? "")) : [];
       const images = Array.isArray(content) ? content.filter((p: Wire) => p?.type === "image").length : 0;
       if (texts.length && !/^<(command|local-command|system)/.test(texts[0].trim())) {
         const text = texts[texts.length - 1];
-        // Penanda permintaan ditulis dalam bahasa UI saat dikirim (sesi lama: Indonesia).
         const m = /### (?:Permintaan|Request)\n(?![\s\S]*### (?:Permintaan|Request)\n)/.exec(text);
-        push({ role: "user", text: m ? text.slice(m.index + m[0].length) : text, context: m ? tl("konteks") : undefined, images: images || undefined });
+        pushTo(key, { role: "user", text: m ? text.slice(m.index + m[0].length) : text, context: m ? tl("konteks") : undefined, images: images || undefined });
       }
-      if (Array.isArray(content) && content.some((p: Wire) => p?.type === "tool_result")) onUser(c, ev.message);
+      if (Array.isArray(content) && content.some((p: Wire) => p?.type === "tool_result")) onUser(key, c, ev.message);
     }
   }
-  for (const m of getState().chat) if (m.tool?.status === "running") update(m.id, { tool: { ...m.tool, status: "ok" } });
-  push({ role: "info", text: tl("Percakapan dilanjutkan. Pesan berikutnya meneruskan sesi ini.") });
+  for (const m of tabChat(key)) if (m.tool?.status === "running") updateIn(key, m.id, { tool: { ...m.tool, status: "ok" } });
+  pushTo(key, { role: "info", text: tl("Percakapan dilanjutkan. Pesan berikutnya meneruskan sesi ini.") });
 }
 
 // ---------------- Pintasan dari bagian lain aplikasi ----------------
@@ -879,9 +1292,8 @@ function excerpt(text: string, line: number, radius = 25): string {
     .join("\n");
 }
 
-/** "Claude jelaskan error" dari panel Masalah. */
 export async function explainProblem(path: string, p: Problem) {
-  const root = getState().root ?? "";
+  const root = effectiveCwd();
   const text = docs.currentText(path) ?? "";
   const rel = relative(root, path);
   await sendToClaude(`${tl("Jelaskan kenapa error ini muncul dan beri perbaikan yang tepat.")}\n\n${tl("Error di {loc}", { loc: `${rel}:${p.line}:${p.col}` })} — ${p.message}`, {
@@ -889,9 +1301,8 @@ export async function explainProblem(path: string, p: Problem) {
   });
 }
 
-/** "Perbaiki dengan AI": minta agen memperbaiki error langsung di berkasnya. */
 export async function fixProblemWithAgent(path: string, p: Problem) {
-  const root = getState().root ?? "";
+  const root = effectiveCwd();
   const text = docs.currentText(path) ?? "";
   const rel = relative(root, path);
   const what = p.message ? `${tl("Error di {loc}", { loc: `${rel}:${p.line}:${p.col}` })} — ${p.message}` : `${rel}:${p.line}`;
@@ -901,7 +1312,6 @@ export async function fixProblemWithAgent(path: string, p: Problem) {
   });
 }
 
-/** "Claude jelaskan error" dari terminal / run yang gagal. */
 export async function explainTerminal(key: string) {
   const { recentOutput } = await import("../terminal/terminals");
   const sess = getState().terminals.find((t) => t.key === key);
@@ -922,7 +1332,6 @@ export function explainSelection() {
   void sendToClaude(tl("Jelaskan kode ini secara singkat dan beri saran perbaikan kalau ada."), { includeSelection: true, includeFile: true });
 }
 
-/** Ganti seluruh isi berkas aktif dengan kode dari jawaban Claude (dibandingkan dulu). */
 export async function applyCodeToActive(code: string) {
   const tab = activeTab();
   if (!tab || tab.kind !== "text") return toast(tl("Buka berkas tujuan dulu."));

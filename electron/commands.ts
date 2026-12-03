@@ -39,32 +39,44 @@ import * as watcher from "./watcher";
 type A = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type Handler = (args: A, win: BrowserWindow | null) => unknown;
 
-export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWindow) => void; setMenu: (spec: unknown) => void }): Record<string, Handler> {
+export interface CommandHooks {
+  confirmClose: (win: BrowserWindow) => void;
+  cancelClose?: (win: BrowserWindow) => void;
+  setMenu: (spec: unknown, win: BrowserWindow | null) => void;
+  newWindow?: (initialPath?: string) => void;
+  ctxFor?: (win: BrowserWindow | null) => Ctx;
+  trackAgent?: (win: BrowserWindow | null, agent: unknown, key: string, active: boolean) => void;
+}
+
+export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<string, Handler> {
+  const ctxOf = (win: BrowserWindow | null): Ctx => hooks.ctxFor?.(win) ?? defaultCtx;
+  const winIdOf = (win: BrowserWindow | null): number => ctxOf(win).windowId ?? 0;
+
   return {
     // Berkas
     list_dir: (a) => F.listDir(a.dirPath),
     read_file_text: (a) => F.readText(a.path),
     read_file_image: (a) => F.readImage(a.path),
     read_file_head: (a) => F.readHead(String(a.path ?? ""), Number(a.max) || undefined),
-    write_file_text: (a) => F.writeText(ctx, a.path, a.content),
+    write_file_text: (a, w) => F.writeText(ctxOf(w), a.path, a.content),
     write_file_base64: (a) => F.writeAtomic(a.path, Buffer.from(a.data, "base64")),
     file_mtime: (a) => F.mtimeMs(a.path),
     create_file: (a) => F.createFile(a.path),
     create_dir: (a) => F.createDir(a.path),
-    delete_entry: (a) => F.deleteEntry(ctx, a.path),
-    restore_deleted: (a) => F.restoreDeleted(ctx, String(a.token), String(a.path)),
+    delete_entry: (a, w) => F.deleteEntry(ctxOf(w), a.path),
+    restore_deleted: (a, w) => F.restoreDeleted(ctxOf(w), String(a.token), String(a.path)),
     rename_entry: (a) => F.renameEntry(a.oldPath, a.newPath),
     duplicate_entry: (a) => F.duplicateEntry(a.path),
-    reveal_in_finder: (a) => ctx.reveal(a.path),
+    reveal_in_finder: (a, w) => ctxOf(w).reveal(a.path),
 
     // Time-travel
-    history_list: (a) => H.historyList(ctx, a.path),
-    history_read: (a) => H.historyRead(ctx, a.path, a.id),
+    history_list: (a, w) => H.historyList(ctxOf(w), a.path),
+    history_read: (a, w) => H.historyRead(ctxOf(w), a.path, a.id),
 
     // Pencarian
     list_project_files: (a) => S.listProjectFiles(a.root),
     search_project: (a) => S.searchProject(a.root, a.query, a as never),
-    replace_in_files: (a) => S.replaceInFiles(ctx, a.paths, a.query, a.replacement, a as never),
+    replace_in_files: (a, w) => S.replaceInFiles(ctxOf(w), a.paths, a.query, a.replacement, a as never),
     scan_todos: (a) => S.scanTodos(a.root),
     project_overview: (a) => S.projectOverview(a.root),
 
@@ -73,7 +85,7 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     git_clone: (a) => G.gitClone(String(a.url ?? ""), String(a.parent ?? "")),
     git_stage: (a) => G.gitStage(a.projectDir, a.paths),
     git_unstage: (a) => G.gitUnstage(a.projectDir, a.paths),
-    git_discard: (a) => G.gitDiscard(ctx, a.projectDir, a.paths, a.untracked),
+    git_discard: (a, w) => G.gitDiscard(ctxOf(w), a.projectDir, a.paths, a.untracked),
     git_commit: (a) => G.gitCommit(a.projectDir, a.message, !!a.amend),
     git_push: (a) => G.gitPush(a.projectDir),
     git_pull: (a) => G.gitPull(a.projectDir),
@@ -103,46 +115,94 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     git_checkout: (a) => G.gitCheckout(a.projectDir, a.branch, !!a.create, a.start ? String(a.start) : null),
     git_init: (a) => G.gitInit(a.projectDir),
     git_head_content: (a) => G.gitHeadContent(a.path),
+    git_show_index: (a) => G.gitShowIndex(String(a.projectDir ?? ""), String(a.path ?? "")),
     git_diff_file: (a) => G.gitDiffFile(a.projectDir, a.path, !!a.staged),
     git_auto_commit_file: (a) => G.gitAutoCommitFile(a.projectDir, a.path, !!a.push),
 
     // Terminal & run
-    pty_spawn: (a) => pty.ptySpawn(ctx, a.cwd, a.cols, a.rows, a.command, a.env),
+    pty_spawn: (a, w) => pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env),
     pty_write: (a) => pty.ptyWrite(a.id, a.data),
     pty_resize: (a) => pty.ptyResize(a.id, a.cols, a.rows),
     pty_kill: (a) => pty.ptyKill(a.id),
     command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
     detect_run_targets: (a) => runner.detectTargets(a.projectDir),
 
-    // Claude
+    // Agen AI (Claude, Codex, Gemini/ACP, Antigravity, BYOK)
     claude_detect: () => claude.claudeDetect(),
     claude_inline: (a) => claude.claudeOnce(String(a.runId), String(a.projectDir ?? ""), String(a.prompt ?? ""), a.model === "default" ? "default" : "fast"),
-    agent_status: (a) => agents.agentStatus(ctx, a.agent, a.cfg ?? undefined),
-    agent_login: (a) => agents.agentLogin(ctx, a.agent, a.cfg ?? undefined),
-    agent_install: (a) => agents.agentInstall(ctx, a.agent),
-    agent_uninstall: (a) => agents.agentUninstall(ctx, a.agent),
-    agent_installed: (a) => agents.agentInstalled(ctx, a.agent),
-    agent_send: (a) => agents.agentSend(ctx, a.agent, String(a.key ?? ""), a.cfg ?? {}, a.content),
-    agent_control: (a) => agents.agentControl(ctx, a.agent, String(a.key ?? ""), a.msg),
-    agent_close: (a) => agents.agentClose(a.agent, String(a.key ?? "")),
-    agent_sessions: (a) => agents.agentSessions(ctx, a.agent, String(a.cwd ?? "")),
-    agent_once: (a) => agents.agentOnce(ctx, a.agent, String(a.runId ?? ""), String(a.cwd ?? ""), String(a.prompt ?? "")),
+    agent_status: (a, w) => agents.agentStatus(ctxOf(w), a.agent, a.cfg ?? undefined),
+    agent_login: (a, w) => agents.agentLogin(ctxOf(w), a.agent, a.cfg ?? undefined),
+    agent_install: (a, w) => agents.agentInstall(ctxOf(w), a.agent),
+    agent_uninstall: (a, w) => agents.agentUninstall(ctxOf(w), a.agent),
+    agent_installed: (a, w) => agents.agentInstalled(ctxOf(w), a.agent),
+    agent_send: (a, w) => {
+      const key = String(a.key ?? "");
+      hooks.trackAgent?.(w, a.agent, key, true);
+      return agents.agentSend(ctxOf(w), a.agent, key, a.cfg ?? {}, a.content);
+    },
+    agent_control: (a, w) => agents.agentControl(ctxOf(w), a.agent, String(a.key ?? ""), a.msg),
+    agent_close: (a, w) => {
+      const key = String(a.key ?? "");
+      hooks.trackAgent?.(w, a.agent, key, false);
+      return agents.agentClose(a.agent, key);
+    },
+    agent_sessions: (a, w) => agents.agentSessions(ctxOf(w), a.agent, String(a.cwd ?? "")),
+    agent_once: (a, w) => agents.agentOnce(ctxOf(w), a.agent, String(a.runId ?? ""), String(a.cwd ?? ""), String(a.prompt ?? ""), a.cfg && typeof a.cfg === "object" ? a.cfg : undefined),
     agent_once_cancel: (a) => agents.agentOnceCancel(String(a.runId ?? "")),
     git_commit_context: (a) => G.gitCommitContext(String(a.dir ?? "")),
-    checkpoint_list: (a) => CP.checkpointList(ctx, String(a.root ?? ""), String(a.chatKey ?? "")),
-    checkpoint_pre: (a) => CP.checkpointPre(ctx, String(a.root ?? ""), String(a.chatKey ?? ""), String(a.path ?? "")),
-    checkpoint_restore: (a) => CP.checkpointRestore(ctx, String(a.root ?? ""), String(a.chatKey ?? ""), String(a.turnId ?? ""), Array.isArray(a.paths) ? a.paths.map(String) : null),
-    agent_warm: (a) => agents.agentWarm(ctx, a.agent, String(a.key ?? ""), a.cfg ?? {}),
-    agent_session_load: (a) => agents.agentSessionLoad(ctx, a.agent, String(a.cwd ?? ""), String(a.id ?? "")),
+    checkpoint_list: (a, w) => CP.checkpointList(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? "")),
+    checkpoint_pre: (a, w) => CP.checkpointPre(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? ""), String(a.path ?? "")),
+    checkpoint_restore: (a, w) => CP.checkpointRestore(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? ""), String(a.turnId ?? ""), Array.isArray(a.paths) ? a.paths.map(String) : null),
+    agent_warm: (a, w) => {
+      const key = String(a.key ?? "");
+      hooks.trackAgent?.(w, a.agent, key, true);
+      return agents.agentWarm(ctxOf(w), a.agent, key, a.cfg ?? {});
+    },
+    agent_session_load: (a, w) => agents.agentSessionLoad(ctxOf(w), a.agent, String(a.cwd ?? ""), String(a.id ?? "")),
     claude_cancel: (a) => claude.claudeCancel(a.runId),
 
+    // BYOK / Local LLM
+    byok_config: (_a, w) => agents.getByokPublicConfig(ctxOf(w)),
+    byok_save: (a, w) => agents.saveByokConfig(ctxOf(w), a.config ?? a.cfg ?? {}),
+    byok_set_key: (a, w) => {
+      agents.setByokKey(ctxOf(w), String(a.profileId ?? ""), typeof a.apiKey === "string" ? a.apiKey : null);
+      return null;
+    },
+    byok_models: (a, w) => agents.listByokModels(ctxOf(w), a.cfg ?? undefined),
+    byok_test: (a, w) => agents.testByokConnection(ctxOf(w), a.cfg ?? undefined),
+
+    // MCP Servers & Project Rules
+    mcp_list: (a, w) => agents.loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
+    mcp_save_project: (a) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : []),
+    mcp_probe: (a) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null),
+    mcp_tools: (a, w) => agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_call_tool: (a, w) =>
+      agents.callMcpTool(
+        ctxOf(w),
+        String(a.serverId ?? ""),
+        String(a.toolName ?? ""),
+        (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {}) as Record<string, unknown>,
+        typeof a.cwd === "string" ? a.cwd : null
+      ),
+    rules_list: (a) => agents.listProjectRules(typeof a.root === "string" ? a.root : null),
+    rules_save: (a) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? "")),
+    rules_context: (a) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null),
+
+    // Git Worktree untuk sesi agen paralel
+    worktree_create: (a, w) => agents.createAgentWorktree(ctxOf(w), String(a.repoDir ?? a.root ?? ""), typeof a.label === "string" ? a.label : undefined),
+    worktree_list: (a) => agents.listAgentWorktrees(String(a.repoDir ?? a.root ?? "")),
+    worktree_diff: (a) => agents.diffAgentWorktree(String(a.worktreePath ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined),
+    worktree_merge: (a) => agents.mergeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), String(a.branch ?? "")),
+    worktree_remove: (a) => agents.removeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, !!a.force),
+
     // Debug (DAP)
-    dap_status: (a) => dap.adapterStatus(ctx, a.kind),
-    dap_install_jsdebug: () => dap.installJsDebug(ctx),
-    dap_start: (a) => dap.dapStart(ctx, String(a.id ?? ""), a.kind, String(a.cwd ?? "")),
-    dap_start_child: (a) => dap.dapStartChild(ctx, String(a.parent ?? ""), String(a.id ?? "")),
-    dap_send: (a) => dap.dapSend(String(a.id ?? ""), a.message),
-    dap_stop: (a) => dap.dapStop(String(a.id ?? "")),
+    dap_status: (a, w) => dap.adapterStatus(ctxOf(w), a.kind),
+    dap_install_jsdebug: (_a, w) => dap.installJsDebug(ctxOf(w)),
+    dap_start: (a, w) => dap.dapStart(ctxOf(w), String(a.id ?? ""), a.kind, String(a.cwd ?? "")),
+    dap_start_child: (a, w) => dap.dapStartChild(ctxOf(w), String(a.parent ?? ""), String(a.id ?? "")),
+    dap_send: (a, w) => dap.dapSend(String(a.id ?? ""), a.message, winIdOf(w)),
+    dap_stop: (a, w) => dap.dapStop(String(a.id ?? ""), winIdOf(w)),
     dap_build: (a) => dap.buildForDebug(String(a.file ?? "")),
 
     // Ekstensi (Open VSX, data saja)
@@ -150,21 +210,22 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     ext_lookup: (a) => X.extLookup(Array.isArray(a.ids) ? a.ids.map(String) : []),
     ext_inspect: (a) => X.extInspect(String(a.namespace), String(a.name), String(a.manifestUrl)),
     ext_details: (a) => X.extDetails(String(a.namespace), String(a.name)),
-    ext_updates: () => X.extUpdates(ctx),
-    ext_install: (a) => X.extInstall(ctx, a.namespace, a.name, a.version ?? null),
-    ext_list: (a) => X.extList(ctx, typeof a.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(a.lang) ? a.lang : "en"),
-    ext_remove: (a) => X.extRemove(ctx, a.id),
-    ext_read_file: (a) => X.extReadFile(ctx, a.id, a.path),
+    ext_updates: (_a, w) => X.extUpdates(ctxOf(w)),
+    ext_install: (a, w) => X.extInstall(ctxOf(w), a.namespace, a.name, a.version ?? null),
+    ext_list: (a, w) => X.extList(ctxOf(w), typeof a.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(a.lang) ? a.lang : "en"),
+    ext_remove: (a, w) => X.extRemove(ctxOf(w), a.id),
+    ext_read_file: (a, w) => X.extReadFile(ctxOf(w), a.id, a.path),
 
     // Language server
-    lsp_status: () => lsp.serverStatus(ctx),
-    lsp_install: (a) => installManaged(ctx, String(a.id)),
-    lsp_remove: (a) => {
-      lsp.killAllLsp();
-      managedRemove(ctx, String(a.id));
+    lsp_status: (_a, w) => lsp.serverStatus(ctxOf(w)),
+    lsp_install: (a, w) => installManaged(ctxOf(w), String(a.id)),
+    lsp_remove: (a, w) => {
+      const id = String(a.id ?? "");
+      lsp.stopLspById(id);
+      managedRemove(ctxOf(w), id);
       return null;
     },
-    lsp_start: (a) => lsp.lspStart(ctx, a.serverId, a.root),
+    lsp_start: (a, w) => lsp.lspStart(ctxOf(w), a.serverId, a.root),
     lsp_send: (a) => lsp.lspSend(a.key, a.message),
     lsp_stop: (a) => lsp.lspStop(a.key),
 
@@ -181,34 +242,35 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     kill_process: (a) => sys.killProcess(a.pid, !!a.force, app.getAppMetrics().map((m) => m.pid)),
 
     // Penyimpanan & watcher & pratinjau
-    store_load: (a) => store.storeLoad(ctx, a.key),
-    store_save: (a) => store.storeSave(ctx, a.key, a.json),
-    settings_path: () => path.join(ctx.userData, "settings.json"),
-    watch_project: (a) => watcher.watchProject(ctx, a.root, a.debounceMs ?? 300, Array.isArray(a.extra) ? a.extra.filter((x: unknown): x is string => typeof x === "string") : []),
-    unwatch_project: () => watcher.unwatch(),
-    preview_set_root: (a) => preview.setRoot(a.root ?? null),
-    preview_set_override: (a) => preview.setOverride(a.path, a.content ?? null),
+    store_load: (a, w) => store.storeLoad(ctxOf(w), a.key),
+    store_save: (a, w) => store.storeSave(ctxOf(w), a.key, a.json),
+    settings_path: (_a, w) => path.join(ctxOf(w).userData, "settings.json"),
+    watch_project: (a, w) => watcher.watchProject(ctxOf(w), a.root, a.debounceMs ?? 300, Array.isArray(a.extra) ? a.extra.filter((x: unknown): x is string => typeof x === "string") : []),
+    unwatch_project: (_a, w) => watcher.unwatch(ctxOf(w)),
+    preview_set_root: (a, w) => preview.setRoot(a.root ?? null, winIdOf(w)),
+    preview_set_override: (a, w) => preview.setOverride(a.path, a.content ?? null, winIdOf(w)),
 
     // Database
-    db_list: () => DB.listConnections(ctx).map((c) => ({ ...c, connected: DB.isConnected(c.id) })),
-    db_save: (a) => DB.saveConnection(ctx, a.conn ?? {}),
-    db_remove: (a) => DB.removeConnection(ctx, String(a.id)),
-    db_test: (a) => DB.testConnection(ctx, a.conn ?? {}),
+    db_list: (_a, w) => DB.listConnections(ctxOf(w)).map((c) => ({ ...c, connected: DB.isConnected(c.id) })),
+    db_save: (a, w) => DB.saveConnection(ctxOf(w), a.conn ?? {}),
+    db_remove: (a, w) => DB.removeConnection(ctxOf(w), String(a.id)),
+    db_test: (a, w) => DB.testConnection(ctxOf(w), a.conn ?? {}),
     db_disconnect: (a) => DB.disconnect(String(a.id)),
-    db_schema: (a) => DB.schema(ctx, String(a.id)),
-    db_schema_text: async (a) => {
-      const c = DB.listConnections(ctx).find((x) => x.id === a.id);
+    db_schema: (a, w) => DB.schema(ctxOf(w), String(a.id)),
+    db_schema_text: async (a, w) => {
+      const c = DB.listConnections(ctxOf(w)).find((x) => x.id === a.id);
       if (!c) throw new Error("Koneksi tidak ditemukan.");
-      return DB.schemaText(c.kind, await DB.schema(ctx, c.id), Number(a.max) || undefined);
+      return DB.schemaText(c.kind, await DB.schema(ctxOf(w), c.id), Number(a.max) || undefined);
     },
-    db_query: (a) => DB.query(ctx, String(a.id), String(a.text ?? ""), { limit: a.limit, timeoutMs: a.timeoutMs, confirmed: !!a.confirmed }),
+    db_query: (a, w) => DB.query(ctxOf(w), String(a.id), String(a.text ?? ""), { limit: a.limit, timeoutMs: a.timeoutMs, confirmed: !!a.confirmed }),
     db_cancel: (a) => DB.cancel(String(a.id)),
-    db_browse: (a) => DB.browse(ctx, String(a.id), a.o),
-    db_edit: (a) => DB.editRow(ctx, String(a.id), a.edit),
-    db_export: (a) => DB.exportQuery(ctx, String(a.id), String(a.text ?? ""), a.format === "json" ? "json" : "csv", String(a.target)),
-    db_history: (a) => DB.history(ctx, String(a.id)),
+    db_browse: (a, w) => DB.browse(ctxOf(w), String(a.id), a.o),
+    db_edit: (a, w) => DB.editRow(ctxOf(w), String(a.id), a.edit),
+    db_export: (a, w) => DB.exportQuery(ctxOf(w), String(a.id), String(a.text ?? ""), a.format === "json" ? "json" : "csv", String(a.target)),
+    db_history: (a, w) => DB.history(ctxOf(w), String(a.id)),
     db_detect: (a) => dbDetect(String(a.root ?? "")),
-    db_add_detected: (a) => {
+    db_add_detected: (a, w) => {
+      const ctx = ctxOf(w);
       const d = dbDetectFull(String(a.root ?? "")).find((x) => x.key === a.key);
       if (!d) throw new Error("Saran koneksi tidak ditemukan lagi.");
       const existing = DB.listConnections(ctx).find((c) => c.kind === d.kind && (c.url ?? c.file) === (d.url ?? d.file));
@@ -217,20 +279,20 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     },
 
     // Remote SSH (OpenSSH sistem)
-    remote_hosts: () => RM.listHosts(ctx),
-    remote_save_host: (a) => RM.saveHost(ctx, String(a.target ?? ""), !!a.remove),
+    remote_hosts: (_a, w) => RM.listHosts(ctxOf(w)),
+    remote_save_host: (a, w) => RM.saveHost(ctxOf(w), String(a.target ?? ""), !!a.remove),
     remote_connect: (a) => RM.connect(String(a.target)),
     remote_list: (a) => RM.listDir(String(a.target), String(a.dir)),
-    remote_open: (a) => RM.openRemote(ctx, String(a.target), String(a.path)),
-    remote_push: (a) => RM.pushMirror(ctx, String(a.local)),
-    remote_from_mirror: (a) => RM.fromMirror(ctx, String(a.local)),
+    remote_open: (a, w) => RM.openRemote(ctxOf(w), String(a.target), String(a.path)),
+    remote_push: (a, w) => RM.pushMirror(ctxOf(w), String(a.local)),
+    remote_from_mirror: (a, w) => RM.fromMirror(ctxOf(w), String(a.local)),
     remote_op: (a) => RM.remoteOp(String(a.target), a.op, String(a.a), a.b === undefined ? undefined : String(a.b)),
     remote_terminal_cmd: (a) => RM.terminalCommand(String(a.target), a.dir ? String(a.dir) : undefined),
     remote_disconnect: (a) => RM.closeMaster(String(a.target)),
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a) => JP.kernelSpecs(String(a.root), a.jupyter ?? null),
-    jupyter_start: (a) => JP.startKernel(ctx, String(a.root), a.name ?? null, a.jupyter ?? null),
+    jupyter_start: (a, w) => JP.startKernel(ctxOf(w), String(a.root), a.name ?? null, a.jupyter ?? null),
     jupyter_execute: (a) => JP.execute(String(a.id), String(a.cell), String(a.code ?? "")),
     jupyter_interrupt: (a) => JP.interrupt(String(a.id)),
     jupyter_restart: (a) => JP.restart(String(a.id)),
@@ -239,7 +301,7 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     // Tab browser (WebContentsView)
     browser_create: (a, win) => {
       if (!win) throw new Error("Jendela tidak ditemukan.");
-      return BR.createBrowser(ctx, win, String(a.url ?? ""), String(a.tag ?? ""));
+      return BR.createBrowser(ctxOf(win), win, String(a.url ?? ""), String(a.tag ?? ""));
     },
     browser_bounds: (a) => BR.setBounds(Number(a.id), { x: Number(a.x) || 0, y: Number(a.y) || 0, width: Number(a.width) || 0, height: Number(a.height) || 0, visible: !!a.visible }),
     browser_navigate: (a) => BR.navigate(Number(a.id), String(a.url ?? "")),
@@ -256,21 +318,21 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     docker_stats: () => DK.containerStats(),
     docker_action: (a) => DK.containerAction(String(a.id), a.action),
     docker_rmi: (a) => DK.removeImage(String(a.id)),
-    docker_db_connect: (a) => DK.connectContainerDb(ctx, String(a.id)),
+    docker_db_connect: (a, w) => DK.connectContainerDb(ctxOf(w), String(a.id)),
     env_git_ignored: async (a) => {
       const r = await runCapture("git", ["check-ignore", "-q", "--", String(a.file)], { cwd: String(a.root), timeoutMs: 8000, env: gitEnv() }).catch(() => null);
       return r?.code === 0 ? true : r?.code === 1 ? false : null;
     },
 
     // HTTP / API client
-    http_send: (a) => HTTP.sendHttp(ctx, String(a.id), a.req),
+    http_send: (a, w) => HTTP.sendHttp(ctxOf(w), String(a.id), a.req),
     http_cancel: (a) => HTTP.cancelHttp(String(a.id)),
-    http_secrets: () => HTTP.listHttpSecrets(ctx),
-    http_secret_set: (a) => HTTP.setHttpSecret(ctx, String(a.name ?? ""), typeof a.value === "string" ? a.value : null),
+    http_secrets: (_a, w) => HTTP.listHttpSecrets(ctxOf(w)),
+    http_secret_set: (a, w) => HTTP.setHttpSecret(ctxOf(w), String(a.name ?? ""), typeof a.value === "string" ? a.value : null),
 
     // Khusus Electron: dialog, browser, jendela, clipboard
     dialog_open_folder: async (_a, win) => {
-      const r = win ? await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"], title: "Pilih folder project" }) : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+      const r = win ? await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"], title: "Pilih folder project" }) : await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
       return r.canceled ? null : r.filePaths[0] ?? null;
     },
     dialog_open_file: async (a, win) => {
@@ -285,6 +347,17 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     },
     open_external: (a) => {
       if (typeof a.url === "string" && /^(https?:|mailto:)/i.test(a.url)) return shell.openExternal(a.url);
+    },
+    window_new: (a) => {
+      hooks.newWindow?.(typeof a.path === "string" && a.path ? a.path : undefined);
+      return null;
+    },
+    window_open_folder_new: async (_a, win) => {
+      const opts = { properties: ["openDirectory" as const, "createDirectory" as const], title: "Pilih folder project" };
+      const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+      const p = r.canceled ? null : r.filePaths[0] ?? null;
+      if (p) hooks.newWindow?.(p);
+      return p;
     },
     window_set_title: (a, win) => win?.setTitle(String(a.title ?? "Alexel Studio")),
     window_set_traffic_lights: (a, win) => {
@@ -309,38 +382,38 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
       (wc as unknown as Record<string, () => void>)[act]();
       return null;
     },
-    menu_set: (a) => hooks.setMenu(a.spec),
+    menu_set: (a, w) => hooks.setMenu(a.spec, w),
     app_check_update: () => checkUpdate(),
-    ide_start: (a) => ideServer(ctx, app.getVersion()).start(a.root ?? null, Array.isArray(a.folders) ? a.folders.filter((x: unknown): x is string => typeof x === "string") : []),
-    ide_stop: () => {
-      stopIde();
+    ide_start: (a, w) => ideServer(ctxOf(w), app.getVersion()).start(a.root ?? null, Array.isArray(a.folders) ? a.folders.filter((x: unknown): x is string => typeof x === "string") : []),
+    ide_stop: (_a, w) => {
+      stopIde(winIdOf(w));
       return null;
     },
-    ide_notify: (a) => {
-      ideServer(ctx, app.getVersion()).notify(String(a.method), a.params);
+    ide_notify: (a, w) => {
+      ideServer(ctxOf(w), app.getVersion()).notify(String(a.method), a.params);
       return null;
     },
-    ide_reply: (a) => {
-      ideServer(ctx, app.getVersion()).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
+    ide_reply: (a, w) => {
+      ideServer(ctxOf(w), app.getVersion()).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
       return null;
     },
-    ide_status: () => {
-      const s = ideServer(ctx, app.getVersion());
+    ide_status: (_a, w) => {
+      const s = ideServer(ctxOf(w), app.getVersion());
       return { running: s.running, port: s.port, clients: s.clientCount() };
     },
-    exthost_start: (a) => hostManager(ctx).start({ root: a.root ?? null, folders: Array.isArray(a.folders) ? a.folders.filter((x: unknown): x is string => typeof x === "string") : [], settings: a.settings ?? {}, core: a.core, trusted: a.trusted ?? [], disabled: a.disabled ?? [] }),
-    exthost_stop: () => hostManager(ctx).stop(),
-    exthost_call: (a) => hostManager(ctx).call(String(a.m), a.p),
-    exthost_notify: (a) => {
-      hostManager(ctx).notify(String(a.e), a.p);
+    exthost_start: (a, w) => hostManager(ctxOf(w)).start({ root: a.root ?? null, folders: Array.isArray(a.folders) ? a.folders.filter((x: unknown): x is string => typeof x === "string") : [], settings: a.settings ?? {}, core: a.core, trusted: a.trusted ?? [], disabled: a.disabled ?? [] }),
+    exthost_stop: (_a, w) => hostManager(ctxOf(w)).stop(),
+    exthost_call: (a, w) => hostManager(ctxOf(w)).call(String(a.m), a.p),
+    exthost_notify: (a, w) => {
+      hostManager(ctxOf(w)).notify(String(a.e), a.p);
       return null;
     },
-    exthost_reply: (a) => {
-      hostManager(ctx).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
+    exthost_reply: (a, w) => {
+      hostManager(ctxOf(w)).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
       return null;
     },
     update_check: () => updateCheck(),
-    update_prepare: () => updatePrepare(ctx),
+    update_prepare: (_a, w) => updatePrepare(ctxOf(w)),
     update_apply: () => updateApply(),
     app_repo: () => repoSlug(),
     app_info: () => ({ version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, arch: process.arch, osBuild: process.platform === "win32" ? os.release().split(".")[2] : undefined, home: os.homedir() }),
@@ -364,6 +437,9 @@ export function buildCommands(ctx: Ctx, hooks: { confirmClose: (win: BrowserWind
     },
     window_close_confirmed: (_a, win) => {
       if (win) hooks.confirmClose(win);
+    },
+    window_close_cancelled: (_a, win) => {
+      if (win) hooks.cancelClose?.(win);
     },
     clipboard_write_image: async (a) => {
       const m = /^data:image\/png;base64,(.+)$/.exec(String(a.dataUrl));

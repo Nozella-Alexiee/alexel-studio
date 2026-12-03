@@ -8,6 +8,7 @@ import path from "node:path";
 import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "../util";
 import type { AgentStatus } from "./index";
 import { installedAgent } from "./install";
+import { mcpServersForAcp } from "./mcp";
 import { LineRpc } from "./rpc";
 
 type Agent = "gemini" | "acp";
@@ -90,10 +91,11 @@ const toolText = (tc: any): string => // eslint-disable-line @typescript-eslint/
     .join("\n");
 
 interface Session {
+  ctx: Ctx;
   child: ChildProcess;
   rpc: LineRpc;
   agent: Agent;
-  cfg: { cwd: string; model: string | null; mode: string | null };
+  cfg: { cwd: string; model: string | null; mode: string | null; command: string | null };
   ready: Promise<void>;
   sessionId: string | null;
   msgId: string | null;
@@ -103,6 +105,7 @@ interface Session {
   started: number;
   stderr: string;
   seq: number;
+  aborted?: boolean;
 }
 
 const sessions = new Map<string, Session>();
@@ -189,7 +192,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   if (!l) throw new Error(agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : "Gemini belum terpasang.");
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const child = spawn(l.cmd, l.args, { cwd, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
-  const s = { child, agent, cfg: { ...cfg, cwd }, sessionId: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0 } as unknown as Session;
+  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0 } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
   sessions.set(key, s);
   child.stderr?.on("data", (b: Buffer) => {
@@ -198,11 +201,12 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   child.on("error", (e) => (s.stderr += e.message));
   child.on("close", (code, signal) => {
     if (sessions.get(key) === s) sessions.delete(key);
-    ctx.emit("agent-done", { run_id: key, code: signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
+    ctx.emit("agent-done", { run_id: key, code: s.aborted || signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
   });
   s.ready = (async () => {
     await s.rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
-    const res = await s.rpc.request<any>("session/new", { cwd, mcpServers: [] }, 120_000); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const mcpServers = mcpServersForAcp(ctx, cwd);
+    const res = await s.rpc.request<any>("session/new", { cwd, mcpServers }, 120_000); // eslint-disable-line @typescript-eslint/no-explicit-any
     s.sessionId = res.sessionId;
     const models = (res.models?.availableModels ?? []) as { modelId: string; name: string; description?: string }[];
     const modes = (res.modes?.availableModes ?? []) as { id: string; name: string; description?: string }[];
@@ -211,11 +215,14 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
       response: { subtype: "success", request_id: `init-${key}`, response: { models: models.map((m) => ({ value: m.modelId, displayName: m.name, description: m.description ?? "" })), modes: modes.map((m) => ({ id: m.id, label: m.name, hint: m.description ?? "" })), commands: [] } },
     });
     emitLine(ctx, key, { type: "system", subtype: "init", session_id: s.sessionId, model: res.models?.currentModelId ?? agent });
-    if (cfg.model && models.some((m) => m.modelId === cfg.model)) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: cfg.model }, 30_000).catch(() => {});
-    if (cfg.mode && modes.some((m) => m.id === cfg.mode)) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: cfg.mode }, 30_000).catch(() => {});
+    const wantModel = s.cfg.model;
+    const wantMode = s.cfg.mode;
+    if (wantModel && (!models.length || models.some((m) => m.modelId === wantModel))) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: wantModel }, 30_000).catch(() => {});
+    if (wantMode && (!modes.length || modes.some((m) => m.id === wantMode))) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: wantMode }, 30_000).catch(() => {});
   })();
   s.ready.catch((e) => {
     s.stderr += String(e?.message ?? e);
+    if (sessions.get(key) === s) sessions.delete(key);
     killTree(child);
   });
   return s;
@@ -234,18 +241,27 @@ function toPrompt(content: unknown) {
 export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<string, unknown>, content: unknown) {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(key)) throw new Error("Sesi tidak valid.");
   const prompt = toPrompt(content);
-  const cfg = { cwd: typeof raw.cwd === "string" ? raw.cwd : "", model: typeof raw.model === "string" ? raw.model : null, mode: typeof raw.mode === "string" && raw.mode !== "default" ? raw.mode : null };
+  const rawCmd = agent === "acp" && typeof raw.command === "string" ? raw.command.trim() || null : null;
+  const rawCwd = typeof raw.cwd === "string" ? raw.cwd : "";
+  const normCwd = rawCwd && fs.existsSync(rawCwd) ? rawCwd : os.homedir();
+  const cfg = { cwd: normCwd, model: typeof raw.model === "string" && raw.model !== "default" ? raw.model : null, mode: typeof raw.mode === "string" && raw.mode !== "default" ? raw.mode : null, command: rawCmd };
   let s = sessions.get(key);
-  if (!s) s = await start(ctx, key, agent, cfg, typeof raw.command === "string" ? raw.command : undefined);
-  else {
-    if (cfg.model && cfg.model !== s.cfg.model) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: cfg.model }, 30_000).catch(() => {});
-    if (cfg.mode && cfg.mode !== s.cfg.mode) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: cfg.mode }, 30_000).catch(() => {});
-    s.cfg = { ...s.cfg, model: cfg.model, mode: cfg.mode };
+  if (s && (s.cfg.cwd !== normCwd || (agent === "acp" && s.cfg.command !== rawCmd))) {
+    acpClose(key);
+    s = undefined;
   }
+  const reused = !!s;
+  if (!s) s = await start(ctx, key, agent, cfg, rawCmd ?? undefined);
   try {
     await s.ready;
   } catch (e) {
+    if (sessions.get(key) === s) sessions.delete(key);
     throw new Error(authHint(e), { cause: e });
+  }
+  if (reused) {
+    if (cfg.model && cfg.model !== s.cfg.model) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: cfg.model }, 30_000).catch(() => {});
+    if (cfg.mode && cfg.mode !== s.cfg.mode) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: cfg.mode }, 30_000).catch(() => {});
+    s.cfg = { ...s.cfg, model: cfg.model, mode: cfg.mode };
   }
   s.started = Date.now();
   s.tools.clear();
@@ -284,15 +300,27 @@ export function acpControl(key: string, msg: unknown): boolean {
   }
   if (m?.type === "control_request") {
     const sub = m.request?.subtype;
-    if (sub === "interrupt" && s.sessionId) s.rpc.notify("session/cancel", { sessionId: s.sessionId });
-    else if (sub === "set_model" && s.sessionId && m.request?.model && m.request.model !== "default") {
-      s.cfg.model = m.request.model;
-      void s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: m.request.model }, 30_000).catch(() => {});
-    } else if (sub === "set_permission_mode" && s.sessionId && m.request?.mode) {
-      s.cfg.mode = m.request.mode;
-      void s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: m.request.mode }, 30_000).catch(() => {});
+    if (sub === "interrupt") {
+      if (s.sessionId) s.rpc.notify("session/cancel", { sessionId: s.sessionId });
+      else {
+        s.aborted = true;
+        sessions.delete(key);
+        emitLine(s.ctx, key, { type: "result", subtype: "error_during_execution", is_error: true, result: "interrupted", session_id: null, duration_ms: Date.now() - s.started });
+        killTree(s.child);
+      }
+      return true;
     }
-    return true;
+    if (sub === "set_model" && m.request?.model) {
+      s.cfg.model = m.request.model === "default" ? null : m.request.model;
+      if (s.sessionId && s.cfg.model) void s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: s.cfg.model }, 30_000).catch(() => {});
+      return true;
+    }
+    if (sub === "set_permission_mode" && m.request?.mode) {
+      s.cfg.mode = m.request.mode === "default" ? null : m.request.mode;
+      if (s.sessionId && s.cfg.mode) void s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: s.cfg.mode }, 30_000).catch(() => {});
+      return true;
+    }
+    return false;
   }
   return false;
 }
@@ -331,3 +359,80 @@ export async function acpLogin(ctx: Ctx, agent: Agent, command?: string): Promis
     killTree(child);
   }
 }
+
+const onceRuns = new Map<string, () => void>();
+
+/** Satu permintaan baca saja lewat ACP (Gemini / ACP kustom), tanpa mengubah berkas. */
+export async function acpOnce(ctx: Ctx, agent: Agent, runId: string, cwd: string, prompt: string, command?: string): Promise<string> {
+  const l = launchFor(ctx, agent, command);
+  if (!l) throw new Error(agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : "Gemini belum terpasang.");
+  const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
+  const child = spawn(l.cmd, l.args, { cwd: dir, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+  let text = "";
+  let stderr = "";
+  child.stderr?.on("data", (b: Buffer) => {
+    if (stderr.length < 4000) stderr += b.toString("utf8");
+  });
+  let sessionId = "";
+  const rpc = new LineRpc(
+    child,
+    {
+      onNotify: (m, p) => {
+        if (m !== "session/update") return;
+        if (sessionId && p?.sessionId && p.sessionId !== sessionId) return;
+        const u = p?.update;
+        if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text" && typeof u.content.text === "string") {
+          text += u.content.text;
+        }
+      },
+      onRequest: (id, method) => {
+        if (method === "session/request_permission") rpc.respond(id, { outcome: { outcome: "cancelled" } });
+        else rpc.respondError(id, "Tidak didukung.");
+      },
+    },
+    true
+  );
+
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abortPromise = new Promise<never>((_res, rej) => {
+    onceRuns.set(runId, () => {
+      cancelled = true;
+      killTree(child);
+      rej(new Error("Dibatalkan."));
+    });
+    timer = setTimeout(() => {
+      killTree(child);
+      rej(new Error("Agen ACP tidak menjawab dalam 3 menit."));
+    }, 180_000);
+  });
+
+  try {
+    const work = (async () => {
+      await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
+      const res = await rpc.request<{ sessionId: string }>("session/new", { cwd: dir, mcpServers: [] }, 60_000);
+      sessionId = res.sessionId;
+      await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] }, 180_000);
+      return text;
+    })();
+    work.catch(() => {});
+    abortPromise.catch(() => {});
+    return await Promise.race([work, abortPromise]);
+  } catch (e) {
+    if (cancelled) throw new Error("Dibatalkan.", { cause: e });
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(stderr.trim() && !msg.includes(stderr.trim()) ? `${msg}: ${stderr.trim().slice(0, 300)}` : authHint(e), { cause: e });
+  } finally {
+    clearTimeout(timer);
+    onceRuns.delete(runId);
+    killTree(child);
+  }
+}
+
+export function acpOnceCancel(runId: string): boolean {
+  const c = onceRuns.get(runId);
+  c?.();
+  return !!c;
+}
+
+export const _test = { sessions };

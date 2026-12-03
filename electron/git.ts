@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { gitEnv, isWithin, runCapture, type Captured, type Ctx } from "./util";
+import { gitEnv, isWithin, resolveRealPath, runCapture, type Captured, type Ctx } from "./util";
 
 const SHORT = 15_000;
 const NETWORK = 90_000;
@@ -87,7 +87,7 @@ async function isRepo(dir: string): Promise<boolean> {
 
 export async function gitStatus(dir: string): Promise<GitStatus> {
   if (!fs.existsSync(dir) || !(await isRepo(dir))) return none();
-  const st = parseStatus(await git(dir, ["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all"], "git status"));
+  const st = parseStatus(await git(dir, ["status", "--porcelain=v1", "-b", "-z", "--untracked-files=normal"], "git status"));
   // Dari folder project + --show-cdup (bukan --show-toplevel): git me-resolve symlink (/tmp → /private/tmp)
   // dan di Windows bisa beda huruf besar/kecil, sehingga path tidak cocok dengan path di Explorer.
   const cdup = (await git(dir, ["rev-parse", "--show-cdup"], "rev-parse")).trim();
@@ -95,29 +95,39 @@ export async function gitStatus(dir: string): Promise<GitStatus> {
   return st;
 }
 
-export async function gitStage(dir: string, paths: string[]) {
-  await git(dir, paths.length ? ["add", "--", ...paths] : ["add", "-A"], "Stage");
-}
-
-export async function gitUnstage(dir: string, paths: string[]) {
-  const hasHead = await git(dir, ["rev-parse", "--verify", "HEAD"], "rev-parse").then(
+export async function gitHasHead(dir: string): Promise<boolean> {
+  return git(dir, ["rev-parse", "--verify", "HEAD"], "rev-parse").then(
     () => true,
     () => false
   );
-  const args = hasHead ? (paths.length ? ["reset", "-q", "HEAD", "--", ...paths] : ["reset", "-q"]) : paths.length ? ["rm", "-q", "--cached", "--", ...paths] : ["rm", "-r", "-q", "--cached", "."];
+}
+
+export async function gitStage(dir: string, paths: string[]) {
+  const clean = paths.filter(Boolean);
+  await git(dir, clean.length ? ["add", "--", ...clean] : ["add", "-A"], "Stage");
+}
+
+export async function gitUnstage(dir: string, paths: string[]) {
+  const hasHead = await gitHasHead(dir);
+  const clean = paths.filter(Boolean);
+  const args = hasHead ? (clean.length ? ["reset", "-q", "HEAD", "--", ...clean] : ["reset", "-q"]) : clean.length ? ["rm", "-r", "-q", "--cached", "--", ...clean] : ["rm", "-r", "-q", "--cached", "."];
   await git(dir, args, "Unstage");
 }
 
 export async function gitDiscard(ctx: Ctx, dir: string, paths: string[], untracked: string[]) {
-  if (paths.length) await git(dir, ["checkout", "-q", "--", ...paths], "Discard");
+  const tracked = paths.map((p) => p.replace(/[\\/]+$/, "")).filter(Boolean);
+  if (tracked.length) await git(dir, ["checkout", "-q", "--", ...tracked], "Discard");
   for (const u of untracked) {
-    const p = path.join(dir, u);
-    if (isWithin(dir, p)) await ctx.trash(p);
+    const clean = u.replace(/[\\/]+$/, "");
+    if (!clean) continue;
+    const p = path.resolve(dir, clean);
+    if (isWithin(dir, p) && fs.lstatSync(p, { throwIfNoEntry: false })) await ctx.trash(p);
   }
 }
 
 export async function gitCommit(dir: string, message: string, amend: boolean): Promise<string> {
   if (!message.trim() && !amend) throw new Error("Tulis pesan commit dulu.");
+  if (amend && !(await gitHasHead(dir))) throw new Error("Belum ada commit untuk di-amend.");
   const args = ["commit", "-q"];
   if (amend) args.push("--amend");
   if (message.trim()) args.push("-m", message);
@@ -135,7 +145,8 @@ export async function gitPush(dir: string): Promise<string> {
   if (hasUpstream) r = await runCapture("git", ["push"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
   else {
     const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
-    const remotes = (await git(dir, ["remote"], "remote")).split("\n").filter(Boolean);
+    if (!branch || branch === "HEAD") throw new Error("Push gagal: HEAD terlepas (detached HEAD).");
+    const remotes = (await git(dir, ["remote"], "remote")).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const remote = remotes.includes("origin") ? "origin" : remotes[0];
     if (!remote) throw new Error("Repo ini belum punya remote. Tambahkan dulu: git remote add origin <url>");
     r = await runCapture("git", ["push", "-u", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
@@ -202,15 +213,63 @@ export async function gitClone(url: string, parent: string): Promise<string> {
 
 export const gitInit = (dir: string) => git(dir, ["init", "-q"], "git init").then(() => undefined);
 
-/** Isi berkas di HEAD; null kalau berkas baru atau bukan repo. Dijalankan dari folder berkas itu. */
-export async function gitHeadContent(file: string): Promise<string | null> {
-  const dir = path.dirname(file);
-  if (!fs.existsSync(dir)) return null;
-  const r = await runCapture("git", ["show", `HEAD:./${path.basename(file)}`], { cwd: dir, env: gitEnv(), timeoutMs: SHORT });
+/** Isi berkas di HEAD; null kalau berkas baru, folder, atau bukan repo. Menangani berkas yang foldernya ikut terhapus. */
+export async function gitHeadContent(file: string, projectDir?: string): Promise<string | null> {
+  if (!file || /[\\/]$/.test(file)) return null;
+  try {
+    if (fs.statSync(file).isDirectory()) return null;
+  } catch {
+    /* berkas bisa sudah dihapus di disk */
+  }
+  let dir = path.dirname(file);
+  let targetFile = file;
+  if (projectDir && fs.existsSync(projectDir)) {
+    if (isWithin(projectDir, file, false)) {
+      dir = projectDir;
+    } else {
+      const realProj = resolveRealPath(projectDir);
+      const realFile = resolveRealPath(file);
+      if (isWithin(realProj, realFile, false)) {
+        dir = realProj;
+        targetFile = realFile;
+      }
+    }
+  }
+  if (dir !== projectDir && !fs.existsSync(dir)) {
+    while (dir && !fs.existsSync(dir)) {
+      const parent = path.dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+    if (!dir || !fs.existsSync(dir)) return null;
+  }
+  try {
+    if (!fs.statSync(dir).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  const rel = path.relative(dir, targetFile).split(path.sep).join("/");
+  if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const r = await runCapture("git", ["cat-file", "blob", `HEAD:./${rel}`], { cwd: dir, env: gitEnv(), timeoutMs: SHORT });
   return r.success ? r.stdout : null;
 }
 
+/** Isi berkas di staging index (`:0:file`); null bila tidak ada di index atau direktori. */
+export async function gitShowIndex(dir: string, file: string): Promise<string | null> {
+  if (!dir || !file || /[\\/]$/.test(file) || !fs.existsSync(dir)) return null;
+  let rawRel = path.isAbsolute(file) ? path.relative(dir, file) : file;
+  if (path.isAbsolute(file) && (rawRel.startsWith("..") || path.isAbsolute(rawRel))) {
+    rawRel = path.relative(resolveRealPath(dir), resolveRealPath(file));
+  }
+  const rel = rawRel.split(path.sep).join("/").replace(/^\.\//, "").replace(/\/+$/, "");
+  if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const r = await runCapture("git", ["cat-file", "blob", `:0:./${rel}`], { cwd: dir, env: gitEnv(), timeoutMs: SHORT });
+  return r.success ? r.stdout : null;
+}
+export const gitIndex = gitShowIndex;
+
 export async function gitDiffFile(dir: string, file: string, staged: boolean) {
+  if (!file || /[\\/]$/.test(file)) return "";
   return git(dir, ["diff", "--no-color", ...(staged ? ["--cached"] : []), "--", file], "git diff");
 }
 
@@ -271,8 +330,22 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
   await git(dir, ["commit", "-q", "-m", `auto: perbarui ${path.basename(file)}`, "--", file], "Commit");
   const short = (await git(dir, ["rev-parse", "--short", "HEAD"], "rev-parse")).trim();
   if (!push) return `Commit ${short}`;
-  const r = await runCapture("git", ["push"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
-  if (!r.success) throw new Error(`Commit ${short} dibuat, tapi push gagal: ${r.stderr.trim()}`);
+  const remotes = (await git(dir, ["remote"], "remote")).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!remotes.length) return `Commit ${short} (push dilewati: belum ada remote)`;
+  const hasUpstream = await git(dir, ["rev-parse", "--abbrev-ref", "@{u}"], "upstream").then(
+    () => true,
+    () => false
+  );
+  let r: Captured;
+  if (hasUpstream) {
+    r = await runCapture("git", ["push"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+  } else {
+    const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
+    if (!branch || branch === "HEAD") throw new Error(`Commit ${short} dibuat, tapi push gagal: HEAD terlepas (detached HEAD).`);
+    const remote = remotes.includes("origin") ? "origin" : remotes[0];
+    r = await runCapture("git", ["push", "-u", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+  }
+  if (!r.success) throw new Error(`Commit ${short} dibuat, tapi push gagal: ${(r.stderr.trim() || r.stdout.trim())}`);
   return `Commit ${short} dan push berhasil`;
 }
 

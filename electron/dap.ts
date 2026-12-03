@@ -120,6 +120,8 @@ interface Conn {
 
 interface DapSession {
   id: string;
+  key: string;
+  winId: number;
   proc?: ChildProcess;
   conn?: Conn;
   /** Port TCP adapter (js-debug, dlv) untuk sesi anak (startDebugging). */
@@ -130,6 +132,7 @@ interface DapSession {
 
 const sessions = new Map<string, DapSession>();
 const validId = (s: unknown): s is string => typeof s === "string" && /^[\w-]{1,64}$/.test(s);
+const sessionKey = (winId: number, id: string) => `${winId}::${id}`;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -164,8 +167,8 @@ function connectTcp(ctx: Ctx, s: DapSession, port: number, tries = 40): Promise<
         s.conn = { write: (x) => sock.write(x), close: () => sock.destroy() };
         sock.on("data", (c: Buffer) => onData(ctx, s, c));
         sock.on("close", () => {
-          if (sessions.get(s.id) === s && !s.proc) {
-            sessions.delete(s.id);
+          if (sessions.get(s.key) === s && !s.proc) {
+            sessions.delete(s.key);
             ctx.emit("dap-exit", { id: s.id, code: 0, stderr: "" });
           }
         });
@@ -184,12 +187,12 @@ function watchProc(ctx: Ctx, s: DapSession, proc: ChildProcess) {
   });
   proc.on("error", (e) => (s.stderr += e.message));
   proc.on("close", (code) => {
-    if (sessions.get(s.id) === s) sessions.delete(s.id);
-    // Sesi anak yang memakai adapter ini ikut berakhir.
-    for (const [k, c] of sessions) if (c.port && c.port === s.port && !c.proc) {
+    if (sessions.get(s.key) === s) sessions.delete(s.key);
+    // Sesi anak yang memakai adapter ini ikut berakhir (hanya milik jendela ini).
+    for (const [k, c] of sessions) if (c.winId === s.winId && c.port && c.port === s.port && !c.proc) {
       c.conn?.close();
       sessions.delete(k);
-      ctx.emit("dap-exit", { id: k, code, stderr: "" });
+      ctx.emit("dap-exit", { id: c.id, code, stderr: "" });
     }
     ctx.emit("dap-exit", { id: s.id, code, stderr: s.stderr.slice(0, 4000) });
   });
@@ -197,10 +200,12 @@ function watchProc(ctx: Ctx, s: DapSession, proc: ChildProcess) {
 
 export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: string): Promise<{ id: string }> {
   if (!validId(id)) throw new Error("Sesi debug tidak valid.");
-  if (sessions.has(id)) throw new Error("Sesi debug sudah berjalan.");
+  const winId = ctx.windowId ?? 0;
+  const key = sessionKey(winId, id);
+  if (sessions.has(key)) throw new Error("Sesi debug sudah berjalan.");
   const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
-  const s: DapSession = { id, buf: Buffer.alloc(0), stderr: "" };
-  sessions.set(id, s);
+  const s: DapSession = { id, key, winId, buf: Buffer.alloc(0), stderr: "" };
+  sessions.set(key, s);
   try {
     if (kind === "lldb" || kind === "python") {
       const py = kind === "python" ? pythonLaunch() : null;
@@ -232,7 +237,7 @@ export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: str
     }
     return { id };
   } catch (e) {
-    sessions.delete(id);
+    sessions.delete(key);
     if (s.proc) killTree(s.proc);
     throw e;
   }
@@ -240,35 +245,47 @@ export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: str
 
 /** Sesi anak untuk permintaan `startDebugging` (js-debug): koneksi baru ke adapter yang sama. */
 export async function dapStartChild(ctx: Ctx, parent: string, id: string): Promise<{ id: string }> {
-  const p = sessions.get(parent);
+  const winId = ctx.windowId ?? 0;
+  const p = sessions.get(sessionKey(winId, parent));
   if (!p?.port) throw new Error("Adapter ini tidak mendukung sesi anak.");
-  if (!validId(id) || sessions.has(id)) throw new Error("Sesi debug tidak valid.");
-  const s: DapSession = { id, buf: Buffer.alloc(0), stderr: "", port: p.port };
-  sessions.set(id, s);
+  const key = sessionKey(winId, id);
+  if (!validId(id) || sessions.has(key)) throw new Error("Sesi debug tidak valid.");
+  const s: DapSession = { id, key, winId, buf: Buffer.alloc(0), stderr: "", port: p.port };
+  sessions.set(key, s);
   try {
     await connectTcp(ctx, s, p.port);
   } catch (e) {
     // Gagal tersambung: jangan tinggalkan sesi tanpa koneksi (id-nya tidak bisa dipakai ulang).
-    if (sessions.get(id) === s) sessions.delete(id);
+    if (sessions.get(key) === s) sessions.delete(key);
     throw e;
   }
   return { id };
 }
 
-export function dapSend(id: string, message: unknown) {
-  const s = sessions.get(id);
+export function dapSend(id: string, message: unknown, winId = 0) {
+  const s = sessions.get(sessionKey(winId, id));
   if (!s?.conn) throw new Error("Sesi debug tidak berjalan.");
   s.conn.write(frame(typeof message === "string" ? message : JSON.stringify(message)));
 }
 
-export function dapStop(id: string) {
-  const s = sessions.get(id);
+export function dapStop(id: string, winId = 0) {
+  const key = sessionKey(winId, id);
+  const s = sessions.get(key);
   if (!s) return;
-  sessions.delete(id);
+  sessions.delete(key);
   s.conn?.close();
   if (s.proc) {
     const t = setTimeout(() => s.proc && killTree(s.proc), 1500);
     s.proc.once("close", () => clearTimeout(t));
+  }
+}
+
+export function killWindowDap(winId: number) {
+  for (const [key, s] of [...sessions.entries()]) {
+    if (s.winId !== winId) continue;
+    sessions.delete(key);
+    s.conn?.close();
+    if (s.proc) killTree(s.proc);
   }
 }
 

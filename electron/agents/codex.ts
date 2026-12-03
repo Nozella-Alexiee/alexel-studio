@@ -264,7 +264,7 @@ async function start(ctx: Ctx, key: string, cfg: Cfg): Promise<Session> {
     ctx.emit("agent-done", { run_id: key, code: signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
   });
   s.ready = (async () => {
-    await s.rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "0.7.0" }, capabilities: null }, 30_000);
+    await s.rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "1.2.0" }, capabilities: null }, 30_000);
     s.rpc.notify("initialized");
     const list = await s.rpc.request<{ data?: any[] }>("model/list", {}, 30_000).catch(() => ({ data: [] })); // eslint-disable-line @typescript-eslint/no-explicit-any
     const models = (list.data ?? []).filter((m) => !m.hidden);
@@ -292,6 +292,7 @@ async function start(ctx: Ctx, key: string, cfg: Cfg): Promise<Session> {
   })();
   s.ready.catch((e) => {
     s.stderr += String(e?.message ?? e);
+    if (sessions.get(key) === s) sessions.delete(key);
     killTree(child);
   });
   return s;
@@ -319,7 +320,12 @@ export async function codexSend(ctx: Ctx, key: string, raw: Record<string, unkno
   }
   if (!s) s = await start(ctx, key, cfg);
   else s.cfg = { ...s.cfg, model: cfg.model, effort: cfg.effort, mode: cfg.mode };
-  await s.ready;
+  try {
+    await s.ready;
+  } catch (e) {
+    if (sessions.get(key) === s) sessions.delete(key);
+    throw e;
+  }
   if (!s.threadId) throw new Error("Codex tidak membuat percakapan.");
   s.started = Date.now();
   s.items.clear();
@@ -406,7 +412,7 @@ async function withServer<T>(ctx: Ctx, fn: (rpc: LineRpc) => Promise<T>, onNotif
     onRequest: (id, method) => (/requestApproval|Approval$/.test(method) ? rpc.respond(id, { decision: "decline" }) : rpc.respondError(id, "Tidak didukung.")),
   });
   try {
-    await rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "0.7.0" }, capabilities: null }, 30_000);
+    await rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "1.2.0" }, capabilities: null }, 30_000);
     rpc.notify("initialized");
     return await fn(rpc);
   } finally {

@@ -4,28 +4,28 @@
 
 import { stopIde } from "./ide";
 import { resolveWebview } from "./exthost/webviews";
-import { stopExtHost } from "./exthost/manager";
+import { setExtHostWindowLookup, stopExtHost } from "./exthost/manager";
 import { runScheduledUpdate } from "./updater";
 import { cleanTempBins } from "./runner";
-import { app, BrowserWindow, ipcMain, Menu, net, protocol, safeStorage, session, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell, type MenuItemConstructorOptions } from "electron";
 import { closeAll as closeAllDb } from "./db";
 import { setSafeStorage } from "./secrets";
-import { destroyAll as destroyAllBrowsers } from "./browser";
+import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./browser";
 import { stopAllJupyter } from "./jupyter";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { killAllAgents } from "./agents";
-import { killAllDap } from "./dap";
-import { killAllLsp } from "./lsp";
+import { agentClose, killAllAgents } from "./agents";
+import { killAllDap, killWindowDap } from "./dap";
+import { killAllLsp, killWindowLsp } from "./lsp";
 import { buildCommands } from "./commands";
 import { pruneUndo } from "./fsOps";
 import { extAsset } from "./extensions";
-import { resolvePreview } from "./preview";
-import { killAllPtys } from "./pty";
+import { clearPreview, resolvePreview } from "./preview";
+import { killAllPtys, ptyKillWindow } from "./pty";
 import { migrateOldData } from "./store";
 import { warmPath, type Ctx } from "./util";
-import { unwatch } from "./watcher";
+import { unwatch, unwatchAll } from "./watcher";
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 const APP_ORIGIN = "app://nozel";
@@ -61,17 +61,31 @@ protocol.registerSchemesAsPrivileged([
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win: BrowserWindow | null = null;
-let allowClose = false;
+interface WindowCtx {
+  id: number;
+  win: BrowserWindow;
+  ctx: Ctx;
+  allowClose: boolean;
+  pendingOpen: string[];
+  menuSpec: MenuSpec[] | null;
+  activeAgents: Map<string, { agent: unknown; key: string }>;
+}
+
+const windows = new Map<number, WindowCtx>();
+const byWindow = new WeakMap<BrowserWindow, WindowCtx>();
+let nextWinId = 0;
+let lastFocusedWinId: number | null = null;
 let quitting = false;
-const pendingOpen: string[] = [];
+const earlyOpen: string[] = [];
 
 /**
  * Windows: semua path yang dikirim ke renderer memakai satu bentuk ("C:/Users/x/a.ts") supaya
  * perbandingan path di UI sederhana. Isi berkas & output perintah tidak pernah diubah.
  */
 const CONTENT_KEYS = new Set(["content", "text", "line", "data", "diff", "stdout", "stderr", "message", "result", "body", "command", "before", "after", "error"]);
-const CONTENT_CMDS = new Set(["read_file_text", "history_read", "ext_read_file", "git_head", "git_diff_file", "claude_inline", "agent_session_load", "checkpoint_pre", "agent_once", "git_commit_context", "git_show_commit", "git_blame", "read_file_head", "db_query", "db_browse", "db_history", "db_schema_text", "http_send", "jupyter_execute"]);
+const CONTENT_CMDS = new Set(["read_file_text", "history_read", "ext_read_file", "git_head", "git_head_content", "git_show_index", "git_diff_file", "claude_inline", "agent_session_load", "checkpoint_pre", "agent_once", "git_commit_context", "git_show_commit", "git_blame", "read_file_head", "db_query", "db_browse", "db_history", "db_schema_text", "http_send", "jupyter_execute", "rules_context"]);
+const RAW_EVENTS = new Set(["pty-data", "agent-event", "ide-request", "ide-cancel", "exthost-request", "exthost-event", "lsp-message", "dap-message"]);
+
 function toUiPaths(v: unknown, key = ""): unknown {
   if (process.platform !== "win32" || CONTENT_KEYS.has(key)) return v;
   if (typeof v === "string") return /^([A-Za-z]:\\|\\\\)/.test(v) && !/[\r\n]/.test(v) ? v.replace(/\\/g, "/").replace(/^[a-z]:/, (d) => d.toUpperCase()) : v;
@@ -88,22 +102,67 @@ setTimeout(() => cleanTempBins(), 5000); // sisa biner Run sebelumnya
 
 setSafeStorage(safeStorage);
 
-const ctx: Ctx = {
+const defaultCtx: Ctx = {
   userData: app.getPath("userData"),
+  windowId: 0,
   emit: (event, payload) => {
-    if (win && !win.isDestroyed()) win.webContents.send("nozel:event", event, event === "pty-data" || event === "agent-event" || event === "ide-request" || event === "ide-cancel" || event === "exthost-request" || event === "exthost-event" || event === "lsp-message" || event === "dap-message" ? payload : toUiPaths(payload));
+    const target = targetWindow();
+    if (target && !target.win.isDestroyed()) {
+      target.ctx.emit(event, payload);
+    }
   },
   // Path dari UI memakai "/" juga di Windows; API shell Windows butuh "\\".
   trash: (p) => shell.trashItem(path.normalize(p)),
   reveal: (p) => shell.showItemInFolder(path.normalize(p)),
 };
 
-const commands = buildCommands(ctx, {
+function targetWindow(): WindowCtx | null {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused) {
+    const wc = byWindow.get(focused);
+    if (wc && !wc.win.isDestroyed()) return wc;
+  }
+  if (lastFocusedWinId !== null) {
+    const last = windows.get(lastFocusedWinId);
+    if (last && !last.win.isDestroyed()) return last;
+  }
+  for (const w of windows.values()) {
+    if (!w.win.isDestroyed()) return w;
+  }
+  return null;
+}
+
+setExtHostWindowLookup((winId) => windows.get(winId)?.win ?? null);
+
+const commands = buildCommands(defaultCtx, {
   confirmClose: (w) => {
-    allowClose = true;
+    const wc = byWindow.get(w);
+    if (wc) wc.allowClose = true;
     w.close();
   },
-  setMenu: (spec) => setAppMenu(Array.isArray(spec) ? (spec as MenuSpec[]) : null),
+  cancelClose: () => {
+    quitting = false;
+  },
+  setMenu: (spec, w) => {
+    const next = Array.isArray(spec) ? (spec as MenuSpec[]) : null;
+    const wc = w ? byWindow.get(w) : null;
+    if (wc) {
+      wc.menuSpec = next;
+      if (w!.isFocused() || windows.size <= 1) setAppMenu(next);
+    } else {
+      setAppMenu(next);
+    }
+  },
+  newWindow: (initialPath) => {
+    createWindow(initialPath ? { initialPath, noRestore: true } : { empty: true, noRestore: true });
+  },
+  ctxFor: (w) => (w ? byWindow.get(w)?.ctx ?? defaultCtx : defaultCtx),
+  trackAgent: (w, agent, key, active) => {
+    const wc = w ? byWindow.get(w) : null;
+    if (!wc || !key) return;
+    if (active) wc.activeAgents.set(`${String(agent)}:${key}`, { agent, key });
+    else wc.activeAgents.delete(`${String(agent)}:${key}`);
+  },
 });
 
 // Mode uji otomatis saja: skrip uji boleh minta screenshot berkali-kali ke folder NOZEL_SMOKE_SHOTS.
@@ -171,8 +230,14 @@ ipcMain.handle("nozel:invoke", async (e, cmd: string, args: Record<string, unkno
 
 function serveApp() {
   protocol.handle("app", async (req) => {
-    const { pathname } = new URL(req.url);
-    let file = path.normalize(path.join(RENDERER_DIR, decodeURIComponent(pathname)));
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(new URL(req.url).pathname);
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
+    if (pathname.includes("\0")) return new Response("Bad request", { status: 400 });
+    let file = path.normalize(path.join(RENDERER_DIR, pathname));
     if (file !== RENDERER_DIR && !file.startsWith(RENDERER_DIR + path.sep)) return new Response("Forbidden", { status: 403 });
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(RENDERER_DIR, "index.html");
     const res = await net.fetch(pathToFileURL(file).toString());
@@ -182,9 +247,19 @@ function serveApp() {
   });
   // Ikon dari tema ikon ekstensi (gambar statis saja; dipakai lewat <img>, jadi SVG tidak bisa menjalankan skrip).
   protocol.handle("nozelext", (req) => {
-    const u = new URL(req.url);
+    let u: URL;
+    try {
+      u = new URL(req.url);
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
     if (u.host !== "icons") return new Response("Forbidden", { status: 403 });
-    const r = extAsset(ctx, u.pathname);
+    let r: { status: number; body: Buffer | string; mime: string };
+    try {
+      r = extAsset(defaultCtx, u.pathname);
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), {
       status: r.status,
       // CORS: ikon wadah ekstensi dipakai sebagai CSS mask-image (diambil dengan mode CORS).
@@ -206,7 +281,15 @@ function serveApp() {
     });
   });
   protocol.handle("nozelpreview", (req) => {
-    const r = resolvePreview(new URL(req.url).pathname);
+    let u: URL;
+    try {
+      u = new URL(req.url);
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
+    const m = /^w(\d+)$/.exec(u.host);
+    const winId = m ? Number(m[1]) : 0;
+    const r = resolvePreview(u.pathname, winId);
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), {
       status: r.status,
       headers: {
@@ -242,7 +325,12 @@ function toTemplate(items: MenuSpec[], depth = 0): MenuItemConstructorOptions[] 
     if (Array.isArray(it.submenu) && depth < 2) out.submenu = toTemplate(it.submenu, depth + 1);
     else if (typeof it.id === "string") {
       const id = it.id;
-      out.click = () => ctx.emit("menu-command", { id });
+      out.click = () => {
+        const target = targetWindow();
+        if (target) target.ctx.emit("menu-command", { id });
+        else if (id === "newWindow") createWindow({ empty: true, noRestore: true });
+        else if (id === "openFolderNewWindow" || id === "openFolder") void openFolderInNewWindow();
+      };
       if (typeof it.accelerator === "string" && it.accelerator.length < 40) {
         out.accelerator = it.accelerator;
         // Shortcut hanya ditampilkan; tombolnya ditangani renderer supaya perilakunya sama di semua OS.
@@ -258,6 +346,12 @@ function toTemplate(items: MenuSpec[], depth = 0): MenuItemConstructorOptions[] 
   });
 }
 
+async function openFolderInNewWindow() {
+  const r = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"], title: "Pilih folder project" });
+  const p = r.canceled ? null : r.filePaths[0] ?? null;
+  if (p) createWindow({ initialPath: p, noRestore: true });
+}
+
 /** macOS: menu aplikasi native dari definisi renderer. Windows/Linux memakai menu bar di dalam jendela. */
 function setAppMenu(spec: MenuSpec[] | null) {
   if (process.platform !== "darwin") {
@@ -266,6 +360,13 @@ function setAppMenu(spec: MenuSpec[] | null) {
   }
   const fallback: MenuItemConstructorOptions[] = [
     { label: "Alexel Studio", submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
+    {
+      label: "Berkas",
+      submenu: [
+        { label: "Jendela baru", accelerator: "Cmd+Shift+N", click: () => createWindow({ empty: true, noRestore: true }) },
+        { label: "Buka folder di jendela baru…", click: () => void openFolderInNewWindow() },
+      ],
+    },
     { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
     { label: "Jendela", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }] },
   ];
@@ -278,11 +379,16 @@ function buildMenu() {
   setAppMenu(null);
 }
 
-function createWindow() {
-  allowClose = false;
-  win = new BrowserWindow({
+function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?: boolean } = {}): WindowCtx {
+  quitting = false;
+  const winId = ++nextWinId;
+  const noRestore = opts.noRestore ?? (windows.size > 0 || !!opts.empty || !!opts.initialPath);
+  const focused = BrowserWindow.getFocusedWindow();
+  const baseBounds = focused && !focused.isDestroyed() ? focused.getBounds() : null;
+  const w = new BrowserWindow({
     width: 1280,
     height: 800,
+    ...(baseBounds ? { x: baseBounds.x + 28, y: baseBounds.y + 28 } : {}),
     minWidth: 760,
     minHeight: 520,
     show: false,
@@ -295,6 +401,7 @@ function createWindow() {
     ...(process.platform !== "darwin" ? { titleBarOverlay: { color: "#0b1220", symbolColor: "#d6e2f5", height: 44 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
+      additionalArguments: [`--nozel-win-id=${winId}`, ...(noRestore ? ["--nozel-no-restore=1"] : [])],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -305,9 +412,33 @@ function createWindow() {
     },
   });
 
-  const wc = win.webContents;
+  const wCtx: WindowCtx = {
+    id: winId,
+    win: w,
+    allowClose: false,
+    pendingOpen: opts.initialPath ? [opts.initialPath] : [],
+    menuSpec: null,
+    activeAgents: new Map(),
+    ctx: {
+      userData: app.getPath("userData"),
+      windowId: winId,
+      emit: (event, payload) => {
+        if (!w.isDestroyed()) {
+          w.webContents.send("nozel:event", event, RAW_EVENTS.has(event) ? payload : toUiPaths(payload));
+        }
+      },
+      // Path dari UI memakai "/" juga di Windows; API shell Windows butuh "\\".
+      trash: (p) => shell.trashItem(path.normalize(p)),
+      reveal: (p) => shell.showItemInFolder(path.normalize(p)),
+    },
+  };
+  windows.set(winId, wCtx);
+  byWindow.set(w, wCtx);
+  lastFocusedWinId = winId;
+
+  const wc = w.webContents;
   // Renderer dimuat ulang → tab browser lama tidak punya pemilik lagi.
-  wc.on("did-start-navigation", (d) => d.isMainFrame && !d.isSameDocument && destroyAllBrowsers());
+  wc.on("did-start-navigation", (d) => d.isMainFrame && !d.isSameDocument && destroyWindowBrowsers(w));
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
@@ -332,38 +463,52 @@ function createWindow() {
       if (items.length) items.push({ type: "separator" });
       items.push({ label: "Open Link in Browser", click: () => void shell.openExternal(p.linkURL) });
     }
-    if (items.length && win) Menu.buildFromTemplate(items).popup({ window: win });
+    if (items.length && !w.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: w });
   });
   wc.on("render-process-gone", () => {
-    allowClose = true;
+    wCtx.allowClose = true;
   });
-  win.once("ready-to-show", () => win?.show());
-  win.on("close", (e) => {
-    if (allowClose) return;
+  w.on("focus", () => {
+    lastFocusedWinId = winId;
+    if (wCtx.menuSpec) setAppMenu(wCtx.menuSpec);
+  });
+  w.once("ready-to-show", () => {
+    if (!w.isDestroyed()) w.show();
+  });
+  w.on("close", (e) => {
+    if (wCtx.allowClose) return;
     // Renderer yang memutuskan: tanya simpan berkas & hentikan proses dulu.
     e.preventDefault();
-    ctx.emit("window-close-requested", {});
+    wCtx.ctx.emit("window-close-requested", {});
   });
-  win.on("closed", () => {
-    win = null;
-    // macOS: app tetap hidup tanpa jendela, tapi proses milik jendela (agen, terminal, debugger,
-    // server bahasa) harus berhenti; agen tanpa UI bisa terus mengubah berkas.
-    stopWindowProcesses();
-    if (quitting || process.platform !== "darwin") app.quit();
+  w.on("closed", () => {
+    windows.delete(winId);
+    byWindow.delete(w);
+    stopWindowProcesses(wCtx);
+    if (lastFocusedWinId === winId) lastFocusedWinId = windows.keys().next().value ?? null;
+    if (windows.size === 0) {
+      if (process.platform === "darwin") setAppMenu(null);
+      if (quitting || process.platform !== "darwin") app.quit();
+    } else {
+      const next = targetWindow();
+      if (next?.menuSpec) setAppMenu(next.menuSpec);
+    }
   });
-  void pruneUndo(ctx);
+  void pruneUndo(wCtx.ctx);
   wc.once("did-finish-load", () => {
-    for (const p of pendingOpen.splice(0)) ctx.emit("open-path", { path: p });
+    for (const p of wCtx.pendingOpen.splice(0)) wCtx.ctx.emit("open-path", { path: p });
   });
 
-  if (DEV_URL) void win.loadURL(DEV_URL);
-  else void win.loadURL(`${APP_ORIGIN}/index.html`);
-  if (SMOKE) runSmoke(win, SMOKE);
+  if (DEV_URL) void w.loadURL(DEV_URL);
+  else void w.loadURL(`${APP_ORIGIN}/index.html`);
+  if (SMOKE) runSmoke(wCtx, SMOKE);
+  return wCtx;
 }
 
 /** Uji otomatis (hanya bila env NOZEL_SMOKE berisi path skrip): jalankan skrip di renderer,
  *  cetak hasilnya, simpan screenshot, lalu keluar. Tidak aktif dalam pemakaian normal. */
-function runSmoke(w: BrowserWindow, scriptPath: string) {
+function runSmoke(wCtx: WindowCtx, scriptPath: string) {
+  const w = wCtx.win;
   w.webContents.on("console-message", (e) => {
     if (e.level === "error" || e.level === "warning" || process.env.NOZEL_SMOKE_LOGS === "all") process.stdout.write(`SMOKE_CONSOLE ${e.level} ${e.message.slice(0, 400)}\n`);
   });
@@ -377,32 +522,42 @@ function runSmoke(w: BrowserWindow, scriptPath: string) {
     } catch (e) {
       process.stdout.write(`SMOKE_ERROR ${e instanceof Error ? e.stack ?? e.message : String(e)}\n`);
     }
-    allowClose = true;
+    wCtx.allowClose = true;
     app.exit(0);
   });
 }
 
 app.on("open-file", (e, p) => {
   e.preventDefault();
-  if (win && !win.webContents.isLoading()) ctx.emit("open-path", { path: p });
-  else {
-    pendingOpen.push(p);
-    // macOS: aplikasi hidup tanpa jendela (semua ditutup) → buka jendela supaya berkasnya tampil.
-    if (!win && app.isReady()) createWindow();
+  const target = targetWindow();
+  if (target && !target.win.webContents.isLoading()) {
+    if (target.win.isMinimized()) target.win.restore();
+    target.win.focus();
+    target.ctx.emit("open-path", { path: p });
+  } else if (target) {
+    target.pendingOpen.push(p);
+  } else if (app.isReady()) {
+    createWindow({ initialPath: p, noRestore: fs.existsSync(p) && (fs.statSync(p).isDirectory() || /\.code-workspace$/i.test(p)) });
+  } else {
+    earlyOpen.push(p);
   }
 });
 
 app.on("second-instance", (_e, argv, workingDirectory) => {
   // Path relatif (mis. `alexel .`) dihitung dari folder terminal pemanggil, bukan folder instance pertama.
+  const newWin = argv.includes("--new-window") || argv.includes("-n");
   const p = argv.slice(1).filter((a) => !a.startsWith("-")).map((a) => path.resolve(workingDirectory || process.cwd(), a)).find((a) => fs.existsSync(a));
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-    if (p) ctx.emit("open-path", { path: p });
+  const target = newWin ? null : targetWindow();
+  if (target) {
+    if (target.win.isMinimized()) target.win.restore();
+    target.win.focus();
+    if (p) {
+      if (!target.win.webContents.isLoading()) target.ctx.emit("open-path", { path: p });
+      else target.pendingOpen.push(p);
+    }
   } else if (app.isReady()) {
-    // macOS tanpa jendela: `alexel .` dari terminal harus tetap membuka jendela.
-    if (p) pendingOpen.push(p);
-    createWindow();
+    // macOS tanpa jendela, atau --new-window: buka jendela baru.
+    createWindow({ initialPath: p, noRestore: newWin || (!!p && (fs.statSync(p).isDirectory() || /\.code-workspace$/i.test(p))) });
   }
 });
 
@@ -412,7 +567,21 @@ app.on("before-quit", () => {
   quitting = true;
 });
 
-function stopWindowProcesses() {
+function stopWindowProcesses(wCtx: WindowCtx) {
+  ptyKillWindow(wCtx.id);
+  killWindowLsp(wCtx.id);
+  killWindowDap(wCtx.id);
+  stopExtHost(wCtx.id);
+  stopIde(wCtx.id);
+  clearPreview(wCtx.id);
+  destroyWindowBrowsers(wCtx.win);
+  void unwatch(wCtx.id);
+  for (const { agent, key } of wCtx.activeAgents.values()) agentClose(agent, key);
+  wCtx.activeAgents.clear();
+  if (windows.size === 0) stopAllProcesses();
+}
+
+function stopAllProcesses() {
   killAllPtys();
   killAllAgents();
   killAllDap();
@@ -422,22 +591,34 @@ function stopWindowProcesses() {
   void closeAllDb();
   stopAllJupyter();
   destroyAllBrowsers(); // WebContentsView tab browser tidak ikut hancur saat jendela ditutup
-  void unwatch();
+  void unwatchAll();
 }
 
-app.on("will-quit", stopWindowProcesses);
+app.on("will-quit", stopAllProcesses);
 
 app.on("activate", () => {
-  if (!win) createWindow();
+  quitting = false;
+  if (windows.size === 0) createWindow();
+  else {
+    const t = targetWindow();
+    if (t) {
+      if (t.win.isMinimized()) t.win.restore();
+      t.win.focus();
+    }
+  }
 });
 
 app.whenReady().then(() => {
   warmPath();
-  if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(ctx, app.getPath("appData"));
+  if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(defaultCtx, app.getPath("appData"));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "clipboard-sanitized-write"));
   serveApp();
   buildMenu();
   const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && fs.existsSync(a));
-  if (cliPath) pendingOpen.push(path.resolve(cliPath));
-  if (!win) createWindow();
+  const initialPath = cliPath ? path.resolve(cliPath) : earlyOpen.shift();
+  const initialDirOrWs = !!initialPath && fs.existsSync(initialPath) && (fs.statSync(initialPath).isDirectory() || /\.code-workspace$/i.test(initialPath));
+  if (windows.size === 0) {
+    const first = createWindow({ initialPath, noRestore: initialDirOrWs });
+    for (const extra of earlyOpen.splice(0)) first.pendingOpen.push(extra);
+  }
 });

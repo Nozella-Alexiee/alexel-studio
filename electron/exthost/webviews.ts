@@ -4,32 +4,39 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isPathWithin, resolveRealPath } from "../util";
 
 /**
- * Origin tiap ekstensi berbeda (host `w<hash>`): webview boleh memakai localStorage/IndexedDB miliknya
- * sendiri (allow-same-origin) tanpa bisa membaca penyimpanan ekstensi lain atau aplikasi (app://).
+ * Origin tiap ekstensi (dan jendela) berbeda (host `w<hash>` atau `w<hash>-<winId>`):
+ * webview boleh memakai localStorage/IndexedDB miliknya sendiri tanpa bisa membaca ekstensi/jendela lain.
  */
-export function ownerHost(owner: string | undefined): string {
+export function ownerHost(owner: string | undefined, winId = 0): string {
   let h = 0x811c9dc5;
   for (const c of owner ?? "anon") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
-  return `w${h.toString(16).padStart(8, "0")}`;
+  const base = `w${h.toString(16).padStart(8, "0")}`;
+  return winId > 0 ? `${base}-${winId}` : base;
 }
 
 interface Panel {
   html: string;
   roots: string[];
   host: string;
+  winId: number;
 }
-const panels = new Map<number, Panel>();
+const panels = new Map<string, Panel>();
+const keyOf = (winId: number, id: number) => `${winId}:${id}`;
 
-export const webviewCreate = (id: number, roots: string[], owner?: string) => panels.set(id, { html: "", roots: roots.map((r) => path.resolve(r)), host: ownerHost(owner) });
-export const webviewHtml = (id: number, html: string) => {
-  const p = panels.get(id);
+export const webviewCreate = (id: number, roots: string[], owner?: string, winId = 0) =>
+  panels.set(keyOf(winId, id), { html: "", roots: roots.map((r) => path.resolve(r)), host: ownerHost(owner, winId), winId });
+export const webviewHtml = (id: number, html: string, winId = 0) => {
+  const p = panels.get(keyOf(winId, id));
   if (p) p.html = html;
 };
-export const webviewDispose = (id: number) => panels.delete(id);
-/** Host berhenti/dimulai ulang: semua panelnya sudah mati (id dimulai dari 1 lagi di proses baru). */
-export const webviewClear = () => panels.clear();
+export const webviewDispose = (id: number, winId = 0) => panels.delete(keyOf(winId, id));
+/** Host berhenti/dimulai ulang: semua panel milik jendela ini sudah mati. */
+export const webviewClear = (winId = 0) => {
+  for (const [k, p] of [...panels.entries()]) if (p.winId === winId) panels.delete(k);
+};
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".wasm": "application/wasm", ".map": "application/json", ".txt": "text/plain", ".md": "text/markdown", ".ico": "image/x-icon", ".mp4": "video/mp4", ".webm": "video/webm" };
 
@@ -131,23 +138,20 @@ export interface WebResponse {
   csp?: boolean;
 }
 
-const within = (file: string, root: string) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
-/** Path asli root; root yang belum/tidak ada tetap dibandingkan apa adanya (tidak akan cocok dengan berkas asli). */
-const realRoot = (r: string) => {
-  try {
-    return fs.realpathSync(r);
-  } catch {
-    return r;
-  }
-};
-
-/** Selesaikan URL `nozelweb://v/<id>/…` (dokumen) atau `nozelweb://r/<id>/<path ter-encode>` (sumber daya). */
+/** Selesaikan URL `nozelweb://w.../v/<id>/…` (dokumen) atau `nozelweb://w.../r/<id>/<path ter-encode>` (sumber daya). */
 export function resolveWebview(url: string): WebResponse {
-  const u = new URL(url);
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { status: 400, body: "Bad request", mime: "text/plain" };
+  }
+  const hostWin = /-(\d+)$/.exec(u.host);
+  const winId = hostWin ? Number(hostWin[1]) : 0;
   // nozelweb://w<hash>/v/<id>/index.html (dokumen) atau /r/<id>/<path> (sumber daya)
   const [kind, idStr, ...rest] = u.pathname.split("/").filter(Boolean);
   const id = Number(idStr);
-  const panel = panels.get(id);
+  const panel = Number.isFinite(id) ? panels.get(keyOf(winId, id)) : undefined;
   if (!panel || u.host !== panel.host) return { status: 404, body: "Not found", mime: "text/plain" };
   const parts = [idStr, ...rest];
   if (kind === "v") {
@@ -157,7 +161,13 @@ export function resolveWebview(url: string): WebResponse {
     return { status: 200, body: injected, mime: "text/html; charset=utf-8", csp: true };
   }
   if (kind === "r") {
-    const rel = decodeURIComponent(parts.slice(1).join("/"));
+    let rel: string;
+    try {
+      rel = decodeURIComponent(parts.slice(1).join("/"));
+    } catch {
+      return { status: 400, body: "Bad request", mime: "text/plain" };
+    }
+    if (rel.includes("\0")) return { status: 400, body: "Bad request", mime: "text/plain" };
     // Bentuk yang dikenali: "/abs/path" (encode utuh), "abs/path" (posix tanpa "/" awal), "C:/path" (Windows).
     const file = path.resolve(/^[A-Za-z]:[\\/]/.test(rel) || rel.startsWith("/") ? rel : "/" + rel);
     // Dicek pada path asli (realpath) di kedua sisi: symlink di dalam root yang menunjuk ke luar root
@@ -167,9 +177,10 @@ export function resolveWebview(url: string): WebResponse {
     try {
       real = fs.realpathSync(file);
     } catch {
-      return panel.roots.some((r) => within(file, r)) ? { status: 404, body: "Not found", mime: "text/plain" } : { status: 403, body: "Forbidden", mime: "text/plain" };
+      const approx = resolveRealPath(file);
+      return panel.roots.some((r) => isPathWithin(approx, resolveRealPath(r), true)) ? { status: 404, body: "Not found", mime: "text/plain" } : { status: 403, body: "Forbidden", mime: "text/plain" };
     }
-    if (!panel.roots.some((r) => within(real, realRoot(r)))) return { status: 403, body: "Forbidden", mime: "text/plain" };
+    if (!panel.roots.some((r) => isPathWithin(real, resolveRealPath(r), true))) return { status: 403, body: "Forbidden", mime: "text/plain" };
     try {
       return { status: 200, body: fs.readFileSync(real), mime: MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream" };
     } catch {

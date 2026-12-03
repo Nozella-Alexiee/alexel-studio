@@ -8,7 +8,7 @@ import { cell, withTimeout } from "../driver";
 import type { DbSchema, DbTable, QueryResult } from "../types";
 
 const READ = new Set("GET MGET STRLEN GETRANGE EXISTS TYPE TTL PTTL KEYS SCAN HGET HGETALL HKEYS HVALS HLEN HMGET HSCAN LRANGE LLEN LINDEX SMEMBERS SCARD SISMEMBER SSCAN ZRANGE ZREVRANGE ZRANGEBYSCORE ZCARD ZSCORE ZSCAN XRANGE XREVRANGE XLEN XINFO INFO DBSIZE PING ECHO TIME OBJECT MEMORY JSON.GET PUBSUB CLIENT CONFIG".split(" "));
-const DANGER = /^(FLUSHALL|FLUSHDB|SHUTDOWN|DEBUG|MIGRATE|SWAPDB|CONFIG SET|CLIENT KILL|SCRIPT FLUSH)/i;
+const DANGER_CMD = new Set(["FLUSHALL", "FLUSHDB", "SHUTDOWN", "DEBUG", "MIGRATE", "SWAPDB", "EVAL", "EVALSHA", "FCALL", "RESTORE", "RENAME", "RENAMENX", "SLAVEOF", "REPLICAOF", "SAVE", "BGSAVE", "BGREWRITEAOF"]);
 
 /** Pecah baris perintah redis-cli (kutip "…" / '…' didukung). */
 export function splitRedis(line: string): string[] {
@@ -22,16 +22,27 @@ export function splitRedis(line: string): string[] {
 export function redisRisk(text: string): string | null {
   for (const line of text.split("\n")) {
     const l = line.trim();
-    if (DANGER.test(l)) return "Perintah ini mengubah atau menghapus seluruh server/database Redis.";
-    if (/^(DEL|UNLINK)\s/i.test(l) && /[*?[]/.test(l)) return "DEL dengan pola tidak didukung; hapus key satu per satu.";
+    if (!l || l.startsWith("#") || l.startsWith("//") || /^@key\s+/.test(l)) continue;
+    const args = splitRedis(l);
+    const cmd = args[0]?.toUpperCase() ?? "";
+    const sub = args[1]?.toUpperCase() ?? "";
+    if (DANGER_CMD.has(cmd)) return "Perintah ini mengubah atau menghapus seluruh server/database Redis.";
+    if (cmd === "CONFIG" && ["SET", "REWRITE", "RESETSTAT"].includes(sub)) return "Perintah CONFIG ini mengubah konfigurasi server Redis.";
+    if (cmd === "CLIENT" && sub === "KILL") return "Perintah CLIENT KILL memutus koneksi server Redis.";
+    if (cmd === "SCRIPT" && ["FLUSH", "LOAD"].includes(sub)) return "Perintah SCRIPT ini mengubah cache skrip server Redis.";
+    if (cmd === "FUNCTION" && ["FLUSH", "LOAD", "DELETE", "RESTORE"].includes(sub)) return "Perintah FUNCTION ini mengubah fungsi server Redis.";
+    if (cmd === "ACL" && ["SETUSER", "DELUSER", "LOAD"].includes(sub)) return "Perintah ACL ini mengubah hak akses server Redis.";
+    if ((cmd === "DEL" || cmd === "UNLINK") && args.slice(1).some((a) => /[*?[]/.test(a))) return "DEL dengan pola tidak didukung; hapus key satu per satu.";
   }
   return null;
 }
 
 const isRead = (args: string[]) => {
   const c = args[0]?.toUpperCase() ?? "";
-  if (c === "CONFIG") return args[1]?.toUpperCase() === "GET";
-  if (c === "CLIENT") return ["LIST", "INFO", "GETNAME"].includes(args[1]?.toUpperCase() ?? "");
+  const sub = args[1]?.toUpperCase() ?? "";
+  if (c === "CONFIG") return sub === "GET";
+  if (c === "CLIENT") return ["LIST", "INFO", "GETNAME"].includes(sub);
+  if (c === "MEMORY") return ["USAGE", "STATS", "DOCTOR", "MALLOC-STATS"].includes(sub);
   return READ.has(c);
 };
 
@@ -93,6 +104,7 @@ export async function redisDriver(url: string, db: number | undefined, readOnly:
     const t0 = Date.now();
     const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("//"));
     if (!lines.length) throw new Error("Tidak ada perintah.");
+    if (readOnly && redisIsWrite(text)) throw new Error("Koneksi read-only: perintah tulis Redis diblokir.");
     if (lines.length === 1 && /^@key\s+/.test(lines[0])) return keyValue(lines[0].replace(/^@key\s+/, ""), limit);
     let last: QueryResult | null = null;
     for (const line of lines) {

@@ -9,6 +9,7 @@ import { api, errMsg, pickSavePath } from "../lib/ipc";
 import { join } from "../lib/paths";
 import { getState, promptDialog, setState as appSet, toast } from "../state/store";
 import { tl } from "../i18n";
+import { decodeBasicAuth, encodeBasicAuth } from "./basicAuth";
 import { fromCurl, toCurl, toHttpText, type SimpleRequest } from "./parse";
 import { ResponseView } from "./ResponseView";
 import { cancelSend, envValues, RESPONSE_TAB, send, useHttp } from "./state";
@@ -174,7 +175,7 @@ function Builder({ id }: { id: string }) {
         {section === "headers" && <KvEditor rows={r.headers} keyLabel={tl("Header")} onChange={(h) => update({ headers: h })} />}
         {section === "auth" && (
           <div className="http-auth">
-            <Segmented label="Auth" value={authKind === "custom" ? "none" : authKind} onChange={(k) => setHeader("Authorization", k === "none" ? null : k === "bearer" ? "Bearer {{$secret TOKEN}}" : `Basic ${btoa("user:password")}`)} options={[
+            <Segmented label="Auth" value={authKind === "custom" ? "none" : authKind} onChange={(k) => setHeader("Authorization", k === "none" ? null : k === "bearer" ? "Bearer {{$secret TOKEN}}" : encodeBasicAuth("user", "password"))} options={[
               { id: "none", label: tl("Tanpa") },
               { id: "bearer", label: "Bearer" },
               { id: "basic", label: "Basic" },
@@ -222,24 +223,20 @@ function Builder({ id }: { id: string }) {
   );
 }
 
-function BasicAuth({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  let user = "";
-  let pass = "";
-  try {
-    [user, pass] = atob(value.replace(/^basic /i, "")).split(/:(.*)/s);
-  } catch {
-    /* bukan base64 */
-  }
-  const set = (u: string, p: string) => onChange(`Basic ${btoa(`${u}:${p}`)}`);
+export { decodeBasicAuth, encodeBasicAuth };
+
+export function BasicAuth({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [user, pass] = decodeBasicAuth(value);
+  const set = (u: string, p: string) => onChange(encodeBasicAuth(u, p));
   return (
     <div className="db-grid2">
       <label className="db-field">
         <span>{tl("Pengguna")}</span>
-        <input className="input" value={user} onChange={(e) => set(e.target.value, pass ?? "")} />
+        <input className="input" value={user} onChange={(e) => set(e.target.value, pass)} />
       </label>
       <label className="db-field">
         <span>Password</span>
-        <input className="input" type="password" value={pass ?? ""} onChange={(e) => set(user, e.target.value)} />
+        <input className="input" type="password" value={pass} onChange={(e) => set(user, e.target.value)} />
       </label>
     </div>
   );

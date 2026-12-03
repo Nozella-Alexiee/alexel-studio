@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { beginTurn, checkpointList, checkpointPre, checkpointRestore, observe } from "./checkpoints";
+import { _test, beginTurn, checkpointList, checkpointPre, checkpointRestore, endTurn, observe } from "./checkpoints";
+import { git } from "./git";
 import type { Ctx } from "./util";
 
 const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `alexel-cp-${name}-`)));
@@ -20,6 +21,12 @@ function setup() {
   return { root, ctx, events };
 }
 
+async function initGitRepo(dir: string) {
+  await git(dir, ["init", "-q"], "init");
+  await git(dir, ["config", "user.email", "test@alexel.dev"], "cfg");
+  await git(dir, ["config", "user.name", "Test"], "cfg");
+}
+
 const line = (o: unknown) => JSON.stringify(o);
 const claudeStream = (key: string, file: string) => {
   observe(key, line({ type: "stream_event", event: { type: "message_start" } }));
@@ -34,10 +41,11 @@ describe("checkpoint agen", () => {
     const { root, ctx, events } = setup();
     const f = path.join(root, "a.ts");
     fs.writeFileSync(f, "asli\n");
-    beginTurn(ctx, "chat-1", "turn-1", root);
+    await beginTurn(ctx, "chat-1", "turn-1", root);
     claudeStream("chat-1", f);
     fs.writeFileSync(f, "diubah agen\n");
     observe("chat-1", line({ type: "result", subtype: "success" }));
+    await endTurn("chat-1");
     expect(events.some((e) => e.event === "checkpoint-touched")).toBe(true);
     expect(checkpointList(ctx, root, "chat-1")).toHaveLength(1);
     expect(checkpointPre(ctx, root, "chat-1", f)?.content).toBe("asli\n");
@@ -51,11 +59,11 @@ describe("checkpoint agen", () => {
     const a = path.join(root, "a.txt");
     const b = path.join(root, "baru.txt");
     fs.writeFileSync(a, "v1");
-    beginTurn(ctx, "chat-2", "t1", root);
+    await beginTurn(ctx, "chat-2", "t1", root);
     observe("chat-2", line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: a, content: "v2" } }] } }));
     fs.writeFileSync(a, "v2");
     observe("chat-2", line({ type: "result" }));
-    beginTurn(ctx, "chat-2", "t2", root);
+    await beginTurn(ctx, "chat-2", "t2", root);
     // Codex: ApplyPatch dengan daftar perubahan; satu berkas baru.
     observe("chat-2", line({ type: "assistant", message: { content: [{ type: "tool_use", name: "ApplyPatch", input: { changes: [{ path: a, kind: "update" }, { path: b, kind: "add" }] } }] } }));
     fs.writeFileSync(a, "v3");
@@ -72,19 +80,151 @@ describe("checkpoint agen", () => {
     expect(fs.readFileSync(a, "utf8")).toBe("v1");
   });
 
-  it("ACP: isi lama dari agen; path di luar project diabaikan", () => {
+  it("ACP: memprioritaskan input.before sebelum input.changes; path di luar project diabaikan", async () => {
     const { root, ctx } = setup();
     const f = path.join(root, "g.py");
+    const f2 = path.join(root, "g2.py");
     fs.writeFileSync(f, "sudah ditulis agen");
-    beginTurn(ctx, "chat-3", "t1", root);
-    observe("chat-3", line({ type: "control_request", request: { subtype: "can_use_tool", tool_name: "ApplyPatch", input: { file_path: f, before: "isi lama", after: "sudah ditulis agen" } } }));
+    fs.writeFileSync(f2, "isi g2");
+    await beginTurn(ctx, "chat-3", "t1", root);
+    observe(
+      "chat-3",
+      line({
+        type: "control_request",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "ApplyPatch",
+          input: {
+            file_path: f,
+            before: "isi lama",
+            after: "sudah ditulis agen",
+            changes: [{ path: f, kind: "update" }, { path: f2, kind: "update" }],
+          },
+        },
+      })
+    );
     observe("chat-3", line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: path.join(os.tmpdir(), "luar.txt") } }] } }));
+    await endTurn("chat-3");
     expect(checkpointPre(ctx, root, "chat-3", f)?.content).toBe("isi lama");
-    expect(checkpointList(ctx, root, "chat-3")[0].files.map((x) => x.path)).toEqual([f]);
+    expect(checkpointPre(ctx, root, "chat-3", f2)?.content).toBe("isi g2");
+    expect(checkpointList(ctx, root, "chat-3")[0].files.map((x) => x.path)).toEqual([f, f2]);
   });
 
   it("menolak kunci percakapan tidak valid", () => {
     const { root, ctx } = setup();
     expect(() => checkpointList(ctx, root, "../x")).toThrow();
+  });
+
+  it("perbandingan path case-insensitive di Windows", () => {
+    expect(_test.samePath("C:\\Users\\Dev\\Proj\\Src\\App.ts", "c:\\users\\dev\\proj\\src\\app.ts", true)).toBe(true);
+    expect(_test.pathKey("C:\\Users\\Dev\\Proj", true)).toBe(_test.pathKey("c:\\users\\dev\\proj", true));
+    expect(_test.samePath("/Users/dev/Proj/App.ts", "/Users/dev/proj/App.ts", false)).toBe(false);
+  });
+
+  it("Git Shadow Snapshot: rollback perubahan Bash & extraRoots tanpa menyentuh .git/index utama", async () => {
+    const { root, ctx, events } = setup();
+    const extra = tmp("extra");
+    await initGitRepo(root);
+    await initGitRepo(extra);
+
+    const fMod = path.join(root, "a.txt");
+    const fDel = path.join(root, "b.txt");
+    const fNew = path.join(root, "c.txt");
+    const fStaged = path.join(root, "staged.txt");
+    const fExtra = path.join(extra, "shared.ts");
+
+    fs.writeFileSync(fMod, "awal\n");
+    fs.writeFileSync(fDel, "hapus-aku\n");
+    await git(root, ["add", "-A"], "add");
+    await git(root, ["commit", "-q", "-m", "init"], "commit");
+
+    // Pengguna men-stage berkas lain di index Git utama sebelum turn agen.
+    fs.writeFileSync(fStaged, "staged-user\n");
+    await git(root, ["add", "staged.txt"], "stage user");
+
+    fs.writeFileSync(fExtra, "export const s = 1;\n");
+    await git(extra, ["add", "-A"], "add extra");
+    await git(extra, ["commit", "-q", "-m", "init extra"], "commit extra");
+
+    await beginTurn(ctx, "chat-bash", "turn-bash", root, [extra]);
+
+    // Simulasi perubahan lewat Bash (tanpa event tool_use Edit/Write sama sekali).
+    fs.writeFileSync(fMod, "diubah-bash\n");
+    fs.unlinkSync(fDel);
+    fs.writeFileSync(fNew, "dibuat-bash\n");
+    fs.writeFileSync(fExtra, "export const s = 999;\n");
+
+    observe("chat-bash", line({ type: "result", subtype: "success" }));
+    await endTurn("chat-bash");
+
+    // Index Git utama tetap utuh (staged.txt masih staged).
+    const cached = (await git(root, ["diff", "--cached", "--name-only"], "cached")).trim();
+    expect(cached).toBe("staged.txt");
+
+    expect(checkpointPre(ctx, root, "chat-bash", fMod)?.content).toBe("awal\n");
+    expect(checkpointPre(ctx, root, "chat-bash", fDel)?.content).toBe("hapus-aku\n");
+    expect(checkpointPre(ctx, root, "chat-bash", fNew)?.content).toBeNull();
+    expect(checkpointPre(ctx, root, "chat-bash", fExtra)?.content).toBe("export const s = 1;\n");
+    expect(events.filter((e) => e.event === "checkpoint-touched").length).toBeGreaterThanOrEqual(4);
+
+    const res = await checkpointRestore(ctx, root, "chat-bash", "turn-bash");
+    expect(res.failed).toEqual([]);
+    expect(fs.readFileSync(fMod, "utf8")).toBe("awal\n");
+    expect(fs.readFileSync(fDel, "utf8")).toBe("hapus-aku\n");
+    expect(fs.existsSync(fNew)).toBe(false);
+    expect(fs.readFileSync(fExtra, "utf8")).toBe("export const s = 1;\n");
+  });
+
+  it("Git Shadow Snapshot: repo tanpa commit awal, berkas biner, dan pembersihan direktori giliran kosong", async () => {
+    const { root, ctx } = setup();
+    await initGitRepo(root);
+    const binPath = path.join(root, "img.bin");
+    const origBin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0xff]);
+    fs.writeFileSync(binPath, origBin);
+
+    // Giliran 1: tanpa perubahan sama sekali -> direktori giliran kosong dibersihkan.
+    await beginTurn(ctx, "chat-bin", "turn-noop", root);
+    await endTurn("chat-bin");
+    expect(checkpointList(ctx, root, "chat-bin")).toEqual([]);
+
+    // Giliran 2: berkas biner diubah lewat Bash di repo tanpa HEAD commit, lalu dipulihkan.
+    await beginTurn(ctx, "chat-bin", "turn-bin", root);
+    fs.writeFileSync(binPath, Buffer.from([0x00, 0xaa, 0xbb]));
+    await endTurn("chat-bin");
+    const res = await checkpointRestore(ctx, root, "chat-bin", "turn-bin");
+    expect(res.restored).toEqual([binPath]);
+    expect(Buffer.compare(fs.readFileSync(binPath), origBin)).toBe(0);
+  });
+
+  it("ACP: input.changes kind='add' dengan before='' dianggap berkas baru walau sudah ada di disk", async () => {
+    const { root, ctx } = setup();
+    const f = path.join(root, "dibuat-acp.ts");
+    fs.writeFileSync(f, "export const created = true;\n");
+    await beginTurn(ctx, "chat-acp-add", "t1", root);
+    observe(
+      "chat-acp-add",
+      line({
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              name: "ApplyPatch",
+              input: {
+                file_path: f,
+                before: "",
+                after: "export const created = true;\n",
+                changes: [{ path: f, kind: "add" }],
+              },
+            },
+          ],
+        },
+      })
+    );
+    await endTurn("chat-acp-add");
+    expect(checkpointList(ctx, root, "chat-acp-add")[0].files).toEqual([{ path: f, created: true }]);
+    const res = await checkpointRestore(ctx, root, "chat-acp-add", "t1");
+    expect(res.removed).toEqual([f]);
+    expect(fs.existsSync(f)).toBe(false);
   });
 });

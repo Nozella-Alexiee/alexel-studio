@@ -2,7 +2,7 @@
 // Alexel Studio hanya memakai kontribusi data (tema, tema ikon, snippet, grammar, konfigurasi
 // bahasa) atau kode (`main`) yang dijalankan extension host setelah dipercaya pemakai.
 
-import { MANAGED } from "./managedServers";
+import { MANAGED, TOOL_SERVERS } from "./managedServers";
 
 export type CompatLevel = "full" | "partial" | "host" | "none";
 
@@ -73,8 +73,9 @@ const ALTERNATIVES: Record<string, string> = {
   "alefragnani.bookmarks": "Belum didukung.",
 };
 
-/** Server bahasa terkurasi untuk ekstensi (id kecil `ns.name`). */
-export const serverFor = (id: string): string | null => MANAGED.find((s) => s.extensionIds.some((e) => e.toLowerCase() === id.toLowerCase()))?.id ?? null;
+/** Server bahasa terkurasi / auto-install untuk ekstensi (id kecil `ns.name`). */
+export const serverFor = (id: string): string | null =>
+  [...MANAGED, ...TOOL_SERVERS].find((s) => s.extensionIds.some((e) => e.toLowerCase() === id.toLowerCase()))?.id ?? null;
 
 export const alternativeFor = (id: string): string | null => ALTERNATIVES[id.toLowerCase()] ?? null;
 

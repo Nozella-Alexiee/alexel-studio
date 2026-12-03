@@ -9,7 +9,7 @@ import type { Ctx } from "../util";
 import { getSecret, setSecret } from "../secrets";
 import type { Driver } from "./driver";
 import { placeholder, quoteIdent } from "./driver";
-import { isWrite, riskOf } from "./risk";
+import { isWrite, riskOf, type SqlDialect } from "./risk";
 import type { DbConnection, DbKind, DbSchema, QueryOptions, QueryResult } from "./types";
 
 const KINDS: DbKind[] = ["postgres", "mysql", "sqlite", "mongodb", "redis"];
@@ -121,6 +121,16 @@ function fullUrl(c: DbConnection, password: string | null): string {
   return u.toString();
 }
 
+export function postgresSslConfig(c: Pick<DbConnection, "ssl" | "sslVerify" | "sslCa">): { rejectUnauthorized: boolean; ca?: string } | undefined {
+  if (!c.ssl) return undefined;
+  const rejectUnauthorized = c.sslVerify === true;
+  let ca: string | undefined;
+  if (c.sslCa?.trim()) {
+    ca = c.sslCa.trim().startsWith("-----BEGIN ") ? c.sslCa : fs.readFileSync(c.sslCa, "utf8");
+  }
+  return { rejectUnauthorized, ...(ca ? { ca } : {}) };
+}
+
 async function makeDriver(ctx: Ctx, c: DbConnection): Promise<Driver> {
   const pw = getSecret(ctx, secretKey(c.id));
   const ro = !!c.readOnly;
@@ -128,7 +138,8 @@ async function makeDriver(ctx: Ctx, c: DbConnection): Promise<Driver> {
     case "postgres": {
       const { postgresDriver } = await import("./drivers/postgres");
       const conf = c.url ? { connectionString: fullUrl(c, pw) } : { host: c.host || "localhost", port: c.port || 5432, user: c.user, password: pw ?? undefined, database: c.database };
-      return postgresDriver({ ...conf, ...(c.ssl ? { ssl: { rejectUnauthorized: false } } : {}) }, ro);
+      const ssl = postgresSslConfig(c);
+      return postgresDriver({ ...conf, ...(ssl ? { ssl } : {}) }, ro);
     }
     case "mysql": {
       const { mysqlDriver } = await import("./drivers/mysql");
@@ -209,7 +220,13 @@ export async function schema(ctx: Ctx, id: string): Promise<DbSchema[]> {
 const riskFor = async (kind: DbKind, text: string): Promise<string | null> => {
   if (kind === "mongodb") return (await import("./drivers/mongo")).mongoRisk(text);
   if (kind === "redis") return (await import("./drivers/redis")).redisRisk(text);
-  return riskOf(text);
+  return riskOf(text, kind as SqlDialect);
+};
+
+export const isWriteFor = async (kind: DbKind, text: string): Promise<boolean> => {
+  if (kind === "mongodb") return (await import("./drivers/mongo")).mongoIsWrite(text);
+  if (kind === "redis") return (await import("./drivers/redis")).redisIsWrite(text);
+  return isWrite(text, kind as SqlDialect);
 };
 
 export class NeedsConfirm extends Error {
@@ -222,7 +239,7 @@ export async function query(ctx: Ctx, id: string, text: string, o: QueryOptions 
   const c = connection(ctx, id);
   const t = text.trim();
   if (!t) throw new Error("Query kosong.");
-  if (c.readOnly && (c.kind === "postgres" || c.kind === "mysql" || c.kind === "sqlite") && isWrite(t)) throw new Error("Koneksi read-only: query yang mengubah data diblokir.");
+  if (c.readOnly && (await isWriteFor(c.kind, t))) throw new Error("Koneksi read-only: query/perintah yang mengubah data diblokir.");
   const risk = await riskFor(c.kind, t);
   if (risk && !o.confirmed) throw new NeedsConfirm(risk);
   const d = await driverFor(ctx, id);
@@ -358,7 +375,7 @@ export function toJson(r: Pick<QueryResult, "columns" | "rows">): string {
 export async function exportQuery(ctx: Ctx, id: string, text: string, format: "csv" | "json", target: string): Promise<{ rows: number }> {
   const c = connection(ctx, id);
   // Ekspor menjalankan query tanpa konfirmasi: perintah tulis MongoDB/Redis juga ditolak, bukan hanya SQL.
-  const writes = c.kind === "mongodb" ? (await import("./drivers/mongo")).mongoIsWrite(text) : c.kind === "redis" ? (await import("./drivers/redis")).redisIsWrite(text) : isWrite(text);
+  const writes = await isWriteFor(c.kind, text);
   if (writes) throw new Error("Ekspor hanya untuk query baca.");
   const r = await (await driverFor(ctx, id)).query(text, { limit: 1_000_000, timeoutMs: 600_000 });
   fs.writeFileSync(target, format === "csv" ? toCsv(r) : toJson(r));

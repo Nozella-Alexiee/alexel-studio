@@ -1,7 +1,7 @@
 // Simpan & pulihkan pengaturan dan sesi (folder, tab, layout per desain).
 
 import { applyDesign, DESIGNS } from "../design/designs";
-import { api } from "../lib/ipc";
+import { api, bridge } from "../lib/ipc";
 import { DEFAULT_LAYOUTS, DEFAULT_SETTINGS, getState, isFileTab, setState, toast, type Group, type Layout, type Settings } from "../state/store";
 import { tl } from "../i18n";
 
@@ -117,48 +117,54 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   return s;
 }
 
-/** Dipanggil sekali saat aplikasi mulai. */
-export async function restoreAll() {
-  const [settingsRaw, sessionRaw, recentsRaw] = await Promise.all([
-    api.storeLoad("settings").catch(() => null),
-    api.storeLoad("session").catch(() => null),
-    api.storeLoad("recents").catch(() => null),
-  ]);
-  const settings = sanitizeSettings(parse<Partial<Settings>>(settingsRaw), true);
-  const session = parse<SessionFile>(sessionRaw);
-  const recents = parse<string[]>(recentsRaw)?.filter((r) => typeof r === "string") ?? [];
-  const layouts = { ...DEFAULT_LAYOUTS };
-  if (session?.layouts) {
-    for (const k of Object.keys(DEFAULT_LAYOUTS) as (keyof typeof DEFAULT_LAYOUTS)[]) {
-      if (session.layouts[k]) layouts[k] = { ...DEFAULT_LAYOUTS[k], ...session.layouts[k] };
-    }
-  }
-  setState({ settings, layouts, recents });
-  // Bahasa disimpan di pengaturan; bila berbeda dari yang sedang dipakai, muat ulang sekali.
-  const { langPref, setLanguage } = await import("../i18n");
-  if (settings.language !== langPref()) {
-    setLanguage(settings.language);
-    return;
-  }
-  void import("./commands").then((m) => m.applyKeybindings(settings.keybindings));
-  applyDesign(settings.design, settings.accent);
-  void import("./actions").then((m) => m.syncTrafficLights());
+let restoreDone: Promise<void> = Promise.resolve();
+export const whenRestored = () => restoreDone;
 
-  if (session?.root) {
-    const { openProject } = await import("./actions");
-    try {
-      // session.json bisa rusak/diedit tangan: tab yang bukan string dibuang supaya pemulihan tidak berhenti di tengah.
-      const groups: Group[] = (Array.isArray(session.groups) ? session.groups : []).map((g) => ({
-        tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string") : [],
-        active: typeof g?.active === "string" ? g.active : null,
-      }));
-      await openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
-    } catch {
-      /* folder sudah tidak ada */
+/** Dipanggil sekali saat aplikasi mulai. */
+export function restoreAll(): Promise<void> {
+  restoreDone = (async () => {
+    const [settingsRaw, sessionRaw, recentsRaw] = await Promise.all([
+      api.storeLoad("settings").catch(() => null),
+      api.storeLoad("session").catch(() => null),
+      api.storeLoad("recents").catch(() => null),
+    ]);
+    const settings = sanitizeSettings(parse<Partial<Settings>>(settingsRaw), true);
+    const session = parse<SessionFile>(sessionRaw);
+    const recents = parse<string[]>(recentsRaw)?.filter((r) => typeof r === "string") ?? [];
+    const layouts = { ...DEFAULT_LAYOUTS };
+    if (session?.layouts) {
+      for (const k of Object.keys(DEFAULT_LAYOUTS) as (keyof typeof DEFAULT_LAYOUTS)[]) {
+        if (session.layouts[k]) layouts[k] = { ...DEFAULT_LAYOUTS[k], ...session.layouts[k] };
+      }
     }
-  }
-  restoring = false;
-  setState({ ready: true });
+    setState({ settings, layouts, recents });
+    // Bahasa disimpan di pengaturan; bila berbeda dari yang sedang dipakai, muat ulang sekali.
+    const { langPref, setLanguage } = await import("../i18n");
+    if (settings.language !== langPref()) {
+      setLanguage(settings.language);
+      return;
+    }
+    void import("./commands").then((m) => m.applyKeybindings(settings.keybindings));
+    applyDesign(settings.design, settings.accent);
+    void import("./actions").then((m) => m.syncTrafficLights());
+
+    if (session?.root && !bridge?.noRestore) {
+      const { openProject } = await import("./actions");
+      try {
+        // session.json bisa rusak/diedit tangan: tab yang bukan string dibuang supaya pemulihan tidak berhenti di tengah.
+        const groups: Group[] = (Array.isArray(session.groups) ? session.groups : []).map((g) => ({
+          tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string") : [],
+          active: typeof g?.active === "string" ? g.active : null,
+        }));
+        await openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
+      } catch {
+        /* folder sudah tidak ada */
+      }
+    }
+    restoring = false;
+    setState({ ready: true });
+  })();
+  return restoreDone;
 }
 
 let settingsFile: string | null = null;

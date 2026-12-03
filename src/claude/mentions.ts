@@ -1,13 +1,15 @@
-// Konteks @ di kotak pesan agen selain berkas: @problems, @terminal, @git-diff, @open-editors, @db.
+// Konteks @ di kotak pesan agen: @problems, @terminal, @git-diff, @git-log, @open-editors, @db,
+// serta @path/to/file dan @folder.
 // Mention tetap berupa teks di pesan; saat dikirim, isinya disusun sebagai bagian konteks.
 
+import * as docs from "../editor/documents";
 import { tl } from "../i18n";
 import { api } from "../lib/ipc";
-import { relative } from "../lib/paths";
+import { isInside, join, normalizePath, relative } from "../lib/paths";
 import { getState } from "../state/store";
 
 export interface ContextMention {
-  id: "problems" | "terminal" | "git-diff" | "open-editors" | "db";
+  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db";
   label: string;
   hint: string;
 }
@@ -16,16 +18,30 @@ export const MENTIONS: ContextMention[] = [
   { id: "problems", label: "@problems", hint: tl("Error & peringatan di panel Masalah") },
   { id: "terminal", label: "@terminal", hint: tl("Output terakhir terminal aktif") },
   { id: "git-diff", label: "@git-diff", hint: tl("Perubahan yang belum di-commit") },
+  { id: "git-log", label: "@git-log", hint: tl("Riwayat commit Git terbaru") },
   { id: "open-editors", label: "@open-editors", hint: tl("Daftar berkas yang sedang terbuka") },
   { id: "db", label: "@db", hint: tl("Skema database yang tersambung (tanpa data & password)") },
 ];
 
-const MENTION_RE = /(^|\s)@(problems|terminal|git-diff|open-editors|db)(?=$|[\s.,;:!?)])/g;
+const BUILTIN_IDS = new Set<string>(MENTIONS.map((m) => m.id));
+const MENTION_RE = /(^|\s)@(problems|terminal|git-diff|git-log|open-editors|db)(?=$|[\s.,;:!?)])/g;
+const PATH_MENTION_RE = /(^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g;
 
-/** Mention konteks di pesan, urut & tanpa duplikat. */
+/** Mention konteks bawaan di pesan, urut & tanpa duplikat. */
 export function parseMentions(prompt: string): ContextMention["id"][] {
   const out: ContextMention["id"][] = [];
   for (const m of prompt.matchAll(MENTION_RE)) if (!out.includes(m[2] as ContextMention["id"])) out.push(m[2] as ContextMention["id"]);
+  return out;
+}
+
+/** Mention berkas atau folder (@path/to/file, @folder), urut & tanpa duplikat. */
+export function parsePathMentions(prompt: string): string[] {
+  const out: string[] = [];
+  for (const m of prompt.matchAll(PATH_MENTION_RE)) {
+    const raw = (m[2] ?? m[3] ?? "").replace(/[.,;:!?)\]]+$/, "");
+    if (!raw || BUILTIN_IDS.has(raw)) continue;
+    if (!out.includes(raw)) out.push(raw);
+  }
   return out;
 }
 
@@ -33,6 +49,12 @@ const MAX_PROBLEMS = 100;
 const MAX_PROBLEMS_CHARS = 8_000;
 const MAX_TERMINAL_CHARS = 6_000;
 const MAX_DIFF_CHARS = 40_000;
+const MAX_LOG_CHARS = 8_000;
+const MAX_MENTION_FILE_CHARS = 30_000;
+const MAX_MENTION_TOTAL_CHARS = 60_000;
+const MAX_DIR_ENTRIES = 120;
+const MAX_DIR_FILE_PREVIEWS = 5;
+const MAX_DIR_PREVIEW_CHARS = 3_000;
 
 /** Daftar masalah sebagai teks ringkas `berkas:baris:kolom tingkat pesan (sumber)`. */
 export function formatProblems(problems: Record<string, { line: number; col: number; message: string; severity: string; source?: string }[]>, root: string): string {
@@ -47,13 +69,71 @@ export function formatProblems(problems: Record<string, { line: number; col: num
   return text;
 }
 
-/** Isi tiap mention konteks. Mention tanpa isi (mis. tidak ada masalah) dilewati dengan catatan. */
-export async function resolveMentions(prompt: string): Promise<{ label: string; body: string }[]> {
+function resolveWorkspaceTarget(rawToken: string, baseRoot: string, extraRoots: string[]): { abs: string; rel: string } | null {
+  const cleaned = rawToken.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!cleaned || cleaned === "." || cleaned.split("/").includes("..")) return null;
+  if (cleaned.startsWith("/") || /^[A-Za-z]:\//.test(cleaned)) {
+    const norm = normalizePath(cleaned);
+    for (const r of [baseRoot, ...extraRoots].filter(Boolean)) {
+      if (isInside(r, norm)) return { abs: norm, rel: relative(r, norm) || cleaned };
+    }
+    return null;
+  }
+  if (baseRoot) {
+    const candidate = normalizePath(join(baseRoot, cleaned));
+    if (isInside(baseRoot, candidate)) return { abs: candidate, rel: relative(baseRoot, candidate) || cleaned };
+  }
+  for (const er of extraRoots) {
+    const name = er.replace(/\/+$/, "").split("/").pop();
+    if (name && cleaned.startsWith(`${name}/`)) {
+      const sub = cleaned.slice(name.length + 1);
+      const candidate = normalizePath(join(er, sub));
+      if (isInside(er, candidate)) return { abs: candidate, rel: cleaned };
+    }
+  }
+  return null;
+}
+
+async function detectKind(abs: string, preferDir: boolean): Promise<"file" | "dir" | null> {
+  if (docs.currentText(abs) != null) return "file";
+  try {
+    const kinds = await api.pathKinds([abs]);
+    if (kinds?.[0] === "file" || kinds?.[0] === "dir") return kinds[0];
+    if (kinds?.[0] === null) return null;
+  } catch {
+    /* fallback bila pathKinds tidak tersedia di mock/test */
+  }
+  if (preferDir) {
+    try {
+      await api.listDir(abs);
+      return "dir";
+    } catch {
+      /* bukan folder */
+    }
+  }
+  try {
+    await api.readText(abs);
+    return "file";
+  } catch {
+    try {
+      await api.listDir(abs);
+      return "dir";
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Isi tiap mention konteks (@problems, @git-log, @path/to/file, @folder, dll.). */
+export async function resolveMentions(prompt: string, opts?: { cwd?: string }): Promise<{ label: string; body: string }[]> {
   const ids = parseMentions(prompt);
-  if (!ids.length) return [];
+  const pathTokens = parsePathMentions(prompt);
+  if (!ids.length && !pathTokens.length) return [];
   const s = getState();
-  const root = s.root ?? "";
+  const root = opts?.cwd || s.root || "";
+  const extraRoots = opts?.cwd ? [] : s.extraRoots;
   const out: { label: string; body: string }[] = [];
+
   for (const id of ids) {
     if (id === "problems") {
       const text = formatProblems(s.problems, root);
@@ -65,14 +145,32 @@ export async function resolveMentions(prompt: string): Promise<{ label: string; 
       const text = key ? recentOutput(key, MAX_TERMINAL_CHARS) : "";
       out.push({ label: `${tl("Output terminal")}${sess?.command ? ` (${sess.command})` : ""} (@terminal)`, body: text ? "```\n" + text + "\n```" : tl("(terminal kosong)") });
     } else if (id === "git-diff") {
-      const repo = s.git?.root || root;
+      const repo = opts?.cwd || s.git?.root || root;
       let body = tl("(bukan repo git)");
-      if (repo && s.git?.is_repo) {
+      if (repo && (opts?.cwd || s.git?.is_repo)) {
         const c = await api.gitCommitContext(repo).catch(() => null);
-        const diff = c?.diff ? (c.diff.length > MAX_DIFF_CHARS ? c.diff.slice(0, MAX_DIFF_CHARS) + "\n…" : c.diff) : "";
-        body = diff ? "```diff\n" + diff + "\n```" : tl("(tidak ada perubahan)");
+        if (c) {
+          const diff = c.diff ? (c.diff.length > MAX_DIFF_CHARS ? c.diff.slice(0, MAX_DIFF_CHARS) + "\n…" : c.diff) : "";
+          body = diff ? "```diff\n" + diff + "\n```" : tl("(tidak ada perubahan)");
+        }
       }
       out.push({ label: tl("Perubahan git yang belum di-commit (@git-diff)"), body });
+    } else if (id === "git-log") {
+      const repo = opts?.cwd || s.git?.root || root;
+      let body = tl("(bukan repo git)");
+      if (repo && (opts?.cwd || s.git?.is_repo)) {
+        const commits = await api.gitLog(repo, 20, false).catch(() => null);
+        if (commits?.length) {
+          let text = commits
+            .map((c) => `- ${c.short} ${c.subject}${c.author ? ` (${c.author})` : ""}${c.refs ? ` [${c.refs}]` : ""}`)
+            .join("\n");
+          if (text.length > MAX_LOG_CHARS) text = text.slice(0, MAX_LOG_CHARS) + "\n…";
+          body = "```\n" + text + "\n```";
+        } else if (commits) {
+          body = tl("(belum ada commit)");
+        }
+      }
+      out.push({ label: tl("Riwayat commit Git (@git-log)"), body });
     } else if (id === "db") {
       const { useDb } = await import("../db/state");
       const conns = useDb.getState().conns.filter((c) => c.connected);
@@ -85,6 +183,56 @@ export async function resolveMentions(prompt: string): Promise<{ label: string; 
     } else {
       const tabs = Object.values(s.tabs).filter((t) => t.kind === "text");
       out.push({ label: tl("Berkas yang sedang terbuka (@open-editors)"), body: tabs.map((t) => `- ${relative(root, t.id)}${t.dirty ? ` ${tl("(belum disimpan)")}` : ""}`).join("\n") || tl("(tidak ada)") });
+    }
+  }
+
+  let usedChars = 0;
+  const seenAbs = new Set<string>();
+  for (const token of pathTokens) {
+    if (usedChars >= MAX_MENTION_TOTAL_CHARS) break;
+    const resolved = resolveWorkspaceTarget(token, root, extraRoots);
+    if (!resolved) continue;
+    const absKey = /^[A-Za-z]:\//.test(resolved.abs) ? resolved.abs.toLowerCase() : resolved.abs;
+    if (seenAbs.has(absKey)) continue;
+    seenAbs.add(absKey);
+    const kind = await detectKind(resolved.abs, token.endsWith("/"));
+    if (!kind) continue;
+    if (kind === "file") {
+      let text = docs.currentText(resolved.abs);
+      if (text == null) {
+        try {
+          text = (await api.readText(resolved.abs)).content;
+        } catch {
+          continue;
+        }
+      }
+      const budget = Math.min(MAX_MENTION_FILE_CHARS, MAX_MENTION_TOTAL_CHARS - usedChars);
+      if (budget <= 0) break;
+      const cut = text.length > budget;
+      const shown = cut ? text.slice(0, budget) + `\n…${tl("(dipotong)")}` : text;
+      usedChars += shown.length;
+      out.push({ label: tl("Berkas {file}", { file: `${resolved.rel} (@${resolved.rel})` }), body: "```\n" + shown + "\n```" });
+    } else {
+      const entries = await api.listDir(resolved.abs).catch(() => []);
+      const nested = await api.listFiles(resolved.abs).catch(() => []);
+      const lines = nested.length
+        ? nested.slice(0, MAX_DIR_ENTRIES).map((p) => `- ${resolved.rel}/${p}`)
+        : entries.slice(0, MAX_DIR_ENTRIES).map((e) => `- ${resolved.rel}/${e.name}${e.is_dir ? "/" : ""}`);
+      const more = Math.max(0, (nested.length || entries.length) - MAX_DIR_ENTRIES);
+      if (more > 0) lines.push(`… +${more}`);
+      const previews: string[] = [];
+      for (const e of entries.filter((x) => !x.is_dir).slice(0, MAX_DIR_FILE_PREVIEWS)) {
+        if (usedChars >= MAX_MENTION_TOTAL_CHARS) break;
+        const txt = docs.currentText(e.path) ?? (await api.readText(e.path).then((r) => r.content).catch(() => null));
+        if (txt == null) continue;
+        const chunk = txt.length > MAX_DIR_PREVIEW_CHARS ? txt.slice(0, MAX_DIR_PREVIEW_CHARS) + `\n…${tl("(dipotong)")}` : txt;
+        usedChars += chunk.length;
+        previews.push(`#### ${resolved.rel}/${e.name}\n\`\`\`\n${chunk}\n\`\`\``);
+      }
+      const listing = lines.join("\n") || tl("(folder kosong)");
+      const body = previews.length ? `${listing}\n\n${previews.join("\n\n")}` : listing;
+      usedChars += listing.length;
+      out.push({ label: tl("Folder {dir}", { dir: `${resolved.rel} (@${resolved.rel})` }), body });
     }
   }
   return out;

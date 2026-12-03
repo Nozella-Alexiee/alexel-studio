@@ -11,8 +11,7 @@ import { diffRows, unifiedRows } from "../lib/diff";
 import { openExternal } from "../lib/ipc";
 import { basename, relative, uiPath } from "../lib/paths";
 import { getState, useStore, type ChatMessage } from "../state/store";
-import { answerPermission, applyCodeToActive, proposedEdit, restoreTurn, reviewTurn, toolTarget } from "./claude";
-import { agentInfo } from "../agents/registry";
+import { answerPermission, applyCodeToActive, agentMeta, effectiveCwd, proposedEdit, restoreTurn, reviewTurn, toolTarget, useAgentSessions } from "./claude";
 import { tl } from "../i18n";
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -224,8 +223,11 @@ function PermissionCard({ m }: { m: ChatMessage }) {
   const [reason, setReason] = useState("");
   const [denying, setDenying] = useState(false);
   const proposed = useProposed(p.toolName, p.input, isEdit(p.toolName));
-  const root = getState().root ?? "";
-  const target = toolTarget(p.toolName, p.input);
+  const activeAgent = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey)?.agent ?? getState().settings.agent);
+  const byokName = useAgentSessions((s) => s.byokProfileName);
+  const agentShort = agentMeta(activeAgent, byokName).short;
+  const root = effectiveCwd() || getState().root || "";
+  const target = toolTarget(p.toolName, p.input, root);
   const canAlways = Array.isArray(p.suggestions) && p.suggestions.length > 0;
   const done =
     p.state === "allowed" ? tl("Diizinkan") : p.state === "always" ? tl("Diizinkan selama sesi ini") : p.state === "denied" ? `${tl("Ditolak")}${p.reason ? `: ${p.reason}` : ""}` : p.state === "expired" ? tl("Kedaluwarsa") : null;
@@ -234,7 +236,7 @@ function PermissionCard({ m }: { m: ChatMessage }) {
     return (
       <div className={`chat-perm is-plan ${pending ? "is-pending" : ""}`}>
         <div className="chat-perm-head">
-          <ListChecks size={14} aria-hidden /> {tl("Rencana {name}", { name: agentInfo(getState().settings.agent).short })}
+          <ListChecks size={14} aria-hidden /> {tl("Rencana {name}", { name: agentShort })}
         </div>
         <div className="chat-perm-plan">
           <Markdown text={String(p.input.plan ?? "")} />
@@ -262,7 +264,7 @@ function PermissionCard({ m }: { m: ChatMessage }) {
     return (
       <div className={`chat-perm is-question ${pending ? "is-pending" : ""}`}>
         <div className="chat-perm-head">
-          <Info size={14} aria-hidden /> {tl("{name} bertanya", { name: agentInfo(getState().settings.agent).short })}
+          <Info size={14} aria-hidden /> {tl("{name} bertanya", { name: agentShort })}
         </div>
         {pending ? <AskQuestions m={m} /> : <div className="chat-perm-done">{p.state === "allowed" ? tl("Terjawab") : done}</div>}
       </div>
@@ -405,7 +407,9 @@ function RestoreButton({ m }: { m: ChatMessage }) {
 
 function ChangesCard({ m }: { m: ChatMessage }) {
   const c = m.changes!;
-  const root = useStore((s) => s.root) ?? "";
+  const storeRoot = useStore((s) => s.root) ?? "";
+  const tabCwd = useAgentSessions((s) => s.tabs.find((t) => t.key === c.key)?.worktree?.path);
+  const root = tabCwd || storeRoot;
   const running = useStore((s) => !!s.chatRunning);
   return (
     <div className={`chat-changes ${c.restored ? "is-restored" : ""}`}>

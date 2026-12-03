@@ -587,3 +587,52 @@ export function clearProblemsOf(path: string) {
     return { problems: next };
   });
 }
+
+/** Buang semua masalah dari satu sumber tertentu (mis. saat terminal di-clear/rerun/tutup). */
+export function clearProblemsFrom(source: string) {
+  const m = problemSources.get(source);
+  if (!m) return;
+  const affected = [...m.keys()];
+  problemSources.delete(source);
+  if (!affected.length) return;
+  for (const p of affected) for (const l of problemListeners) l(source, p, []);
+  setState((s) => {
+    const next = { ...s.problems };
+    let changed = false;
+    for (const p of affected) {
+      const merged = [...problemSources.values()].flatMap((x) => x.get(p) ?? []);
+      if (merged.length) {
+        next[p] = merged;
+        changed = true;
+      } else if (p in next) {
+        delete next[p];
+        changed = true;
+      }
+    }
+    return changed ? { problems: next } : {};
+  });
+}
+
+/** Buang semua masalah dari sumber dengan awalan tertentu (mis. "terminal:"). */
+export function clearProblemsByPrefix(prefix: string) {
+  for (const source of [...problemSources.keys()]) {
+    if (source.startsWith(prefix)) clearProblemsFrom(source);
+  }
+}
+
+/** Apakah ada masalah dari sumber dengan awalan tertentu. */
+export function hasProblemsWithPrefix(prefix: string): boolean {
+  for (const [source, map] of problemSources) {
+    if (source.startsWith(prefix) && map.size > 0) return true;
+  }
+  return false;
+}
+
+/** Kosongkan seluruh sumber masalah (saat ganti/tutup project). */
+export function clearAllProblems() {
+  for (const [source, map] of problemSources) {
+    for (const p of map.keys()) for (const l of problemListeners) l(source, p, []);
+  }
+  problemSources.clear();
+  setState((s) => (Object.keys(s.problems).length ? { problems: {} } : {}));
+}

@@ -33,6 +33,8 @@ import type {
 
 interface NozelBridge {
   platform: string;
+  windowId?: number;
+  noRestore?: boolean;
   invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
   on: (event: string, cb: (payload: unknown) => void) => () => void;
   pathForFile: (file: File) => string;
@@ -162,6 +164,7 @@ export const api = {
   gitCheckout: (projectDir: string, branch: string, create = false, start: string | null = null) => call<void>("git_checkout", { projectDir, branch, create, start }),
   gitInit: (projectDir: string) => call<void>("git_init", { projectDir }),
   gitHead: (projectDir: string, path: string) => call<string | null>("git_head_content", { projectDir, path }),
+  gitShowIndex: (projectDir: string, path: string) => call<string | null>("git_show_index", { projectDir, path }),
   gitDiff: (projectDir: string, path: string, staged: boolean) => call<string>("git_diff_file", { projectDir, path, staged }),
   gitAutoCommit: (projectDir: string, path: string, push: boolean) => call<string>("git_auto_commit_file", { projectDir, path, push }),
 
@@ -185,6 +188,7 @@ export const api = {
   appRepo: () => call<string | null>("app_repo"),
   gitClone: (url: string, parent: string) => call<string>("git_clone", { url, parent }),
   appInfo: () => call<{ version: string; electron: string; chrome?: string; node?: string; platform: string; arch?: string; osBuild?: string; home?: string }>("app_info"),
+  windowNew: (path?: string | null) => call<void>("window_new", { path: path ?? null }),
   windowAction: (action: "fullscreen" | "minimize" | "maximize" | "close" | "devtools" | "zoomIn" | "zoomOut" | "zoomReset" | "quit") => call<void>("window_action", { action }),
 
   // Debug (DAP)
@@ -209,8 +213,33 @@ export const api = {
   agentClose: (agent: string, key: string) => call<void>("agent_close", { agent, key }),
   agentSessions: (agent: string, cwd: string) => call<ClaudeSessionInfo[]>("agent_sessions", { agent, cwd }),
   agentSessionLoad: (agent: string, cwd: string, id: string) => call<string[]>("agent_session_load", { agent, cwd, id }),
-  agentOnce: (agent: string, runId: string, cwd: string, prompt: string) => call<string>("agent_once", { agent, runId, cwd, prompt }),
+  agentOnce: (agent: string, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>) =>
+    call<string>("agent_once", { agent, runId, cwd, prompt, cfg: cfg ?? null }),
   agentOnceCancel: (runId: string) => call<void>("agent_once_cancel", { runId }),
+  // BYOK / Local LLM
+  byokConfig: () =>
+    call<{ activeProfileId: string; persistentSecrets: boolean; profiles: { id: string; name: string; provider: "openai" | "anthropic" | "gemini"; baseUrl: string; model: string; models?: string[]; headers?: Record<string, string>; requiresKey?: boolean; temperature?: number; maxTokens?: number; hasKey: boolean }[] }>("byok_config"),
+  byokSave: (config: Record<string, unknown>) => call<Record<string, unknown>>("byok_save", { config }),
+  byokSetKey: (profileId: string, apiKey: string | null) => call<void>("byok_set_key", { profileId, apiKey }),
+  byokModels: (cfg?: Record<string, unknown>) => call<{ value: string; displayName: string; description?: string }[]>("byok_models", { cfg: cfg ?? null }),
+  byokTest: (cfg?: Record<string, unknown>) => call<{ ok: boolean; latencyMs: number; model: string; error?: string }>("byok_test", { cfg: cfg ?? null }),
+  // MCP & Project Rules
+  mcpList: (root?: string | null) => call<unknown[]>("mcp_list", { root: root ?? null }),
+  mcpSaveGlobal: (servers: unknown[]) => call<unknown[]>("mcp_save_global", { servers }),
+  mcpSaveProject: (root: string, servers: unknown[]) => call<unknown[]>("mcp_save_project", { root, servers }),
+  mcpProbe: (server: Record<string, unknown>, cwd?: string | null) => call<{ ok: boolean; tools: { name: string; description?: string; inputSchema?: Record<string, unknown> }[]; error?: string }>("mcp_probe", { server, cwd: cwd ?? null }),
+  mcpTools: (cwd?: string | null) => call<{ tools: { serverId: string; serverName: string; tool: { name: string; description?: string; inputSchema?: Record<string, unknown> } }[]; errors: { serverId: string; error: string }[] }>("mcp_tools", { cwd: cwd ?? null }),
+  mcpCallTool: (serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null) =>
+    call<{ content: { type: string; text?: string }[]; isError?: boolean }>("mcp_call_tool", { serverId, toolName, args, cwd: cwd ?? null }),
+  rulesList: (root?: string | null) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }[]>("rules_list", { root: root ?? null }),
+  rulesSave: (root: string, relPath: string, content: string) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }>("rules_save", { root, relPath, content }),
+  rulesContext: (root?: string | null) => call<string>("rules_context", { root: root ?? null }),
+  // Git Worktree
+  worktreeCreate: (repoDir: string, label?: string) => call<{ path: string; branch: string; baseBranch: string; repoRoot: string }>("worktree_create", { repoDir, label }),
+  worktreeList: (repoDir: string) => call<{ path: string; head: string; branch: string | null; isMain: boolean }[]>("worktree_list", { repoDir }),
+  worktreeDiff: (worktreePath: string, baseBranch?: string) => call<{ dirty: string[]; committed: string[]; stat: string; hasChanges: boolean }>("worktree_diff", { worktreePath, baseBranch }),
+  worktreeMerge: (repoDir: string, worktreePath: string, branch: string) => call<{ ok: boolean; conflicts: boolean; output: string }>("worktree_merge", { repoDir, worktreePath, branch }),
+  worktreeRemove: (repoDir: string, worktreePath: string, branch?: string, force = false) => call<void>("worktree_remove", { repoDir, worktreePath, branch, force }),
   // Remote SSH
   remoteHosts: () => call<{ target: string; hostname?: string; user?: string; port?: number; source: "config" | "saved" }[]>("remote_hosts"),
   remoteSaveHost: (target: string, remove = false) => call<void>("remote_save_host", { target, remove }),
@@ -320,13 +349,16 @@ export async function openExternal(url: string): Promise<void> {
 /** URL pratinjau untuk berkas lokal (dilayani protokol nozelpreview://). */
 export function previewUrl(path: string): string {
   const encoded = path.split("/").map(encodeURIComponent).join("/");
-  return `nozelpreview://localhost${encoded.startsWith("/") ? encoded : "/" + encoded}`;
+  const host = bridge?.windowId && bridge.windowId > 0 ? `w${bridge.windowId}` : "localhost";
+  return `nozelpreview://${host}${encoded.startsWith("/") ? encoded : "/" + encoded}`;
 }
 
 export const setWindowTitle = (title: string) => (bridge ? call("window_set_title", { title }).catch(() => {}) : Promise.resolve());
 export const setTrafficLights = (y: number) => (bridge ? call("window_set_traffic_lights", { y }).catch(() => {}) : Promise.resolve());
 export const setTitlebarOverlay = (o: { height: number; color: string; symbolColor: string }) => (bridge ? call("window_set_titlebar_overlay", o).catch(() => {}) : Promise.resolve());
 export const confirmWindowClose = () => (bridge ? call("window_close_confirmed") : Promise.resolve());
+export const cancelWindowClose = () => (bridge ? call("window_close_cancelled").catch(() => {}) : Promise.resolve());
+export const newWindow = (path?: string | null) => (bridge ? call<void>("window_new", { path: path ?? null }) : Promise.resolve());
 export const pathForFile = (f: File): string | null => (bridge ? bridge.pathForFile(f) : null);
 
 export interface DbBrowseOptions {

@@ -4,12 +4,12 @@
 // semua mode izin. Menolak bagian mengembalikan teks itu lalu menyimpan berkas.
 
 import { acceptChunk, getChunks, rejectChunk, unifiedMergeView } from "@codemirror/merge";
-import { Prec, type Extension } from "@codemirror/state";
+import { type Extension } from "@codemirror/state";
 import { EditorView, keymap, showPanel, type Panel } from "@codemirror/view";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
 import { prettyKeys } from "../lib/keys";
-import { basename } from "../lib/paths";
+import { basename, uiPath } from "../lib/paths";
 import { getState, toast } from "../state/store";
 import * as docs from "./documents";
 
@@ -22,6 +22,7 @@ interface Review {
   chatKey: string;
   turnId: string;
   created: boolean;
+  root?: string;
 }
 
 const reviews = new Map<string, Review>();
@@ -34,11 +35,16 @@ docs.onDocEvent((e) => {
 
 function control(type: "accept" | "reject", action: (e: MouseEvent) => void): HTMLElement {
   const b = document.createElement("button");
+  b.type = "button";
   b.className = `cm-ai-chip ${type === "accept" ? "is-ok" : "is-no"}`;
+  const label = type === "accept" ? tl("Pertahankan perubahan ini") : tl("Kembalikan bagian ini");
   b.textContent = type === "accept" ? tl("Terima") : tl("Tolak");
-  b.title = type === "accept" ? tl("Pertahankan perubahan ini") : tl("Kembalikan bagian ini");
+  b.title = label;
+  b.setAttribute("aria-label", label);
   b.addEventListener("mousedown", (e) => {
     e.preventDefault();
+  });
+  b.addEventListener("click", (e) => {
     action(e);
   });
   return b;
@@ -55,12 +61,14 @@ function reviewPanel(r: Review) {
     const label = document.createElement("span");
     label.className = "cm-agent-review-label";
     const accept = document.createElement("button");
+    accept.type = "button";
     accept.className = "cm-ai-btn is-primary";
     accept.textContent = tl("Terima semua");
     accept.title = prettyKeys("Mod+Enter");
     accept.addEventListener("mousedown", (e) => e.preventDefault());
     accept.addEventListener("click", () => stopReview(r.path));
     const reject = document.createElement("button");
+    reject.type = "button";
     reject.className = "cm-ai-btn";
     reject.textContent = tl("Tolak semua");
     reject.addEventListener("mousedown", (e) => e.preventDefault());
@@ -82,17 +90,16 @@ function reviewExtension(r: Review, original: string): Extension {
   return [
     unifiedMergeView({ original, mergeControls: control, gutter: true, syntaxHighlightDeletions: true, collapseUnchanged: undefined }),
     reviewPanel(r),
-    Prec.high(
-      keymap.of([
-        {
-          key: "Mod-Enter",
-          run: () => {
-            stopReview(r.path);
-            return true;
-          },
+    keymap.of([
+      {
+        key: "Mod-Enter",
+        run: () => {
+          if (/\.(sql|http|rest|mongodb|redis)$/i.test(r.path)) return false;
+          stopReview(r.path);
+          return true;
         },
-      ])
-    ),
+      },
+    ]),
     EditorView.updateListener.of((u) => {
       // Tolak bagian = teks dikembalikan → simpan diam-diam supaya disk sama dengan editor.
       if (u.transactions.some((t) => t.isUserEvent("revert"))) void docs.saveDocument(r.path, { quiet: true });
@@ -121,7 +128,7 @@ export function stopReview(path: string) {
 
 async function rejectAll(path: string) {
   const r = reviews.get(path);
-  const root = getState().root;
+  const root = r?.root || getState().root;
   if (!r || !root) return;
   try {
     await api.checkpointRestore(root, r.chatKey, r.turnId, [path]);
@@ -140,8 +147,8 @@ async function rejectAll(path: string) {
  * Buka berkas lalu tinjau perubahan agen terhadap isinya sebelum giliran terakhir.
  * `quiet`: dipanggil otomatis di akhir giliran (tanpa toast bila tidak ada yang ditinjau).
  */
-export async function reviewFile(path: string, opts: { chatKey?: string; quiet?: boolean; open?: boolean } = {}): Promise<boolean> {
-  const root = getState().root;
+export async function reviewFile(path: string, opts: { chatKey?: string; root?: string; quiet?: boolean; open?: boolean } = {}): Promise<boolean> {
+  const root = opts.root || getState().root;
   if (!root) return false;
   const chatKey = opts.chatKey ?? getState().chatKey;
   const pre = await api.checkpointPre(root, chatKey, path).catch(() => null);
@@ -157,17 +164,20 @@ export async function reviewFile(path: string, opts: { chatKey?: string; quiet?:
   // Pastikan editor memuat isi terbaru dari disk (tulisan agen bisa lebih baru dari event watcher).
   if (!getState().tabs[path]?.dirty) await docs.externalChange(path);
   stopReview(path);
-  const ok = startReview({ path, chatKey, turnId: pre.turnId, created: pre.content === null }, pre.content ?? "");
+  const ok = startReview({ path, chatKey, root, turnId: pre.turnId, created: pre.content === null }, pre.content ?? "");
   if (!ok && !opts.quiet) toast(getState().tabs[path]?.dirty ? tl("Simpan atau buang editanmu di {name} dulu.", { name: basename(path) }) : tl("Tidak ada perubahan agen di {name}.", { name: basename(path) }));
   return ok;
 }
 
 /** Akhir giliran agen: berkas yang sedang terbuka langsung ditinjau (bila diaktifkan di Pengaturan). */
-export async function reviewOpenFiles(files: { path: string }[], chatKey: string) {
+export async function reviewOpenFiles(files: { path: string }[], chatKey: string, root?: string) {
   if (!getState().settings.agentReview) return;
   // Event watcher untuk tulisan terakhir agen bisa datang sesaat setelah giliran selesai.
   await new Promise((r) => setTimeout(r, 400));
-  for (const f of files) if (docs.getDoc(f.path)) await reviewFile(f.path, { chatKey, quiet: true, open: false });
+  for (const f of files) {
+    const p = uiPath(f.path);
+    if (docs.getDoc(p)) await reviewFile(p, { chatKey, root, quiet: true, open: false });
+  }
 }
 
-export const _test = { reviewExtension, chunkCount, acceptChunk, rejectChunk };
+export const _test = { reviewExtension, chunkCount, acceptChunk, rejectChunk, control };

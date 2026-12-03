@@ -66,26 +66,39 @@ class NozelWorkspaceFile implements WorkspaceFile {
     public languageId: string,
     public version: number,
     public doc: Text,
-    public view: EditorView
+    public view: EditorView | null
   ) {}
   getView() {
     return this.view;
   }
 }
 
-/** Seperti workspace bawaan, tapi: tidak error kalau berkas tampil di dua grup, dan
+let docOpenChecker: ((path: string) => boolean) | null = null;
+export function setDocOpenChecker(fn: ((path: string) => boolean) | null) {
+  docOpenChecker = fn;
+}
+
+/** Seperti workspace bawaan, tapi: tidak error kalau berkas tampil di dua grup, tidak
+ *  mengirim didClose saat berpindah tab/menutup split selama berkas masih terbuka, dan
  *  "lompat ke definisi" membuka berkas lain sebagai tab Nozel. */
-class NozelWorkspace extends Workspace {
+export class NozelWorkspace extends Workspace {
   files: NozelWorkspaceFile[] = [];
   private versions: Record<string, number> = Object.create(null);
+  constructor(
+    client: LSPClient,
+    private isOpen: (path: string) => boolean = (path) => (docOpenChecker ? docOpenChecker(path) : !!getState().tabs[path])
+  ) {
+    super(client);
+  }
   private next(uri: string) {
     return (this.versions[uri] = (this.versions[uri] ?? -1) + 1);
   }
   syncFiles() {
     const out = [];
     for (const file of this.files) {
+      if (!file.view) continue;
       const plugin = LSPPlugin.get(file.view);
-      if (!plugin) continue;
+      if (!plugin || plugin.uri !== file.uri) continue;
       const changes = plugin.unsyncedChanges;
       if (!changes.empty) {
         out.push({ changes, file, prevDoc: file.doc });
@@ -97,17 +110,39 @@ class NozelWorkspace extends Workspace {
     return out;
   }
   openFile(uri: string, languageId: string, view: EditorView) {
-    if (this.getFile(uri)) return;
+    const existing = this.files.find((x) => x.uri === uri);
+    if (existing) {
+      existing.view = view;
+      if (!existing.doc.eq(view.state.doc)) {
+        existing.doc = view.state.doc;
+        existing.version = this.next(uri);
+        this.client.notification("textDocument/didChange", {
+          textDocument: { uri, version: existing.version },
+          contentChanges: [{ text: existing.doc.toString() }],
+        });
+      }
+      return;
+    }
     const f = new NozelWorkspaceFile(uri, languageId, this.next(uri), view.state.doc, view);
     this.files.push(f);
     this.client.didOpen(f);
   }
   closeFile(uri: string, view: EditorView) {
     const f = this.files.find((x) => x.uri === uri);
-    if (f && f.view === view) {
-      this.files = this.files.filter((x) => x !== f);
-      this.client.didClose(uri);
+    if (!f || f.view !== view) return;
+    if (this.isOpen(uriToPath(uri))) {
+      // Berkas masih terbuka di tab/grup lain: cukup lepas referensi view, jangan tutup di server.
+      f.view = null;
+      return;
     }
+    this.files = this.files.filter((x) => x !== f);
+    this.client.didClose(uri);
+  }
+  forceCloseUri(uri: string) {
+    const f = this.files.find((x) => x.uri === uri);
+    if (!f) return;
+    this.files = this.files.filter((x) => x !== f);
+    this.client.didClose(uri);
   }
   async displayFile(uri: string): Promise<EditorView | null> {
     const path = uriToPath(uri);
@@ -124,6 +159,8 @@ class NozelWorkspace extends Workspace {
 }
 
 const clients = new Map<string, Promise<LSPClient | null>>();
+const idByKey = new Map<string, string>();
+const keyById = new Map<string, string>();
 let listening = false;
 const handlers = new Map<string, Set<(m: string) => void>>();
 /** Penjawab request server→klien per kunci server (lihat lspShim.ts). */
@@ -138,8 +175,10 @@ function ensureListener() {
   });
   void on<{ key: string; text: string }>("lsp-log", ({ key, text }) => void import("../app/output").then((m) => m.logOutput("Server bahasa", `${key.split("::")[0]}: ${text}`)));
   void on<{ key: string }>("lsp-exit", ({ key }) => {
-    // Kunci klien sama dengan kunci di main process ("server::root").
-    clients.delete(key);
+    const id = idByKey.get(key) ?? key;
+    idByKey.delete(key);
+    keyById.delete(id);
+    clients.delete(id);
     handlers.delete(key);
     responders.delete(key);
   });
@@ -157,6 +196,8 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
       ensureListener();
       try {
         const { key, initializationOptions, settings } = await call<{ key: string; initializationOptions: unknown; settings: Record<string, unknown> | null }>("lsp_start", { serverId, root });
+        idByKey.set(key, id);
+        keyById.set(id, key);
         const subs = new Set<(m: string) => void>();
         handlers.set(key, subs);
         const send = (message: string) => void call("lsp_send", { key, message }).catch(() => {});
@@ -213,15 +254,35 @@ const cmdClickDefinition = EditorView.domEventHandlers({
   },
 });
 
+/** Pilih folder workspace (termasuk extraRoots multi-root) yang paling spesifik menaungi `path`. */
+export function rootForPath(path: string, root: string | null, extraRoots: string[] = []): string | null {
+  const roots = root ? [root, ...extraRoots] : extraRoots;
+  return (
+    roots
+      .filter((r) => r && isInside(r, path) && path !== r)
+      .sort((a, b) => b.length - a.length)[0] ?? null
+  );
+}
+
 /** Ekstensi LSP untuk satu dokumen, atau null kalau tidak ada server yang tersedia. */
 export async function lspFor(path: string, langId: string) {
-  const root = getState().root;
-  if (!isNative || !root || !isInside(root, path) || path === root) return null;
-  const st = (await serverStatus()).find((s) => s.available && s.langs.includes(langId));
+  const s = getState();
+  const matchedRoot = rootForPath(path, s.root, s.extraRoots);
+  if (!isNative || !matchedRoot) return null;
+  const st = (await serverStatus()).find((sv) => sv.available && sv.langs.includes(langId));
   if (!st) return null;
-  const client = await getClient(st.id, root);
+  const client = await getClient(st.id, matchedRoot);
   if (!client) return null;
   return { client, server: st, extension: [client.plugin(fileUri(path), languageIdFor(path, langId)), cmdClickDefinition] };
+}
+
+/** Tutup dokumen di semua klien LSP aktif (dipanggil saat berkas benar-benar ditutup dari semua grup). */
+export async function closeLspDocument(path: string) {
+  const uri = fileUri(path);
+  for (const p of clients.values()) {
+    const c = await p;
+    if (c && c.workspace instanceof NozelWorkspace) c.workspace.forceCloseUri(uri);
+  }
 }
 
 export interface WorkspaceSymbol {
@@ -259,7 +320,12 @@ export async function stopAllLsp() {
   for (const [id, p] of clients) {
     const c = await p;
     c?.disconnect();
-    void call("lsp_stop", { key: id }).catch(() => {});
+    const key = keyById.get(id) ?? id;
+    void call("lsp_stop", { key }).catch(() => {});
   }
   clients.clear();
+  idByKey.clear();
+  keyById.clear();
+  handlers.clear();
+  responders.clear();
 }

@@ -70,4 +70,42 @@ describe("sendHttp", () => {
     await expect(sendHttp(ctx, "h", { method: "GET", url: `${base}/slow`, headers: [], timeoutMs: 1000 })).rejects.toThrow(/1 detik/);
     await expect(sendHttp(ctx, "i", { method: "GET", url: "file:///etc/passwd", headers: [] })).rejects.toThrow(/http/);
   });
+
+  it("menolak bodyFile di luar project, symlink keluar, dan workspace tak terpercaya", async () => {
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-trust-"));
+    const c = { userData: ud } as unknown as Ctx;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-proj-"));
+    const sub = path.join(root, "sub");
+    fs.mkdirSync(sub);
+    fs.writeFileSync(path.join(sub, "ok.json"), '{"ok":true}');
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-out-"));
+    const secretFile = path.join(outside, "secret.txt");
+    fs.writeFileSync(secretFile, "TOP_SECRET");
+    fs.symlinkSync(secretFile, path.join(root, "link.txt"));
+
+    // Untrusted root (belum ada di trustedFolders settings.json)
+    await expect(sendHttp(c, "t1", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./sub/ok.json", baseDir: root, root })).rejects.toThrow(/dipercaya/);
+
+    // Tambahkan root ke trustedFolders di settings.json
+    fs.writeFileSync(path.join(ud, "settings.json"), JSON.stringify({ trustedFolders: [root] }));
+    const okRes = await sendHttp(c, "t2", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./ok.json", baseDir: sub, root });
+    expect(JSON.parse(okRes.text!).body).toBe('{"ok":true}');
+
+    // Traversal relatif, path absolut luar project, dan symlink keluar tetap ditolak meski trusted
+    await expect(sendHttp(c, "t3", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: `../${path.basename(outside)}/secret.txt`, baseDir: root, root })).rejects.toThrow(/luar folder/);
+    await expect(sendHttp(c, "t3b", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "../nonexistent.txt", baseDir: root, root })).rejects.toThrow(/luar folder/);
+    await expect(sendHttp(c, "t4", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: secretFile, baseDir: root, root })).rejects.toThrow(/luar folder/);
+    await expect(sendHttp(c, "t5", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./link.txt", baseDir: root, root })).rejects.toThrow(/luar folder/);
+    await expect(sendHttp(c, "t6", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./sub/ok.json", baseDir: root, root, trusted: false } as never)).rejects.toThrow(/dipercaya/);
+  });
+
+  it("BasicAuth mendukung karakter UTF-8 / non-Latin1 dan token tidak valid dengan aman", async () => {
+    const { encodeBasicAuth, decodeBasicAuth } = await import("../src/http/basicAuth");
+    const hdr = encodeBasicAuth("üser", "páss:🔑");
+    expect(hdr.startsWith("Basic ")).toBe(true);
+    expect(decodeBasicAuth(hdr)).toEqual(["üser", "páss:🔑"]);
+    expect(decodeBasicAuth("Basic {{$secret TOKEN}}")).toEqual(["", ""]);
+    expect(decodeBasicAuth("Basic !!!notbase64")).toEqual(["", ""]);
+    expect(decodeBasicAuth("Bearer tokens")).toEqual(["", ""]);
+  });
 });

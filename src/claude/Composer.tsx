@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   FileCode2,
+  Folder,
   Gauge,
   ImagePlus,
   ListChecks,
@@ -31,6 +32,7 @@ import { MENTIONS } from "./mentions";
 import { activeTab, toast, useStore } from "../state/store";
 import {
   agentChoice,
+  agentMeta,
   cancelClaude,
   cycleClaudeMode,
   newConversation,
@@ -42,9 +44,9 @@ import {
   setClaudeFast,
   setClaudeThinking,
   modesAvailable,
+  useAgentSessions,
 } from "./claude";
 import { CLAUDE_DEFAULT_EFFORTS, claudeEffortLevels, effortLabel, EFFORTS, modelChoices, selectedModel } from "./options";
-import { agentInfo } from "../agents/registry";
 import { tl } from "../i18n";
 
 interface Img {
@@ -175,7 +177,20 @@ const MODE_ICON: Record<string, React.ReactNode> = {
 
 interface Suggest {
   kind: "file" | "cmd";
-  items: { id: string; label: string; detail?: string; ctx?: boolean; run: () => void }[];
+  items: { id: string; label: string; detail?: string; ctx?: boolean; folder?: boolean; run: () => void }[];
+}
+
+function uniqueFolders(paths: string[]): string[] {
+  const seen = new Set<string>();
+  for (const p of paths) {
+    const parts = p.split("/");
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      seen.add(acc);
+    }
+  }
+  return [...seen].sort();
 }
 
 const LOCAL_CMDS = [
@@ -189,13 +204,18 @@ const LOCAL_CMDS = [
 
 export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const running = useStore((s) => s.chatRunning);
-  const root = useStore((s) => s.root);
+  const storeRoot = useStore((s) => s.root);
+  const storeAgent = useStore((s) => s.settings.agent);
+  const activeTabSession = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey));
+  const byokName = useAgentSessions((s) => s.byokProfileName);
+  const root = activeTabSession?.worktree?.path ?? storeRoot;
   const includeDefault = useStore((s) => s.settings.claudeIncludeFile);
-  const agent = useStore((s) => s.settings.agent);
+  const agent = activeTabSession?.agent ?? storeAgent;
   const dynModes = useStore((s) => s.agentModes);
-  const baseCaps = agentInfo(agent).caps;
+  const meta = agentMeta(agent, byokName);
+  const baseCaps = meta.caps;
   // Pilihan per agen (Claude memakai claudeModel dsb., agen lain agentPrefs).
-  const choice = useStore((s) => (s.settings.agent === "claude" ? `${s.settings.claudeModel}|${s.settings.claudeEffort}|${s.settings.claudeMode}` : JSON.stringify(s.settings.agentPrefs[s.settings.agent] ?? {})));
+  const choice = useStore((s) => (agent === "claude" ? `${s.settings.claudeModel}|${s.settings.claudeEffort}|${s.settings.claudeMode}` : JSON.stringify(s.settings.agentPrefs[agent] ?? {})));
   // agentChoice membaca store langsung; `choice` hanya pemicu hitung ulang saat pilihan berubah.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const { model, effort, mode } = useMemo(() => agentChoice(agent), [agent, choice]);
@@ -275,10 +295,12 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
         });
       };
       const ctxHits = MENTIONS.filter((m) => m.id.startsWith(q.toLowerCase()));
+      const folderHits = q ? fuzzyFilter(q, uniqueFolders(files.current), (f) => f, 4) : [];
       setSuggest({
         kind: "file",
         items: [
           ...ctxHits.map((m) => ({ id: m.label, label: m.label, detail: m.hint, ctx: true, run: () => insert(m.id) })),
+          ...folderHits.map((h) => ({ id: `dir:${h.item}`, label: `${h.item}/`, detail: tl("Folder"), folder: true, run: () => insert(`${h.item}/`) })),
           ...hits.map((h) => ({ id: h.item, label: basename(h.item), detail: h.item, run: () => insert(h.item) })),
         ],
       });
@@ -451,6 +473,8 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
               >
                 {it.ctx ? (
                   <AtSign size={13} className="cz-ctx-icon" aria-hidden />
+                ) : it.folder ? (
+                  <Folder size={14} className="cz-ctx-icon" aria-hidden />
                 ) : suggest.kind === "file" ? (
                   <FileIcon filename={it.label} size={14} />
                 ) : (
@@ -473,8 +497,8 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
           className="cz-input"
           placeholder={
             running
-              ? tl("{name} sedang menjawab…", { name: agentInfo(agent).short })
-              : tl("Tanya {name}, @ untuk berkas, / untuk perintah", { name: agentInfo(agent).short })
+              ? tl("{name} sedang menjawab…", { name: meta.short })
+              : tl("Tanya {name}, @ untuk berkas, / untuk perintah", { name: meta.short })
           }
           value={text}
           rows={2}

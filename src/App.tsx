@@ -1,13 +1,13 @@
 import { Suspense, lazy, useEffect } from "react";
 import * as A from "./app/actions";
 import { handleGlobalKey } from "./app/commands";
-import { restoreAll } from "./app/persist";
+import { restoreAll, whenRestored } from "./app/persist";
 import { detectAgent, detectClaude } from "./claude/claude";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { designById } from "./design/designs";
 import { ContextMenuHost, DialogHost, Toasts } from "./components/Overlays";
 import { TourHost } from "./components/Tour";
-import { api, call, confirmWindowClose, isDemo, on, pathForFile } from "./lib/ipc";
+import { api, call, cancelWindowClose, confirmWindowClose, isDemo, on, pathForFile } from "./lib/ipc";
 import { CommandPalette } from "./panels/CommandPalette";
 import { QuickPickHost } from "./panels/QuickPick";
 import { IdeDiffHost } from "./panels/IdeDiff";
@@ -119,6 +119,7 @@ function useBackgroundTasks() {
       on("window-close-requested", async () => {
         if (closing) return;
         closing = true;
+        let confirmed = false;
         try {
           const dirty = Object.values(getState().tabs).filter((t) => t.dirty);
           const running = getState().terminals.filter((t) => t.status === "running" && t.kind !== "shell");
@@ -127,8 +128,10 @@ function useBackgroundTasks() {
             const r = await ask({ kind: "confirm", title: tl("{n} proses masih berjalan", { n: running.length }), message: tl("{list} akan dihentikan.", { list: running.map((t) => t.title).join(", ") }), okLabel: tl("Hentikan & keluar"), danger: true });
             if (r !== true) return;
           }
+          confirmed = true;
           await confirmWindowClose();
         } finally {
+          if (!confirmed) void cancelWindowClose();
           closing = false;
         }
       })
@@ -136,6 +139,7 @@ function useBackgroundTasks() {
     // Dibuka dari Finder ("Open With"), dock, atau baris perintah.
     offs.push(
       on<{ path: string }>("open-path", async ({ path }) => {
+        await whenRestored();
         if (await call<boolean>("path_is_dir", { path }).catch(() => false)) await A.openProject(path);
         else if (/\.code-workspace$/i.test(path)) await A.openWorkspaceFile(path);
         else await A.openFile(path);

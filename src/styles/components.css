@@ -728,7 +728,8 @@ button.crumb:hover {
   white-space: nowrap;
 }
 .prob-ask {
-  opacity: 0;
+  opacity: 0.78;
+  transition: opacity 0.12s;
 }
 .prob-row:hover .prob-ask,
 .prob-ask:focus-visible {

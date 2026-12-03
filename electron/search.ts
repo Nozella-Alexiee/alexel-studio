@@ -1,5 +1,6 @@
 // Pencarian seluruh project (menghormati .gitignore), Quick Open, replace, TODO, ringkasan project.
 
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -7,7 +8,7 @@ import vm from "node:vm";
 import ignore, { type Ignore } from "ignore";
 import { snapshot } from "./history";
 import { writeAtomic } from "./fsOps";
-import { HEAVY_DIRS, type Ctx } from "./util";
+import { HEAVY_DIRS, killTree, type Ctx } from "./util";
 
 const MAX_FILES = 60_000;
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
@@ -90,9 +91,9 @@ export async function listProjectFiles(root: string): Promise<string[]> {
 
 export function buildRegex(query: string, isRegex: boolean, caseSensitive: boolean, wholeWord: boolean): RegExp {
   let pat = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (wholeWord) pat = `\\b(?:${pat})\\b`;
+  if (wholeWord) pat = `(?<!\\w)(?:${pat})(?!\\w)`;
   try {
-    return new RegExp(pat, caseSensitive ? "g" : "gi");
+    return new RegExp(pat, caseSensitive ? "gm" : "gim");
   } catch (e) {
     throw new Error(`Regex tidak valid: ${(e as Error).message}`, { cause: e });
   }
@@ -107,32 +108,261 @@ export interface SearchMatch {
   text: string;
 }
 
-// Pencocokan dijalankan di konteks vm dengan batas waktu: regex dengan backtracking berlebihan
-// (mis. `(a+)+$` pada baris panjang) tidak boleh membekukan seluruh main process.
+export interface SearchOptions {
+  isRegex: boolean;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  include?: string | null;
+  /** Override untuk pengujian/diagnostik; bawaan otomatis memakai biner `rg` jika tersedia. */
+  useRipgrep?: boolean;
+}
+
+/** Pisahkan daftar pola glob dipisah koma tanpa memecah di dalam kurung kurawal `{a,b}`. */
+export function splitGlobPatterns(raw: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let braces = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "{") braces++;
+    else if (ch === "}" && braces > 0) braces--;
+    else if (ch === "," && braces === 0) {
+      const t = cur.trim();
+      if (t) out.push(t);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  const t = cur.trim();
+  if (t) out.push(t);
+  return out;
+}
+
+/** Parse filter include/exclude (`*.tsx, !dist/**, .ts, src/`). */
+export function parseSearchGlobs(include?: string | null): { includes: string[]; excludes: string[] } {
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  if (!include) return { includes, excludes };
+  for (const tok of splitGlobPatterns(include)) {
+    const isExclude = tok.startsWith("!");
+    const pat = (isExclude ? tok.slice(1) : tok).trim().replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+    if (!pat) continue;
+    const hasGlob = /[*?[{]/.test(pat);
+    if (pat.endsWith("/")) {
+      const norm = pat.slice(0, -1).includes("/") ? `${pat}**` : `**/${pat}**`;
+      (isExclude ? excludes : includes).push(norm);
+    } else if (pat.startsWith(".") && !hasGlob && !pat.includes("/")) {
+      (isExclude ? excludes : includes).push(`*${pat}`);
+    } else if (!hasGlob && !pat.includes("/")) {
+      if (isExclude) {
+        excludes.push(pat, `**/${pat}/**`);
+      } else {
+        includes.push(`*${pat}*`, `**/*${pat}*/**`);
+      }
+    } else {
+      (isExclude ? excludes : includes).push(pat);
+    }
+  }
+  return { includes, excludes };
+}
+
+function globToRegExp(glob: string): RegExp {
+  let re = "";
+  let i = 0;
+  let braces = 0;
+  while (i < glob.length) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        if (glob[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 3;
+          continue;
+        }
+        re += ".*";
+        i += 2;
+        continue;
+      }
+      re += "[^/]*";
+    } else if (c === "?") re += "[^/]";
+    else if (c === "{") {
+      braces++;
+      re += "(?:";
+    } else if (c === "}" && braces > 0) {
+      braces--;
+      re += ")";
+    } else if (c === "," && braces > 0) re += "|";
+    else if (c === "[") {
+      const end = glob.indexOf("]", i + 1);
+      if (end < 0) re += "\\[";
+      else {
+        let body = glob.slice(i + 1, end);
+        if (body.startsWith("!")) body = "^" + body.slice(1);
+        re += `[${body.replace(/\\/g, "\\\\")}]`;
+        i = end;
+      }
+    } else if (c === "\\") {
+      re += "\\\\";
+    } else re += c.replace(/[.+^$()|\\]/g, "\\$&");
+    i++;
+  }
+  re += ")".repeat(braces);
+  try {
+    return new RegExp(`^${re}$`);
+  } catch {
+    return /(?!)/;
+  }
+}
+
+const globCache = new Map<string, RegExp>();
+function globMatch(glob: string, relPath: string): boolean {
+  let re = globCache.get(glob);
+  if (!re) {
+    re = globToRegExp(glob.includes("/") ? glob : `**/${glob}`);
+    globCache.set(glob, re);
+    if (globCache.size > 300) globCache.delete(globCache.keys().next().value as string);
+  }
+  return re.test(relPath.replace(/\\/g, "/"));
+}
+
+export function matchSearchGlob(relPath: string, parsed: { includes: string[]; excludes: string[] }): boolean {
+  if (parsed.includes.length && !parsed.includes.some((g) => globMatch(g, relPath))) return false;
+  if (parsed.excludes.length && parsed.excludes.some((g) => globMatch(g, relPath))) return false;
+  return true;
+}
+
+/** Lokasi biner `rg` bawaan (`vendor/ripgrep` saat dev/test, `resources/ripgrep` saat terpaket). */
+export function findRipgrep(): string | null {
+  if (process.env.NOZEL_RIPGREP && fs.existsSync(process.env.NOZEL_RIPGREP)) return process.env.NOZEL_RIPGREP;
+  const osName = process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux";
+  const exe = process.platform === "win32" ? "rg.exe" : "rg";
+  const relPath = path.join("vendor", "ripgrep", `${osName}-${process.arch}`, exe);
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, "ripgrep", exe) : "",
+    path.resolve(__dirname, "..", relPath),
+    path.resolve(__dirname, "..", "..", relPath),
+    path.resolve(process.cwd(), relPath),
+  ];
+  for (const c of candidates) {
+    if (!c) continue;
+    try {
+      if (fs.statSync(c).isFile()) return c;
+    } catch {
+      /* lanjut */
+    }
+  }
+  return null;
+}
+
+// Pencocokan & penggantian dijalankan di konteks vm dengan batas waktu dan pemecah baris identik
+// (menangani ^/$, CRLF \r\n, dan empty-string match secara konsisten antara scan & replace).
 const scanCtx = vm.createContext({});
 vm.runInContext(
-  `function __scan(a) {
-    const re = new RegExp(a.source, a.flags);
-    const out = [];
-    for (let f = 0; f < a.files.length; f++) {
-      const lines = a.files[f].split("\\n");
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].replace(/\\r$/, "");
+  `function __splitLines(text) {
+    var lines = [];
+    var pos = 0;
+    while (pos < text.length) {
+      var nl = text.indexOf("\\n", pos);
+      if (nl < 0) {
+        lines.push({ text: text.slice(pos), eol: "" });
+        break;
+      }
+      var hasCr = nl > pos && text.charCodeAt(nl - 1) === 13;
+      lines.push({ text: text.slice(pos, hasCr ? nl - 1 : nl), eol: hasCr ? "\\r\\n" : "\\n" });
+      pos = nl + 1;
+    }
+    return lines;
+  }
+  function __expandRepl(m, line, repl) {
+    var out = "";
+    for (var i = 0; i < repl.length; i++) {
+      if (repl.charCodeAt(i) !== 36 || i + 1 >= repl.length) {
+        out += repl[i];
+        continue;
+      }
+      var next = repl[i + 1];
+      if (next === "$") { out += "$"; i++; continue; }
+      if (next === "&") { out += m[0]; i++; continue; }
+      if (next === "\`") { out += line.slice(0, m.index); i++; continue; }
+      if (next === "'") { out += line.slice(m.index + m[0].length); i++; continue; }
+      if (next === "<") {
+        var gt = repl.indexOf(">", i + 2);
+        if (gt > i + 2) {
+          var name = repl.slice(i + 2, gt);
+          out += m.groups && Object.prototype.hasOwnProperty.call(m.groups, name) ? (m.groups[name] || "") : repl.slice(i, gt + 1);
+          i = gt;
+          continue;
+        }
+      }
+      if (next >= "0" && next <= "9") {
+        var d2 = i + 2 < repl.length && repl[i + 2] >= "0" && repl[i + 2] <= "9" ? repl[i + 2] : "";
+        if (d2) {
+          var n2 = Number(next + d2);
+          if (n2 >= 1 && n2 < m.length) { out += m[n2] || ""; i += 2; continue; }
+        }
+        var n1 = Number(next);
+        if (n1 >= 1 && n1 < m.length) { out += m[n1] || ""; i++; continue; }
+      }
+      out += "$";
+    }
+    return out;
+  }
+  function __scan(a) {
+    var re = new RegExp(a.source, a.flags);
+    var out = [];
+    for (var f = 0; f < a.files.length; f++) {
+      var lines = __splitLines(a.files[f]);
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].text;
         re.lastIndex = 0;
-        let m;
+        var m;
         while ((m = re.exec(line))) {
-          if (!m[0]) { re.lastIndex++; continue; }
           out.push([f, i, m.index, m[0].length]);
           if (out.length >= a.max) return out;
+          if (m[0].length === 0 || re.lastIndex <= m.index) {
+            re.lastIndex = m.index + 1;
+            if (re.lastIndex > line.length) break;
+          }
         }
       }
     }
     return out;
+  }
+  function __replace(a) {
+    var re = new RegExp(a.source, a.flags);
+    var lines = __splitLines(a.text);
+    var n = 0;
+    var parts = a.countOnly ? null : [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].text;
+      var eol = lines[i].eol;
+      re.lastIndex = 0;
+      var pos = 0;
+      var lineOut = "";
+      var m;
+      while ((m = re.exec(line))) {
+        n++;
+        if (parts) {
+          lineOut += line.slice(pos, m.index) + (a.literal ? a.replacement : __expandRepl(m, line, a.replacement));
+          pos = m.index + m[0].length;
+        }
+        if (m[0].length === 0 || re.lastIndex <= m.index) {
+          re.lastIndex = m.index + 1;
+          if (re.lastIndex > line.length) break;
+        }
+      }
+      if (parts) parts.push(lineOut + line.slice(pos) + eol);
+    }
+    if (!n || a.countOnly) return [n, null];
+    return [n, parts.join("")];
   }`,
   scanCtx
 );
 const SCAN_BATCH_BYTES = 1024 * 1024;
 const SCAN_TIMEOUT_MS = 4000;
+const RG_TIMEOUT_MS = 30_000;
 
 function scanBatch(files: string[], re: RegExp, max: number): [number, number, number, number][] {
   scanCtx.__args = { files, source: re.source, flags: re.flags, max };
@@ -146,14 +376,7 @@ function scanBatch(files: string[], re: RegExp, max: number): [number, number, n
   }
 }
 
-export async function searchProject(root: string, query: string, o: { isRegex: boolean; caseSensitive: boolean; wholeWord: boolean; include?: string | null }) {
-  if (!query) return { matches: [], files_searched: 0, truncated: false };
-  const re = buildRegex(query, o.isRegex, o.caseSensitive, o.wholeWord);
-  const inc = (o.include ?? "")
-    .toLowerCase()
-    .split(",")
-    .map((x) => x.trim().replace(/^\*/, ""))
-    .filter(Boolean);
+async function searchProjectNode(root: string, re: RegExp, globs: { includes: string[]; excludes: string[] }) {
   const matches: SearchMatch[] = [];
   let filesSearched = 0;
   let batch: { path: string; rel: string; text: string }[] = [];
@@ -166,7 +389,7 @@ export async function searchProject(root: string, query: string, o: { isRegex: b
       const b = batch[f];
       if (!split.has(f)) split.set(f, b.text.split("\n"));
       const line = (split.get(f)![i] ?? "").replace(/\r$/, "");
-      const start = Math.max(0, col - 60);
+      const start = col + len <= 220 ? 0 : Math.max(0, col - 60);
       matches.push({ path: b.path, rel: b.rel, line: i + 1, col: col + 1, len, text: line.length > 240 ? line.slice(start, start + 240) : line });
     }
     batch = [];
@@ -175,7 +398,7 @@ export async function searchProject(root: string, query: string, o: { isRegex: b
   };
   for (const p of await walkFiles(root)) {
     const r = rel(root, p);
-    if (inc.length && !inc.some((i) => r.toLowerCase().includes(i))) continue;
+    if (!matchSearchGlob(r, globs)) continue;
     const text = await readTextSmall(p);
     if (text === null) continue;
     filesSearched++;
@@ -187,17 +410,166 @@ export async function searchProject(root: string, query: string, o: { isRegex: b
   return { matches, files_searched: filesSearched, truncated: false };
 }
 
-// Ganti juga dijalankan di konteks vm yang sama dengan batas waktu (regex pengguna, lihat __scan).
-vm.runInContext(
-  `function __replace(a) {
-    const re = new RegExp(a.source, a.flags);
-    const m = a.text.match(re);
-    const n = m ? m.length : 0;
-    if (!n || a.countOnly) return [n, null];
-    return [n, a.literal ? a.text.replace(re, function () { return a.replacement; }) : a.text.replace(re, a.replacement)];
-  }`,
-  scanCtx
-);
+interface RgJsonMatch {
+  type: "match";
+  data: {
+    path?: { text?: string; bytes?: string };
+    lines?: { text?: string; bytes?: string };
+    line_number?: number;
+    submatches?: { start: number; end: number }[];
+  };
+}
+interface RgJsonSummary {
+  type: "summary";
+  data?: { stats?: { searches?: number } };
+}
+
+function searchProjectRipgrep(
+  rgBin: string,
+  root: string,
+  query: string,
+  o: SearchOptions,
+  globs: { includes: string[]; excludes: string[] }
+): Promise<{ matches: SearchMatch[]; files_searched: number; truncated: boolean; fallback?: boolean }> {
+  return new Promise((resolve) => {
+    const args = [
+      "--json",
+      "--crlf",
+      "--hidden",
+      "--no-follow",
+      "--no-config",
+      "--no-require-git",
+      "--max-filesize",
+      String(MAX_SEARCH_FILE_BYTES),
+      o.caseSensitive ? "--case-sensitive" : "--ignore-case",
+    ];
+    if (o.wholeWord) args.push("--word-regexp");
+    if (!o.isRegex) args.push("--fixed-strings");
+    else args.push("--engine=auto");
+
+    // Urutan ripgrep: include dulu, lalu exclude agar pengecualian selalu menang.
+    for (const g of globs.includes) args.push("-g", g);
+    for (const g of globs.excludes) args.push("-g", `!${g}`);
+    const hasSegment = (g: string, d: string) => g.split(/[\\/{},]/).includes(d);
+    for (const d of HEAVY_DIRS) {
+      if (d === ".git" || !globs.includes.some((g) => hasSegment(g, d))) args.push("-g", `!${d}/`);
+    }
+    args.push("-e", query, "--", ".");
+
+    let child;
+    try {
+      child = spawn(rgBin, args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    } catch {
+      return resolve({ matches: [], files_searched: 0, truncated: false, fallback: true });
+    }
+
+    const matches: SearchMatch[] = [];
+    const seenFiles = new Set<string>();
+    let filesSearched = 0;
+    let truncated = false;
+    let tail = "";
+    let settled = false;
+
+    const finish = (code: number | null, errored = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (errored || (!truncated && code !== 0 && code !== 1 && matches.length === 0)) {
+        return resolve({ matches: [], files_searched: 0, truncated: false, fallback: true });
+      }
+      resolve({ matches, files_searched: filesSearched || seenFiles.size, truncated });
+    };
+
+    const timer = setTimeout(() => {
+      truncated = true;
+      killTree(child, "SIGKILL");
+      finish(null);
+    }, RG_TIMEOUT_MS);
+
+    const handleLine = (rawJsonLine: string) => {
+      if (!rawJsonLine) return;
+      let msg: RgJsonMatch | RgJsonSummary | { type: string };
+      try {
+        msg = JSON.parse(rawJsonLine) as RgJsonMatch | RgJsonSummary | { type: string };
+      } catch {
+        return;
+      }
+      if (msg.type === "summary") {
+        const s = (msg as RgJsonSummary).data?.stats?.searches;
+        if (typeof s === "number") filesSearched = s;
+        return;
+      }
+      if (msg.type !== "match" || truncated) return;
+      const d = (msg as RgJsonMatch).data;
+      const relRaw = d.path?.text ?? (d.path?.bytes ? Buffer.from(d.path.bytes, "base64").toString("utf8") : "");
+      if (!relRaw) return;
+      const relPath = relRaw.replace(/^\.[\\/]/, "").replace(/\\/g, "/");
+      seenFiles.add(relPath);
+      const absPath = path.join(root, relPath);
+      const lineNum = d.line_number ?? 1;
+      const rawText =
+        typeof d.lines?.text === "string"
+          ? d.lines.text.replace(/\r?\n$/, "")
+          : d.lines?.bytes
+            ? Buffer.from(d.lines.bytes, "base64").toString("utf8").replace(/\r?\n$/, "")
+            : null;
+      if (rawText === null) return;
+      const rawBuf = Buffer.from(rawText, "utf8");
+      const subs = d.submatches
+        ? d.submatches.length
+          ? d.submatches
+          : [{ start: rawBuf.length, end: rawBuf.length }]
+        : [{ start: 0, end: 0 }];
+      for (const sub of subs) {
+        const bStart = Math.min(Math.max(0, sub.start), rawBuf.length);
+        const bEnd = Math.min(Math.max(bStart, sub.end), rawBuf.length);
+        const col0 = rawBuf.subarray(0, bStart).toString("utf8").length;
+        const end0 = rawBuf.subarray(0, bEnd).toString("utf8").length;
+        const len = Math.max(0, end0 - col0);
+        const snipStart = col0 + len <= 220 ? 0 : Math.max(0, col0 - 60);
+        const text = rawText.length > 240 ? rawText.slice(snipStart, snipStart + 240) : rawText;
+        matches.push({ path: absPath, rel: relPath, line: lineNum, col: col0 + 1, len, text });
+        if (matches.length >= MAX_MATCHES) {
+          truncated = true;
+          killTree(child, "SIGTERM");
+          return;
+        }
+      }
+    };
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      tail += chunk;
+      let idx: number;
+      while ((idx = tail.indexOf("\n")) >= 0) {
+        const line = tail.slice(0, idx).replace(/\r$/, "");
+        tail = tail.slice(idx + 1);
+        handleLine(line);
+      }
+    });
+    child.stderr.resume();
+    child.on("error", () => finish(null, true));
+    child.on("close", (code) => {
+      if (tail) handleLine(tail.replace(/\r$/, ""));
+      finish(code);
+    });
+  });
+}
+
+export async function searchProject(root: string, query: string, o: SearchOptions) {
+  if (!query) return { matches: [], files_searched: 0, truncated: false };
+  const re = buildRegex(query, o.isRegex, o.caseSensitive, o.wholeWord);
+  const st = await fsp.stat(root).catch(() => null);
+  if (!st?.isDirectory()) return { matches: [], files_searched: 0, truncated: false };
+  const globs = parseSearchGlobs(o.include);
+  const rgBin = o.useRipgrep === false ? null : findRipgrep();
+  if (rgBin) {
+    const res = await searchProjectRipgrep(rgBin, root, query, o, globs);
+    if (!res.fallback) return { matches: res.matches, files_searched: res.files_searched, truncated: res.truncated };
+  }
+  return searchProjectNode(root, re, globs);
+}
+
 export const REPLACE_TIMEOUT_MSG = "Ganti dibatalkan: regex terlalu lambat untuk salah satu berkas. Tidak ada berkas yang diubah. Sederhanakan polanya.";
 export const REPLACE_STOPPED_MSG = "Ganti dihentikan: regex terlalu lambat. Sebagian berkas sudah diganti; versi lamanya tersimpan di time-travel.";
 

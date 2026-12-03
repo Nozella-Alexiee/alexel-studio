@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0
+
+Major feature expansion, multi-window architecture, and comprehensive security & stability fixes.
+
+**New Features**
+
+- **Multi-Window Support**: Open multiple projects in separate Electron windows (`New window`, `Open folder in new window…`), with per-window IPC routing, terminals, file watchers, language servers, debugger sessions, browser tabs, and extension host isolation.
+- **BYOK & Local LLM Agent**: Full tool-calling agent (`Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep` + MCP tools) supporting OpenAI-compatible endpoints (Ollama, LM Studio, OpenRouter, custom base URLs), Anthropic Messages API, and Google Gemini API with encrypted API key storage (`safeStorage`).
+- **Multi-Tab Agent Sessions & Git Worktree Isolation**: Run multiple parallel AI chat sessions in tabs, with optional isolated `git worktree` workspaces per session (create, inspect diff, merge back, or remove).
+- **Built-in MCP Server Manager & Project Rules UI**: Manage global and project `.alexel/mcp.json` servers (`stdio`, HTTP/SSE), probe and discover tools, forward MCP servers to ACP & BYOK agents, and edit `CLAUDE.md`, `AGENTS.md`, and `.alexel/rules/` directly from the AI panel.
+- **Inline 3-Way Git Merge Conflict Resolver + Resolve with AI**: CodeMirror decoration and inline controls (`Accept Current`, `Accept Incoming`, `Accept Both`, `Resolve with AI`) for conflict markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`).
+- **Universal `Cmd+K` & `agentOnce` + Rich `@` Mentions**: Inline Edit (`Cmd+K`), AI commit messages, DB/HTTP AI, and conflict resolution now run on the active agent (Claude, Codex, Gemini/ACP, Antigravity, or BYOK). `@file`, `@folder`, and `@git-log` mentions inject real workspace/git context.
+- **Ripgrep Project Search & Open-Editor Search**: `searchProject` uses the bundled `rg` binary with standard include/exclude globs (`*.tsx, !dist/**`) and an option to search open files only.
+- **Terminal Problem Matcher & One-Click AI Fix**: Automatically parses compiler, linter, and test errors (`tsc`, `eslint`, `vite`, `pytest`, `go`, `cargo`, etc.) from terminal output into the Problems panel with AI fix actions.
+- **Auto-Install Popular Language Servers**: Expanded managed LSP support (`pyright`/`ruff`, `gopls`, `rust-analyzer`, `intelephense`, alongside YAML, Prisma, and Dockerfile) and per-server `lsp_remove`.
+
+**Security & Stability**
+
+- **HTTP Client**: Validate `bodyFile` (`< /path/to/file`) against workspace boundaries (`isWithin`) and Workspace Trust; fix UTF-8 / non-Latin1 encoding in Basic Auth.
+- **Database Guards**: Handle `\'` escapes, PostgreSQL dollar-quoting (`$$...$$`), write CTEs (`WITH ... DELETE/UPDATE/INSERT`), and `EXPLAIN ANALYZE` writes in `risk.ts`; add `sslVerify` option for Postgres; tighten MongoDB (`findOneAndDelete`, `findOneAndReplace`, `bulkWrite`, `runCommand`) and Redis (`CONFIG\s+SET`, `EVAL`, `RESTORE`, `RENAME`) guards plus pre-execution `isWrite` enforcement.
+- **Protocol & FS**: Wrap `decodeURIComponent` in `try/catch` and normalize path boundary checks in `main.ts`, `preview.ts`, `fsOps.ts`, and `exthost/webviews.ts`.
+- **Git & Checkpoints**: Fix untracked directory handling (`--untracked-files=normal`) across `GitPanel` and Explorer `gitMarks`, show staged index diffs via `git_show_index` (`:0:file`), add `push -u` fallback in `gitAutoCommitFile`, queue `gitAutoCommit` saves to avoid `.git/index.lock` races, fix `fromInput` snapshot order in `checkpoints.ts`, and add Git Shadow Snapshots for `Bash` and `extraRoots` edits.
+- **Editor, LSP, Search & Agents**: Support `extraRoots` and preserve split-editor LSP sessions on tab close/switch; remove `Prec.high` `Mod+Enter` hijacking in `agentReview.ts`; fix `acp.ts` `ready`/restart races; reset agent sessions on project switch; fix search/replace parity for `^`/`$`, CRLF, and empty matches; verify `Alexel-Studio-mac-{arm64,x64}.zip` in release CI.
+
 ## 1.0.1
 
 A maintenance release that closes the findings left open by the 1.0.0 audit. No new features.

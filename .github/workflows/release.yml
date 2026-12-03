@@ -97,7 +97,7 @@ jobs:
           count_rel=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q "[.[] | select(.tag_name==\"$TAG\")] | length")
           echo "Rilis dengan tag $TAG: $count_rel"
           [ "$count_rel" = "1" ] || { echo "::error::Ada $count_rel rilis untuk $TAG (harus 1)"; exit 1; }
-          for f in Alexel-Studio-mac-arm64.dmg Alexel-Studio-mac-x64.dmg Alexel-Studio-win-x64.exe Alexel-Studio-win-arm64.exe Alexel-Studio-linux-amd64.deb Alexel-Studio-linux-x86_64.AppImage Alexel-Studio-linux-x86_64.rpm latest-mac.yml latest.yml latest-linux.yml; do
+          for f in Alexel-Studio-mac-arm64.dmg Alexel-Studio-mac-x64.dmg Alexel-Studio-mac-arm64.zip Alexel-Studio-mac-x64.zip Alexel-Studio-win-x64.exe Alexel-Studio-win-arm64.exe Alexel-Studio-linux-amd64.deb Alexel-Studio-linux-x86_64.AppImage Alexel-Studio-linux-x86_64.rpm latest-mac.yml latest.yml latest-linux.yml; do
             echo "$names" | grep -qx "$f" || { echo "::error::Berkas $f tidak ada di rilis $TAG"; exit 1; }
           done
           echo "Semua berkas ada. Publikasikan dengan: gh release edit $TAG --draft=false --latest"

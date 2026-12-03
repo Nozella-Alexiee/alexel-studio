@@ -1,16 +1,19 @@
 // Webview dari ekstensi: tab editor berisi iframe ber-sandbox (nozelweb://), pesan dua arah dengan host.
 
 import { create } from "zustand";
+import { bridge } from "../lib/ipc";
 import { getState, setState, useStore } from "../state/store";
 import { hostNotify } from "./client";
 import { colorFor, paletteFromDocument, vscodeThemeVars } from "./vscodeTheme";
 
 export const WEBVIEW_PREFIX = "nozel:webview:";
-/** Sama dengan ownerHost() di electron/exthost/webviews.ts: origin berbeda tiap ekstensi. */
+/** Sama dengan ownerHost() di electron/exthost/webviews.ts: origin berbeda tiap ekstensi dan jendela. */
 export function ownerHost(owner: string | undefined): string {
   let h = 0x811c9dc5;
   for (const c of owner ?? "anon") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
-  return `w${h.toString(16).padStart(8, "0")}`;
+  const base = `w${h.toString(16).padStart(8, "0")}`;
+  const winId = bridge?.windowId ?? 0;
+  return winId > 0 ? `${base}-${winId}` : base;
 }
 export const webviewSrc = (id: number, owner: string | undefined) => `nozelweb://${ownerHost(owner)}/v/${id}/index.html`;
 export const webviewTabId = (id: number) => `${WEBVIEW_PREFIX}${id}`;

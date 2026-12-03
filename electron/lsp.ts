@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { managedById, managedInstalled, MANAGED } from "./managedServers";
+import { detectManagedServer, managedById, managedInstalled, MANAGED, TOOL_SERVERS, toolById, toolInstalled } from "./managedServers";
 import { childEnv, findExecutable, killTree, spawnable, type Ctx } from "./util";
 
 export interface ServerDef {
@@ -22,12 +22,7 @@ export interface ServerDef {
 
 export const SERVERS: ServerDef[] = [
   { id: "typescript", name: "TypeScript & JavaScript", langs: ["ts", "js"], bundled: true },
-  { id: "python", name: "Python (Pyright)", langs: ["py"], bin: "pyright-langserver", args: ["--stdio"], install: "npm install -g pyright" },
-  { id: "php", name: "PHP (Intelephense)", langs: ["php"], bin: "intelephense", args: ["--stdio"], install: "npm install -g intelephense" },
-  { id: "rust", name: "Rust (rust-analyzer)", langs: ["rs"], bin: "rust-analyzer", args: [], install: "rustup component add rust-analyzer" },
-  { id: "go", name: "Go (gopls)", langs: ["go"], bin: "gopls", args: [], install: "go install golang.org/x/tools/gopls@latest" },
   { id: "c", name: "C/C++ (clangd)", langs: ["c", "cpp"], bin: "clangd", args: [], install: process.platform === "darwin" ? "xcode-select --install" : process.platform === "win32" ? "winget install LLVM.LLVM" : "sudo apt install clangd (atau dnf/pacman)" },
-  { id: "css", name: "CSS/HTML/JSON", langs: ["css"], bin: "vscode-css-language-server", args: ["--stdio"], install: "npm install -g vscode-langservers-extracted" },
 ];
 
 const whichBin = (bin: string) => findExecutable(bin);
@@ -38,14 +33,58 @@ function bundledPath(rel: string): string {
 }
 
 export function serverStatus(ctx: Ctx) {
-  const own = SERVERS.map((s) => ({ id: s.id, name: s.name, langs: s.langs, available: s.bundled ? true : !!(s.bin && whichBin(s.bin)), bundled: !!s.bundled, install: s.install ?? null, managed: false, version: null as string | null, extensionIds: [] as string[] }));
-  // Server terkurasi sekali klik: tersedia bila sudah dipasang dari aplikasi ini.
-  const managed = MANAGED.map((m) => ({ id: m.id, name: m.name, langs: m.langs, available: !!managedInstalled(ctx, m), bundled: false, install: null, managed: true, version: m.vsix.version, extensionIds: m.extensionIds }));
-  return [...own, ...managed];
+  const own = SERVERS.map((s) => ({
+    id: s.id,
+    name: s.name,
+    langs: s.langs,
+    available: s.bundled ? true : !!(s.bin && whichBin(s.bin)),
+    bundled: !!s.bundled,
+    install: s.install ?? null,
+    managed: false,
+    removable: false,
+    version: null as string | null,
+    extensionIds: [] as string[],
+  }));
+  // Server bahasa populer dengan auto-install (atau deteksi biner sistem).
+  const tools = TOOL_SERVERS.map((t) => {
+    const det = detectManagedServer(ctx, t.id);
+    const managedInst = det?.source === "managed";
+    return {
+      id: t.id,
+      name: t.name,
+      langs: t.langs,
+      available: !!det?.installed,
+      bundled: false,
+      install: t.manualInstall,
+      managed: true,
+      removable: managedInst,
+      version: det?.version ?? null,
+      extensionIds: t.extensionIds,
+    };
+  });
+  // Server VSIX terkurasi sekali klik: tersedia bila sudah dipasang dari aplikasi ini.
+  const managed = MANAGED.map((m) => {
+    const inst = !!managedInstalled(ctx, m);
+    return {
+      id: m.id,
+      name: m.name,
+      langs: m.langs,
+      available: inst,
+      bundled: false,
+      install: null,
+      managed: true,
+      removable: inst,
+      version: m.vsix.version,
+      extensionIds: m.extensionIds,
+    };
+  });
+  return [...own, ...tools, ...managed];
 }
 
 interface Running {
   key: string;
+  serverId: string;
+  winId: number;
   proc: ChildProcess;
   buf: Buffer;
 }
@@ -76,10 +115,12 @@ export const frame = (json: string) => `Content-Length: ${Buffer.byteLength(json
 
 export function lspStart(ctx: Ctx, serverId: string, root: string): { key: string; initializationOptions: unknown; settings: Record<string, unknown> | null } {
   const managed = managedById(serverId);
+  const tool = toolById(serverId);
   const def = SERVERS.find((s) => s.id === serverId);
-  if (!def && !managed) throw new Error(`Server bahasa tidak dikenal: ${serverId}`);
-  const settings = managed?.settings ?? null;
-  const key = `${serverId}::${root}`;
+  if (!def && !managed && !tool) throw new Error(`Server bahasa tidak dikenal: ${serverId}`);
+  const settings = managed?.settings ?? tool?.settings ?? null;
+  const winId = ctx.windowId ?? 0;
+  const key = winId > 0 ? `${serverId}::${root}::w${winId}` : `${serverId}::${root}`;
   let initializationOptions: unknown = undefined;
   if (managed) initializationOptions = managed.init?.(managedInstalled(ctx, managed)?.dir ?? "");
   if (def?.bundled) initializationOptions = { tsserver: { fallbackPath: bundledPath("bundled-typescript/lib/tsserver.js") }, preferences: { includeCompletionsForModuleExports: true, includeCompletionsWithInsertText: true } };
@@ -94,6 +135,23 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
     cmd = process.execPath;
     args = [inst.entry, ...managed.args];
     env = childEnv({ ELECTRON_RUN_AS_NODE: "1" });
+  } else if (tool) {
+    const inst = toolInstalled(ctx, tool);
+    if (inst) {
+      if (inst.runtime === "node") {
+        cmd = process.execPath;
+        args = [inst.entry, ...tool.args];
+        env = childEnv({ ELECTRON_RUN_AS_NODE: "1" });
+      } else {
+        cmd = inst.entry;
+        args = tool.args;
+      }
+    } else {
+      const sys = tool.systemBin ? whichBin(tool.systemBin) : null;
+      if (!sys) throw new Error(`${tool.name} belum terpasang. Pasang dari Pengaturan atau jalankan: ${tool.manualInstall}`);
+      cmd = sys;
+      args = tool.args;
+    }
   } else if (def!.bundled) {
     // Jalankan dengan Node bawaan Electron supaya tidak bergantung Node milik pengguna.
     cmd = process.execPath;
@@ -108,7 +166,7 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   const sp = spawnable(cmd, args);
   const proc = spawn(sp.cmd, sp.args, { cwd: fs.existsSync(root) ? root : undefined, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
   proc.stdin?.on("error", () => {}); // server mati di tengah tulis: EPIPE jangan sampai crash main
-  const r: Running = { key, proc, buf: Buffer.alloc(0) };
+  const r: Running = { key, serverId, winId, proc, buf: Buffer.alloc(0) };
   running.set(key, r);
   proc.stdout?.on("data", (chunk: Buffer) => {
     const { messages, rest } = parseFrames(Buffer.concat([r.buf, chunk]));
@@ -145,7 +203,27 @@ export function lspStop(key: string) {
   killTree(r.proc);
 }
 
+/** Hentikan semua proses LSP milik satu serverId (dipakai saat lsp_remove). */
+export function stopLspById(serverId: string) {
+  for (const [key, r] of [...running.entries()]) {
+    if (r.serverId !== serverId) continue;
+    running.delete(key);
+    killTree(r.proc);
+  }
+}
+
+/** Hentikan semua proses LSP milik satu jendela. */
+export function killWindowLsp(winId: number) {
+  for (const [key, r] of [...running.entries()]) {
+    if (r.winId !== winId) continue;
+    running.delete(key);
+    killTree(r.proc);
+  }
+}
+
 export function killAllLsp() {
   for (const r of running.values()) killTree(r.proc);
   running.clear();
 }
+
+export const _test = { running };

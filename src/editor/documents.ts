@@ -34,6 +34,7 @@ import { hunkMenu } from "./gitHunks";
 import { gitGutter, refreshGitGutter } from "./gitGutter";
 import { languageFor } from "./languages";
 import { inlineClaude } from "./inlineClaude";
+import { mergeConflictExtension } from "./mergeConflict";
 import { detectIndent, minimalChange } from "../lib/text";
 import { nozelLinter } from "./lint";
 import { hostFeatures } from "../exthost/features";
@@ -151,6 +152,39 @@ function baseExtensions(doc: Doc, group: number): Extension {
   const saver = isSaver();
   return [
     inlineClaude(),
+    mergeConflictExtension({
+      filePath: () => doc.path,
+      onResolveWithAi: async ({ block, filePath, documentText }) => {
+        const [{ activeSessionTab, agentNow, effectiveCwd, useAgentSessions }, { agentOnceCall }] = await Promise.all([
+          import("../claude/claude"),
+          import("../claude/agentIpc"),
+        ]);
+        const activeAgent = agentNow();
+        const s = getState();
+        const cwd = effectiveCwd() || s.root || "";
+        const byokId = activeSessionTab()?.byokProfileId ?? useAgentSessions.getState().byokProfileId;
+        const cfg =
+          activeAgent === "claude"
+            ? { model: s.settings.claudeInlineModel }
+            : activeAgent === "acp"
+              ? { command: s.settings.acpCommand }
+              : activeAgent === "byok" && byokId
+                ? { profileId: byokId }
+                : undefined;
+        const snippet = documentText.slice(Math.max(0, block.from - 1200), Math.min(documentText.length, block.to + 1200));
+        const prompt = [
+          `Resolve the Git merge conflict in ${filePath || "(untitled)"}.`,
+          "Return ONLY the final resolved code to replace the conflict block — no explanation, no ``` fences, and no conflict markers (<<<<<<<, =======, >>>>>>>).",
+          `### Current (${block.currentLabel || "HEAD"})\n${block.currentText}`,
+          ...(block.baseText !== null ? [`### Base\n${block.baseText}`] : []),
+          `### Incoming (${block.incomingLabel || "incoming"})\n${block.incomingText}`,
+          `### Surrounding Context\n${snippet}`,
+        ].join("\n\n");
+        const runId = `conflict-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const raw = await agentOnceCall(activeAgent, runId, cwd, prompt, cfg);
+        return raw.replace(/^```[^\n]*\n([\s\S]*?)\n?```\s*$/, "$1");
+      },
+    }),
     debugComp.of(debugExtension(doc.path)),
     ...(doc.indent ? [Prec.highest(indentUnit.of(doc.indent))] : []),
     lineNumbers(),
@@ -223,13 +257,15 @@ async function attachLsp(doc: Doc) {
   // Path ditangkap di awal: kalau berkas di-rename selama menunggu, hasil untuk path lama dibuang.
   const path = doc.path;
   try {
-    const { lspFor } = await import("./lsp");
+    const { lspFor, setDocOpenChecker } = await import("./lsp");
+    setDocOpenChecker((p) => docs.has(p));
     const r = await lspFor(path, doc.langId);
     if (!r || doc.path !== path || docs.get(path) !== doc) return;
     doc.lsp = r.extension;
     doc.lspName = r.server.name;
     const shownIn = shown.findIndex((p) => p === doc.path);
-    doc.lspGroup = shownIn >= 0 ? shownIn : doc.states.findIndex(Boolean) >= 0 ? doc.states.findIndex(Boolean) : 0;
+    const tabGroup = getState().groups.findIndex((grp) => grp.tabs.includes(doc.path));
+    doc.lspGroup = shownIn >= 0 ? shownIn : doc.states.findIndex(Boolean) >= 0 ? doc.states.findIndex(Boolean) : tabGroup >= 0 ? tabGroup : 0;
     for (let g = 0; g < doc.states.length; g++) {
       const effects = [lintComp.reconfigure([]), lspComp.reconfigure(g === doc.lspGroup ? r.extension : [])];
       const v = views[g];
@@ -519,6 +555,22 @@ export function attachView(group: number, view: EditorView | null) {
 
 export const shownPath = (group: number) => shown[group];
 
+function migrateLspGroup(d: Doc, target: number) {
+  const prev = d.lspGroup;
+  if (prev === target) return;
+  d.lspGroup = target;
+  if (!d.lsp) return;
+  const prevView = views[prev];
+  const prevEffects = lspComp.reconfigure([]);
+  if (prevView && shown[prev] === d.path) prevView.dispatch({ effects: prevEffects });
+  else if (d.states[prev]) d.states[prev] = d.states[prev]!.update({ effects: prevEffects }).state;
+
+  const targetView = views[target];
+  const nextEffects = lspComp.reconfigure(d.lsp);
+  if (targetView && shown[target] === d.path) targetView.dispatch({ effects: nextEffects });
+  else if (d.states[target]) d.states[target] = d.states[target]!.update({ effects: nextEffects }).state;
+}
+
 /** Simpan state view yang sedang tampil sebelum pindah tab. */
 export function detachFromView(group: number, path: string | null) {
   const v = views[group];
@@ -526,6 +578,10 @@ export function detachFromView(group: number, path: string | null) {
   const d = docs.get(path);
   if (!d) return;
   if (shown[group] === path) {
+    const other = group === 0 ? 1 : 0;
+    if (d.lsp && d.lspGroup === group && views[other] && shown[other] === path) {
+      migrateLspGroup(d, other);
+    }
     d.states[group] = v.state;
     d.scroll[group] = v.scrollDOM.scrollTop;
   }
@@ -538,6 +594,9 @@ export function showInView(group: number, path: string) {
   if (!v || !d) return;
   // Sudah tampil (berkas baru saja di-rename): view dibiarkan, state hidupnya yang benar.
   const already = shown[group] === path;
+  if (d.lsp && d.lspGroup !== group && shown[d.lspGroup] !== path) {
+    migrateLspGroup(d, group);
+  }
   if (!already) v.setState(stateFor(d, group));
   shown[group] = path;
   v.dispatch({ effects: settingsComp.reconfigure(currentSettingsExt()) });
@@ -723,6 +782,7 @@ export function closeDocument(path: string) {
   clearTimeout(previewTimers.get(path));
   clearTimeout(autoSaveTimers.get(path));
   clearProblemsOf(path);
+  void import("./lsp").then((m) => m.closeLspDocument(path));
 }
 
 /**
@@ -734,17 +794,31 @@ export function moveGroupState(path: string, from: number, to: number) {
   if (!d || from === to) return;
   const v = views[from];
   const st = v && shown[from] === path ? v.state : d.states[from];
+  let moved = false;
   if (st && !d.states[to]) {
     d.states[to] = st;
     d.scroll[to] = d.scroll[from];
+    moved = true;
   }
   d.states[from] = null;
+  const prevLspGroup = d.lspGroup;
   if (d.lspGroup === from) d.lspGroup = to;
+  if (d.lsp && d.lspGroup === to && ((moved && prevLspGroup !== from) || (!moved && prevLspGroup === from))) {
+    const eff = lspComp.reconfigure(d.lsp);
+    const tv = views[to];
+    if (tv && shown[to] === path) tv.dispatch({ effects: eff });
+    else if (d.states[to]) d.states[to] = d.states[to]!.update({ effects: eff }).state;
+  }
 }
 
 export function forgetGroupState(group: number, path: string) {
   const d = docs.get(path);
-  if (d) d.states[group] = null;
+  if (!d) return;
+  const other = group === 0 ? 1 : 0;
+  if (d.lspGroup === group && (d.states[other] || shown[other] === path || getState().groups[other]?.tabs.includes(path))) {
+    migrateLspGroup(d, other);
+  }
+  d.states[group] = null;
 }
 
 /** Pindahkan dokumen ke path baru (setelah rename/move). */

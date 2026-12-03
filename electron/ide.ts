@@ -16,7 +16,7 @@ import type { Ctx } from "./util";
 export const lockDir = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "ide");
 
 /** Hapus lockfile milik Alexel Studio yang prosesnya sudah mati (aplikasi ditutup paksa) atau port lama dari PID ini. */
-export function cleanStaleLocks(currentPort?: number) {
+export function cleanStaleLocks(currentPort?: number, activePorts: ReadonlySet<number> = new Set()) {
   try {
     for (const n of fs.readdirSync(lockDir())) {
       if (!n.endsWith(".lock")) continue;
@@ -27,7 +27,7 @@ export function cleanStaleLocks(currentPort?: number) {
         const portFromFilename = parseInt(n.replace(/\.lock$/, ""), 10);
         if (isNaN(portFromFilename)) continue;
         if (j.pid === process.pid) {
-          if (currentPort !== undefined && portFromFilename !== currentPort) {
+          if (currentPort !== undefined && portFromFilename !== currentPort && !activePorts.has(portFromFilename)) {
             fs.rmSync(f, { force: true });
           }
           continue;
@@ -84,7 +84,7 @@ export class IdeServer {
   async start(root: string | null, extra: string[] = []): Promise<{ port: number; token: string }> {
     // Panggilan bersamaan menunggu listen yang sama; tanpa ini lockfile bisa tertulis dengan port 0.
     if (!this.listening) {
-      cleanStaleLocks();
+      cleanStaleLocks(undefined, activePorts());
       this.listening = this.listen().catch((e) => {
         this.stop();
         throw e;
@@ -140,7 +140,7 @@ export class IdeServer {
 
   private writeLock() {
     try {
-      cleanStaleLocks(this.port);
+      cleanStaleLocks(this.port, activePorts());
       fs.mkdirSync(lockDir(), { recursive: true, mode: 0o700 });
       this.lockFile = path.join(lockDir(), `${this.port}.lock`);
       fs.writeFileSync(this.lockFile, JSON.stringify({ pid: process.pid, workspaceFolders: this.folders, ideName: "Alexel Studio", transport: "ws", runningInWindows: process.platform === "win32", authToken: this.token }), { mode: 0o600 });
@@ -278,7 +278,25 @@ export class IdeServer {
   }
 }
 
-let instance: IdeServer | null = null;
-export const ideServer = (ctx: Ctx, version: string) => (instance ??= new IdeServer(ctx, version));
-export const stopIde = () => instance?.stop();
-export const currentIde = () => instance;
+const instances = new Map<number, IdeServer>();
+const activePorts = () => new Set([...instances.values()].map((s) => s.port).filter((p) => p > 0));
+
+export const ideServer = (ctx: Ctx, version: string) => {
+  const id = ctx.windowId ?? 0;
+  let s = instances.get(id);
+  if (!s) instances.set(id, (s = new IdeServer(ctx, version)));
+  return s;
+};
+export const stopIde = (winId?: number) => {
+  if (winId === undefined) {
+    for (const s of instances.values()) s.stop();
+    instances.clear();
+  } else {
+    const s = instances.get(winId);
+    if (s) {
+      instances.delete(winId);
+      s.stop();
+    }
+  }
+};
+export const currentIde = (winId = 0) => instances.get(winId) ?? null;

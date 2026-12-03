@@ -1,29 +1,43 @@
-// Protokol nozelpreview:// untuk pratinjau HTML. Hanya berkas di dalam folder project yang dilayani;
-// isi yang belum disimpan bisa ditimpa supaya pratinjau ikut ketikan.
+// Protokol nozelpreview:// untuk pratinjau HTML. Hanya berkas di dalam folder project jendela terkait
+// yang dilayani; isi yang belum disimpan bisa ditimpa supaya pratinjau ikut ketikan.
 
 import fs from "node:fs";
 import path from "node:path";
+import { isPathWithin, resolveRealPath } from "./util";
 
-let root: string | null = null;
-const overrides = new Map<string, string>();
-
-const real = (p: string) => {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return p;
-  }
-};
-
-export function setRoot(r: string | null) {
-  root = r ? real(r) : null;
-  overrides.clear();
+interface PreviewScope {
+  root: string | null;
+  overrides: Map<string, string>;
 }
 
-export function setOverride(p: string, content: string | null) {
-  const k = real(p);
-  if (content === null) overrides.delete(k);
-  else overrides.set(k, content);
+const scopes = new Map<number, PreviewScope>();
+
+function scopeOf(winId: number, create = false): PreviewScope | undefined {
+  let s = scopes.get(winId);
+  if (!s && create) scopes.set(winId, (s = { root: null, overrides: new Map() }));
+  return s;
+}
+
+export function setRoot(r: string | null, winId = 0) {
+  if (!r) {
+    scopes.delete(winId);
+    return;
+  }
+  const s = scopeOf(winId, true)!;
+  s.root = resolveRealPath(r);
+  s.overrides.clear();
+}
+
+export function clearPreview(winId: number) {
+  scopes.delete(winId);
+}
+
+export function setOverride(p: string, content: string | null, winId = 0) {
+  const s = scopeOf(winId, content !== null);
+  if (!s) return;
+  const k = resolveRealPath(p);
+  if (content === null) s.overrides.delete(k);
+  else s.overrides.set(k, content);
 }
 
 const MIME: Record<string, string> = {
@@ -57,19 +71,26 @@ export interface PreviewResponse {
   body: Buffer | string;
 }
 
-export function resolvePreview(urlPath: string): PreviewResponse {
-  let p = decodeURIComponent(urlPath);
+export function resolvePreview(urlPath: string, winId = 0): PreviewResponse {
+  let p: string;
+  try {
+    p = decodeURIComponent(urlPath);
+  } catch {
+    return { status: 400, mime: "text/plain", body: "URL tidak valid." };
+  }
+  if (p.includes("\0")) return { status: 400, mime: "text/plain", body: "Path tidak valid." };
   if (process.platform === "win32") p = p.replace(/^\/([A-Za-z]:)/, "$1");
   try {
     if (fs.statSync(p).isDirectory()) p = path.join(p, "index.html");
   } catch {
     /* tidak ada */
   }
-  if (!root) return { status: 403, mime: "text/plain", body: "Belum ada project terbuka." };
-  const canon = real(p);
-  if (canon !== root && !canon.startsWith(root + path.sep)) return { status: 403, mime: "text/plain", body: "Di luar folder project." };
+  const s = scopeOf(winId);
+  if (!s?.root) return { status: 403, mime: "text/plain", body: "Belum ada project terbuka." };
+  const canon = resolveRealPath(p);
+  if (!isPathWithin(canon, s.root, true)) return { status: 403, mime: "text/plain", body: "Di luar folder project." };
   const mime = MIME[path.extname(canon).slice(1).toLowerCase()] ?? "application/octet-stream";
-  const o = overrides.get(canon);
+  const o = s.overrides.get(canon);
   if (o !== undefined) return { status: 200, mime, body: o };
   try {
     return { status: 200, mime, body: fs.readFileSync(canon) };

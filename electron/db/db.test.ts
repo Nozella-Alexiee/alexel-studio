@@ -15,21 +15,48 @@ const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), `alexel-db-${p}
 const ctxFor = (userData: string) => ({ userData }) as unknown as Ctx;
 
 describe("risk", () => {
-  it("memecah statement dengan memperhatikan string dan komentar", () => {
+  it("memecah statement dengan memperhatikan string, escape, dollar-quote, dan komentar", () => {
     expect(splitStatements("SELECT ';'; -- a;b\nSELECT 2; /* x; */ SELECT 3")).toEqual(["SELECT ';'", "-- a;b\nSELECT 2", "/* x; */ SELECT 3"]);
+    expect(splitStatements("UPDATE t SET a = E'x\\'y' WHERE id = 1; DROP TABLE users;")).toEqual([
+      "UPDATE t SET a = E'x\\'y' WHERE id = 1",
+      "DROP TABLE users",
+    ]);
+    expect(splitStatements("SELECT $$a; DROP TABLE x;$$; SELECT $fn$b;c$fn$; SELECT 3")).toEqual([
+      "SELECT $$a; DROP TABLE x;$$",
+      "SELECT $fn$b;c$fn$",
+      "SELECT 3",
+    ]);
   });
-  it("menandai query berbahaya", () => {
+  it("menandai query berbahaya termasuk bypass escape, dollar-quote, write CTE, dan EXPLAIN ANALYZE", () => {
     expect(riskOf("delete from t")).toMatch(/WHERE/);
     expect(riskOf("DELETE FROM t WHERE id = 1")).toBeNull();
     expect(riskOf("select 'drop table x'")).toBeNull();
+    expect(riskOf("SELECT $$drop table x; delete from y$$")).toBeNull();
     expect(riskOf("SELECT 1; DROP TABLE x")).toMatch(/DROP/);
     expect(riskOf("update t set a = 1 -- where id = 1")).toMatch(/UPDATE/);
+    expect(riskOf("UPDATE t SET a = E'x\\'y' WHERE id = 1; DROP TABLE users;")).toMatch(/DROP/);
+    expect(riskOf("UPDATE t SET a = 'x\\'y' WHERE id = 1; DROP TABLE users;")).toMatch(/DROP/);
+    expect(riskOf("SELECT '\\'; DROP TABLE users;--'")).toMatch(/DROP/);
+    expect(riskOf("WITH d AS (DELETE FROM users) SELECT * FROM d")).toMatch(/CTE/);
+    expect(riskOf("WITH i AS (INSERT INTO audit VALUES (1)) SELECT * FROM i")).toMatch(/CTE/);
+    expect(riskOf("WITH m AS (MERGE INTO t USING s ON t.id=s.id WHEN MATCHED THEN UPDATE SET a=1) SELECT * FROM m")).toMatch(/CTE/);
+    expect(riskOf("EXPLAIN ANALYZE DELETE FROM users WHERE id = 1")).toMatch(/EXPLAIN ANALYZE/);
+    expect(riskOf("EXPLAIN ANALYZE DELETE FROM users")).toMatch(/WHERE/);
+    expect(riskOf("EXPLAIN (ANALYZE, BUFFERS) UPDATE t SET a = 1 WHERE id = 1")).toMatch(/EXPLAIN ANALYZE/);
+    expect(riskOf("EXPLAIN DELETE FROM users")).toBeNull();
+    expect(riskOf("EXPLAIN (ANALYZE FALSE) DELETE FROM users")).toBeNull();
+    expect(riskOf("EXPLAIN ANALYZE SELECT * FROM users")).toBeNull();
   });
-  it("membedakan baca/tulis", () => {
+  it("membedakan baca/tulis termasuk EXPLAIN ANALYZE", () => {
     expect(isWrite("SELECT * FROM t")).toBe(false);
     expect(isWrite("WITH x AS (SELECT 1) SELECT * FROM x")).toBe(false);
     expect(isWrite("WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x")).toBe(true);
     expect(isWrite("insert into t values (1)")).toBe(true);
+    expect(isWrite("EXPLAIN DELETE FROM t")).toBe(false);
+    expect(isWrite("EXPLAIN ANALYZE SELECT * FROM t")).toBe(false);
+    expect(isWrite("EXPLAIN ANALYZE DELETE FROM t WHERE id = 1")).toBe(true);
+    expect(isWrite("EXPLAIN (ANALYZE) INSERT INTO t VALUES (1)")).toBe(true);
+    expect(isWrite("SELECT $$a; INSERT INTO t VALUES (1)$$;")).toBe(false);
   });
 });
 
@@ -48,10 +75,21 @@ describe("mongo & redis parsing", () => {
     expect(parseMongo(`db.runCommand({ ping: 1 })`)).toMatchObject({ coll: null, method: "runCommand" });
     expect(() => parseMongo("SELECT 1")).toThrow();
     expect(mongoRisk("db.users.deleteMany({})")).toMatch(/kosong/);
+    expect(mongoRisk("db.users.deleteMany({ /* hapus semua */ })")).toMatch(/kosong/);
     expect(mongoRisk("db.users.deleteMany({ a: 1 })")).toBeNull();
+    expect(mongoRisk("db.users.findOneAndDelete({})")).toMatch(/kosong/);
+    expect(mongoRisk("db.users.findOneAndDelete({ /* x */ })")).toMatch(/kosong/);
+    expect(mongoRisk("db.users.findOneAndDelete({ a: 1 })")).toBeNull();
+    expect(mongoRisk("db.users.findOneAndReplace({ a: 1 }, { b: 2 })")).toMatch(/findOneAndReplace/);
+    expect(mongoRisk("db.users.bulkWrite([{ deleteMany: { filter: {} } }])")).toMatch(/bulkWrite/);
+    expect(mongoRisk('db.runCommand({ drop: "users" })')).toMatch(/drop/);
+    expect(mongoRisk('db.runCommand({ delete: "users", deletes: [{ q: {}, limit: 0 }] })')).toMatch(/delete/);
+    expect(mongoRisk("db.runCommand({ ping: 1 })")).toBeNull();
     expect(mongoRisk("db.users.drop()")).toMatch(/drop/);
     // Ekspor menolak perintah tulis (dijalankan tanpa konfirmasi).
     expect(mongoIsWrite("db.users.deleteMany({ a: 1 })")).toBe(true);
+    expect(mongoIsWrite("db.users.findOneAndDelete({ a: 1 })")).toBe(true);
+    expect(mongoIsWrite("db.users.bulkWrite([])")).toBe(true);
     expect(mongoIsWrite("db.runCommand({ dropDatabase: 1 })")).toBe(true);
     expect(mongoIsWrite("db.users.find({}).limit(5)")).toBe(false);
     expect(mongoIsWrite('db.users.aggregate([{ $match: {} }, { $out: "salinan" }])')).toBe(true);
@@ -60,10 +98,45 @@ describe("mongo & redis parsing", () => {
   it("mengurai perintah redis-cli", () => {
     expect(splitRedis(`SET "user:1" 'a b' plain`)).toEqual(["SET", "user:1", "a b", "plain"]);
     expect(redisRisk("FLUSHALL")).toMatch(/Redis/);
+    expect(redisRisk("CONFIG  SET maxmemory 0")).toMatch(/CONFIG/);
+    expect(redisRisk('"CONFIG" "SET" a b')).toMatch(/CONFIG/);
+    expect(redisRisk("CONFIG GET maxmemory")).toBeNull();
+    expect(redisRisk('EVAL "redis.call(\'FLUSHALL\')" 0')).toMatch(/Redis/);
+    expect(redisRisk("RESTORE k 0 v")).toMatch(/Redis/);
+    expect(redisRisk("RENAME a b")).toMatch(/Redis/);
     expect(redisRisk("GET a")).toBeNull();
     expect(redisIsWrite("# komentar\nGET a\nHGETALL h")).toBe(false);
     expect(redisIsWrite("GET a\nDEL a")).toBe(true);
+    expect(redisIsWrite("CONFIG  SET a b")).toBe(true);
+    expect(redisIsWrite("EVAL 'return 1' 0")).toBe(true);
+    expect(redisIsWrite("RESTORE k 0 v")).toBe(true);
+    expect(redisIsWrite("RENAME a b")).toBe(true);
     expect(redisIsWrite("@key user:1")).toBe(false);
+  });
+});
+
+describe("sslVerify Postgres & guard read-only pra-eksekusi", () => {
+  it("postgresSslConfig menghormati sslVerify dan sslCa", () => {
+    expect(DB.postgresSslConfig({ ssl: false })).toBeUndefined();
+    expect(DB.postgresSslConfig({ ssl: true })).toEqual({ rejectUnauthorized: false });
+    expect(DB.postgresSslConfig({ ssl: true, sslVerify: false })).toEqual({ rejectUnauthorized: false });
+    expect(DB.postgresSslConfig({ ssl: true, sslVerify: true })).toEqual({ rejectUnauthorized: true });
+    expect(DB.postgresSslConfig({ ssl: true, sslVerify: true, sslCa: "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----" })).toEqual({
+      rejectUnauthorized: true,
+      ca: "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----",
+    });
+  });
+
+  it("DB.query memblokir write MongoDB dan Redis di mode read-only sebelum eksekusi/koneksi", async () => {
+    const ud = tmp("ro-nosql");
+    const ctx = ctxFor(ud);
+    const mongoRo = DB.saveConnection(ctx, { kind: "mongodb", url: "mongodb://127.0.0.1:1/test", readOnly: true });
+    const redisRo = DB.saveConnection(ctx, { kind: "redis", url: "redis://127.0.0.1:1/0", readOnly: true });
+    await expect(DB.query(ctx, mongoRo.id, "db.users.deleteMany({ a: 1 })")).rejects.toThrow(/read-only/);
+    await expect(DB.query(ctx, mongoRo.id, "db.users.bulkWrite([])")).rejects.toThrow(/read-only/);
+    await expect(DB.query(ctx, redisRo.id, "GET secret\nSET x 1")).rejects.toThrow(/read-only/);
+    await expect(DB.query(ctx, redisRo.id, "CONFIG  SET a b")).rejects.toThrow(/read-only/);
+    await expect(DB.query(ctx, redisRo.id, "EVAL 'return 1' 0")).rejects.toThrow(/read-only/);
   });
 });
 

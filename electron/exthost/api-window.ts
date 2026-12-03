@@ -265,7 +265,7 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
             return true;
           },
           // nozelweb://r/<id>/<path absolut tanpa "/" awal>; tiap segmen di-encode oleh Uri.toString().
-          asWebviewUri: (u: Uri) => Uri.from({ scheme: "nozelweb", authority: ownerHost(ext?.id), path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
+          asWebviewUri: (u: Uri) => Uri.from({ scheme: "nozelweb", authority: ownerHost(ext?.id, Number(process.env.NOZEL_WIN_ID) || 0), path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
         },
         reveal: () => rpc.notify("ui/webview", { op: "reveal", id }),
         dispose: () => {

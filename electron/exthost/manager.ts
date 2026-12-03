@@ -54,10 +54,31 @@ export function runnableExtensions(ctx: Ctx, trusted: string[], disabled: string
   return out;
 }
 
-let instance: ExtHostManager | null = null;
-/** Satu extension host per aplikasi (jendela tunggal). */
-export const hostManager = (ctx: Ctx): ExtHostManager => (instance ??= new ExtHostManager(ctx));
-export const stopExtHost = () => void instance?.stop();
+const managers = new Map<number, ExtHostManager>();
+let windowLookup: ((winId: number) => BrowserWindow | null) | null = null;
+export const setExtHostWindowLookup = (fn: (winId: number) => BrowserWindow | null) => {
+  windowLookup = fn;
+};
+/** Satu extension host per jendela. */
+export const hostManager = (ctx: Ctx): ExtHostManager => {
+  const id = ctx.windowId ?? 0;
+  let m = managers.get(id);
+  if (!m) managers.set(id, (m = new ExtHostManager(ctx)));
+  else m.setCtx(ctx);
+  return m;
+};
+export const stopExtHost = (winId?: number) => {
+  if (winId === undefined) {
+    for (const m of managers.values()) void m.stop();
+    managers.clear();
+  } else {
+    const m = managers.get(winId);
+    if (m) {
+      managers.delete(winId);
+      void m.stop();
+    }
+  }
+};
 
 export class ExtHostManager {
   private child: ChildProcess | null = null;
@@ -67,6 +88,14 @@ export class ExtHostManager {
   private stopping = false;
 
   constructor(private ctx: Ctx, private script = hostScriptPath()) {}
+
+  private get winId(): number {
+    return this.ctx.windowId ?? 0;
+  }
+
+  setCtx(ctx: Ctx) {
+    this.ctx = ctx;
+  }
 
   get running(): boolean {
     return !!this.child && !this.child.killed;
@@ -78,7 +107,7 @@ export class ExtHostManager {
     if (!exts.length) return { count: 0 };
     if (!fs.existsSync(this.script)) throw new Error("Extension host tidak ditemukan di build ini.");
     this.stopping = false;
-    const child = fork(this.script, [], { env: childEnv({ ELECTRON_RUN_AS_NODE: "1", ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}), ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}) }), // "advanced" = structured clone: pesan webview boleh berisi ArrayBuffer/typed array (mis. Cap'n Proto di Codex).
+    const child = fork(this.script, [], { env: childEnv({ ELECTRON_RUN_AS_NODE: "1", ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}), ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}), ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}) }), // "advanced" = structured clone: pesan webview boleh berisi ArrayBuffer/typed array (mis. Cap'n Proto di Codex).
       serialization: "advanced", stdio: ["ignore", "pipe", "pipe", "ipc"], cwd: o.root && fs.existsSync(o.root) ? o.root : undefined, windowsHide: true,
       // POSIX: grup proses sendiri supaya server bahasa/CLI yang dijalankan ekstensi ikut berhenti bersama host.
       detached: process.platform !== "win32" });
@@ -95,9 +124,9 @@ export class ExtHostManager {
         if (m.m === "ready") return ready();
         if (m.m === "ui/webview") {
           const w = m.p as { op: string; id: number; roots?: string[]; html?: string; owner?: string };
-          if (w.op === "create") webviewCreate(w.id, w.roots ?? [], w.owner);
-          else if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""));
-          else if (w.op === "dispose") webviewDispose(w.id);
+          if (w.op === "create") webviewCreate(w.id, w.roots ?? [], w.owner, this.winId);
+          else if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""), this.winId);
+          else if (w.op === "dispose") webviewDispose(w.id, this.winId);
         }
         this.ctx.emit("exthost-event", { e: m.m, p: m.p });
         return;
@@ -120,7 +149,7 @@ export class ExtHostManager {
       rpc.failAll("Extension host berhenti");
       // Host lama bisa baru keluar setelah host pengganti dimulai: jangan sentuh milik host baru.
       if (this.child !== child) return;
-      webviewClear();
+      webviewClear(this.winId);
       for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
       this.pending.clear();
       this.child = null;
@@ -146,7 +175,7 @@ export class ExtHostManager {
     this.rpc = null;
     if (!child) return;
     // Handler "exit" mengabaikan host yang sudah bukan host aktif, jadi bersihkan di sini.
-    webviewClear();
+    webviewClear(this.winId);
     for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
     this.pending.clear();
     try {
@@ -187,7 +216,7 @@ export class ExtHostManager {
   /** Permintaan UI dari host: sebagian ditangani di main, selebihnya diteruskan ke renderer. */
   private async toUi(m: string, p: unknown): Promise<unknown> {
     const a = (p ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = (this.winId > 0 ? windowLookup?.(this.winId) : null) ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     switch (m) {
       case "ui/clipboardRead":
         return clipboard.readText();

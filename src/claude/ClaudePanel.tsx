@@ -1,18 +1,62 @@
-import { ArrowLeft, ChevronDown, Download, History, LogIn, MessageSquarePlus, Puzzle, RefreshCw, TerminalSquare } from "lucide-react";
+import {
+  ArrowLeft,
+  BookText,
+  ChevronDown,
+  Download,
+  GitBranch,
+  History,
+  KeyRound,
+  Loader2,
+  LogIn,
+  MessageSquarePlus,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Server,
+  TerminalSquare,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { openClaudeInteractive } from "../app/run";
+import { AGENTS } from "../agents/registry";
 import { CrabMascot, flashKepi, Kepi } from "../components/CrabMascot";
-import { IconButton } from "../components/ui";
-import { api, errMsg, openExternal } from "../lib/ipc";
-import { timeAgo } from "../lib/format";
-import type { ClaudeSessionInfo } from "../lib/types";
-import { getState, setState, useStore } from "../state/store";
-import { Message } from "./ChatItems";
-import { detectAgent, warmClaude, installClaude, installCommand, loginClaude, newConversation, resumeSession, selectAgent, sendToClaude } from "./claude";
-import { AGENTS, agentInfo } from "../agents/registry";
 import { openMenu } from "../components/Overlays";
-import { Composer } from "./Composer";
+import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
+import { timeAgo } from "../lib/format";
+import { api, errMsg, openExternal } from "../lib/ipc";
+import type { ClaudeSessionInfo } from "../lib/types";
+import { promptDialog, setState, useStore } from "../state/store";
+import type { ActiveAgentId } from "./agentIpc";
+import "./agentPanels.css";
+import { ByokSettings } from "./ByokSettings";
+import { Message } from "./ChatItems";
+import {
+  agentMeta,
+  closeAgentTab,
+  createAgentTab,
+  createWorktreeTab,
+  detectAgent,
+  effectiveCwd,
+  installClaude,
+  installCommand,
+  loginClaude,
+  newConversation,
+  refreshByokMeta,
+  renameAgentTab,
+  resumeSession,
+  selectAgent,
+  sendToClaude,
+  switchAgentTab,
+  useAgentSessions,
+  warmClaude,
+} from "./claude";
+import { Composer } from "./Composer";
+import { McpManager } from "./McpManager";
+import { RulesEditor } from "./RulesEditor";
+import { WorktreeBar } from "./WorktreeBar";
+
+type SubView = "chat" | "history" | "mcp" | "byok" | "rules";
 
 const QUICK = [
   { label: tl("Jelaskan berkas ini"), prompt: tl("Jelaskan apa yang dilakukan berkas ini secara singkat.") },
@@ -20,27 +64,29 @@ const QUICK = [
   { label: tl("Tulis test"), prompt: tl("Tulis unit test untuk berkas ini memakai framework test yang dipakai project.") },
 ];
 
-
 function SessionHistory({ onClose }: { onClose: () => void }) {
-  const root = useStore((s) => s.root);
+  const storeRoot = useStore((s) => s.root);
   const current = useStore((s) => s.chatSession);
-  const agent = useStore((s) => s.settings.agent);
+  const storeAgent = useStore((s) => s.settings.agent);
+  const activeTabSession = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey));
+  const agent = activeTabSession?.agent ?? storeAgent;
+  const cwd = activeTabSession?.worktree?.path ?? storeRoot;
   const [list, setList] = useState<ClaudeSessionInfo[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
   useEffect(() => {
     setList(null);
     setErr(null);
-    if (!root) return setList([]);
+    if (!cwd) return setList([]);
     let alive = true;
     api
-      .agentSessions(agent, root)
+      .agentSessions(agent, cwd)
       .then((l) => alive && setList(l))
       .catch((e: unknown) => alive && setErr(errMsg(e)));
     return () => {
       alive = false;
     };
-  }, [root, agent]);
+  }, [cwd, agent]);
   const shown = (list ?? []).filter((s) => !q.trim() || s.title.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <div className="claude-history">
@@ -52,9 +98,9 @@ function SessionHistory({ onClose }: { onClose: () => void }) {
       </div>
       <input className="input" placeholder={tl("Cari percakapan…")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tl("Cari percakapan")} autoFocus />
       {err && <p className="tone-danger-fg">{err}</p>}
-      {!root && <p className="hint">{tl("Buka folder project untuk melihat percakapan di folder itu.")}</p>}
-      {list && root && !shown.length && <p className="hint">{tl("Belum ada percakapan di folder ini.")}</p>}
-      {!list && root && !err && <p className="hint">{tl("Memuat…")}</p>}
+      {!cwd && <p className="hint">{tl("Buka folder project untuk melihat percakapan di folder itu.")}</p>}
+      {list && cwd && !shown.length && <p className="hint">{tl("Belum ada percakapan di folder ini.")}</p>}
+      {!list && cwd && !err && <p className="hint">{tl("Memuat…")}</p>}
       <ul className="claude-history-list">
         {shown.map((s) => (
           <li key={s.id}>
@@ -78,11 +124,28 @@ function SessionHistory({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Setup() {
-  const agent = useStore((s) => s.settings.agent);
-  const info = useStore((s) => s.agentStatus[s.settings.agent]);
-  const a = agentInfo(agent);
+function Setup({ agent, onOpenByok }: { agent: ActiveAgentId; onOpenByok: () => void }) {
+  const info = useStore((s) => s.agentStatus[agent]);
+  const byokName = useAgentSessions((s) => s.byokProfileName);
+  const a = agentMeta(agent, byokName);
   if (!info) return <p className="hint pad-x">{tl("Memeriksa {name}…", { name: a.name })}</p>;
+  if (agent === "byok") {
+    return (
+      <div className="claude-setup">
+        <CrabMascot mood="melambai" size={54} />
+        <h3>{tl("Atur {name}", { name: a.name })}</h3>
+        <p>{info.error || tl("Masukkan API key atau pilih model lokal (Ollama / LM Studio) di pengaturan BYOK.")}</p>
+        <div className="perm-actions">
+          <button className="btn btn-claude btn-sm" onClick={onOpenByok}>
+            <KeyRound size={13} /> {tl("Pengaturan BYOK")}
+          </button>
+          <button className="btn btn-sm" onClick={() => void detectAgent("byok")}>
+            <RefreshCw size={13} /> {tl("Periksa ulang")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!info.installed)
     return (
       <div className="claude-setup">
@@ -136,11 +199,11 @@ function Setup() {
   );
 }
 
-/** Pemilih agen di header panel (Claude Code, Codex, Gemini, agen ACP). */
-function AgentPicker() {
-  const agent = useStore((s) => s.settings.agent);
+/** Pemilih agen di header panel (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK / Local LLM). */
+function AgentPicker({ agent, running }: { agent: ActiveAgentId; running: boolean }) {
   const status = useStore((s) => s.agentStatus);
-  const running = useStore((s) => !!s.chatRunning);
+  const byokName = useAgentSessions((s) => s.byokProfileName);
+  const byokMeta = agentMeta("byok", byokName);
   return (
     <button
       className="agent-pick"
@@ -148,47 +211,156 @@ function AgentPicker() {
       title={running ? tl("Tunggu jawaban selesai untuk ganti agen") : tl("Ganti agen AI")}
       aria-haspopup="menu"
       onClick={(e) =>
-        openMenu(
-          e,
-          AGENTS.map((a) => ({
+        openMenu(e, [
+          ...AGENTS.map((a) => ({
             label: `${a.id === agent ? "✓ " : ""}${a.name}`,
             keys: status[a.id]?.installed ? a.vendor : status[a.id] ? tl("belum dipasang") : a.vendor,
             run: () => void selectAgent(a.id),
-          }))
-        )
+          })),
+          { separator: true, label: "" },
+          {
+            label: `${agent === "byok" ? "✓ " : ""}${byokMeta.name}`,
+            keys: byokMeta.vendor,
+            run: () => void selectAgent("byok"),
+          },
+        ])
       }
     >
-      <span className="claude-title">{agentInfo(agent).name}</span>
+      <span className="claude-title">{agentMeta(agent, byokName).short}</span>
       <ChevronDown size={12} aria-hidden />
     </button>
+  );
+}
+
+function SessionTabsBar({ onPickChat }: { onPickChat: () => void }) {
+  const tabs = useAgentSessions((s) => s.tabs);
+  const activeKey = useAgentSessions((s) => s.activeTabKey);
+  const isGitRepo = useStore((s) => !!s.git?.is_repo);
+  const [creatingWt, setCreatingWt] = useState(false);
+
+  const onNewWorktree = async () => {
+    if (creatingWt) return;
+    const label = await promptDialog(tl("Sesi Git Worktree baru"), {
+      placeholder: tl("mis. refactor-auth"),
+      defaultValue: "task",
+      okLabel: tl("Buat Worktree"),
+    });
+    if (label === null) return;
+    setCreatingWt(true);
+    try {
+      await createWorktreeTab(label);
+      onPickChat();
+    } finally {
+      setCreatingWt(false);
+    }
+  };
+
+  return (
+    <div className="ag-tabs-bar">
+      <div className="ag-tabs-scroll" role="tablist" aria-label={tl("Sesi agen paralel")}>
+        {tabs.map((t) => {
+          const isActive = t.key === activeKey;
+          return (
+            <div
+              key={t.key}
+              role="tab"
+              aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
+              className={`ag-tab ${isActive ? "is-active" : ""}`}
+              title={t.worktree ? `${t.title} · ${t.worktree.branch}` : t.title}
+              onClick={() => {
+                switchAgentTab(t.key);
+                onPickChat();
+              }}
+              onDoubleClick={() => {
+                void promptDialog(tl("Ganti nama sesi"), { defaultValue: t.title }).then((v) => v && renameAgentTab(t.key, v));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  switchAgentTab(t.key);
+                  onPickChat();
+                }
+              }}
+            >
+              {t.chatRunning && <Loader2 size={11} className="spin" aria-hidden />}
+              {!t.chatRunning && (t.hasPendingPerm || t.unread) && (
+                <span className={`ag-tab-dot ${t.hasPendingPerm ? "is-perm" : ""}`} aria-hidden />
+              )}
+              {t.worktree && <GitBranch size={11} aria-hidden />}
+              <span className="ag-tab-title">{t.title}</span>
+              {tabs.length > 1 && (
+                <button
+                  type="button"
+                  className="ag-tab-close"
+                  aria-label={tl("Tutup sesi {name}", { name: t.title })}
+                  title={tl("Tutup sesi")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeAgentTab(t.key);
+                  }}
+                >
+                  <X size={10} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <IconButton
+        label={tl("Tab sesi baru")}
+        onClick={() => {
+          createAgentTab();
+          onPickChat();
+        }}
+      >
+        <Plus size={13} />
+      </IconButton>
+      {isGitRepo && (
+        <IconButton label={tl("Sesi terisolasi Git Worktree baru")} onClick={() => void onNewWorktree()} disabled={creatingWt}>
+          <GitBranch size={13} />
+        </IconButton>
+      )}
+    </div>
   );
 }
 
 export default function ClaudePanel() {
   const chat = useStore((s) => s.chat);
   const running = useStore((s) => s.chatRunning);
-  const agent = useStore((s) => s.settings.agent);
-  const info = useStore((s) => s.agentStatus[s.settings.agent]);
+  const storeAgent = useStore((s) => s.settings.agent);
+  const activeTabSession = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey));
+  const byokName = useAgentSessions((s) => s.byokProfileName);
+  const agent: ActiveAgentId = activeTabSession?.agent ?? (storeAgent as ActiveAgentId);
+  const info = useStore((s) => s.agentStatus[agent]);
   const hasText = useStore((s) => {
     const g = s.groups[s.focusedGroup];
     const t = g?.active ? s.tabs[g.active] : null;
     return t?.kind === "text";
   });
   const showHistory = useStore((s) => s.chatHistoryOpen);
-  const setShowHistory = (v: boolean | ((v: boolean) => boolean)) => setState({ chatHistoryOpen: typeof v === "function" ? v(getState().chatHistoryOpen) : v });
-  // Ikuti chat ke bawah hanya bila pengguna memang sedang di bawah (tidak sedang membaca ke atas).
+  const [subView, setSubView] = useState<SubView>("chat");
   const stick = useRef(true);
   const list = useRef<HTMLDivElement>(null);
 
+  const view: SubView = showHistory ? "history" : subView;
+  const setView = (next: SubView) => {
+    setState({ chatHistoryOpen: next === "history" });
+    setSubView(next);
+  };
+
+  useEffect(() => {
+    void refreshByokMeta();
+  }, []);
   useEffect(() => {
     if (!info) void detectAgent(agent);
   }, [info, agent]);
   const chatKey = useStore((s) => s.chatKey);
-  const claudeReady = agent === "claude" && !!info?.installed && info.loggedIn !== false;
+  const agentReadyForWarm = (agent === "claude" || agent === "byok") && !!info?.installed && info.loggedIn !== false;
   useEffect(() => {
-    if (claudeReady) void warmClaude();
-  }, [claudeReady, chatKey]);
-  // Belum masuk / belum terpasang: periksa lagi saat jendela kembali fokus (mis. selesai login di browser/terminal).
+    if (agentReadyForWarm) void warmClaude();
+  }, [agentReadyForWarm, chatKey]);
+
   const needsSetup = !info || !info.installed || info.loggedIn === false;
   useEffect(() => {
     if (!needsSetup) return;
@@ -196,30 +368,43 @@ export default function ClaudePanel() {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [needsSetup, agent]);
-  // Riwayat milik agen sebelumnya tidak berlaku untuk agen baru.
+
+  const meta = agentMeta(agent, byokName);
   useEffect(() => {
-    if (!agentInfo(agent).caps.history) setState({ chatHistoryOpen: false });
-  }, [agent]);
+    if (!meta.caps.history && showHistory) setState({ chatHistoryOpen: false });
+  }, [meta.caps.history, showHistory]);
+
   useEffect(() => {
     if (stick.current) list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [chat, running]);
 
   const ready = !!info?.installed && info.loggedIn !== false;
   const lastIsStreaming = running && chat.length > 0 && chat[chat.length - 1].role === "assistant" && !!chat[chat.length - 1].text;
+  const curTab = activeTabSession;
+  const curCwd = effectiveCwd(curTab?.key);
 
   return (
-    <section className="claude-panel" aria-label={`${tl("Agen AI")}: ${agentInfo(agent).name}`}>
+    <section className="claude-panel" aria-label={`${tl("Agen AI")}: ${meta.name}`}>
       <header className="claude-head">
         <button className="claude-kepi" onClick={() => flashKepi("melambai", 2400)} aria-label={tl("Sapa Kepi")} title={tl("Kepi, teman agen AI")}>
           <Kepi size={22} />
         </button>
-        <AgentPicker />
+        <AgentPicker agent={agent} running={!!running} />
         <span className={`claude-status ${ready ? "ok" : "bad"}`} title={info?.version ?? info?.error ?? ""}>
           {!info ? tl("memeriksa…") : !info.installed ? tl("belum terpasang") : info.loggedIn === false ? tl("belum masuk") : info.plan ? info.plan.toUpperCase() : tl("siap")}
         </span>
         <span className="spacer" />
-        {agentInfo(agent).caps.history && (
-          <IconButton label={tl("Riwayat percakapan")} onClick={() => setShowHistory((v) => !v)} active={showHistory}>
+        <IconButton label={tl("MCP Servers")} onClick={() => setView(view === "mcp" ? "chat" : "mcp")} active={view === "mcp"}>
+          <Server size={14} />
+        </IconButton>
+        <IconButton label={tl("BYOK / Local LLM")} onClick={() => setView(view === "byok" ? "chat" : "byok")} active={view === "byok"}>
+          <KeyRound size={14} />
+        </IconButton>
+        <IconButton label={tl("Project Rules")} onClick={() => setView(view === "rules" ? "chat" : "rules")} active={view === "rules"}>
+          <BookText size={14} />
+        </IconButton>
+        {meta.caps.history && (
+          <IconButton label={tl("Riwayat percakapan")} onClick={() => setView(view === "history" ? "chat" : "history")} active={view === "history"}>
             <History size={14} />
           </IconButton>
         )}
@@ -231,7 +416,7 @@ export default function ClaudePanel() {
         <IconButton
           label={tl("Percakapan baru")}
           onClick={() => {
-            setShowHistory(false);
+            setView("chat");
             newConversation();
           }}
         >
@@ -239,44 +424,59 @@ export default function ClaudePanel() {
         </IconButton>
       </header>
 
-      {showHistory ? (
-        <SessionHistory onClose={() => setShowHistory(false)} />
-      ) : !ready ? (
-        <Setup />
-      ) : (
-        <div
-          className="claude-list selectable"
-          ref={list}
-          aria-live="polite"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-          }}
-        >
-          {chat.length === 0 ? (
-            <div className="claude-empty">
-              <CrabMascot mood="melambai" size={54} />
-              <p>{tl("Tanya apa saja tentang project ini, minta Claude mengubah kode, atau menjalankan perintah. Kamu yang menyetujui setiap perubahan.")}</p>
-              <div className="claude-quick">
-                {QUICK.map((q) => (
-                  <button key={q.label} className="chip" onClick={() => void sendToClaude(q.prompt, { includeFile: true })} disabled={!hasText || !!running}>
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            chat.map((m) => <Message key={m.id} m={m} />)
-          )}
-          {running && !lastIsStreaming && (
-            <div className="chat-typing">
-              <CrabMascot mood="mikir" size={20} /> {tl("{name} sedang bekerja…", { name: agentInfo(agent).short })}
-            </div>
-          )}
-        </div>
-      )}
+      <SessionTabsBar onPickChat={() => setView("chat")} />
 
-      {ready && !showHistory && <Composer onShowHistory={() => setShowHistory(true)} />}
+      {view === "mcp" ? (
+        <McpManager onClose={() => setView("chat")} />
+      ) : view === "byok" ? (
+        <ByokSettings onClose={() => setView("chat")} />
+      ) : view === "rules" ? (
+        <RulesEditor onClose={() => setView("chat")} />
+      ) : view === "history" ? (
+        <SessionHistory onClose={() => setView("chat")} />
+      ) : (
+        <>
+          {curTab?.worktree && <WorktreeBar key={curTab.key} tabKey={curTab.key} worktree={curTab.worktree} running={!!running} />}
+          {!ready ? (
+            <Setup agent={agent} onOpenByok={() => setView("byok")} />
+          ) : (
+            <div
+              className="claude-list selectable"
+              ref={list}
+              aria-live="polite"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+              }}
+            >
+              {chat.length === 0 ? (
+                <div className="claude-empty">
+                  <CrabMascot mood="melambai" size={54} />
+                  <p>{tl("Tanya apa saja tentang project ini, minta {name} mengubah kode, atau menjalankan perintah. Kamu yang menyetujui setiap perubahan.", { name: meta.short })}</p>
+                  {curTab?.worktree && curCwd && (
+                    <p className="hint small mono">{tl("Worktree terisolasi aktif di {branch}", { branch: curTab.worktree.branch })}</p>
+                  )}
+                  <div className="claude-quick">
+                    {QUICK.map((q) => (
+                      <button key={q.label} className="chip" onClick={() => void sendToClaude(q.prompt, { includeFile: true })} disabled={!hasText || !!running}>
+                        {q.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                chat.map((m) => <Message key={m.id} m={m} />)
+              )}
+              {running && !lastIsStreaming && (
+                <div className="chat-typing">
+                  <CrabMascot mood="mikir" size={20} /> {tl("{name} sedang bekerja…", { name: meta.short })}
+                </div>
+              )}
+            </div>
+          )}
+          {ready && <Composer onShowHistory={() => setView("history")} />}
+        </>
+      )}
     </section>
   );
 }

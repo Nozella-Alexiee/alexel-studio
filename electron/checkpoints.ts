@@ -9,26 +9,37 @@
 // - Codex: tool_use ApplyPatch dari `item/started` (input.changes[].path).
 // - ACP (Gemini): tool_use dengan input.before = isi lama persis dari agen.
 // - Antigravity: tool_use saat langkah dimulai.
-// Perubahan lewat perintah shell (Bash) tidak terlihat dan tidak dicatat.
+// - Git Shadow Snapshot (`GIT_INDEX_FILE` terpisah di luar `.git/index` utama): menangkap
+//   perubahan berkas lewat perintah shell (Bash) maupun `extraRoots` di akhir giliran.
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { deleteEntry, writeText } from "./fsOps";
 import { snapshot } from "./history";
-import { isWithin, type Ctx } from "./util";
+import { gitEnv, isWin, isWithin, runCapture, spawnable, type Ctx } from "./util";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_TURNS_PER_CHAT = 60;
 const ID_RE = /^[A-Za-z0-9-]{1,80}$/;
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "ApplyPatch"]);
+const SHADOW_GIT_TIMEOUT_MS = 15_000;
 
 export interface CheckpointFile {
   path: string;
   /** Berkas sudah ada sebelum agen menyentuhnya (false = dibuat agen). */
   existed: boolean;
-  /** "disk" = dibaca langsung; "agent" = isi lama dari agen (ACP). */
-  source: "disk" | "agent";
+  /** "disk" = dibaca langsung; "agent" = isi lama dari agen (ACP); "shadow" = Git shadow snapshot. */
+  source: "disk" | "agent" | "shadow";
+  /** Berkas biner dari git shadow snapshot (dipulihkan ke disk, tanpa pratinjau diff teks). */
+  binary?: boolean;
+}
+
+interface ShadowEntry {
+  repoRoot: string;
+  pathspecs: string[];
+  treeSha: string;
 }
 
 interface Manifest {
@@ -36,21 +47,47 @@ interface Manifest {
   chatKey: string;
   time: number;
   root: string;
+  roots?: string[];
   files: CheckpointFile[];
 }
 
 interface Active {
   ctx: Ctx;
   dir: string;
+  roots: string[];
   manifest: Manifest;
   seen: Set<string>;
   /** Blok tool_use yang sedang mengalir (Claude partial messages): index → nama & JSON parsial. */
   blocks: Map<number, { name: string; buf: string; done: boolean }>;
+  shadows: ShadowEntry[];
 }
 
 const active = new Map<string, Active>();
+const ending = new Map<string, Promise<void>>();
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
-const chatDir = (ctx: Ctx, root: string, chatKey: string) => path.join(ctx.userData, "checkpoints", hash(path.resolve(root)), chatKey);
+
+/** Normalisasi path untuk perbandingan & kunci map/hash (case-insensitive di Windows). */
+export function pathKey(p: string, caseInsensitive = isWin): string {
+  const resolved = caseInsensitive && !isWin ? path.win32.resolve(p) : path.resolve(p);
+  return caseInsensitive ? resolved.toLowerCase() : resolved;
+}
+
+export function samePath(a: string, b: string, caseInsensitive = isWin): boolean {
+  return pathKey(a, caseInsensitive) === pathKey(b, caseInsensitive);
+}
+
+const chatDir = (ctx: Ctx, root: string, chatKey: string) => path.join(ctx.userData, "checkpoints", hash(pathKey(root)), chatKey);
+
+function preFilePath(dir: string, abs: string, ext: "txt" | "bin" = "txt"): string {
+  return path.join(dir, "pre", `${hash(pathKey(abs))}.${ext}`);
+}
+
+function readPreText(dir: string, abs: string): string {
+  const normPath = preFilePath(dir, abs, "txt");
+  if (fs.existsSync(normPath)) return fs.readFileSync(normPath, "utf8");
+  // Fallback untuk checkpoint lama sebelum normalisasi huruf besar/kecil di Windows.
+  return fs.readFileSync(path.join(dir, "pre", `${hash(abs)}.txt`), "utf8");
+}
 
 function readSmallText(p: string): string | null {
   try {
@@ -64,31 +101,230 @@ function readSmallText(p: string): string | null {
   }
 }
 
-/** Giliran baru dimulai (pengguna mengirim pesan). */
-export function beginTurn(ctx: Ctx, chatKey: string, turnId: unknown, root: unknown) {
-  endTurn(chatKey);
-  if (typeof turnId !== "string" || !ID_RE.test(turnId) || !ID_RE.test(chatKey) || typeof root !== "string" || !root || !fs.existsSync(root)) return;
-  const dir = path.join(chatDir(ctx, root, chatKey), turnId);
-  active.set(chatKey, { ctx, dir, manifest: { turnId, chatKey, time: Date.now(), root: path.resolve(root), files: [] }, seen: new Set(), blocks: new Map() });
-  prune(ctx, root, chatKey);
+function collectRoots(root: string, extraRoots?: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (r: unknown) => {
+    if (typeof r !== "string" || !r || !fs.existsSync(r)) return;
+    try {
+      if (!fs.statSync(r).isDirectory()) return;
+    } catch {
+      return;
+    }
+    const abs = path.resolve(r);
+    const k = pathKey(abs);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(abs);
+  };
+  push(root);
+  if (Array.isArray(extraRoots)) for (const r of extraRoots) push(r);
+  return out;
 }
 
-/** Akhir giliran: isi sesudah perubahan dicatat di riwayat berkas (panel Riwayat). */
-export function endTurn(chatKey: string) {
-  const a = active.get(chatKey);
-  if (!a) return;
-  active.delete(chatKey);
-  for (const f of a.manifest.files) {
-    const now = readSmallText(f.path);
-    if (now !== null) snapshot(a.ctx, f.path, now);
+function isWithinRoots(roots: string[], child: string): boolean {
+  return roots.some((r) => isWithin(r, child));
+}
+
+function gitCatFileBuffer(repoRoot: string, spec: string): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const sp = spawnable("git", ["-c", "core.autocrlf=false", "cat-file", "blob", spec]);
+    let child;
+    try {
+      child = spawn(sp.cmd, sp.args, { cwd: repoRoot, env: gitEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+    } catch {
+      return resolve(null);
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let overLimit = false;
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* abaikan */
+      }
+      resolve(null);
+    }, SHADOW_GIT_TIMEOUT_MS);
+    child.stdout?.on("data", (b: Buffer) => {
+      total += b.length;
+      if (total > MAX_FILE_BYTES) {
+        overLimit = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* abaikan */
+        }
+        return;
+      }
+      chunks.push(b);
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || overLimit) return resolve(null);
+      resolve(Buffer.concat(chunks));
+    });
+  });
+}
+
+async function writeShadowTree(repoRoot: string, pathspecs: string[], idxPath: string): Promise<string | null> {
+  fs.mkdirSync(path.dirname(idxPath), { recursive: true });
+  fs.rmSync(idxPath, { force: true });
+  const env = { ...gitEnv(), GIT_INDEX_FILE: idxPath };
+  try {
+    // Seed dari HEAD bila sudah ada commit supaya berkas terlacak yang masuk .gitignore tetap ikut tersalin.
+    await runCapture("git", ["read-tree", "HEAD"], { cwd: repoRoot, env, timeoutMs: 8_000 }).catch(() => null);
+    const add = await runCapture("git", ["-c", "core.autocrlf=false", "add", "-A", "--", ...pathspecs], {
+      cwd: repoRoot,
+      env,
+      timeoutMs: SHADOW_GIT_TIMEOUT_MS,
+    });
+    if (!add.success) return null;
+    const wt = await runCapture("git", ["write-tree"], { cwd: repoRoot, env, timeoutMs: 8_000 });
+    const sha = wt.stdout.trim();
+    return wt.success && /^[0-9a-f]{40,64}$/i.test(sha) ? sha : null;
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(idxPath, { force: true });
   }
 }
 
-function record(a: Active, raw: unknown, before?: unknown) {
+async function captureShadowSnapshots(dir: string, roots: string[]): Promise<ShadowEntry[]> {
+  const byRepo = new Map<string, { repoRoot: string; pathspecs: Set<string> }>();
+  for (const wRoot of roots) {
+    try {
+      const top = await runCapture("git", ["rev-parse", "--show-cdup"], { cwd: wRoot, env: gitEnv(), timeoutMs: 5_000 });
+      if (!top.success) continue;
+      const cdup = top.stdout.trim();
+      const repoRoot = cdup ? path.resolve(wRoot, cdup) : wRoot;
+      const rk = pathKey(repoRoot);
+      let entry = byRepo.get(rk);
+      if (!entry) {
+        entry = { repoRoot, pathspecs: new Set() };
+        byRepo.set(rk, entry);
+      }
+      const rel = path.relative(repoRoot, wRoot).split(path.sep).join("/");
+      const spec = !rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel) ? "." : rel;
+      entry.pathspecs.add(spec);
+    } catch {
+      /* bukan repo git atau git tidak tersedia */
+    }
+  }
+  const shadows: ShadowEntry[] = [];
+  let idx = 0;
+  for (const { repoRoot, pathspecs } of byRepo.values()) {
+    const specs = pathspecs.has(".") ? ["."] : [...pathspecs];
+    const sha = await writeShadowTree(repoRoot, specs, path.join(dir, `shadow-start-${idx++}.idx`));
+    if (sha) shadows.push({ repoRoot, pathspecs: specs, treeSha: sha });
+  }
+  return shadows;
+}
+
+/** Giliran baru dimulai (pengguna mengirim pesan). Menangkap Git Shadow Snapshot sebelum agen berjalan. */
+export async function beginTurn(ctx: Ctx, chatKey: string, turnId: unknown, root: unknown, extraRoots?: unknown): Promise<void> {
+  await endTurn(chatKey);
+  if (typeof turnId !== "string" || !ID_RE.test(turnId) || !ID_RE.test(chatKey) || typeof root !== "string" || !root || !fs.existsSync(root)) return;
+  const resolvedRoot = path.resolve(root);
+  const roots = collectRoots(resolvedRoot, extraRoots);
+  if (!roots.length) return;
+  const dir = path.join(chatDir(ctx, resolvedRoot, chatKey), turnId);
+  const entry: Active = {
+    ctx,
+    dir,
+    roots,
+    manifest: { turnId, chatKey, time: Date.now(), root: resolvedRoot, ...(roots.length > 1 ? { roots } : {}), files: [] },
+    seen: new Set(),
+    blocks: new Map(),
+    shadows: [],
+  };
+  active.set(chatKey, entry);
+  prune(ctx, resolvedRoot, chatKey);
+  const shadows = await captureShadowSnapshots(dir, roots);
+  if (active.get(chatKey) === entry) entry.shadows = shadows;
+}
+
+async function finalizeTurn(a: Active): Promise<void> {
+  for (const f of a.manifest.files) {
+    if (f.binary) continue;
+    const now = readSmallText(f.path);
+    if (now !== null) snapshot(a.ctx, f.path, now);
+  }
+  if (!a.shadows.length) {
+    if (!a.manifest.files.length) fs.rmSync(a.dir, { recursive: true, force: true });
+    return;
+  }
+
+  let idx = 0;
+  for (const sh of a.shadows) {
+    const afterTree = await writeShadowTree(sh.repoRoot, sh.pathspecs, path.join(a.dir, `shadow-end-${idx++}.idx`));
+    if (!afterTree || afterTree === sh.treeSha) continue;
+    const diff = await runCapture(
+      "git",
+      ["-c", "core.quotePath=false", "diff-tree", "--no-renames", "-r", "--name-status", "-z", sh.treeSha, afterTree, "--", ...sh.pathspecs],
+      { cwd: sh.repoRoot, env: gitEnv(), timeoutMs: SHADOW_GIT_TIMEOUT_MS }
+    ).catch(() => null);
+    if (!diff?.success || !diff.stdout) continue;
+    const parts = diff.stdout.split("\0");
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const status = parts[i];
+      const rel = parts[i + 1];
+      if (!status || !rel) continue;
+      const abs = path.resolve(sh.repoRoot, rel);
+      const k = pathKey(abs);
+      if (!isWithinRoots(a.roots, abs) || a.seen.has(k)) continue;
+      try {
+        if (status.startsWith("A")) {
+          a.seen.add(k);
+          fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
+          a.manifest.files.push({ path: abs, existed: false, source: "shadow" });
+          fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
+          a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: abs, created: true });
+          continue;
+        }
+        const buf = await gitCatFileBuffer(sh.repoRoot, `${sh.treeSha}:${rel}`);
+        if (!buf) continue;
+        const isBin = buf.subarray(0, 8000).includes(0);
+        fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
+        fs.writeFileSync(preFilePath(a.dir, abs, isBin ? "bin" : "txt"), buf);
+        a.seen.add(k);
+        a.manifest.files.push({ path: abs, existed: true, source: "shadow", ...(isBin ? { binary: true } : {}) });
+        fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
+        a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: abs, created: false });
+        if (!status.startsWith("D") && !isBin) {
+          const now = readSmallText(abs);
+          if (now !== null) snapshot(a.ctx, abs, now);
+        }
+      } catch {
+        /* checkpoint shadow gagal tidak boleh mengganggu aplikasi */
+      }
+    }
+  }
+  if (!a.manifest.files.length) fs.rmSync(a.dir, { recursive: true, force: true });
+}
+
+/** Akhir giliran: isi sesudah perubahan dicatat di riwayat berkas & diff Git Shadow Snapshot diproses. */
+export function endTurn(chatKey: string): Promise<void> {
+  const a = active.get(chatKey);
+  if (!a) return ending.get(chatKey) ?? Promise.resolve();
+  active.delete(chatKey);
+  const p = finalizeTurn(a).finally(() => {
+    if (ending.get(chatKey) === p) ending.delete(chatKey);
+  });
+  ending.set(chatKey, p);
+  return p;
+}
+
+function record(a: Active, raw: unknown, before?: unknown, kind?: unknown) {
   if (typeof raw !== "string" || !raw) return;
   const abs = path.resolve(a.manifest.root, raw);
-  if (!isWithin(a.manifest.root, abs) || a.seen.has(abs)) return;
-  a.seen.add(abs);
+  const k = pathKey(abs);
+  if (!isWithinRoots(a.roots, abs) || a.seen.has(k)) return;
+  a.seen.add(k);
   // Belum pernah dicatat di giliran sebelumnya pun tidak masalah: tiap giliran menyimpan keadaannya sendiri.
   let content: string | null = null;
   let existed = fs.existsSync(abs);
@@ -96,7 +332,7 @@ function record(a: Active, raw: unknown, before?: unknown) {
   if (typeof before === "string") {
     // ACP mengirim isi lama persis; dipakai bila agen mungkin sudah menulis duluan.
     content = before;
-    existed = existed || before !== "";
+    existed = kind === "add" && before === "" ? false : existed || before !== "";
     source = "agent";
   } else if (existed) {
     content = readSmallText(abs);
@@ -104,7 +340,7 @@ function record(a: Active, raw: unknown, before?: unknown) {
   }
   try {
     fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
-    if (existed && content !== null) fs.writeFileSync(path.join(a.dir, "pre", `${hash(abs)}.txt`), content);
+    if (existed && content !== null) fs.writeFileSync(preFilePath(a.dir, abs, "txt"), content);
     a.manifest.files.push({ path: abs, existed, source });
     fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
     a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: abs, created: !existed });
@@ -117,8 +353,10 @@ const FILE_RE = /"(?:file_path|notebook_path)"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 
 function fromInput(a: Active, name: unknown, input: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
   if (typeof name !== "string" || !EDIT_TOOLS.has(name) || !input || typeof input !== "object") return;
-  if (Array.isArray(input.changes)) for (const c of input.changes) record(a, c?.path);
-  record(a, input.file_path ?? input.notebook_path, input.before);
+  // Prioritaskan input.before dari ACP sebelum iterasi input.changes supaya diffs[0] tidak tertimpa pembacaan disk.
+  const firstKind = Array.isArray(input.changes) ? input.changes[0]?.kind : undefined;
+  record(a, input.file_path ?? input.notebook_path, input.before, firstKind);
+  if (Array.isArray(input.changes)) for (const c of input.changes) record(a, c?.path, c?.before, c?.kind);
 }
 
 /** Satu baris event agen (format stream-json Claude). Dipanggil sebelum diteruskan ke renderer. */
@@ -159,7 +397,7 @@ export function observe(chatKey: string, line: string) {
     fromInput(a, ev.request.tool_name, ev.request.input);
     return;
   }
-  if (ev?.type === "result") endTurn(chatKey);
+  if (ev?.type === "result") void endTurn(chatKey);
 }
 
 // ---------------- Daftar, isi lama, pulihkan ----------------
@@ -203,16 +441,17 @@ export function checkpointList(ctx: Ctx, root: string, chatKey: string) {
   return manifests(ctx, root, chatKey).map((m) => ({ turnId: m.turnId, time: m.time, files: m.files.map((f) => ({ path: f.path, created: !f.existed })) }));
 }
 
-/** Isi berkas sebelum giliran terakhir yang mengubahnya (untuk review diff). null = berkas baru. */
+/** Isi berkas sebelum giliran terakhir yang mengubahnya (untuk review diff). null = berkas baru / biner. */
 export function checkpointPre(ctx: Ctx, root: string, chatKey: string, file: string): { content: string | null; turnId: string } | null {
-  const abs = path.resolve(file);
+  const abs = path.resolve(root, file);
   const ms = manifests(ctx, root, chatKey);
   for (let i = ms.length - 1; i >= 0; i--) {
-    const f = ms[i].files.find((x) => x.path === abs);
+    const f = ms[i].files.find((x) => samePath(x.path, abs));
     if (!f) continue;
     if (!f.existed) return { content: null, turnId: ms[i].turnId };
+    if (f.binary) return null;
     try {
-      return { content: fs.readFileSync(path.join(ms[i].dir, "pre", `${hash(abs)}.txt`), "utf8"), turnId: ms[i].turnId };
+      return { content: readPreText(ms[i].dir, f.path), turnId: ms[i].turnId };
     } catch {
       return null;
     }
@@ -226,27 +465,42 @@ export function checkpointPre(ctx: Ctx, root: string, chatKey: string, file: str
  * Penulisan lewat writeText, jadi isi sebelum dipulihkan tetap ada di panel Riwayat.
  */
 export async function checkpointRestore(ctx: Ctx, root: string, chatKey: string, turnId: string, only?: string[] | null) {
+  await (ending.get(chatKey) ?? Promise.resolve());
   const ms = manifests(ctx, root, chatKey);
   const from = ms.findIndex((m) => m.turnId === turnId);
   if (from < 0) throw new Error("Checkpoint tidak ditemukan.");
-  const filter = only?.length ? new Set(only.map((p) => path.resolve(p))) : null;
+  const filter = only?.length ? new Set(only.map((p) => pathKey(path.resolve(root, p)))) : null;
   const earliest = new Map<string, { f: CheckpointFile; dir: string }>();
-  for (const m of ms.slice(from)) for (const f of m.files) if (!earliest.has(f.path) && (!filter || filter.has(f.path))) earliest.set(f.path, { f, dir: m.dir });
+  for (const m of ms.slice(from)) {
+    for (const f of m.files) {
+      const k = pathKey(f.path);
+      if (!earliest.has(k) && (!filter || filter.has(k))) earliest.set(k, { f, dir: m.dir });
+    }
+  }
+  const allowedRoots = [path.resolve(root), ...new Set(ms.flatMap((m) => m.roots ?? []))];
   const restored: string[] = [];
   const removed: string[] = [];
   const failed: string[] = [];
-  for (const [p, { f, dir }] of earliest) {
-    if (!isWithin(root, p)) continue;
+  for (const [, { f, dir }] of earliest) {
+    const p = f.path;
+    if (!isWithinRoots(allowedRoots, p)) continue;
     try {
       if (f.existed) {
-        const before = fs.readFileSync(path.join(dir, "pre", `${hash(p)}.txt`), "utf8");
-        const now = readSmallText(p);
-        if (now !== null) snapshot(ctx, p, now);
-        if (now !== before) {
+        if (f.binary) {
+          const bin = fs.readFileSync(preFilePath(dir, p, "bin"));
           fs.mkdirSync(path.dirname(p), { recursive: true });
-          await writeText(ctx, p, before);
+          fs.writeFileSync(p, bin);
+          restored.push(p);
+        } else {
+          const before = readPreText(dir, p);
+          const now = readSmallText(p);
+          if (now !== null) snapshot(ctx, p, now);
+          if (now !== before) {
+            fs.mkdirSync(path.dirname(p), { recursive: true });
+            await writeText(ctx, p, before);
+          }
+          restored.push(p);
         }
-        restored.push(p);
       } else if (fs.existsSync(p)) {
         await deleteEntry(ctx, p);
         removed.push(p);
@@ -258,4 +512,4 @@ export async function checkpointRestore(ctx: Ctx, root: string, chatKey: string,
   return { restored, removed, failed };
 }
 
-export const _test = { active, readSmallText };
+export const _test = { active, readSmallText, pathKey, samePath, fromInput };

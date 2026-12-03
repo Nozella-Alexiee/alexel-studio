@@ -208,6 +208,10 @@ export function destroyBrowser(id: number) {
   if (!e.view.webContents.isDestroyed()) e.view.webContents.close();
 }
 
+export function destroyWindowBrowsers(win: BrowserWindow) {
+  for (const [id, e] of [...views.entries()]) if (e.win === win) destroyBrowser(id);
+}
+
 export function destroyAll() {
   for (const id of [...views.keys()]) destroyBrowser(id);
 }

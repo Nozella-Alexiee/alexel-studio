@@ -50,8 +50,8 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
   const { entry, depth } = row;
   const isMainRoot = useStore((s) => row.root && s.root === entry.path);
   const open = useStore((s) => !!s.expanded[entry.path]);
-  const mark = useStore((s) => (entry.is_dir ? null : s.gitMarks[entry.path]));
-  const dirMark = useStore((s) => (entry.is_dir ? !!s.gitDirs[entry.path] : false));
+  const mark = useStore((s) => s.gitMarks[entry.path] ?? null);
+  const dirMark = useStore((s) => (entry.is_dir && !mark ? !!s.gitDirs[entry.path] : false));
   const errors = useStore((s) => (entry.is_dir ? 0 : s.problems[entry.path]?.filter((p) => p.severity === "error").length ?? 0));
   const [dropOver, setDropOver] = useState(false);
 

@@ -216,7 +216,7 @@ describe("search & TODO", () => {
     const d = tmp("redos");
     fs.writeFileSync(path.join(d, "x.txt"), "a".repeat(40) + "!");
     const t0 = Date.now();
-    await expect(searchProject(d, "(a+)+$", { isRegex: true, caseSensitive: true, wholeWord: false })).rejects.toThrow(/terlalu lambat/);
+    await expect(searchProject(d, "(a+)+$", { isRegex: true, caseSensitive: true, wholeWord: false, useRipgrep: false })).rejects.toThrow(/terlalu lambat/);
     expect(Date.now() - t0).toBeLessThan(8000);
   }, 15000);
   it("TODO diparse", async () => {

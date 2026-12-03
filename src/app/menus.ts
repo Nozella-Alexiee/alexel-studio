@@ -29,8 +29,10 @@ export const MENUS: TopMenu[] = [
     items: () => [
       { cmd: "newFile" },
       { cmd: "newFolder" },
+      { cmd: "newWindow" },
       "-",
       { cmd: "openFolder" },
+      { cmd: "openFolderNewWindow" },
       {
         label: tl("Buka terbaru"),
         sub: () => {
