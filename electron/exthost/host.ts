@@ -544,8 +544,12 @@ rpc.requests.set("tree/children", async (p: { viewId: string; element?: string }
   if (!hc.treeProviders.has(p.viewId)) await activateByEvent(`onView:${p.viewId}`);
   const entry = hc.treeProviders.get(p.viewId);
   if (!entry) return [];
-  const elements = elementsByKey.get(p.viewId) ?? new Map<string, unknown>();
-  elementsByKey.set(p.viewId, elements);
+  // Saat refresh akar (!p.element), bersihkan cache elemen lama agar referensi objek tidak menumpuk.
+  let elements = elementsByKey.get(p.viewId);
+  if (!p.element || !elements) {
+    elements = new Map<string, unknown>();
+    elementsByKey.set(p.viewId, elements);
+  }
   const parent = p.element ? elements.get(p.element) : undefined;
   const children = ((await withTimeout(entry.provider.getChildren(parent))) ?? []) as unknown[];
   const out = [];
@@ -557,6 +561,10 @@ rpc.requests.set("tree/children", async (p: { viewId: string; element?: string }
     out.push({ key, label, description: typeof item.description === "string" ? item.description : undefined, collapsible: item.collapsibleState, command: item.command ? { command: item.command.command, arguments: item.command.arguments } : undefined, contextValue: item.contextValue, tooltip: typeof item.tooltip === "string" ? item.tooltip : (item.tooltip as { value?: string } | undefined)?.value, icon: typeof item.iconPath === "object" && item.iconPath && "id" in item.iconPath ? (item.iconPath as { id: string }).id : undefined, resource: item.resourceUri?.toString() });
   }
   return out;
+});
+rpc.events.set("tree/clear", (p: { viewId?: string }) => {
+  if (p?.viewId) elementsByKey.delete(p.viewId);
+  else elementsByKey.clear();
 });
 const elementsByKey = new Map<string, Map<string, unknown>>();
 

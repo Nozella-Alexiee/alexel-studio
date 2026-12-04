@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { git } from "../git";
 import type { Ctx } from "../util";
-import { createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
+import { cleanupWorktreeOnTabClose, createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
 
 const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `alexel-wt-${name}-`)));
 
@@ -51,5 +51,40 @@ describe("Git Worktree isolation untuk sesi agen", () => {
     await removeAgentWorktree(repo, wt.path, wt.branch, true);
     expect(fs.existsSync(wt.path)).toBe(false);
     expect((await listAgentWorktrees(repo)).length).toBe(1);
+  });
+
+  it("detached HEAD menyimpan SHA dasar, menolak merge saat repo utama kotor/salah branch, dan cleanupWorktreeOnTabClose aman", async () => {
+    const { repo, ctx } = await initRepo();
+    await git(repo, ["checkout", "--detach", "HEAD"], "detach");
+    const headSha = (await git(repo, ["rev-parse", "HEAD"], "sha")).trim();
+    const wt = await createAgentWorktree(ctx, repo, "Detached");
+    expect(wt.baseBranch).toBe(headSha);
+    expect(wt.baseCommit).toBe(headSha);
+
+    // Commit di worktree harus muncul di diff terhadap baseBranch (SHA), bukan kosong seperti HEAD..HEAD
+    fs.writeFileSync(path.join(wt.path, "only-wt.ts"), "export const x = 1;\n");
+    await git(wt.path, ["add", "-A"], "add");
+    await git(wt.path, ["commit", "-q", "-m", "wt commit"], "commit");
+    const diff = await diffAgentWorktree(wt.path, wt.baseBranch);
+    expect(diff.committed).toEqual(["only-wt.ts"]);
+    expect(diff.hasChanges).toBe(true);
+
+    // Repo utama kotor -> merge harus ditolak sebelum menyentuh repo utama
+    fs.writeFileSync(path.join(repo, "app.ts"), "export const v = 999;\n");
+    await expect(mergeAgentWorktree(repo, wt.path, wt.branch, wt.baseBranch)).rejects.toThrow(/Working tree repo utama/);
+    await git(repo, ["checkout", "--", "app.ts"], "restore");
+
+    // Wrong baseBranch -> merge ditolak
+    await expect(mergeAgentWorktree(repo, wt.path, wt.branch, "nonexistent-branch")).rejects.toThrow(/Branch aktif/);
+
+    // cleanupWorktreeOnTabClose tanpa force menolak bila ada perubahan
+    const keep = await cleanupWorktreeOnTabClose(repo, wt.path, wt.branch, { baseBranch: wt.baseBranch });
+    expect(keep).toEqual({ removed: false, hadChanges: true, reason: "unmerged-changes" });
+    expect(fs.existsSync(wt.path)).toBe(true);
+
+    // cleanupWorktreeOnTabClose dengan force menghapus bersih
+    const gone = await cleanupWorktreeOnTabClose(repo, wt.path, wt.branch, { force: true, baseBranch: wt.baseBranch });
+    expect(gone.removed).toBe(true);
+    expect(fs.existsSync(wt.path)).toBe(false);
   });
 });

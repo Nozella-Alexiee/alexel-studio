@@ -16,6 +16,7 @@ const LOGO: Record<AgentId, { mark: string; bg: string }> = {
   gemini: { mark: "✦", bg: "#4285f4" },
   antigravity: { mark: "▲", bg: "#1a73e8" },
   acp: { mark: "⇄", bg: "#6e7681" },
+  byok: { mark: "⚡", bg: "#8b5cf6" },
 };
 
 /** Paket agen yang bisa dipasang dari Open VSX (cocok dengan hasil pencarian ekstensi). */

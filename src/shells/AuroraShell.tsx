@@ -1,30 +1,56 @@
 // Desain A — Aurora Glass: gelap macOS, sidebar kaca dengan kartu workspace,
 // palette di title bar, agen Claude di kanan, dock terminal melayang.
 
-import { Boxes, Database, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
+import { Boxes, Database, Files, FlaskConical, ListTodo, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
 import { Kepi } from "../components/CrabMascot";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile } from "../app/run";
 import { NoziBrand, NoziPeek } from "../components/PenguinMascot";
 import { MenuHamburger } from "../components/MenuBar";
+import { OverflowTabs, type OverflowTabItem } from "../components/OverflowTabs";
 import { IconButton, Kbd, Segmented } from "../components/ui";
+import { basename } from "../lib/paths";
 import { BottomPanel } from "../panels/BottomPanel";
 import { setLayout, useStore, type SideView } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
 import { tl } from "../i18n";
 import { useExtContainers, useHasExtViews } from "../exthost/views";
-import { useActiveContainer } from "../panels/ExtContainerTabs";
+import { useTests } from "../exthost/tests";
+import { ContainerIcon, useActiveContainer, useSidebarContainers } from "../panels/ExtContainerTabs";
 
 export default function AuroraShell() {
   const l = useFitLayout(0);
   const hasViews = useHasExtViews();
   const containers = useExtContainers();
+  const sideContainers = useSidebarContainers();
+  const hasTests = useTests((s) => s.controllers.length > 0);
   const activeContainer = useActiveContainer(true);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
   const split = useStore((s) => s.groups.length > 1);
-  const name = root?.split("/").pop();
+  const name = root ? basename(root) : undefined;
+  const sideItems: OverflowTabItem<SideView>[] = [
+    { id: "files", label: tl("Berkas"), textLabel: tl("Berkas"), icon: <Files size={13} /> },
+    { id: "git", label: "Git", textLabel: "Git", icon: <GitBranch size={13} />, badge: git?.files.length || undefined },
+    { id: "search", label: tl("Cari"), textLabel: tl("Cari"), icon: <Search size={13} /> },
+    { id: "todo", label: "TODO", textLabel: "TODO", icon: <ListTodo size={13} /> },
+    { id: "ext", label: <Puzzle size={13} />, textLabel: tl("Ekstensi"), icon: <Puzzle size={13} />, title: tl("Ekstensi") },
+    { id: "run", label: <Bug size={13} />, textLabel: "Run & Debug", icon: <Bug size={13} />, title: "Run & Debug" },
+    { id: "db", label: <Database size={13} />, textLabel: tl("Database"), icon: <Database size={13} />, title: tl("Database") },
+    { id: "api", label: <Send size={13} />, textLabel: tl("API (klien HTTP)"), icon: <Send size={13} />, title: tl("API (klien HTTP)") },
+    { id: "docker", label: <Boxes size={13} />, textLabel: "Docker", icon: <Boxes size={13} />, title: "Docker" },
+    { id: "remote", label: <Server size={13} />, textLabel: "Remote SSH", icon: <Server size={13} />, title: "Remote SSH" },
+    { id: "outline", label: <ListTree size={13} />, textLabel: tl("Outline (struktur berkas)"), icon: <ListTree size={13} />, title: tl("Outline (struktur berkas)") },
+    ...(hasTests ? [{ id: "tests" as SideView, label: <FlaskConical size={13} />, textLabel: "Tests", icon: <FlaskConical size={13} />, title: "Tests" }] : []),
+    ...sideContainers.map((c) => ({
+      id: `ext:${c.id}` as SideView,
+      label: <ContainerIcon c={c} size={13} />,
+      textLabel: c.title,
+      icon: <ContainerIcon c={c} size={13} />,
+      title: c.title,
+    })),
+  ];
 
   return (
     <div className="shell shell-aurora">
@@ -70,28 +96,17 @@ export default function AuroraShell() {
                   </button>
                   {git?.is_repo && (
                     <div className="ws-sub">
-                      <GitBranch size={11} aria-hidden /> {git.branch} · {git.files.length} perubahan
+                      <GitBranch size={11} aria-hidden /> {git.branch} · {tl("{n} perubahan", { n: git.files.length })}
                     </div>
                   )}
                 </div>
               </div>
-              <Segmented<SideView>
-                label={tl("Isi sidebar")}
+              <OverflowTabs<SideView>
+                ariaLabel={tl("Isi sidebar")}
                 value={l.sideView}
                 onChange={(v) => setLayout({ sideView: v })}
-                options={[
-                  { id: "files", label: "Files" },
-                  { id: "git", label: "Git" },
-                  { id: "search", label: tl("Cari") },
-                  { id: "todo", label: "TODO" },
-                  { id: "ext", label: <Puzzle size={13} />, title: tl("Ekstensi") },
-                  { id: "run", label: <Bug size={13} />, title: "Run & Debug" },
-                  { id: "db", label: <Database size={13} />, title: tl("Database") },
-                  { id: "api", label: <Send size={13} />, title: tl("API (klien HTTP)") },
-                  { id: "docker", label: <Boxes size={13} />, title: "Docker" },
-                  { id: "remote", label: <Server size={13} />, title: "Remote SSH" },
-                  { id: "outline", label: <ListTree size={13} />, title: tl("Outline (struktur berkas)") },
-                ]}
+                items={sideItems}
+                maxPrimary={4}
               />
               <div className="side-scroll">
                 <SideContent />

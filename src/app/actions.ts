@@ -92,7 +92,7 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
   void api.storeSave("recents", JSON.stringify(recents)).catch(() => {});
   await loadDir(root);
   await Promise.all(extraRoots.map((r) => loadDir(r).catch(() => {})));
-  void api.previewRoot(root).catch(() => {});
+  void api.previewRoot(root, extraRoots).catch(() => {});
   void api.watch(root, isSaver() ? 1500 : 300, extraRoots).catch((e) => console.warn(e));
   // Workspace Trust: putuskan dulu sebelum target Run dari konfigurasi folder ditampilkan.
   await import("./workspaceTrust").then((t) => t.checkFolderTrust([root, ...extraRoots])).catch(() => {});
@@ -124,7 +124,10 @@ export const workspaceRoots = (s = getState()) => (s.root ? [s.root, ...s.extraR
 
 function rewatch() {
   const s = getState();
-  if (s.root) void api.watch(s.root, isSaver() ? 1500 : 300, s.extraRoots).catch(() => {});
+  if (s.root) {
+    void api.watch(s.root, isSaver() ? 1500 : 300, s.extraRoots).catch(() => {});
+    void api.previewRoot(s.root, s.extraRoots).catch(() => {});
+  }
   persistSession();
 }
 
@@ -447,7 +450,7 @@ export async function closeTab(id: string, g = getState().focusedGroup): Promise
       ],
     });
     if (choice === "save") {
-      if (!(await docs.saveDocument(id))) return false;
+      if (!(await saveTabById(id))) return false;
     } else if (choice !== "discard") return false;
   }
   removeFromGroup(id, g);
@@ -548,7 +551,7 @@ export async function closeAllTabs(): Promise<boolean> {
       ],
     });
     if (choice === "save") {
-      for (const t of dirty) if (!(await docs.saveDocument(t.id))) return false;
+      for (const t of dirty) if (!(await saveTabById(t.id))) return false;
     } else if (choice !== "discard") return false;
   }
   // Webview ekstensi ikut ditutup supaya host tidak menganggapnya masih tampil.
@@ -596,15 +599,36 @@ export function setTabPreview(id: string, preview: Tab["preview"]) {
 
 // ---------------- Simpan ----------------
 
+const tabSavers = new Map<string, () => Promise<boolean>>();
+
+/** Daftarkan handler simpan khusus untuk tab non-teks (mis. EnvTab). */
+export function registerTabSaver(id: string, saver: () => Promise<boolean>): () => void {
+  tabSavers.set(id, saver);
+  return () => {
+    if (tabSavers.get(id) === saver) tabSavers.delete(id);
+  };
+}
+
+export async function saveTabById(id: string, opts?: { quiet?: boolean }): Promise<boolean> {
+  const custom = tabSavers.get(id);
+  if (custom) return custom();
+  return docs.saveDocument(id, opts);
+}
+
 export async function saveActive() {
   const s = getState();
   const id = s.groups[s.focusedGroup]?.active;
-  if (!id || s.tabs[id]?.kind !== "text") return;
+  if (!id) return;
+  if (tabSavers.has(id)) {
+    await tabSavers.get(id)!();
+    return;
+  }
+  if (s.tabs[id]?.kind !== "text") return;
   await docs.saveDocument(id);
 }
 
 export async function saveAll() {
-  for (const t of Object.values(getState().tabs)) if (t.dirty) await docs.saveDocument(t.id, { quiet: true });
+  for (const t of Object.values(getState().tabs)) if (t.dirty) await saveTabById(t.id, { quiet: true });
 }
 
 let gitTimer = 0;
@@ -947,7 +971,7 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   if (patch.design !== undefined || "extTheme" in patch) void import("../extensions/registry").then((m) => m.applySavedTheme());
   if ("iconTheme" in patch) void import("../extensions/registry").then((m) => m.applySavedIconTheme());
   if ("disabledExts" in patch) void import("../extensions/registry").then((m) => m.reapplyExtensions());
-  if (["fontSize", "tabSize", "wordWrap", "minimap", "design"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
+  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
   if ("keybindings" in patch) void import("./commands").then((m) => m.applyKeybindings(next.keybindings));
   persistSettings();
 }
@@ -989,16 +1013,24 @@ export function togglePanel(tab?: Layout["panelTab"]) {
 export function toggleSidebar(view?: Layout["sideView"]) {
   const s = getState();
   const l = s.layouts[s.settings.design];
-  if (view && (!l.sidebar || l.sideView !== view)) setLayout({ sidebar: true, sideView: view });
-  else setLayout({ sidebar: !l.sidebar });
+  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
+  if (view && (!l.sidebar || l.sideView !== view)) setLayout({ sidebar: true, sideView: view, ...(narrow ? { right: false } : {}) });
+  else {
+    const next = !l.sidebar;
+    setLayout({ sidebar: next, ...(next && narrow ? { right: false } : {}) });
+  }
   persistSession();
 }
 
 export function toggleRight(view?: Layout["rightView"]) {
   const s = getState();
   const l = s.layouts[s.settings.design];
-  if (view && (!l.right || l.rightView !== view)) setLayout({ right: true, rightView: view });
-  else setLayout({ right: !l.right });
+  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
+  if (view && (!l.right || l.rightView !== view)) setLayout({ right: true, rightView: view, ...(narrow ? { sidebar: false } : {}) });
+  else {
+    const nextRight = !l.right;
+    setLayout({ right: nextRight, ...(nextRight && narrow ? { sidebar: false } : {}) });
+  }
   persistSession();
 }
 

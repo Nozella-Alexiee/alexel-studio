@@ -2,6 +2,7 @@
 // Windows, libsecret Linux) dan disimpan di userData/secrets.json. Tanpa enkripsi OS, rahasia hanya
 // disimpan di memori selama aplikasi berjalan. Rahasia tidak pernah dikirim ke renderer.
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Ctx } from "./util";
@@ -28,9 +29,15 @@ function readAll(ctx: Ctx): Record<string, string> {
 }
 
 function writeAll(ctx: Ctx, all: Record<string, string>) {
-  const tmp = file(ctx) + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-  fs.renameSync(tmp, file(ctx));
+  fs.mkdirSync(ctx.userData, { recursive: true });
+  const tmp = `${file(ctx)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
+    fs.renameSync(tmp, file(ctx));
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 const encrypted = () => !!storage?.isEncryptionAvailable();

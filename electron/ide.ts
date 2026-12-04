@@ -58,6 +58,8 @@ export const IDE_TOOLS = [
   { name: "closeAllDiffTabs", description: "Close all diff tabs in the editor", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "checkDocumentDirty", description: "Check if a document has unsaved changes", inputSchema: { type: "object", properties: { filePath: { type: "string" } }, required: ["filePath"], additionalProperties: false } },
   { name: "saveDocument", description: "Save a document with unsaved changes", inputSchema: { type: "object", properties: { filePath: { type: "string" } }, required: ["filePath"], additionalProperties: false } },
+  { name: "BrowserScreenshot", description: "Capture a PNG screenshot of the active embedded browser tab", inputSchema: { type: "object", properties: { id: { type: "string", description: "Optional browser view/tab id. Defaults to the active browser tab." } }, additionalProperties: false } },
+  { name: "BrowserLogs", description: "Get the URL, console warnings/errors, failed network requests, and inspected element from the active embedded browser tab", inputSchema: { type: "object", properties: { id: { type: "string", description: "Optional browser view/tab id. Defaults to the active browser tab." } }, additionalProperties: false } },
 ] as const;
 
 type Rpc = { jsonrpc: "2.0"; id?: number | string; method?: string; params?: any; result?: unknown; error?: unknown }; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -213,6 +215,31 @@ export class IdeServer {
       case "tools/call": {
         const name = String(msg.params?.name ?? "");
         if (!IDE_TOOLS.some((t) => t.name === name)) return fail(-32602, `Tool tidak dikenal: ${name}`);
+        if (name === "BrowserScreenshot" || name === "BrowserLogs") {
+          try {
+            const br = await import("./browser");
+            const idArg = typeof msg.params?.arguments?.id === "string" && msg.params.arguments.id.trim() ? msg.params.arguments.id.trim() : undefined;
+            if (name === "BrowserScreenshot") {
+              const cap = idArg ? await br.browserCapture(idArg) : await br.captureActiveBrowser();
+              if (!cap) return reply({ isError: true, content: [{ type: "text", text: "No active browser tab available to capture." }] });
+              const base64 = cap.dataUrl.replace(/^data:image\/[^;]+;base64,/, "");
+              const meta: Record<string, unknown> = { width: cap.width, height: cap.height };
+              if ("url" in cap) meta.url = cap.url;
+              if ("title" in cap) meta.title = cap.title;
+              return reply({
+                content: [
+                  { type: "image", data: base64, mimeType: "image/png" },
+                  { type: "text", text: JSON.stringify(meta) },
+                ],
+              });
+            }
+            const tel = idArg ? br.browserTelemetry(idArg) : br.getActiveBrowserTelemetry();
+            if (!tel) return reply({ isError: true, content: [{ type: "text", text: "No active browser tab available." }] });
+            return reply({ content: [{ type: "text", text: JSON.stringify(tel) }] });
+          } catch (e) {
+            return reply({ isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] });
+          }
+        }
         try {
           const content = await this.callRenderer(name, msg.params?.arguments ?? {}, ws, msg.id);
           reply({ content });

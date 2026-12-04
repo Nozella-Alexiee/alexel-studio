@@ -155,10 +155,35 @@ export async function gitPush(dir: string): Promise<string> {
   return (r.stdout + r.stderr).trim();
 }
 
-export async function gitPull(dir: string): Promise<string> {
-  const r = await runCapture("git", ["pull", "--ff-only"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+export type PullStrategy = "ff-only" | "rebase" | "merge";
+
+export async function gitPull(dir: string, strategy: PullStrategy = "ff-only"): Promise<string> {
+  const args = strategy === "rebase" ? ["pull", "--rebase"] : strategy === "merge" ? ["pull", "--no-rebase", "--no-edit"] : ["pull", "--ff-only"];
+  const r = await runCapture("git", args, { cwd: dir, env: strategy === "ff-only" ? gitEnv() : noEditor(), timeoutMs: NETWORK });
+  if (!r.success && strategy === "ff-only") {
+    const out = (r.stderr.trim() || r.stdout.trim());
+    if (/not possible to fast-forward|diverging branches|non-fast-forward/i.test(out)) {
+      throw new Error(`Pull gagal (cabang bercabang, tidak bisa fast-forward — gunakan opsi Rebase atau Merge): ${out}`);
+    }
+  }
   orErr(r, "Pull");
   return (r.stdout + r.stderr).trim();
+}
+
+/** Pull aman dengan dukungan fallback `rebase` / `merge` dan pelaporan konflik terstruktur. */
+export async function gitPullSafe(dir: string, strategy: PullStrategy = "ff-only"): Promise<OpResult & { needsStrategy?: boolean }> {
+  if (strategy === "ff-only") {
+    const r = await runCapture("git", ["pull", "--ff-only"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    const output = (r.stdout + r.stderr).trim();
+    if (r.timedOut) throw new Error("Pull terlalu lama dan dihentikan.");
+    if (r.success) return { ok: true, conflicts: false, output };
+    if (/not possible to fast-forward|diverging branches|non-fast-forward/i.test(output)) {
+      return { ok: false, conflicts: false, needsStrategy: true, output };
+    }
+    throw new Error(`Pull gagal: ${output}`);
+  }
+  const args = strategy === "rebase" ? ["pull", "--rebase"] : ["pull", "--no-rebase", "--no-edit"];
+  return opRun(dir, args, strategy === "rebase" ? "Pull (rebase)" : "Pull (merge)", NETWORK);
 }
 
 export async function gitLog(dir: string, limit: number, all = false) {
@@ -307,7 +332,36 @@ export async function gitCommitContext(dir: string): Promise<{ staged: boolean; 
     const base = staged ? ["diff", "--cached"] : hasHead ? ["diff", "HEAD"] : ["diff"];
     diff = await git(dir, [...base, "--no-color", "--no-ext-diff", "-U2", "--stat=120", "--patch", "--", ".", ...exclude], "diff", 30_000);
   }
-  if (untracked.length) diff += `\n# Untracked files\n${untracked.filter((f) => !looksSecret(f)).map((f) => `+ ${f}`).join("\n")}\n`;
+  if (untracked.length) {
+    const safeUntracked = untracked.filter((f) => !looksSecret(f));
+    if (safeUntracked.length) {
+      diff += `\n# Untracked files\n${safeUntracked.map((f) => `+ ${f}`).join("\n")}\n`;
+      const lockSet = new Set(LOCKFILES);
+      let previewed = 0;
+      for (const rel of safeUntracked) {
+        if (previewed >= 20 || diff.length >= MAX_COMMIT_DIFF) break;
+        if (lockSet.has(path.basename(rel))) continue;
+        const abs = path.resolve(dir, rel);
+        if (!isWithin(dir, abs, false)) continue;
+        try {
+          const st = fs.statSync(abs);
+          if (!st.isFile() || st.size === 0 || st.size > 64 * 1024) continue;
+          const buf = fs.readFileSync(abs);
+          if (buf.subarray(0, 4000).includes(0)) continue;
+          const text = buf.toString("utf8").slice(0, 4000);
+          const body = text
+            .split(/\r?\n/)
+            .slice(0, 80)
+            .map((l) => `+${l}`)
+            .join("\n");
+          diff += `\ndiff --git a/${rel} b/${rel}\n--- /dev/null\n+++ b/${rel}\n${body}\n`;
+          previewed++;
+        } catch {
+          /* lewati berkas tak terbaca */
+        }
+      }
+    }
+  }
   const truncated = diff.length > MAX_COMMIT_DIFF;
   if (truncated) diff = diff.slice(0, MAX_COMMIT_DIFF);
   const recent = hasHead ? (await gitLog(dir, 5)).map((c) => c.subject) : [];

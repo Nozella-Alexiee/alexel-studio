@@ -59,10 +59,22 @@ describe("feed pembaruan", () => {
     expect(pickInstaller(parseFeed(LINUX), { platform: "linux", arch: "x64", appImage: true })).toMatchObject({ kind: "appimage" });
   });
 
-  it("Linux deb/rpm (bukan AppImage) dan arsitektur tak tersedia = manual", () => {
+  it("Linux deb/rpm (bukan AppImage) dan arsitektur tak tersedia = manual; Linux arm64 AppImage didukung", () => {
     expect(pickInstaller(parseFeed(LINUX), { platform: "linux", arch: "x64", appImage: false })).toBeNull();
     expect(pickInstaller(parseFeed(LINUX), { platform: "linux", arch: "arm64", appImage: true })).toBeNull();
     expect(pickInstaller(parseFeed(WIN), { platform: "win32", arch: "ia32", appImage: false })).toBeNull();
+    const linuxArm = `version: 1.5.0
+files:
+  - url: Alexel-Studio-linux-arm64.AppImage
+    sha512: ddd+eee/fff==
+    size: 123
+`;
+    expect(pickInstaller(parseFeed(linuxArm), { platform: "linux", arch: "arm64", appImage: true })).toMatchObject({
+      kind: "appimage",
+      file: { url: "Alexel-Studio-linux-arm64.AppImage" },
+    });
+    expect(pickInstaller(parseFeed(linuxArm), { platform: "linux", arch: "x64", appImage: true })).toBeNull();
+    expect(feedName("linux", "arm64")).toBe("latest-linux-arm64.yml");
   });
 
   it("nama feed per OS dan nama berkas aman", () => {

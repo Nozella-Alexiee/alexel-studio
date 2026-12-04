@@ -9,13 +9,17 @@ import type { DbSchema, QueryResult } from "../types";
 // OID tipe umum → nama (selebihnya ditampilkan sebagai angka OID).
 const TYPES: Record<number, string> = { 16: "bool", 17: "bytea", 20: "int8", 21: "int2", 23: "int4", 25: "text", 114: "json", 700: "float4", 701: "float8", 1042: "char", 1043: "varchar", 1082: "date", 1083: "time", 1114: "timestamp", 1184: "timestamptz", 1700: "numeric", 2950: "uuid", 3802: "jsonb" };
 
-export async function postgresDriver(config: ClientConfig, readOnly: boolean): Promise<Driver> {
+export async function postgresDriver(config: ClientConfig, readOnly: boolean, onError?: (err: Error) => void): Promise<Driver> {
   const pg = await import("pg");
   const { Client } = pg;
   const Cursor = (await import("pg-cursor")).default;
   // Tanggal & angka besar dikembalikan sebagai teks apa adanya (tidak digeser zona waktu / presisi).
   const types = { getTypeParser: (oid: number, format?: string) => (oid === 1082 || oid === 1114 || oid === 1184 || oid === 20 || oid === 1700 ? (v: string) => v : (pg.types.getTypeParser(oid, format as never) as (v: string) => unknown)) };
   const client: PgClient = new Client({ ...config, types, connectionTimeoutMillis: 10_000, application_name: "Alexel Studio" } as ClientConfig);
+  let closed = false;
+  client.on("error", (err: Error) => {
+    if (!closed) onError?.(err);
+  });
   await client.connect();
   if (readOnly) await client.query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
   let busy = false;
@@ -24,6 +28,7 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean): P
     const pid = (client as unknown as { processID?: number }).processID;
     if (!pid || !busy) return;
     const c2 = new Client({ ...config, connectionTimeoutMillis: 5000 } as ClientConfig);
+    c2.on("error", () => {});
     try {
       await c2.connect();
       await c2.query("SELECT pg_cancel_backend($1)", [pid]);
@@ -96,6 +101,7 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean): P
     },
     cancel,
     async close() {
+      closed = true;
       await client.end().catch(() => {});
     },
   };

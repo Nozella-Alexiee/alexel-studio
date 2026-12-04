@@ -52,6 +52,34 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
   const ctxOf = (win: BrowserWindow | null): Ctx => hooks.ctxFor?.(win) ?? defaultCtx;
   const winIdOf = (win: BrowserWindow | null): number => ctxOf(win).windowId ?? 0;
 
+  agents.registerBrowserBridge({
+    capture: async (opts) => {
+      const cap = opts?.tabId ? await BR.browserCapture(opts.tabId) : await BR.captureActiveBrowser();
+      if (!cap) return { error: "No active browser tab available." };
+      const b64 = cap.dataUrl.replace(/^data:image\/\w+;base64,/, "");
+      return {
+        url: "url" in cap && typeof cap.url === "string" ? cap.url : undefined,
+        title: "title" in cap && typeof cap.title === "string" ? cap.title : undefined,
+        dataUrl: cap.dataUrl,
+        base64: b64,
+        mediaType: "image/png",
+        width: cap.width,
+        height: cap.height,
+      };
+    },
+    telemetry: async (opts) => {
+      const t = opts?.tabId ? BR.browserTelemetry(opts.tabId) : BR.getActiveBrowserTelemetry();
+      if (!t) return { url: "", console: [], network: [], inspected: null };
+      const limit = opts?.limit && opts.limit > 0 ? opts.limit : 50;
+      return {
+        url: t.url,
+        console: t.console.slice(-limit).map((c) => ({ level: c.level, message: c.message, source: c.sourceId, line: c.line, time: c.ts })),
+        network: t.network.slice(-limit).map((n) => ({ url: n.url, method: n.method, status: n.status, error: n.error, time: n.ts })),
+        inspected: t.inspected ? { ...t.inspected } : null,
+      };
+    },
+  });
+
   return {
     // Berkas
     list_dir: (a) => F.listDir(a.dirPath),
@@ -88,7 +116,8 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_discard: (a, w) => G.gitDiscard(ctxOf(w), a.projectDir, a.paths, a.untracked),
     git_commit: (a) => G.gitCommit(a.projectDir, a.message, !!a.amend),
     git_push: (a) => G.gitPush(a.projectDir),
-    git_pull: (a) => G.gitPull(a.projectDir),
+    git_pull: (a) => G.gitPull(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
+    git_pull_safe: (a) => G.gitPullSafe(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
     git_log: (a) => G.gitLog(a.projectDir, a.limit ?? 50, !!a.all),
     git_stash_list: (a) => G.gitStashList(a.projectDir),
     git_stash_push: (a) => G.gitStashPush(a.projectDir, String(a.message ?? ""), !!a.untracked),
@@ -149,6 +178,25 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     agent_sessions: (a, w) => agents.agentSessions(ctxOf(w), a.agent, String(a.cwd ?? "")),
     agent_once: (a, w) => agents.agentOnce(ctxOf(w), a.agent, String(a.runId ?? ""), String(a.cwd ?? ""), String(a.prompt ?? ""), a.cfg && typeof a.cfg === "object" ? a.cfg : undefined),
     agent_once_cancel: (a) => agents.agentOnceCancel(String(a.runId ?? "")),
+    agent_complete: (a, w) =>
+      agents.fimComplete(ctxOf(w), {
+        requestId: typeof a.requestId === "string" ? a.requestId : undefined,
+        prefix: String(a.prefix ?? ""),
+        suffix: String(a.suffix ?? ""),
+        filePath: typeof a.filePath === "string" ? a.filePath : typeof a.path === "string" ? a.path : undefined,
+        language: typeof a.language === "string" ? a.language : undefined,
+        diagnostics: Array.isArray(a.diagnostics) ? a.diagnostics.map(String) : undefined,
+        profileId: typeof a.profileId === "string" ? a.profileId : undefined,
+        model: typeof a.model === "string" ? a.model : undefined,
+        maxTokens: typeof a.maxTokens === "number" ? a.maxTokens : undefined,
+        timeoutMs: typeof a.timeoutMs === "number" ? a.timeoutMs : undefined,
+        windowId: winIdOf(w),
+      }),
+    agent_complete_cancel: (a) => agents.fimCancel(typeof a.requestId === "string" ? a.requestId : undefined),
+    set_workspace_diagnostics: (a) => {
+      agents.setWorkspaceDiagnostics(String(a.root ?? ""), Array.isArray(a.items) ? a.items : []);
+      return null;
+    },
     git_commit_context: (a) => G.gitCommitContext(String(a.dir ?? "")),
     checkpoint_list: (a, w) => CP.checkpointList(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? "")),
     checkpoint_pre: (a, w) => CP.checkpointPre(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? ""), String(a.path ?? "")),
@@ -170,6 +218,13 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     },
     byok_models: (a, w) => agents.listByokModels(ctxOf(w), a.cfg ?? undefined),
     byok_test: (a, w) => agents.testByokConnection(ctxOf(w), a.cfg ?? undefined),
+    byok_compact: (a, w) =>
+      agents.byokCompact(ctxOf(w), {
+        key: String(a.key ?? ""),
+        cwd: typeof a.cwd === "string" ? a.cwd : undefined,
+        profileId: typeof a.profileId === "string" ? a.profileId : undefined,
+        model: typeof a.model === "string" ? a.model : undefined,
+      }),
 
     // MCP Servers & Project Rules
     mcp_list: (a, w) => agents.loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
@@ -193,8 +248,13 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     worktree_create: (a, w) => agents.createAgentWorktree(ctxOf(w), String(a.repoDir ?? a.root ?? ""), typeof a.label === "string" ? a.label : undefined),
     worktree_list: (a) => agents.listAgentWorktrees(String(a.repoDir ?? a.root ?? "")),
     worktree_diff: (a) => agents.diffAgentWorktree(String(a.worktreePath ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined),
-    worktree_merge: (a) => agents.mergeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), String(a.branch ?? "")),
+    worktree_merge: (a) => agents.mergeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), String(a.branch ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined),
     worktree_remove: (a) => agents.removeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, !!a.force),
+    worktree_cleanup_tab: (a) =>
+      agents.cleanupWorktreeOnTabClose(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, {
+        force: !!a.force,
+        baseBranch: typeof a.baseBranch === "string" ? a.baseBranch : undefined,
+      }),
 
     // Debug (DAP)
     dap_status: (a, w) => dap.adapterStatus(ctxOf(w), a.kind),
@@ -219,9 +279,9 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     // Language server
     lsp_status: (_a, w) => lsp.serverStatus(ctxOf(w)),
     lsp_install: (a, w) => installManaged(ctxOf(w), String(a.id)),
-    lsp_remove: (a, w) => {
+    lsp_remove: async (a, w) => {
       const id = String(a.id ?? "");
-      lsp.stopLspById(id);
+      await lsp.stopLspByIdAndWait(id);
       managedRemove(ctxOf(w), id);
       return null;
     },
@@ -247,7 +307,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     settings_path: (_a, w) => path.join(ctxOf(w).userData, "settings.json"),
     watch_project: (a, w) => watcher.watchProject(ctxOf(w), a.root, a.debounceMs ?? 300, Array.isArray(a.extra) ? a.extra.filter((x: unknown): x is string => typeof x === "string") : []),
     unwatch_project: (_a, w) => watcher.unwatch(ctxOf(w)),
-    preview_set_root: (a, w) => preview.setRoot(a.root ?? null, winIdOf(w)),
+    preview_set_root: (a, w) => preview.setRoot(a.root ?? null, winIdOf(w), Array.isArray(a.extraRoots) ? a.extraRoots.filter((x: unknown): x is string => typeof x === "string") : []),
     preview_set_override: (a, w) => preview.setOverride(a.path, a.content ?? null, winIdOf(w)),
 
     // Database
@@ -284,11 +344,23 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     remote_connect: (a) => RM.connect(String(a.target)),
     remote_list: (a) => RM.listDir(String(a.target), String(a.dir)),
     remote_open: (a, w) => RM.openRemote(ctxOf(w), String(a.target), String(a.path)),
-    remote_push: (a, w) => RM.pushMirror(ctxOf(w), String(a.local)),
+    remote_push: (a, w) => RM.pushMirror(ctxOf(w), String(a.local), { force: !!a.force }),
     remote_from_mirror: (a, w) => RM.fromMirror(ctxOf(w), String(a.local)),
     remote_op: (a) => RM.remoteOp(String(a.target), a.op, String(a.a), a.b === undefined ? undefined : String(a.b)),
     remote_terminal_cmd: (a) => RM.terminalCommand(String(a.target), a.dir ? String(a.dir) : undefined),
     remote_disconnect: (a) => RM.closeMaster(String(a.target)),
+    remote_forward_list: (a) => RM.remoteForwardList(typeof a.hostId === "string" ? a.hostId : undefined),
+    remote_forward_add: (a) =>
+      RM.remoteForwardAdd({
+        hostId: String(a.hostId ?? a.target ?? ""),
+        localPort: Number(a.localPort),
+        remoteHost: typeof a.remoteHost === "string" ? a.remoteHost : undefined,
+        remotePort: Number(a.remotePort),
+      }),
+    remote_forward_remove: async (a) => {
+      const r = await RM.remoteForwardRemove({ id: String(a.id ?? "") });
+      return { ok: r.removed, removed: r.removed };
+    },
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a) => JP.kernelSpecs(String(a.root), a.jupyter ?? null),
@@ -310,6 +382,13 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     browser_screenshot: (a) => BR.screenshot(Number(a.id)),
     browser_destroy: (a) => BR.destroyBrowser(Number(a.id)),
     browser_clear_data: () => BR.clearBrowserData(),
+    browser_telemetry: (a) => BR.browserTelemetry(a.id),
+    browser_capture: (a) => BR.browserCapture(a.id),
+    browser_inspect_mode: (a) => BR.browserInspectMode(a.id, !!a.enabled),
+    browser_clear_telemetry: (a) => {
+      BR.browserClearTelemetry(a.id);
+      return null;
+    },
 
     // Docker & .env
     docker_info: () => DK.dockerInfo(),

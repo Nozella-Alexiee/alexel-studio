@@ -1,11 +1,12 @@
-import { ArrowLeft, Check, Globe, Loader2, Pencil, Play, Plus, RefreshCw, Server, TerminalSquare, Trash2, Wrench } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft, Check, Copy, FlaskConical, Globe, Loader2, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, TerminalSquare, Trash2, Wrench } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { errMsg } from "../lib/ipc";
 import { confirmDialog, toast, useStore } from "../state/store";
 import {
   isUnwiredIpcError,
+  mcpCallTool,
   mcpListTools,
   mcpLoad,
   mcpProbe,
@@ -15,6 +16,7 @@ import {
   type McpProbeResult,
   type McpScope,
   type McpServerConfig,
+  type McpToolDef,
   type McpTransport,
 } from "./agentIpc";
 
@@ -50,6 +52,59 @@ function formatArgs(args: string[] | undefined): string {
   return (args ?? []).map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(" ");
 }
 
+function probeKey(srv: Pick<McpServerConfig, "id" | "scope">): string {
+  return `${srv.scope ?? "global"}:${srv.id}`;
+}
+
+function sampleForSchema(prop: Record<string, unknown> | undefined): unknown {
+  if (!prop || typeof prop !== "object") return "";
+  if ("default" in prop && prop.default !== undefined) return prop.default;
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) return prop.enum[0];
+  const rawType = Array.isArray(prop.type) ? prop.type.find((t) => t !== "null") : prop.type;
+  if (rawType === "number" || rawType === "integer") return 0;
+  if (rawType === "boolean") return false;
+  if (rawType === "array") return [];
+  if (rawType === "object") {
+    const nested = prop.properties as Record<string, Record<string, unknown>> | undefined;
+    if (nested && typeof nested === "object") {
+      const obj: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(nested).slice(0, 8)) obj[k] = sampleForSchema(v);
+      return obj;
+    }
+    return {};
+  }
+  return "";
+}
+
+function schemaToTemplate(schema?: Record<string, unknown>): string {
+  const props = schema?.properties as Record<string, Record<string, unknown>> | undefined;
+  if (!props || typeof props !== "object") return "{}";
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(props).slice(0, 20)) {
+    out[k] = sampleForSchema(v);
+  }
+  return JSON.stringify(out, null, 2);
+}
+
+function formatToolResult(res: { content: { type: string; text?: string }[]; isError?: boolean }): string {
+  if (!res.content?.length) return JSON.stringify(res, null, 2);
+  const texts = res.content.map((c) => {
+    if (typeof c.text === "string") {
+      const trimmed = c.text.trim();
+      if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+        try {
+          return JSON.stringify(JSON.parse(trimmed), null, 2);
+        } catch {
+          return c.text;
+        }
+      }
+      return c.text;
+    }
+    return JSON.stringify(c, null, 2);
+  });
+  return texts.join("\n\n");
+}
+
 interface Draft {
   editingId: string | null;
   id: string;
@@ -80,8 +135,16 @@ const emptyDraft = (scope: McpScope = "global"): Draft => ({
   enabled: true,
 });
 
-export function McpManager({ onClose }: { onClose: () => void }) {
-  const root = useStore((s) => s.root);
+interface PlaygroundTool {
+  key: string;
+  serverId: string;
+  serverName: string;
+  tool: McpToolDef;
+}
+
+export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string }) {
+  const storeRoot = useStore((s) => s.root);
+  const root = cwd || storeRoot;
   const [servers, setServers] = useState<McpServerConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [unwired, setUnwired] = useState(false);
@@ -90,6 +153,13 @@ export function McpManager({ onClose }: { onClose: () => void }) {
   const [probeResults, setProbeResults] = useState<Record<string, McpProbeResult>>({});
   const [allTools, setAllTools] = useState<{ tools: DiscoveredMcpTool[]; errors: { serverId: string; error: string }[] } | null>(null);
   const [discovering, setDiscovering] = useState(false);
+
+  // Interactive MCP Tool Playground state
+  const [pgKey, setPgKey] = useState<string>("");
+  const [pgArgs, setPgArgs] = useState<string>("{}");
+  const [pgRunning, setPgRunning] = useState(false);
+  const [pgRes, setPgRes] = useState<{ text: string; isError: boolean; ms: number } | null>(null);
+  const [pgCopied, setPgCopied] = useState(false);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -108,6 +178,68 @@ export function McpManager({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const availableTools = useMemo<PlaygroundTool[]>(() => {
+    const map = new Map<string, PlaygroundTool>();
+    for (const srv of servers) {
+      const p = probeResults[probeKey(srv)];
+      if (p?.ok) {
+        for (const tool of p.tools) {
+          const k = `${srv.id}::${tool.name}`;
+          map.set(k, { key: k, serverId: srv.id, serverName: srv.name, tool });
+        }
+      }
+    }
+    for (const d of allTools?.tools ?? []) {
+      const k = `${d.serverId}::${d.tool.name}`;
+      if (!map.has(k)) map.set(k, { key: k, serverId: d.serverId, serverName: d.serverName, tool: d.tool });
+    }
+    return [...map.values()];
+  }, [servers, probeResults, allTools]);
+
+  const selectedPgTool = useMemo(() => {
+    if (!availableTools.length) return null;
+    return availableTools.find((t) => t.key === pgKey) ?? availableTools[0];
+  }, [availableTools, pgKey]);
+
+  const selectPlaygroundTool = (item: PlaygroundTool) => {
+    setPgKey(item.key);
+    setPgArgs(schemaToTemplate(item.tool.inputSchema));
+    setPgRes(null);
+  };
+
+  useEffect(() => {
+    if (selectedPgTool && !pgKey) {
+      setPgKey(selectedPgTool.key);
+      setPgArgs(schemaToTemplate(selectedPgTool.tool.inputSchema));
+    }
+  }, [selectedPgTool, pgKey]);
+
+  const pgJsonError = useMemo(() => {
+    try {
+      const parsed = JSON.parse(pgArgs.trim() || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return tl("Argumen harus berupa objek JSON ({ ... }).");
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : tl("JSON tidak valid");
+    }
+  }, [pgArgs]);
+
+  const runPlaygroundTool = async () => {
+    if (!selectedPgTool || pgJsonError || pgRunning) return;
+    setPgRunning(true);
+    setPgRes(null);
+    const t0 = Date.now();
+    try {
+      const parsed = JSON.parse(pgArgs.trim() || "{}") as Record<string, unknown>;
+      const res = await mcpCallTool(selectedPgTool.serverId, selectedPgTool.tool.name, parsed, root);
+      setPgRes({ text: formatToolResult(res), isError: !!res.isError, ms: Date.now() - t0 });
+    } catch (e) {
+      setPgRes({ text: errMsg(e), isError: true, ms: Date.now() - t0 });
+    } finally {
+      setPgRunning(false);
+    }
+  };
 
   const persistList = async (next: McpServerConfig[], scope: McpScope) => {
     const scoped = next.filter((s) => (s.scope ?? "global") === scope);
@@ -143,12 +275,13 @@ export function McpManager({ onClose }: { onClose: () => void }) {
   };
 
   const probeOne = async (srv: McpServerConfig) => {
-    setProbing(srv.id);
+    const k = probeKey(srv);
+    setProbing(k);
     try {
       const res = await mcpProbe(srv, root);
-      setProbeResults((cur) => ({ ...cur, [srv.id]: res }));
+      setProbeResults((cur) => ({ ...cur, [k]: res }));
     } catch (e) {
-      setProbeResults((cur) => ({ ...cur, [srv.id]: { ok: false, tools: [], error: errMsg(e) } }));
+      setProbeResults((cur) => ({ ...cur, [k]: { ok: false, tools: [], error: errMsg(e) } }));
     } finally {
       setProbing(null);
     }
@@ -196,7 +329,7 @@ export function McpManager({ onClose }: { onClose: () => void }) {
             headers: parseKvLines(draft.headers, ":"),
           };
 
-    const filtered = servers.filter((s) => !((s.id === (draft.editingId ?? id)) && (s.scope ?? "global") === draft.scope));
+    const filtered = servers.filter((s) => !(s.id === (draft.editingId ?? id) && (s.scope ?? "global") === draft.scope));
     const next = [...filtered, item];
     try {
       await persistList(next, draft.scope);
@@ -268,8 +401,12 @@ export function McpManager({ onClose }: { onClose: () => void }) {
                 <input className="input mono" value={draft.args} placeholder="-y @modelcontextprotocol/server-filesystem ." onChange={(e) => setDraft({ ...draft, args: e.target.value })} aria-label={tl("Argumen server")} />
               </label>
               <label className="ag-field">
+                <span>{tl("Direktori kerja (opsional)")}</span>
+                <input className="input mono" value={draft.cwd} placeholder={root || "/path/to/dir"} onChange={(e) => setDraft({ ...draft, cwd: e.target.value })} aria-label={tl("Direktori kerja server")} />
+              </label>
+              <label className="ag-field">
                 <span>{tl("Environment (KEY=VALUE per baris)")}</span>
-                <textarea className="input mono" rows={2} value={draft.env} placeholder="API_KEY=..." onChange={(e) => setDraft({ ...draft, env: e.target.value })} aria-label={tl("Environment server")} />
+                <textarea className="input textarea mono" rows={2} value={draft.env} placeholder="API_KEY=..." onChange={(e) => setDraft({ ...draft, env: e.target.value })} aria-label={tl("Environment server")} />
               </label>
             </>
           ) : (
@@ -280,7 +417,7 @@ export function McpManager({ onClose }: { onClose: () => void }) {
               </label>
               <label className="ag-field">
                 <span>{tl("Headers (Header: Value per baris)")}</span>
-                <textarea className="input mono" rows={2} value={draft.headers} placeholder="Authorization: Bearer ..." onChange={(e) => setDraft({ ...draft, headers: e.target.value })} aria-label={tl("Header HTTP")} />
+                <textarea className="input textarea mono" rows={2} value={draft.headers} placeholder="Authorization: Bearer ..." onChange={(e) => setDraft({ ...draft, headers: e.target.value })} aria-label={tl("Header HTTP")} />
               </label>
             </>
           )}
@@ -305,9 +442,10 @@ export function McpManager({ onClose }: { onClose: () => void }) {
           ) : (
             <ul className="ag-card-list">
               {servers.map((srv) => {
-                const probe = probeResults[srv.id];
+                const k = probeKey(srv);
+                const probe = probeResults[k];
                 return (
-                  <li key={`${srv.scope ?? "global"}:${srv.id}`} className={`ag-card ${srv.enabled ? "" : "is-dim"}`}>
+                  <li key={k} className={`ag-card ${srv.enabled ? "" : "is-dim"}`}>
                     <div className="ag-card-head">
                       {srv.transport === "stdio" ? <TerminalSquare size={13} aria-hidden /> : <Globe size={13} aria-hidden />}
                       <strong className="ag-card-title">{srv.name}</strong>
@@ -325,9 +463,12 @@ export function McpManager({ onClose }: { onClose: () => void }) {
                     <div className="ag-card-sub mono">
                       {srv.transport === "stdio" ? `${srv.command ?? ""} ${(srv.args ?? []).join(" ")}`.trim() : srv.url}
                     </div>
+                    {srv.transport === "stdio" && srv.cwd && (
+                      <div className="ag-card-sub mono">cwd: {srv.cwd}</div>
+                    )}
                     <div className="ag-card-actions">
-                      <button className="btn btn-sm" onClick={() => void probeOne(srv)} disabled={probing === srv.id}>
-                        {probing === srv.id ? <Loader2 size={11} className="spin" aria-hidden /> : <Play size={11} aria-hidden />} {tl("Uji & Lihat Tool")}
+                      <button className="btn btn-sm" onClick={() => void probeOne(srv)} disabled={probing === k}>
+                        {probing === k ? <Loader2 size={11} className="spin" aria-hidden /> : <Play size={11} aria-hidden />} {tl("Uji & Lihat Tool")}
                       </button>
                       <IconButton
                         label={tl("Edit {name}", { name: srv.name })}
@@ -362,9 +503,19 @@ export function McpManager({ onClose }: { onClose: () => void }) {
                             {probe.tools.length > 0 && (
                               <ul className="ag-tool-list">
                                 {probe.tools.map((t) => (
-                                  <li key={t.name}>
-                                    <code>{t.name}</code>
-                                    {t.description && <span> — {t.description}</span>}
+                                  <li key={t.name} className="ag-tool-row">
+                                    <span className="ag-tool-info">
+                                      <code>{t.name}</code>
+                                      {t.description && <span> — {t.description}</span>}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      onClick={() => selectPlaygroundTool({ key: `${srv.id}::${t.name}`, serverId: srv.id, serverName: srv.name, tool: t })}
+                                      title={tl("Uji tool di Playground")}
+                                    >
+                                      <FlaskConical size={11} aria-hidden /> {tl("Uji")}
+                                    </button>
                                   </li>
                                 ))}
                               </ul>
@@ -397,6 +548,89 @@ export function McpManager({ onClose }: { onClose: () => void }) {
                 </div>
               )}
             </div>
+          )}
+
+          {availableTools.length > 0 && selectedPgTool && (
+            <section className="ag-playground" aria-label={tl("MCP Tool Playground")}>
+              <div className="ag-playground-head">
+                <FlaskConical size={13} aria-hidden />
+                <strong>{tl("MCP Tool Playground")}</strong>
+                <span className="spacer" />
+                <IconButton
+                  label={tl("Reset argumen dari skema")}
+                  onClick={() => {
+                    setPgArgs(schemaToTemplate(selectedPgTool.tool.inputSchema));
+                    setPgRes(null);
+                  }}
+                >
+                  <RotateCcw size={12} />
+                </IconButton>
+              </div>
+              <label className="ag-field">
+                <span>{tl("Pilih tool")}</span>
+                <select
+                  className="input select"
+                  value={selectedPgTool.key}
+                  onChange={(e) => {
+                    const hit = availableTools.find((t) => t.key === e.target.value);
+                    if (hit) selectPlaygroundTool(hit);
+                  }}
+                  aria-label={tl("Pilih tool MCP")}
+                >
+                  {availableTools.map((it) => (
+                    <option key={it.key} value={it.key}>
+                      {it.serverName} · {it.tool.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedPgTool.tool.description && (
+                <div className="hint small">{selectedPgTool.tool.description}</div>
+              )}
+              <label className="ag-field">
+                <span>{tl("Argumen JSON")}</span>
+                <textarea
+                  className="input textarea mono"
+                  rows={5}
+                  value={pgArgs}
+                  onChange={(e) => setPgArgs(e.target.value)}
+                  spellCheck={false}
+                  aria-label={tl("Argumen JSON tool MCP")}
+                />
+              </label>
+              {pgJsonError && <div className="tone-danger-fg small">{pgJsonError}</div>}
+              <div className="ag-form-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void runPlaygroundTool()}
+                  disabled={pgRunning || !!pgJsonError}
+                >
+                  {pgRunning ? <Loader2 size={12} className="spin" aria-hidden /> : <Play size={12} aria-hidden />} {tl("Jalankan Tool")}
+                </button>
+                {pgRes && (
+                  <>
+                    <span className="hint small">{pgRes.ms} ms</span>
+                    <span className="spacer" />
+                    <IconButton
+                      label={tl("Salin hasil")}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(pgRes.text);
+                        setPgCopied(true);
+                        setTimeout(() => setPgCopied(false), 1200);
+                      }}
+                    >
+                      {pgCopied ? <Check size={12} /> : <Copy size={12} />}
+                    </IconButton>
+                  </>
+                )}
+              </div>
+              {pgRes && (
+                <pre className={`ag-playground-res selectable ${pgRes.isError ? "is-error" : ""}`}>
+                  {pgRes.text}
+                </pre>
+              )}
+            </section>
           )}
         </div>
       )}

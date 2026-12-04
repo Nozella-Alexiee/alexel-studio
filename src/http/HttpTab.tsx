@@ -204,7 +204,7 @@ function Builder({ id }: { id: string }) {
               { id: "form", label: "Form" },
               { id: "raw", label: tl("Mentah") },
             ]} />
-            {bodyKind !== "none" && <textarea className="input mono http-body-text" value={r.body ?? ""} onChange={(e) => update({ body: e.target.value })} spellCheck={false} aria-label="Body" />}
+            {bodyKind !== "none" && <textarea className="input textarea mono http-body-text" value={r.body ?? ""} onChange={(e) => update({ body: e.target.value })} spellCheck={false} aria-label="Body" />}
             {bodyKind === "json" && r.body && (() => {
               try {
                 JSON.parse(r.body.replace(/\{\{[^}]*\}\}/g, "0"));

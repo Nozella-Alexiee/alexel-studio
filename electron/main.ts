@@ -11,11 +11,13 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, 
 import { closeAll as closeAllDb } from "./db";
 import { setSafeStorage } from "./secrets";
 import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./browser";
-import { stopAllJupyter } from "./jupyter";
+import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
+import { remoteForwardCleanupAll } from "./remote";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { agentClose, killAllAgents } from "./agents";
+import { closeWindowMcp, killAllMcp } from "./agents/mcp";
 import { killAllDap, killWindowDap } from "./dap";
 import { killAllLsp, killWindowLsp } from "./lsp";
 import { buildCommands } from "./commands";
@@ -437,8 +439,10 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
   lastFocusedWinId = winId;
 
   const wc = w.webContents;
-  // Renderer dimuat ulang → tab browser lama tidak punya pemilik lagi.
-  wc.on("did-start-navigation", (d) => d.isMainFrame && !d.isSameDocument && destroyWindowBrowsers(w));
+  // Renderer dimuat ulang (mis. ganti bahasa / Cmd+R) → bersihkan seluruh proses per-jendela agar LSP/ExtHost/Jupyter/MCP/Browser tidak bocor atau bentrok.
+  wc.on("did-start-navigation", (d) => {
+    if (d.isMainFrame && !d.isSameDocument) stopWindowProcesses(wCtx, false);
+  });
   wc.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
@@ -567,7 +571,7 @@ app.on("before-quit", () => {
   quitting = true;
 });
 
-function stopWindowProcesses(wCtx: WindowCtx) {
+function stopWindowProcesses(wCtx: WindowCtx, closing = true) {
   ptyKillWindow(wCtx.id);
   killWindowLsp(wCtx.id);
   killWindowDap(wCtx.id);
@@ -575,19 +579,23 @@ function stopWindowProcesses(wCtx: WindowCtx) {
   stopIde(wCtx.id);
   clearPreview(wCtx.id);
   destroyWindowBrowsers(wCtx.win);
+  stopWindowJupyter(wCtx.id);
+  closeWindowMcp(wCtx.id);
   void unwatch(wCtx.id);
   for (const { agent, key } of wCtx.activeAgents.values()) agentClose(agent, key);
   wCtx.activeAgents.clear();
-  if (windows.size === 0) stopAllProcesses();
+  if (closing && windows.size === 0) stopAllProcesses();
 }
 
 function stopAllProcesses() {
   killAllPtys();
   killAllAgents();
+  killAllMcp();
   killAllDap();
   killAllLsp();
   stopExtHost();
   stopIde();
+  remoteForwardCleanupAll();
   void closeAllDb();
   stopAllJupyter();
   destroyAllBrowsers(); // WebContentsView tab browser tidak ikut hancur saat jendela ditutup

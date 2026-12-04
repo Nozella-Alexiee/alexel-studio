@@ -23,9 +23,24 @@ const server = http.createServer((req, res) => {
       res.setHeader("location", "/echo");
       return res.end();
     }
+    if (req.url?.startsWith("/redir-to?u=")) {
+      res.statusCode = 302;
+      res.setHeader("location", decodeURIComponent(req.url.slice("/redir-to?u=".length)));
+      return res.end();
+    }
     res.setHeader("content-type", "application/json");
     res.setHeader("x-test", "1");
-    res.end(JSON.stringify({ method: req.method, url: req.url, auth: req.headers.authorization ?? null, ct: req.headers["content-type"] ?? null, body }));
+    res.end(
+      JSON.stringify({
+        method: req.method,
+        url: req.url,
+        auth: req.headers.authorization ?? null,
+        cookie: req.headers.cookie ?? null,
+        custom: req.headers["x-custom-secret"] ?? null,
+        ct: req.headers["content-type"] ?? null,
+        body,
+      })
+    );
   });
 });
 beforeAll(async () => {
@@ -42,14 +57,66 @@ describe("sendHttp", () => {
     expect(r.headers).toContainEqual(["x-test", "1"]);
     expect(r.size).toBeGreaterThan(10);
   });
-  it("mengisi rahasia dan .env di main process", async () => {
+  it("mengisi rahasia dan .env di main process (hanya pada workspace terpercaya)", async () => {
     setHttpSecret(ctx, "TOKEN", "s3cr3t");
     expect(listHttpSecrets(ctx)).toEqual(["TOKEN"]);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-root-"));
     fs.writeFileSync(path.join(root, ".env"), "API_PATH=echo\n");
+    // Belum dipercaya -> .env dan $secret harus diblokir
+    await expect(sendHttp(ctx, "b-untrusted-env", { method: "GET", url: `${base}/{{$dotenv API_PATH}}`, headers: [], root })).rejects.toThrow(/dipercaya/);
+    await expect(sendHttp(ctx, "b-untrusted-sec", { method: "GET", url: `${base}/echo`, headers: [["Authorization", "Bearer {{$secret TOKEN}}"]], root })).rejects.toThrow(/dipercaya/);
+    // Percayai workspace
+    fs.writeFileSync(path.join(ctx.userData, "settings.json"), JSON.stringify({ trustedFolders: [root] }));
     const r = await sendHttp(ctx, "b", { method: "GET", url: `${base}/{{$dotenv API_PATH}}`, headers: [["Authorization", "Bearer {{$secret TOKEN}}"]], root });
     expect(JSON.parse(r.text!)).toMatchObject({ url: "/echo", auth: "Bearer s3cr3t" });
     await expect(sendHttp(ctx, "c", { method: "GET", url: `${base}/`, headers: [["x", "{{$secret NOPE}}"]] })).rejects.toThrow(/NOPE/);
+  });
+
+  it("menghapus header kredensial dan rahasia saat cross-origin redirect", async () => {
+    const server2 = http.createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          auth: req.headers.authorization ?? null,
+          cookie: req.headers.cookie ?? null,
+          custom: req.headers["x-custom-secret"] ?? null,
+          keep: req.headers["x-public"] ?? null,
+        })
+      );
+    });
+    await new Promise<void>((r) => server2.listen(0, "127.0.0.1", r));
+    const base2 = `http://127.0.0.1:${(server2.address() as AddressInfo).port}`;
+    try {
+      setHttpSecret(ctx, "TOKEN", "s3cr3t");
+      // Same-origin redirect keeps Authorization
+      const same = await sendHttp(ctx, "r-same", {
+        method: "GET",
+        url: `${base}/redir`,
+        headers: [["Authorization", "Bearer keep-me"]],
+      });
+      expect(JSON.parse(same.text!).auth).toBe("Bearer keep-me");
+
+      // Cross-origin redirect strips Authorization, Cookie, and secret-interpolated headers
+      const cross = await sendHttp(ctx, "r-cross", {
+        method: "GET",
+        url: `${base}/redir-to?u=${encodeURIComponent(`${base2}/target`)}`,
+        headers: [
+          ["Authorization", "Bearer top-secret"],
+          ["Cookie", "sid=abc"],
+          ["X-Custom-Secret", "{{$secret TOKEN}}"],
+          ["X-Public", "ok"],
+        ],
+      });
+      expect(cross.redirected).toBe(true);
+      expect(JSON.parse(cross.text!)).toEqual({
+        auth: null,
+        cookie: null,
+        custom: null,
+        keep: "ok",
+      });
+    } finally {
+      server2.close();
+    }
   });
   it("body dari berkas, biner, redirect", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-f-"));

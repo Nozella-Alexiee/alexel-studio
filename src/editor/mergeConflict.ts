@@ -239,6 +239,47 @@ export function nextConflictLine(docOrText: Text | string, currentLine: number):
   return (next ?? blocks[0]).startLine;
 }
 
+/** Nomor baris (1-based) konflik sebelumnya sebelum `currentLine` (wrap ke akhir bila perlu). */
+export function prevConflictLine(docOrText: Text | string, currentLine: number): number | null {
+  const blocks = findMergeConflicts(docOrText);
+  if (!blocks.length) return null;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i].startLine < currentLine) return blocks[i].startLine;
+  }
+  return blocks[blocks.length - 1].startLine;
+}
+
+/** Selesaikan semua blok konflik di view memakai resolver AI yang terpasang. */
+export async function resolveAllConflictsWithAi(view: EditorView): Promise<number> {
+  const resolver = view.state.facet(mergeConflictAiResolver);
+  if (!resolver) {
+    toast(tl("Resolver AI untuk konflik belum terhubung."), "info");
+    return 0;
+  }
+  const getPath = view.state.facet(mergeConflictPath);
+  const initial = findMergeConflicts(view.state.doc);
+  if (!initial.length) return 0;
+  let resolved = 0;
+  // Proses dari belakang ke depan agar blok berikutnya tidak bergeser secara tak terduga.
+  for (let i = initial.length - 1; i >= 0; i--) {
+    if (!view.dom.isConnected) break;
+    const currentBlocks = findMergeConflicts(view.state.doc);
+    const block = currentBlocks[i] ?? currentBlocks[currentBlocks.length - 1];
+    if (!block) break;
+    const result = await resolver({
+      block,
+      filePath: getPath?.(),
+      documentText: view.state.doc.toString(),
+      view,
+    });
+    if (result == null) break;
+    if (typeof result === "string" && view.dom.isConnected) {
+      if (applyMergeConflictResolution(view, block, { text: result })) resolved++;
+    }
+  }
+  return resolved;
+}
+
 const decos = {
   startMarker: Decoration.line({ attributes: { class: "cm-mc-line cm-mc-marker cm-mc-current-marker" } }),
   current: Decoration.line({ attributes: { class: "cm-mc-line cm-mc-current" } }),

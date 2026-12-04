@@ -174,11 +174,18 @@ function buildDecorations(st: InlineState): DecorationSet {
   const ranges = [];
   ranges.push(Decoration.widget({ widget: new PanelWidget(st), block: true, side: -1 }).range(st.from));
   if (st.phase !== "diff") {
-    // Tandai wilayah yang akan diubah.
-    ranges.push(Decoration.mark({ class: "cm-ai-region" }).range(st.from, Math.max(st.from, st.to)));
+    // Tandai wilayah yang akan diubah; hindari Decoration.mark kosong pada baris kosong.
+    if (st.to > st.from) {
+      ranges.push(Decoration.mark({ class: "cm-ai-region" }).range(st.from, st.to));
+    } else {
+      ranges.push(Decoration.line({ class: "cm-ai-region" }).range(st.from));
+    }
   }
   st.hunks.forEach((h, i) => {
-    if (h.oldCount > 0) ranges.push(Decoration.mark({ class: "cm-ai-del" }).range(h.from, h.to));
+    if (h.oldCount > 0) {
+      if (h.to > h.from) ranges.push(Decoration.mark({ class: "cm-ai-del" }).range(h.from, h.to));
+      else ranges.push(Decoration.line({ class: "cm-ai-del" }).range(h.from));
+    }
     ranges.push(Decoration.widget({ widget: new AddedWidget(h, i, st.hunks.length), block: true, side: 1 }).range(h.oldCount > 0 ? h.to : h.from));
   });
   return Decoration.set(ranges, true);

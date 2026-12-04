@@ -13,10 +13,12 @@ import {
   Puzzle,
   RefreshCw,
   Server,
+  SlidersHorizontal,
   TerminalSquare,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { openClaudeInteractive } from "../app/run";
 import { AGENTS } from "../agents/registry";
 import { CrabMascot, flashKepi, Kepi } from "../components/CrabMascot";
@@ -33,7 +35,7 @@ import { ByokSettings } from "./ByokSettings";
 import { Message } from "./ChatItems";
 import {
   agentMeta,
-  closeAgentTab,
+  closeAgentTabWithPrompt,
   createAgentTab,
   createWorktreeTab,
   detectAgent,
@@ -297,7 +299,7 @@ function SessionTabsBar({ onPickChat }: { onPickChat: () => void }) {
                   title={tl("Tutup sesi")}
                   onClick={(e) => {
                     e.stopPropagation();
-                    closeAgentTab(t.key);
+                    void closeAgentTabWithPrompt(t.key);
                   }}
                 >
                   <X size={10} />
@@ -325,10 +327,183 @@ function SessionTabsBar({ onPickChat }: { onPickChat: () => void }) {
   );
 }
 
+function ToolsOverflowMenu({
+  view,
+  setView,
+  agent,
+  showHistory,
+  compactLabel,
+}: {
+  view: SubView;
+  setView: (next: SubView) => void;
+  agent: ActiveAgentId;
+  showHistory: boolean;
+  compactLabel: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [popPos, setPopPos] = useState<{ left: number; top: number } | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopPos(null);
+      return;
+    }
+    const update = () => {
+      const br = ref.current?.getBoundingClientRect();
+      if (!br) return;
+      const pw = popRef.current?.getBoundingClientRect().width ?? 236;
+      const ph = popRef.current?.getBoundingClientRect().height ?? 240;
+      const left = Math.max(8, Math.min(br.right - pw, window.innerWidth - pw - 8));
+      const below = br.bottom + 4;
+      const top = below + ph <= window.innerHeight - 8 ? below : Math.max(8, br.top - ph - 4);
+      setPopPos({ left, top });
+    };
+    update();
+    const raf = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(raf);
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || popRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const isSubActive = view !== "chat";
+  return (
+    <div className="ag-head-more" ref={ref}>
+      <button
+        type="button"
+        className={`ag-head-more-btn ${isSubActive || open ? "is-on" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={tl("Alat & Konfigurasi")}
+        title={tl("Alat & Konfigurasi")}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <SlidersHorizontal size={12} aria-hidden />
+        {!compactLabel && <span>{tl("Alat & Konfigurasi")}</span>}
+        <ChevronDown size={11} aria-hidden />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="cz-pop ag-head-pop"
+            role="menu"
+            aria-label={tl("Alat & Konfigurasi")}
+            style={{
+              position: "fixed",
+              left: popPos?.left ?? 8,
+              top: popPos?.top ?? 8,
+              right: "auto",
+              bottom: "auto",
+              zIndex: 120,
+              visibility: popPos ? "visible" : "hidden",
+            }}
+          >
+          <div className="cz-pop-title">{tl("Alat & Konfigurasi")}</div>
+          <button
+            type="button"
+            role="menuitem"
+            className={`cz-pop-item ${view === "mcp" ? "is-on" : ""}`}
+            onClick={() => {
+              setView(view === "mcp" ? "chat" : "mcp");
+              setOpen(false);
+            }}
+          >
+            <Server size={13} aria-hidden />
+            <span className="cz-pop-text">
+              <strong>{tl("MCP Servers")}</strong>
+              <span>{tl("Kelola server & uji tool MCP")}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={`cz-pop-item ${view === "byok" ? "is-on" : ""}`}
+            onClick={() => {
+              setView(view === "byok" ? "chat" : "byok");
+              setOpen(false);
+            }}
+          >
+            <KeyRound size={13} aria-hidden />
+            <span className="cz-pop-text">
+              <strong>{tl("BYOK / Local LLM")}</strong>
+              <span>{tl("API key & model lokal Ollama/LM Studio")}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={`cz-pop-item ${view === "rules" ? "is-on" : ""}`}
+            onClick={() => {
+              setView(view === "rules" ? "chat" : "rules");
+              setOpen(false);
+            }}
+          >
+            <BookText size={13} aria-hidden />
+            <span className="cz-pop-text">
+              <strong>{tl("Project Rules")}</strong>
+              <span>CLAUDE.md, AGENTS.md & .alexel/rules</span>
+            </span>
+          </button>
+          {showHistory && (
+            <button
+              type="button"
+              role="menuitem"
+              className={`cz-pop-item ${view === "history" ? "is-on" : ""}`}
+              onClick={() => {
+                setView(view === "history" ? "chat" : "history");
+                setOpen(false);
+              }}
+            >
+              <History size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>{tl("Riwayat percakapan")}</strong>
+                <span>{tl("Lanjutkan sesi sebelumnya")}</span>
+              </span>
+            </button>
+          )}
+          {agent === "claude" && (
+            <button
+              type="button"
+              role="menuitem"
+              className="cz-pop-item"
+              onClick={() => {
+                setOpen(false);
+                void openClaudeInteractive();
+              }}
+            >
+              <TerminalSquare size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>{tl("Buka Claude Code di terminal")}</strong>
+              </span>
+            </button>
+          )}
+        </div>,
+          document.body
+        )}
+    </div>
+  );
+}
+
 export default function ClaudePanel() {
   const chat = useStore((s) => s.chat);
   const running = useStore((s) => s.chatRunning);
   const storeAgent = useStore((s) => s.settings.agent);
+  const activeTabKey = useAgentSessions((s) => s.activeTabKey);
   const activeTabSession = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey));
   const byokName = useAgentSessions((s) => s.byokProfileName);
   const agent: ActiveAgentId = activeTabSession?.agent ?? (storeAgent as ActiveAgentId);
@@ -340,6 +515,8 @@ export default function ClaudePanel() {
   });
   const showHistory = useStore((s) => s.chatHistoryOpen);
   const [subView, setSubView] = useState<SubView>("chat");
+  const [panelWidth, setPanelWidth] = useState(360);
+  const panelRef = useRef<HTMLElement>(null);
   const stick = useRef(true);
   const list = useRef<HTMLDivElement>(null);
 
@@ -348,6 +525,16 @@ export default function ClaudePanel() {
     setState({ chatHistoryOpen: next === "history" });
     setSubView(next);
   };
+
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    const update = () => setPanelWidth(el.clientWidth || 360);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     void refreshByokMeta();
@@ -374,6 +561,14 @@ export default function ClaudePanel() {
     if (!meta.caps.history && showHistory) setState({ chatHistoryOpen: false });
   }, [meta.caps.history, showHistory]);
 
+  // Reset auto-scroll sticky state saat berpindah tab sesi.
+  useEffect(() => {
+    stick.current = true;
+    requestAnimationFrame(() => {
+      if (list.current) list.current.scrollTop = list.current.scrollHeight;
+    });
+  }, [activeTabKey]);
+
   useEffect(() => {
     if (stick.current) list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [chat, running]);
@@ -382,36 +577,52 @@ export default function ClaudePanel() {
   const lastIsStreaming = running && chat.length > 0 && chat[chat.length - 1].role === "assistant" && !!chat[chat.length - 1].text;
   const curTab = activeTabSession;
   const curCwd = effectiveCwd(curTab?.key);
+  const collapseTools = panelWidth < 460;
+  const ultraNarrow = panelWidth < 330;
 
   return (
-    <section className="claude-panel" aria-label={`${tl("Agen AI")}: ${meta.name}`}>
-      <header className="claude-head">
+    <section ref={panelRef} className="claude-panel" aria-label={`${tl("Agen AI")}: ${meta.name}`}>
+      <header className="claude-head ag-head-responsive">
         <button className="claude-kepi" onClick={() => flashKepi("melambai", 2400)} aria-label={tl("Sapa Kepi")} title={tl("Kepi, teman agen AI")}>
           <Kepi size={22} />
         </button>
         <AgentPicker agent={agent} running={!!running} />
-        <span className={`claude-status ${ready ? "ok" : "bad"}`} title={info?.version ?? info?.error ?? ""}>
-          {!info ? tl("memeriksa…") : !info.installed ? tl("belum terpasang") : info.loggedIn === false ? tl("belum masuk") : info.plan ? info.plan.toUpperCase() : tl("siap")}
-        </span>
-        <span className="spacer" />
-        <IconButton label={tl("MCP Servers")} onClick={() => setView(view === "mcp" ? "chat" : "mcp")} active={view === "mcp"}>
-          <Server size={14} />
-        </IconButton>
-        <IconButton label={tl("BYOK / Local LLM")} onClick={() => setView(view === "byok" ? "chat" : "byok")} active={view === "byok"}>
-          <KeyRound size={14} />
-        </IconButton>
-        <IconButton label={tl("Project Rules")} onClick={() => setView(view === "rules" ? "chat" : "rules")} active={view === "rules"}>
-          <BookText size={14} />
-        </IconButton>
-        {meta.caps.history && (
-          <IconButton label={tl("Riwayat percakapan")} onClick={() => setView(view === "history" ? "chat" : "history")} active={view === "history"}>
-            <History size={14} />
-          </IconButton>
+        {!ultraNarrow && (
+          <span className={`claude-status ${ready ? "ok" : "bad"}`} title={info?.version ?? info?.error ?? ""}>
+            {!info ? tl("memeriksa…") : !info.installed ? tl("belum terpasang") : info.loggedIn === false ? tl("belum masuk") : info.plan ? info.plan.toUpperCase() : tl("siap")}
+          </span>
         )}
-        {agent === "claude" && (
-          <IconButton label={tl("Buka Claude Code di terminal")} onClick={() => void openClaudeInteractive()}>
-            <TerminalSquare size={14} />
-          </IconButton>
+        <span className="spacer" />
+        {collapseTools ? (
+          <ToolsOverflowMenu
+            view={view}
+            setView={setView}
+            agent={agent}
+            showHistory={meta.caps.history}
+            compactLabel={panelWidth < 390}
+          />
+        ) : (
+          <>
+            <IconButton label={tl("MCP Servers")} onClick={() => setView(view === "mcp" ? "chat" : "mcp")} active={view === "mcp"}>
+              <Server size={14} />
+            </IconButton>
+            <IconButton label={tl("BYOK / Local LLM")} onClick={() => setView(view === "byok" ? "chat" : "byok")} active={view === "byok"}>
+              <KeyRound size={14} />
+            </IconButton>
+            <IconButton label={tl("Project Rules")} onClick={() => setView(view === "rules" ? "chat" : "rules")} active={view === "rules"}>
+              <BookText size={14} />
+            </IconButton>
+            {meta.caps.history && (
+              <IconButton label={tl("Riwayat percakapan")} onClick={() => setView(view === "history" ? "chat" : "history")} active={view === "history"}>
+                <History size={14} />
+              </IconButton>
+            )}
+            {agent === "claude" && (
+              <IconButton label={tl("Buka Claude Code di terminal")} onClick={() => void openClaudeInteractive()}>
+                <TerminalSquare size={14} />
+              </IconButton>
+            )}
+          </>
         )}
         <IconButton
           label={tl("Percakapan baru")}
@@ -427,11 +638,11 @@ export default function ClaudePanel() {
       <SessionTabsBar onPickChat={() => setView("chat")} />
 
       {view === "mcp" ? (
-        <McpManager onClose={() => setView("chat")} />
+        <McpManager cwd={curCwd} onClose={() => setView("chat")} />
       ) : view === "byok" ? (
         <ByokSettings onClose={() => setView("chat")} />
       ) : view === "rules" ? (
-        <RulesEditor onClose={() => setView("chat")} />
+        <RulesEditor cwd={curCwd} onClose={() => setView("chat")} />
       ) : view === "history" ? (
         <SessionHistory onClose={() => setView("chat")} />
       ) : (
@@ -465,7 +676,7 @@ export default function ClaudePanel() {
                   </div>
                 </div>
               ) : (
-                chat.map((m) => <Message key={m.id} m={m} />)
+                chat.map((m) => <Message key={m.id} m={m} tabKey={curTab?.key} />)
               )}
               {running && !lastIsStreaming && (
                 <div className="chat-typing">

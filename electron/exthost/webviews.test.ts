@@ -49,6 +49,8 @@ describe("webview: penyajian dokumen & sumber daya", () => {
     expect(resolveWebview(`nozelweb://${ownerHost("ext.satu")}/v/12/index.html`).status).toBe(200);
     expect(resolveWebview(`nozelweb://${ownerHost("ext.dua")}/v/12/index.html`).status).toBe(404);
     expect(ownerHost("ext.satu")).not.toBe(ownerHost("ext.dua"));
+    expect(ownerHost("ext.satu")).toMatch(/^w[0-9a-f]{32}$/);
+    expect(ownerHost("ext.satu", 2)).toMatch(/^w[0-9a-f]{32}-2$/);
     webviewDispose(12);
   });
 

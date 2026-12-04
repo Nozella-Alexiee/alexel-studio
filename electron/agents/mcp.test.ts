@@ -143,6 +143,44 @@ describe("MCP manager & client", () => {
       srv.close();
     }
   });
+
+  it("HTTP Streamable SSE membaca respons JSON-RPC secara inkremental tanpa hang saat stream tetap terbuka", async () => {
+    const { ctx, root } = makeCtx();
+    const openResponses: http.ServerResponse[] = [];
+    const srv = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const msg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (msg.id === undefined) {
+          res.writeHead(204);
+          return res.end();
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        const result =
+          msg.method === "initialize"
+            ? { protocolVersion: "2024-11-05" }
+            : msg.method === "tools/list"
+              ? { tools: [{ name: "stream_echo" }] }
+              : { content: [{ type: "text", text: "stream-ok" }] };
+        res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+        // Sengaja biarkan stream terbuka! Klien lama (res.text()) akan hang.
+        openResponses.push(res);
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const addr = srv.address() as { port: number };
+    try {
+      await saveGlobalMcpServers(ctx, [{ id: "stream-srv", name: "Stream HTTP", transport: "http", enabled: true, url: `http://127.0.0.1:${addr.port}/mcp` }]);
+      const listed = await listAllMcpTools(ctx, root);
+      expect(listed.tools.map((x) => x.tool.name)).toEqual(["stream_echo"]);
+      const out = await callMcpTool(ctx, "stream-srv", "stream_echo", {}, root);
+      expect(out.content[0].text).toBe("stream-ok");
+    } finally {
+      for (const r of openResponses) r.end();
+      srv.close();
+    }
+  });
 });
 
 describe("Project Rules manager", () => {

@@ -1,27 +1,30 @@
 // Desain B — Zen Paper: terang hangat, tanpa activity bar & tab bar. Navigator di kiri
 // (berkas terbuka, ringkasan simbol, tree), satu kolom fokus, omnibar di bawah.
 
-import { Boxes, Bug, ChevronDown, Database, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
+import { Boxes, Bug, ChevronDown, Database, FlaskConical, ListTree, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
 import { Kepi } from "../components/CrabMascot";
 import { useState, type ReactNode } from "react";
+import { agentInfo } from "../agents/registry";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile } from "../app/run";
 import { FileIcon } from "../components/FileIcon";
 import { NoziBrand, NoziProcesses, usePenguinVariant } from "../components/PenguinMascot";
 import { MenuHamburger } from "../components/MenuBar";
+import { OverflowTabs, type OverflowTabItem } from "../components/OverflowTabs";
 import { PreviewToggle } from "../editor/EditorGroup";
 import { IconButton, Kbd } from "../components/ui";
-import { relative } from "../lib/paths";
+import { basename, relative } from "../lib/paths";
 import { PanelContent, PanelTabs } from "../panels/BottomPanel";
 import { Outline } from "../panels/OutlinePanel";
 import { FileTree } from "../panels/Explorer";
-import { activeTab, isFileTab, setLayout, useStore } from "../state/store";
+import { activeTab, isFileTab, setLayout, useStore, type SideView } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
 import { prettyKeys } from "../lib/keys";
 import { tl } from "../i18n";
-import { ExtContainerTabs } from "../panels/ExtContainerTabs";
+import { ContainerIcon, ExtContainerTabs, useSidebarContainers } from "../panels/ExtContainerTabs";
 import { useHasExtViews } from "../exthost/views";
+import { useTests } from "../exthost/tests";
 
 function Section({ title, children, defaultOpen = true, action }: { title: string; children: ReactNode; defaultOpen?: boolean; action?: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -70,12 +73,35 @@ function OpenFiles() {
 export default function ZenShell() {
   const l = useFitLayout(0);
   const hasViews = useHasExtViews();
+  const sideContainers = useSidebarContainers();
+  const hasTests = useTests((s) => s.controllers.length > 0);
   const tab = useStore((s) => activeTab(s));
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
+  const agent = useStore((s) => s.settings.agent);
   const split = useStore((s) => s.groups.length > 1);
   const penguin = usePenguinVariant();
   const rel = tab && isFileTab(tab.kind) ? relative(root ?? "", tab.id) : tab?.name;
+  const navItems: OverflowTabItem<SideView>[] = [
+    { id: "files", label: <Files size={14} />, icon: <Files size={14} />, textLabel: "Navigator" },
+    { id: "search", label: <Search size={14} />, icon: <Search size={14} />, textLabel: tl("Cari") },
+    { id: "git", label: <GitBranch size={14} />, icon: <GitBranch size={14} />, textLabel: "Git", badge: git?.files.length || undefined },
+    { id: "todo", label: <ListTodo size={14} />, icon: <ListTodo size={14} />, textLabel: "TODO" },
+    { id: "run", label: <Bug size={14} />, icon: <Bug size={14} />, textLabel: "Run & Debug" },
+    { id: "db", label: <Database size={14} />, icon: <Database size={14} />, textLabel: tl("Database") },
+    { id: "api", label: <Send size={14} />, icon: <Send size={14} />, textLabel: "API" },
+    { id: "docker", label: <Boxes size={14} />, icon: <Boxes size={14} />, textLabel: "Docker" },
+    { id: "remote", label: <Server size={14} />, icon: <Server size={14} />, textLabel: "Remote SSH" },
+    { id: "ext", label: <Puzzle size={14} />, icon: <Puzzle size={14} />, textLabel: tl("Ekstensi") },
+    { id: "outline", label: <ListTree size={14} />, icon: <ListTree size={14} />, textLabel: tl("Outline (struktur berkas)") },
+    ...(hasTests ? [{ id: "tests" as SideView, label: <FlaskConical size={14} />, icon: <FlaskConical size={14} />, textLabel: "Tests" }] : []),
+    ...sideContainers.map((c) => ({
+      id: `ext:${c.id}` as SideView,
+      label: <ContainerIcon c={c} size={14} />,
+      icon: <ContainerIcon c={c} size={14} />,
+      textLabel: c.title,
+    })),
+  ];
 
   return (
     <div className="shell shell-zen">
@@ -85,7 +111,7 @@ export default function ZenShell() {
         <NoziBrand />
         <div className="zen-crumb">
           <button className="zen-root" onClick={openProjectMenu} title={tl("Ganti project")} aria-haspopup="menu">
-            {root ? root.split("/").pop() : tl("Buka project")}
+            {root ? basename(root) : tl("Buka project")}
           </button>
           {rel && (
             <>
@@ -128,27 +154,15 @@ export default function ZenShell() {
         {l.sidebar && (
           <>
             <aside className="zen-nav" aria-label="Navigator">
-              <div className="zen-nav-tabs" role="tablist">
-                {(
-                  [
-                    ["files", <Files size={14} />, "Navigator"],
-                    ["search", <Search size={14} />, "Cari"],
-                    ["git", <GitBranch size={14} />, "Git"],
-                    ["todo", <ListTodo size={14} />, "TODO"],
-                    ["run", <Bug size={14} />, "Run & Debug"],
-                    ["db", <Database size={14} />, "Database"],
-                    ["api", <Send size={14} />, "API"],
-                    ["docker", <Boxes size={14} />, "Docker"],
-                    ["remote", <Server size={14} />, "Remote SSH"],
-                    ["ext", <Puzzle size={14} />, "Ekstensi"],
-                  ] as const
-                ).map(([id, icon, label]) => (
-                  <button key={id} role="tab" aria-selected={l.sideView === id} className={l.sideView === id ? "is-on" : ""} onClick={() => setLayout({ sideView: id })} title={label} aria-label={label}>
-                    {icon}
-                    {id === "git" && git?.files.length ? <span className="mini-count">{git.files.length}</span> : null}
-                  </button>
-                ))}
-              </div>
+              <OverflowTabs<SideView>
+                ariaLabel="Navigator"
+                value={l.sideView}
+                onChange={(v) => setLayout({ sideView: v })}
+                items={navItems}
+                maxPrimary={5}
+                compact
+                className="zen-nav-tabs"
+              />
               <div className="side-scroll">
                 {l.sideView === "files" ? (
                   <>
@@ -176,7 +190,7 @@ export default function ZenShell() {
           </>
         )}
 
-        <main className="main zen-main">
+        <main className="main zen-main has-omnibar">
           <div className="zen-column">
             <EditorGroups tabs={split} breadcrumb={false} />
           </div>
@@ -206,12 +220,17 @@ export default function ZenShell() {
           <>
             <SideResizer side="right" />
             <aside className="right-panel zen-chat" aria-label={tl("Agen AI")}>
-              {(hasViews || l.rightView === "extviews") && (
+              {(hasViews || l.rightView !== "claude") && (
                 <div className="ctl-right-tabs" role="tablist">
                   <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                    CLAUDE
+                    {agentInfo(agent).short.toUpperCase()}
                   </button>
                   <ExtContainerTabs all />
+                  {l.rightView === "git" && (
+                    <button role="tab" aria-selected={true} className="is-on" onClick={() => setLayout({ rightView: "git" })}>
+                      GIT
+                    </button>
+                  )}
                 </div>
               )}
               <RightContent allExt />

@@ -141,6 +141,12 @@ export function mongoIsWrite(text: string): boolean {
   }
 }
 
+/** Build aggregation stages without appending $limit after $out/$merge sink stages. */
+export function buildAggregatePipeline(pipeline: Document[], limit: number): Document[] {
+  const hasSink = pipeline.some((stage) => stage && typeof stage === "object" && ("$out" in stage || "$merge" in stage));
+  return hasSink ? pipeline : [...pipeline, { $limit: limit + 1 }];
+}
+
 export async function mongoDriver(url: string, database: string | undefined, readOnly: boolean): Promise<Driver> {
   const { MongoClient, BSON } = await import("mongodb");
   const client: MongoClient = new MongoClient(url, { serverSelectionTimeoutMS: 10_000, appName: "Alexel Studio" });
@@ -178,8 +184,8 @@ export async function mongoDriver(url: string, database: string | undefined, rea
       case "findOne":
         return toRows([(await col.findOne(parse(c.args[0]))) ?? {}].filter((d) => Object.keys(d).length), limit, t0);
       case "aggregate": {
-        const pipeline = (BSON.EJSON.parse(looseToJson(c.args[0] || "[]"), { relaxed: true }) as Document[]) ?? [];
-        return toRows(await col.aggregate([...pipeline, { $limit: limit + 1 }]).toArray(), limit, t0);
+        const pipeline = (BSON.EJSON.parse(looseToJson(stripMongoComments(c.args[0] || "[]")), { relaxed: true }) as Document[]) ?? [];
+        return toRows(await col.aggregate(buildAggregatePipeline(pipeline, limit)).toArray(), limit, t0);
       }
       case "countDocuments":
       case "count":

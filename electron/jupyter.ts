@@ -21,6 +21,7 @@ interface Server {
 
 interface Kernel {
   id: string;
+  winId: number;
   server: Server;
   ws: WebSocket;
   session: string;
@@ -141,7 +142,7 @@ export async function startKernel(ctx: Ctx, root: string, name: string | null, c
   const k = await api<{ id: string; name: string }>(s, "POST", "/api/kernels", name ? { name } : {});
   const session = randomUUID();
   const ws = new WebSocket(`ws://127.0.0.1:${s.port}/api/kernels/${k.id}/channels?session_id=${session}`, { headers: { Authorization: `token ${s.token}` } });
-  const kernel: Kernel = { id: k.id, server: s, ws, session, runs: new Map(), name: k.name };
+  const kernel: Kernel = { id: k.id, winId: ctx.windowId ?? 0, server: s, ws, session, runs: new Map(), name: k.name };
   kernels.set(k.id, kernel);
   ws.on("message", (raw) => {
     let m: { header: { msg_type: string }; parent_header: { msg_id?: string }; content: Record<string, unknown>; channel?: string };
@@ -215,6 +216,29 @@ export async function shutdownKernel(id: string) {
     await api(k.server, "DELETE", `/api/kernels/${id}`);
   } catch {
     /* server sudah mati */
+  }
+}
+
+/** Hentikan semua kernel Jupyter milik satu jendela (dipakai saat reload / tutup jendela). */
+export function stopWindowJupyter(winId: number) {
+  const touchedServers = new Set<Server>();
+  for (const [id, k] of [...kernels.entries()]) {
+    if (k.winId !== winId) continue;
+    kernels.delete(id);
+    touchedServers.add(k.server);
+    try {
+      k.ws.close();
+    } catch {
+      /* abaikan */
+    }
+    void api(k.server, "DELETE", `/api/kernels/${id}`).catch(() => {});
+  }
+  for (const s of touchedServers) {
+    const stillUsed = [...kernels.values()].some((k) => k.server === s);
+    if (!stillUsed) {
+      if (servers.get(s.root) === s) servers.delete(s.root);
+      if (s.proc.exitCode === null) killTree(s.proc);
+    }
   }
 }
 

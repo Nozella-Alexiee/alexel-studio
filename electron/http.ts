@@ -125,13 +125,28 @@ function dotenv(root: string | null | undefined): Record<string, string> {
 }
 
 /** Isi {{$secret X}} dan {{$dotenv X}}; placeholder yang tidak ditemukan menggagalkan request. */
-export function fillPrivate(ctx: Ctx, s: string, env: () => Record<string, string>): string {
-  return s.replace(/\{\{\s*\$(secret|dotenv)\s+([\w.-]+)\s*\}\}/g, (_m, kind: string, name: string) => {
+export function fillPrivate(
+  ctx: Ctx,
+  s: string,
+  env: () => Record<string, string>,
+  opts?: { allowPrivate?: boolean }
+): string {
+  const re = /\{\{\s*\$(secret|dotenv)\s+([\w.-]+)\s*\}\}/g;
+  if (opts?.allowPrivate === false && re.test(s)) {
+    throw new Error("Workspace belum dipercaya: akses .env dan {{$secret}} diblokir di mode terbatas.");
+  }
+  re.lastIndex = 0;
+  return s.replace(re, (_m, kind: string, name: string) => {
     const v = kind === "secret" ? getSecret(ctx, secretKey(name)) : env()[name];
     if (v === null || v === undefined) throw new Error(kind === "secret" ? `Rahasia "${name}" belum disimpan (panel API → Rahasia).` : `${name} tidak ada di .env project.`);
     return v;
   });
 }
+
+const PRIVATE_PLACEHOLDER_RE = /\{\{\s*\$(secret|dotenv)\s+[\w.-]+\s*\}\}/;
+const SENSITIVE_REDIRECT_HEADERS = ["authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"];
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 10;
 
 const running = new Map<string, AbortController>();
 
@@ -139,10 +154,14 @@ export function cancelHttp(id: string) {
   running.get(id)?.abort();
 }
 
-export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest): Promise<HttpResponse> {
+export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { trusted?: boolean }): Promise<HttpResponse> {
+  const allowPrivate = req.trusted !== false && (!req.root || isTrustedWorkspace(ctx, req.root));
   let envCache: Record<string, string> | null = null;
-  const env = () => (envCache ??= dotenv(req.root));
-  const fill = (s: string) => fillPrivate(ctx, s, env);
+  const env = () => {
+    if (!allowPrivate) throw new Error("Workspace belum dipercaya: pembacaan .env diblokir di mode terbatas.");
+    return (envCache ??= dotenv(req.root));
+  };
+  const fill = (s: string) => fillPrivate(ctx, s, env, { allowPrivate });
   const url = fill(req.url.trim());
   let parsed: URL;
   try {
@@ -154,9 +173,12 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest): Promise<
   const method = (req.method || "GET").toUpperCase();
   if (!/^[A-Z]{3,10}$/.test(method)) throw new Error(`Method tidak valid: ${method}`);
   const headers = new Headers();
+  const secretHeaders = new Set<string>();
   for (const [k, v] of req.headers) {
-    if (!k.trim()) continue;
-    headers.append(k.trim(), fill(v));
+    const name = k.trim();
+    if (!name) continue;
+    if (PRIVATE_PLACEHOLDER_RE.test(v)) secretHeaders.add(name.toLowerCase());
+    headers.append(name, fill(v));
   }
   if (!headers.has("user-agent")) headers.set("user-agent", "AlexelStudio-HTTP/1.0");
   let body: RequestInit["body"];
@@ -172,7 +194,45 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest): Promise<
   const timer = setTimeout(() => ac.abort(new Error("timeout")), timeout);
   const t0 = performance.now();
   try {
-    const res = await fetch(parsed, { method, headers, body, signal: ac.signal, redirect: req.followRedirects === false ? "manual" : "follow" });
+    let currentUrl = parsed;
+    let currentMethod = method;
+    const currentHeaders = new Headers(headers);
+    let currentBody = body;
+    let redirected = false;
+    let res: Response;
+    for (let hops = 0; ; hops++) {
+      res = await fetch(currentUrl, { method: currentMethod, headers: currentHeaders, body: currentBody, signal: ac.signal, redirect: "manual" });
+      const loc = req.followRedirects !== false && REDIRECT_STATUSES.has(res.status) ? res.headers.get("location") : null;
+      if (!loc) break;
+      if (hops >= MAX_REDIRECTS) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error("Terlalu banyak pengalihan (redirect).");
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(loc, currentUrl);
+      } catch {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`URL redirect tidak valid: ${loc}`);
+      }
+      if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
+        await res.body?.cancel().catch(() => {});
+        throw new Error("Pengalihan ke protokol selain http/https diblokir.");
+      }
+      await res.body?.cancel().catch(() => {});
+      if (nextUrl.origin !== currentUrl.origin) {
+        for (const h of SENSITIVE_REDIRECT_HEADERS) currentHeaders.delete(h);
+        for (const h of secretHeaders) currentHeaders.delete(h);
+      }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
+        currentMethod = "GET";
+        currentBody = undefined;
+        currentHeaders.delete("content-type");
+        currentHeaders.delete("content-length");
+      }
+      currentUrl = nextUrl;
+      redirected = true;
+    }
     const chunks: Uint8Array[] = [];
     let size = 0;
     let truncated = false;
@@ -204,8 +264,8 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest): Promise<
       size,
       truncated,
       ms,
-      url: res.url || parsed.toString(),
-      redirected: res.redirected,
+      url: currentUrl.toString(),
+      redirected,
     };
   } catch (e) {
     if (ac.signal.aborted) throw new Error(ac.signal.reason instanceof Error && ac.signal.reason.message === "timeout" ? `Tidak ada respons dalam ${Math.round(timeout / 1000)} detik.` : "Request dibatalkan.", { cause: e });

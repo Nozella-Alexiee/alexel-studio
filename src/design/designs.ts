@@ -112,16 +112,53 @@ export const ACCENTS: Record<DesignId, string[]> = {
 
 const CACHE_KEY = "nozel:design";
 
+/** Hitung luminansi relatif WCAG (0..1) dari warna hex #rgb atau #rrggbb. */
+export function hexLuminance(hex: string): number | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** Hitung warna teks di atas tombol aksen (--accent-fg) dan warna teks aksen terbaca (--accent-text). */
+export function computeAccentTokens(hex: string, scheme: "dark" | "light"): { fg: string; text: string } {
+  const lum = hexLuminance(hex);
+  if (lum === null) return { fg: scheme === "light" ? "#ffffff" : "#0b0e16", text: hex };
+  const fg = lum > 0.42 ? "#111318" : "#ffffff";
+  const text =
+    scheme === "light"
+      ? lum > 0.3
+        ? `color-mix(in srgb, ${hex} 72%, #18181b)`
+        : hex
+      : lum < 0.14
+        ? `color-mix(in srgb, ${hex} 78%, #ffffff)`
+        : hex;
+  return { fg, text };
+}
+
 /** Terapkan desain ke <html> segera (dipanggil sebelum React render supaya tidak berkedip). */
 export function applyDesign(id: DesignId, accent?: string | null) {
   const root = document.documentElement;
+  const info = designById(id);
   root.dataset.design = id;
-  root.dataset.scheme = designById(id).scheme;
-  root.dataset.shell = designById(id).shell;
-  if (designById(id).penguin) root.dataset.penguin = designById(id).penguin;
+  root.dataset.scheme = info.scheme;
+  root.dataset.shell = info.shell;
+  if (info.penguin) root.dataset.penguin = info.penguin;
   else delete root.dataset.penguin;
   if (accent) root.style.setProperty("--accent", accent);
   else root.style.removeProperty("--accent");
+  const effectiveHex = accent || info.swatch.accent;
+  const { fg, text } = computeAccentTokens(effectiveHex, info.scheme);
+  root.style.setProperty("--accent-fg", fg);
+  root.style.setProperty("--accent-text", text);
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({ id, accent: accent ?? null }));
   } catch {

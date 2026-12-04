@@ -5,7 +5,7 @@
 import type { ClaudePermMode } from "../lib/types";
 import { tl } from "../i18n";
 
-export type AgentId = "claude" | "codex" | "gemini" | "antigravity" | "acp";
+export type AgentId = "claude" | "codex" | "gemini" | "antigravity" | "acp" | "byok";
 
 export interface AgentMode {
   id: string;
@@ -101,6 +101,14 @@ export const AGENTS: AgentInfo[] = [
     vendor: "Agent Client Protocol",
     description: tl("Agen lain yang mendukung Agent Client Protocol. Atur perintahnya di Pengaturan."),
     caps: { models: true, effort: false, modes: [], history: false, images: false },
+  },
+  {
+    id: "byok",
+    name: tl("BYOK / Local LLM"),
+    short: "BYOK",
+    vendor: "OpenAI / Anthropic / Gemini / Ollama",
+    description: tl("Gunakan API key sendiri (OpenRouter, DeepSeek, OpenAI, Anthropic, Gemini) atau model lokal (Ollama / LM Studio)."),
+    caps: { models: true, effort: false, modes: CLAUDE_MODES, history: true, images: true },
   },
 ];
 

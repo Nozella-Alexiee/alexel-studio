@@ -7,7 +7,21 @@ const dialogMock = vi.hoisted(() => ({
   }),
 }));
 vi.mock("electron", () => ({ BrowserWindow: class {}, WebContentsView: class {}, session: {}, ipcMain: { on: vi.fn() }, dialog: dialogMock }));
-const { normalizeUrl, answerDialog, destroyBrowser, _test } = await import("./browser");
+const {
+  normalizeUrl,
+  answerDialog,
+  destroyBrowser,
+  recordConsoleEntry,
+  recordNetworkFailure,
+  browserTelemetry,
+  getActiveBrowserTelemetry,
+  browserCapture,
+  captureActiveBrowser,
+  browserInspectMode,
+  browserClearTelemetry,
+  handleInspectedMessage,
+  _test,
+} = await import("./browser");
 
 describe("browser", () => {
   it("menormalkan alamat", () => {
@@ -87,5 +101,111 @@ describe("dialog halaman di tab browser", () => {
     await done;
     expect(signal?.aborted).toBe(true);
     expect(e.returnValue).toBe(false);
+  });
+});
+
+describe("telemetri browser, inspect element & capture (@browser)", () => {
+  const setupTab = (tabId: number, wcId: number, tag: string) => {
+    _test.views.clear();
+    const events: { event: string; payload: unknown }[] = [];
+    const executeJavaScript = vi.fn().mockResolvedValue(true);
+    const capturePage = vi.fn().mockResolvedValue({
+      toDataURL: () => "data:image/png;base64,AAAA",
+      getSize: () => ({ width: 1280, height: 800 }),
+    });
+    const wc = {
+      id: wcId,
+      isDestroyed: () => false,
+      close: vi.fn(),
+      getURL: () => "http://localhost:5173/dashboard",
+      getTitle: () => "Dashboard App",
+      executeJavaScript,
+      capturePage,
+    };
+    _test.views.set(tabId, {
+      view: { webContents: wc } as never,
+      win: { contentView: { removeChildView: vi.fn() } } as never,
+      visible: true,
+      tag,
+      ctx: { emit: (event: string, payload: unknown) => events.push({ event, payload }) } as never,
+      dialogs: new Set(),
+      console: [],
+      network: [],
+      inspected: null,
+      inspectMode: false,
+      inspectToken: null,
+      lastActiveAt: Date.now(),
+    });
+    return { events, executeJavaScript, capturePage };
+  };
+
+  it("merekam ring-buffer console & network error maksimal 50 entri dan bisa dibersihkan", () => {
+    setupTab(20, 201, "nozel:browser:t20");
+    for (let i = 0; i < 60; i++) {
+      recordConsoleEntry(20, { level: "error", message: `err-${i}`, ts: i });
+      recordNetworkFailure(20, { url: `http://localhost/api/${i}`, status: 500, method: "GET", ts: i });
+    }
+    const tel = browserTelemetry("nozel:browser:t20");
+    expect(tel.url).toBe("http://localhost:5173/dashboard");
+    expect(tel.title).toBe("Dashboard App");
+    expect(tel.console).toHaveLength(50);
+    expect(tel.console[0].message).toBe("err-10");
+    expect(tel.network).toHaveLength(50);
+    expect(tel.network[49].url).toBe("http://localhost/api/59");
+
+    const activeTel = getActiveBrowserTelemetry();
+    expect(activeTel?.title).toBe("Dashboard App");
+
+    browserClearTelemetry(20);
+    const cleared = browserTelemetry(20);
+    expect(cleared.console).toEqual([]);
+    expect(cleared.network).toEqual([]);
+    expect(cleared.inspected).toBeNull();
+    destroyBrowser(20);
+  });
+
+  it("mode inspect memvalidasi token nonce sebelum menyimpan elemen hasil inspect", async () => {
+    const { events, executeJavaScript } = setupTab(21, 202, "nozel:browser:t21");
+    const res = await browserInspectMode("21", true);
+    expect(res).toEqual({ ok: true });
+    expect(executeJavaScript).toHaveBeenCalledTimes(1);
+    const entry = _test.views.get(21)!;
+    const token = entry.inspectToken!;
+    expect(token).toBeTruthy();
+
+    // Token salah ditolak
+    expect(handleInspectedMessage(202, "wrong-token", { selector: "div", tag: "div", text: "x", rect: { x: 0, y: 0, width: 10, height: 10 }, styles: {} })).toBe(false);
+    expect(browserTelemetry(21).inspected).toBeNull();
+
+    // Token cocok diterima dan menyiarkan event inspected
+    const accepted = handleInspectedMessage(202, token, {
+      selector: "#save-btn",
+      tag: "button",
+      text: "Simpan",
+      rect: { x: 12, y: 24, width: 100, height: 32 },
+      styles: { color: "rgb(255, 255, 255)", display: "inline-flex" },
+    });
+    expect(accepted).toBe(true);
+    expect(browserTelemetry(21).inspected).toMatchObject({ selector: "#save-btn", tag: "button", text: "Simpan" });
+    expect(events.some((e) => (e.payload as { type?: string }).type === "inspected")).toBe(true);
+
+    // Nonaktifkan inspect mode berjalan bersih
+    await browserInspectMode("21", false);
+    destroyBrowser(21);
+  });
+
+  it("browserCapture & captureActiveBrowser mengembalikan dataUrl dan dimensi viewport", async () => {
+    setupTab(22, 203, "nozel:browser:t22");
+    const cap = await browserCapture("nozel:browser:t22");
+    expect(cap).toEqual({ dataUrl: "data:image/png;base64,AAAA", width: 1280, height: 800 });
+    const activeCap = await captureActiveBrowser();
+    expect(activeCap).toEqual({
+      dataUrl: "data:image/png;base64,AAAA",
+      width: 1280,
+      height: 800,
+      url: "http://localhost:5173/dashboard",
+      title: "Dashboard App",
+    });
+    destroyBrowser(22);
   });
 });

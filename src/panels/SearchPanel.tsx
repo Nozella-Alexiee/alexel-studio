@@ -151,7 +151,7 @@ async function searchAll(q: string, o: Parameters<typeof api.search>[2]): Promis
   const roots = A.workspaceRoots();
   const results = await Promise.all(roots.map((r) => api.search(r, q, o)));
   if (results.length === 1) return results[0];
-  const name = (r: string) => r.split("/").pop() ?? r;
+  const name = (r: string) => basename(r) || r;
   return {
     // Path relatif diberi awalan nama folder supaya jelas asalnya.
     matches: results.flatMap((x, i) => (i === 0 ? x.matches : x.matches.map((m) => ({ ...m, rel: `${name(roots[i])}/${m.rel}` })))),
@@ -270,7 +270,12 @@ export default function SearchPanel() {
       const dirtyOpen = files.filter((f) => useStore.getState().tabs[f]?.dirty);
       if (dirtyOpen.length) return toast(tl("Simpan dulu berkas yang sedang diedit sebelum mengganti."), "error");
       const n = await api.replace(files, q, rep, opts);
-      toast(`${n} kecocokan diganti`, "success");
+      await Promise.all(
+        files
+          .filter((f) => docs.getDoc(f) && !useStore.getState().tabs[f]?.dirty)
+          .map((f) => docs.reloadFromDisk(f).catch(() => {}))
+      );
+      toast(tl("{n} kecocokan diganti", { n }), "success");
       setRes(openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include }));
     } catch (e) {
       toast(tl(errMsg(e)), "error");
@@ -332,8 +337,8 @@ export default function SearchPanel() {
             <button className="search-file-head" onClick={() => setCollapsed((c) => ({ ...c, [path]: !c[path] }))}>
               {collapsed[path] ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
               <FileIcon filename={ms[0].rel} size={14} />
-              <span className="search-file-name">{ms[0].rel.split("/").pop()}</span>
-              <span className="search-file-dir">{ms[0].rel.split("/").slice(0, -1).join("/")}</span>
+              <span className="search-file-name">{basename(ms[0].rel)}</span>
+              <span className="search-file-dir">{ms[0].rel.split(/[\\/]/).slice(0, -1).join("/")}</span>
               <span className="count-badge">{ms.length}</span>
             </button>
             {!collapsed[path] &&

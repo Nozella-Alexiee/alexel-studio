@@ -1,7 +1,8 @@
-import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert } from "lucide-react";
+import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, Sparkles } from "lucide-react";
 import { Kepi } from "../components/CrabMascot";
 import { DebugToolbar } from "../components/DebugToolbar";
 import { agentInfo } from "../agents/registry";
+import { useAgentSessions } from "../claude/claude";
 import React, { Suspense, lazy, useEffect, useState } from "react";
 import * as A from "../app/actions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -12,9 +13,10 @@ import { DESIGNS, designById } from "../design/designs";
 import { EditorActions, EditorBody, TabStrip } from "../editor/EditorGroup";
 import * as docs from "../editor/documents";
 import { api } from "../lib/ipc";
+import { basename, dirname, shortenHome } from "../lib/paths";
 import type { Footprint } from "../lib/types";
 import { FileTree, ExplorerHeader } from "../panels/Explorer";
-import { activeTab, isSaver, setLayout, setState, useLayout, useSaver, useStore } from "../state/store";
+import { activeTab, isSaver, setLayout, setState, useLayout, useSaver, useStore, type Settings } from "../state/store";
 import { tl } from "../i18n";
 import { ExtStatusItems } from "../exthost/StatusItems";
 
@@ -112,36 +114,70 @@ function useWindowWidth() {
 }
 
 /** Editor minimal selebar ini; sisanya dibagi ke sidebar & panel kanan. */
-const MIN_EDITOR = 420;
+const MIN_EDITOR = 340;
 
 /**
  * Lebar sidebar/panel kanan yang benar-benar dipakai: ukuran tersimpan dikecilkan seperlunya agar
- * editor tetap terlihat di jendela sempit, dan panel kanan disembunyikan bila tetap tidak muat.
+ * editor tetap terlihat di jendela sempit. Pada layar < 960px, membuka panel AI otomatis melipat
+ * sidebar kiri dan menyinkronkan state Zustand agar tombol toggle tidak desync.
  */
 export function useFitLayout(rail: number) {
   const l = useLayout();
   const w = useWindowWidth();
-  let side = l.sidebar ? l.sidebarW : 0;
-  let right = l.right ? l.rightW : 0;
+  const clampSide = (v: number) => Math.max(170, Math.min(520, v));
+  const clampRight = (v: number) => Math.max(240, Math.min(640, v));
+  let showSide = l.sidebar;
   let showRight = l.right;
+  let side = showSide ? clampSide(l.sidebarW) : 0;
+  let right = showRight ? clampRight(l.rightW) : 0;
   const room = w - rail - MIN_EDITOR;
+
+  if (w < 960 && showSide && showRight) {
+    // Prioritaskan panel AI kanan pada jendela sempit: lipat sidebar kiri.
+    showSide = false;
+    side = 0;
+  }
   if (side + right > room) {
-    right = Math.max(240, room - side);
-    if (side + right > room) side = Math.max(170, room - right);
+    if (showRight) right = Math.max(240, Math.min(right, room - side));
+    if (side + right > room && showSide) side = Math.max(170, Math.min(side, room - right));
     if (side + right > room) {
-      showRight = false;
-      right = 0;
-      side = Math.min(side, Math.max(170, room));
+      if (showSide && showRight) {
+        showSide = false;
+        side = 0;
+        right = Math.max(240, Math.min(right, room));
+      }
+      if (side + right > room) {
+        showRight = false;
+        right = 0;
+        if (showSide) side = Math.min(side, Math.max(170, room));
+      }
     }
   }
-  return { ...l, right: showRight, sidebarW: l.sidebar ? side : l.sidebarW, rightW: showRight ? right : l.rightW };
+
+  // Sinkronkan state Zustand jika useFitLayout harus menutup panel karena layar sempit.
+  useEffect(() => {
+    if (showSide !== l.sidebar || showRight !== l.right) {
+      setLayout({ sidebar: showSide, right: showRight });
+    }
+  }, [showSide, showRight, l.sidebar, l.right]);
+
+  return {
+    ...l,
+    sidebar: showSide,
+    right: showRight,
+    sidebarW: showSide ? Math.round(side) : clampSide(l.sidebarW),
+    rightW: showRight ? Math.round(right) : clampRight(l.rightW),
+  };
 }
 
 /** Resizer untuk sidebar kiri / panel kanan / panel bawah yang menyimpan ukuran ke layout desain aktif. */
 export function SideResizer({ side }: { side: "left" | "right" | "bottom" }) {
   const l = useLayout();
-  if (side === "left") return <Resizer axis="x" value={l.sidebarW} min={170} max={520} onChange={(v) => setLayout({ sidebarW: v })} />;
-  if (side === "right") return <Resizer axis="x" value={l.rightW} min={240} max={640} invert onChange={(v) => setLayout({ rightW: v })} />;
+  const w = useWindowWidth();
+  const maxLeft = Math.min(520, Math.max(220, Math.round(w * 0.44)));
+  const maxRight = Math.min(640, Math.max(280, Math.round(w * 0.54)));
+  if (side === "left") return <Resizer axis="x" value={Math.min(l.sidebarW, maxLeft)} min={170} max={maxLeft} onChange={(v) => setLayout({ sidebarW: Math.max(170, Math.min(maxLeft, v)) })} />;
+  if (side === "right") return <Resizer axis="x" value={Math.min(l.rightW, maxRight)} min={240} max={maxRight} invert onChange={(v) => setLayout({ rightW: Math.max(240, Math.min(maxRight, v)) })} />;
   return <Resizer axis="y" value={l.panelH} min={110} max={Math.round(window.innerHeight * 0.75)} invert onChange={(v) => setLayout({ panelH: v })} />;
 }
 
@@ -170,7 +206,7 @@ export function openProjectMenu(e: React.MouseEvent) {
   const { root, recents } = useStore.getState();
   const others = recents.filter((r) => r !== root).slice(0, 8);
   openMenu(e, [
-    ...others.map((r) => ({ label: r.split("/").pop() ?? r, keys: r.replace(/^\/Users\/[^/]+/, "~").split("/").slice(0, -1).join("/"), run: () => void A.openProject(r) })),
+    ...others.map((r) => ({ label: basename(r) || r, keys: shortenHome(dirname(r)), run: () => void A.openProject(r) })),
     ...(others.length ? [{ label: "", separator: true }] : []),
     { label: tl("Buka folder…"), keys: "Mod+O", run: () => void A.openProjectDialog() },
     ...(root ? [{ label: tl("Tutup folder"), run: () => void A.closeProject() }] : []),
@@ -242,10 +278,15 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
   const running = useStore((s) => s.terminals.filter((t) => t.kind !== "shell" && t.status === "running").length);
   const claude = useStore((s) => s.claude);
   const agent = useStore((s) => s.settings.agent);
+  const byokProfileName = useAgentSessions((s) => s.byokProfileName);
+  const ghostComplete = useStore((s) => (s.settings as Settings & { ghostComplete?: boolean }).ghostComplete ?? true);
   const showRes = useStore((s) => s.settings.showResources);
   const fp = useFootprint(showRes);
   const doc = tab?.kind === "text" ? docs.getDoc(tab.id) : null;
   const zen = variant === "zen";
+  const info = agentInfo(agent);
+  const agentShort = agent === "byok" && byokProfileName ? byokProfileName : info.short;
+  const agentFull = agent === "byok" && byokProfileName ? `BYOK (${byokProfileName})` : info.name;
 
   return (
     <footer className={`statusbar sb-${variant}`} role="contentinfo">
@@ -339,9 +380,19 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
           <Cpu size={12} aria-hidden /> {Math.round(fp.core_mb)} MB{!zen && ` · ${fp.cpu_percent}%`}
         </span>
       )}
+      {tab?.kind === "text" && (
+        <button
+          className={`status-item sb-fim ${ghostComplete ? "is-on" : "is-off"}`}
+          onClick={() => A.updateSettings({ ghostComplete: !ghostComplete } as Partial<Settings>)}
+          title={ghostComplete ? tl("AI Ghost-Text aktif (klik untuk matikan)") : tl("AI Ghost-Text mati (klik untuk aktifkan)")}
+          aria-pressed={ghostComplete}
+        >
+          <Sparkles size={11} aria-hidden /> {!zen && "FIM"}
+        </button>
+      )}
       {!zen && (
-        <button className={`status-item sb-claude ${agent !== "claude" || claude?.installed ? "" : "is-off"}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")}: ${agentInfo(agent).name}`}>
-          <Kepi size={14} /> {agentInfo(agent).short}
+        <button className={`status-item sb-claude ${agent !== "claude" || claude?.installed ? "" : "is-off"}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")}: ${agentFull}`}>
+          <Kepi size={14} /> {agentShort}
         </button>
       )}
       {variant !== "studio" && <DesignButton compact={zen} />}

@@ -1,7 +1,7 @@
 // Driver agen BYOK & Local LLM (OpenAI-compatible / Ollama / LM Studio / OpenRouter,
 // Anthropic Messages API, Google Gemini REST API). Mendukung loop pemanggilan alat penuh
-// (Read, Write, Edit, Bash, Glob, Grep + MCP tools) dengan event stream-json & kartu izin
-// yang kompatibel dengan panel chat & checkpoint Alexel Studio.
+// (Read, Write, Edit, Bash, Glob, Grep, GetDiagnostics, TodoWrite, Task, Browser* + MCP tools)
+// dengan event stream-json, Prompt Caching, Context Compaction, & kartu izin yang aman.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -36,6 +36,44 @@ export interface ByokConfig {
   profiles: ByokProfile[];
 }
 
+export interface WorkspaceDiagnostic {
+  file: string;
+  line: number;
+  col?: number;
+  severity: "error" | "warning" | "info" | "hint";
+  message: string;
+  source?: string;
+}
+
+export interface TodoItem {
+  id: string;
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+}
+
+export interface BrowserCaptureResult {
+  url?: string;
+  title?: string;
+  dataUrl?: string;
+  base64?: string;
+  mediaType?: string;
+  width?: number;
+  height?: number;
+  error?: string;
+}
+
+export interface BrowserTelemetryResult {
+  url?: string;
+  console?: { level: string; message: string; source?: string; line?: number; time?: number }[];
+  network?: { url: string; method?: string; status?: number; error?: string; time?: number }[];
+  inspected?: Record<string, unknown> | null;
+}
+
+export interface BrowserBridge {
+  capture: (opts?: { tabId?: string; fullPage?: boolean; windowId?: number }) => Promise<BrowserCaptureResult>;
+  telemetry: (opts?: { tabId?: string; limit?: number; windowId?: number }) => Promise<BrowserTelemetryResult>;
+}
+
 export const DEFAULT_BYOK_PROFILES: ByokProfile[] = [
   { id: "ollama", name: "Ollama (Local)", provider: "openai", baseUrl: "http://localhost:11434/v1", model: "qwen2.5-coder:7b", requiresKey: false },
   { id: "lmstudio", name: "LM Studio (Local)", provider: "openai", baseUrl: "http://localhost:1234/v1", model: "local-model", requiresKey: false },
@@ -50,11 +88,95 @@ const VALID_KEY = /^[A-Za-z0-9-]{1,80}$/;
 const MAX_TOOL_TURNS = 25;
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_TOOL_OUT = 24_000;
-const DANGEROUS_CMD_RE = /(?:^|[;&|\s])(?:sudo|mkfs|shutdown|reboot|halt|poweroff|dd\s+if=|rm\s+-[a-z]*rf?\s+\/(?:\s|$)|:\(\)\s*\{)/i;
+const PRUNE_KEEP_RECENT_TURNS = 4;
+const PRUNE_MAX_OLD_CHARS = 1600;
+
+export const DANGEROUS_CMD_RE = new RegExp(
+  [
+    // Privilege escalation, disk/system formatting, power, fork bombs
+    String.raw`(?:^|[;&|\s])(?:sudo|mkfs(?:\.\w+)?|shutdown|reboot|halt|poweroff|diskpart|bcdedit|cipher\s+/w)\b`,
+    String.raw`(?:^|[;&|\s])dd\s+if=`,
+    String.raw`:\(\)\s*\{`,
+    // Destructive Unix rm targeting root, glob *, home ~, $HOME, ., ..
+    String.raw`(?:^|[;&|\s])rm\s+(?:-[a-z]*[rf][a-z]*\s+){1,3}(?:--\s+)?(?:/(?:\s|$|\*)|\*|~(?:/|\s|$)|\$HOME(?:/|\s|$)|\.\.?(?:/|\s|$))`,
+    String.raw`(?:^|[;&|\s])rm\s+[^\n]*(?:--recursive[^\n]*--force|--force[^\n]*--recursive)[^\n]*(?:/(?:\s|$|\*)|\*|~|\$HOME|\.\.?(?:/|\s|$))`,
+    // Destructive git operations
+    String.raw`(?:^|[;&|\s])git\s+reset\s+--hard\b`,
+    String.raw`(?:^|[;&|\s])git\s+clean\s+(?:[^\n]*-[a-z]*f[a-z]*d|[^\n]*-[a-z]*d[a-z]*f|[^\n]*-f\s+[^\n]*-d|[^\n]*-d\s+[^\n]*-f)`,
+    // Remote script piping to shell
+    String.raw`(?:^|[;&|\s])(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b`,
+    // Windows destructive commands (cmd.exe & PowerShell)
+    String.raw`(?:^|[;&|\s])(?:rmdir|rd)\s+[^\n]*\/s\b`,
+    String.raw`(?:^|[;&|\s])(?:del|erase)\s+(?:[^\n]*\/f[^\n]*\/s|[^\n]*\/s[^\n]*\/f)\b`,
+    String.raw`(?:^|[;&|\s])format(?:\.com)?\s+(?:[a-z]:|\/)|(?:^|[;&|\s])format-volume\b`,
+    String.raw`(?:^|[;&|\s])(?:remove-item|ri|rm|del)\b(?:[^\n]*-recurse[^\n]*-force|[^\n]*-force[^\n]*-recurse)`,
+    String.raw`(?:^|[;&|\s])reg\s+delete\b`,
+  ].join("|"),
+  "i"
+);
+
+export function isDangerousCommand(command: string): boolean {
+  return !!command && DANGEROUS_CMD_RE.test(command);
+}
+
+export function isOpenAiReasoningModel(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  const base = m.includes("/") ? m.slice(m.lastIndexOf("/") + 1) : m;
+  return /^(?:o1|o3|o4)(?:$|-)|^gpt-5(?:$|-|\.)/.test(base);
+}
 
 const byokConfigPath = (ctx: Ctx) => path.join(ctx.userData, "byok.json");
 const secretKey = (profileId: string) => `byok:${profileId}`;
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
+
+// ---------------- Diagnostics & Browser Bridge Stores ----------------
+
+const diagnosticsByRoot = new Map<string, WorkspaceDiagnostic[]>();
+let browserBridge: BrowserBridge | null = null;
+
+function normRootKey(root: string): string {
+  const resolved = path.resolve(root);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function setWorkspaceDiagnostics(root: string, items: WorkspaceDiagnostic[]): void {
+  if (!root) return;
+  const key = normRootKey(root);
+  diagnosticsByRoot.set(
+    key,
+    (Array.isArray(items) ? items : []).map((d) => ({
+      file: String(d.file ?? ""),
+      line: Math.max(1, Number(d.line) || 1),
+      ...(typeof d.col === "number" ? { col: Math.max(1, d.col) } : {}),
+      severity: d.severity === "error" || d.severity === "warning" || d.severity === "info" || d.severity === "hint" ? d.severity : "error",
+      message: String(d.message ?? ""),
+      ...(d.source ? { source: String(d.source) } : {}),
+    }))
+  );
+}
+
+export function getWorkspaceDiagnostics(root: string, file?: string): WorkspaceDiagnostic[] {
+  if (!root) return [];
+  const key = normRootKey(root);
+  const all = diagnosticsByRoot.get(key) ?? [];
+  if (!file || !file.trim()) return all.slice();
+  const absTarget = path.resolve(root, file.trim());
+  const relTarget = path.relative(path.resolve(root), absTarget).split(path.sep).join("/");
+  const norm = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const wantAbs = norm(absTarget);
+  const wantRel = norm(relTarget);
+  return all.filter((d) => {
+    const dAbs = norm(path.resolve(root, d.file));
+    const dRel = norm(d.file.replace(/\\/g, "/").replace(/^\.\//, ""));
+    return dAbs === wantAbs || dRel === wantRel;
+  });
+}
+
+export function registerBrowserBridge(bridge: BrowserBridge | null): void {
+  browserBridge = bridge;
+}
+
+// ---------------- Config & Secrets ----------------
 
 export function sanitizeByokProfile(raw: Partial<ByokProfile>): ByokProfile | null {
   if (!raw || typeof raw !== "object") return null;
@@ -130,9 +252,9 @@ export function getByokPublicConfig(ctx: Ctx) {
   };
 }
 
-function resolveProfileAndKey(ctx: Ctx, rawCfg?: Record<string, unknown>): { profile: ByokProfile; apiKey: string | null } {
+export function resolveByokProfileAndKey(ctx: Ctx, rawCfg?: Record<string, unknown>): { profile: ByokProfile; apiKey: string | null } {
   const stored = loadByokConfig(ctx);
-  const reqId = typeof rawCfg?.profileId === "string" ? rawCfg.profileId : stored.activeProfileId;
+  const reqId = typeof rawCfg?.profileId === "string" && rawCfg.profileId ? rawCfg.profileId : stored.activeProfileId;
   let profile = stored.profiles.find((p) => p.id === reqId) ?? stored.profiles[0];
   if (rawCfg?.profile && typeof rawCfg.profile === "object") {
     const custom = sanitizeByokProfile(rawCfg.profile as Partial<ByokProfile>);
@@ -147,7 +269,7 @@ function resolveProfileAndKey(ctx: Ctx, rawCfg?: Record<string, unknown>): { pro
 }
 
 export async function byokStatus(ctx: Ctx, cfg?: Record<string, unknown>): Promise<AgentStatus> {
-  const { profile, apiKey } = resolveProfileAndKey(ctx, cfg);
+  const { profile, apiKey } = resolveByokProfileAndKey(ctx, cfg);
   if (profile.requiresKey && !apiKey) {
     return {
       installed: true,
@@ -173,7 +295,7 @@ export async function byokStatus(ctx: Ctx, cfg?: Record<string, unknown>): Promi
 }
 
 export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>): Promise<{ value: string; displayName: string; description?: string }[]> {
-  const { profile, apiKey } = resolveProfileAndKey(ctx, rawCfg);
+  const { profile, apiKey } = resolveByokProfileAndKey(ctx, rawCfg);
   const out = new Map<string, { value: string; displayName: string; description?: string }>();
   const add = (id: string, name?: string, desc?: string) => {
     if (id && !out.has(id)) out.set(id, { value: id, displayName: name || id, ...(desc ? { description: desc } : {}) });
@@ -230,7 +352,7 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
 
 export async function testByokConnection(ctx: Ctx, rawCfg?: Record<string, unknown>): Promise<{ ok: boolean; latencyMs: number; model: string; error?: string }> {
   const started = Date.now();
-  const { profile, apiKey } = resolveProfileAndKey(ctx, rawCfg);
+  const { profile, apiKey } = resolveByokProfileAndKey(ctx, rawCfg);
   if (profile.requiresKey && !apiKey) return { ok: false, latencyMs: 0, model: profile.model, error: "API key belum diatur." };
   try {
     const text = await runCompletionOnce(profile, apiKey, "Reply with OK.", [], { maxTokens: 16 });
@@ -250,11 +372,12 @@ interface ToolCallItem {
   id: string;
   name: string;
   input: Record<string, unknown>;
+  thoughtSignature?: string;
 }
 
-type CanonicalMsg =
+export type CanonicalMsg =
   | { role: "user"; parts: ContentPart[] }
-  | { role: "assistant"; text: string; toolCalls: ToolCallItem[] }
+  | { role: "assistant"; text: string; thinking?: string; thoughtSignature?: string; toolCalls: ToolCallItem[] }
   | { role: "tool_result"; toolCallId: string; name: string; content: string; isError: boolean };
 
 interface ToolSchema {
@@ -263,7 +386,7 @@ interface ToolSchema {
   parameters: Record<string, unknown>;
 }
 
-const READ_ONLY_TOOLS: ToolSchema[] = [
+const SUBAGENT_READ_ONLY_TOOLS: ToolSchema[] = [
   {
     name: "Read",
     description: "Read a UTF-8 text file from the workspace with optional line offset and limit.",
@@ -301,6 +424,82 @@ const READ_ONLY_TOOLS: ToolSchema[] = [
         case_sensitive: { type: "boolean", description: "Case-sensitive search (default false)." },
       },
       required: ["pattern"],
+    },
+  },
+  {
+    name: "GetDiagnostics",
+    description: "Read current LSP and Problems diagnostics for the workspace or a specific file.",
+    parameters: {
+      type: "object",
+      properties: {
+        file_path: { type: "string", description: "Optional file path to filter diagnostics." },
+        severity: { type: "string", enum: ["all", "error", "warning"], description: "Severity filter (default 'all')." },
+      },
+    },
+  },
+];
+
+const READ_ONLY_TOOLS: ToolSchema[] = [
+  ...SUBAGENT_READ_ONLY_TOOLS,
+  {
+    name: "TodoWrite",
+    description: "Create or update the structured task checklist rendered as a live progress card in the UI.",
+    parameters: {
+      type: "object",
+      properties: {
+        todos: {
+          type: "array",
+          description: "Ordered list of task items.",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "Unique short task identifier." },
+              content: { type: "string", description: "Clear task description." },
+              status: { type: "string", enum: ["pending", "in_progress", "completed"], description: "Current task status." },
+            },
+            required: ["id", "content", "status"],
+          },
+        },
+      },
+      required: ["todos"],
+    },
+  },
+  {
+    name: "Task",
+    description: "Launch an isolated read-only sub-agent (Read, Glob, Grep, GetDiagnostics) to research code in parallel without cluttering the main conversation context.",
+    parameters: {
+      type: "object",
+      properties: {
+        description: { type: "string", description: "Short 3-5 word summary of the sub-agent task." },
+        prompt: { type: "string", description: "Detailed read-only research instructions." },
+        max_turns: { type: "number", description: "Maximum tool steps for the sub-agent (default 8, max 12)." },
+      },
+      required: ["prompt"],
+    },
+  },
+];
+
+const BROWSER_TOOLS: ToolSchema[] = [
+  {
+    name: "BrowserScreenshot",
+    description: "Capture a screenshot and metadata of the active embedded Alexel Studio browser tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        tab_id: { type: "string", description: "Optional browser tab ID." },
+        full_page: { type: "boolean", description: "Capture full page if supported." },
+      },
+    },
+  },
+  {
+    name: "BrowserLogs",
+    description: "Read recent console errors/warnings, failed network requests, and inspected element info from the embedded browser tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        tab_id: { type: "string", description: "Optional browser tab ID." },
+        limit: { type: "number", description: "Max log entries to return (default 50)." },
+      },
     },
   },
 ];
@@ -358,18 +557,99 @@ function stripUnsupportedGeminiSchema(schema: unknown): unknown {
   return out;
 }
 
+// ---------------- History Hygiene & Pruning ----------------
+
+/** Ensures every assistant toolCall has a matching tool_result and merges adjacent user turns. */
+export function reconcileHistory(messages: CanonicalMsg[]): CanonicalMsg[] {
+  const repaired: CanonicalMsg[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "assistant") {
+      if (!m.text && !m.toolCalls.length) continue;
+      repaired.push(m);
+      if (m.toolCalls.length) {
+        const seen = new Set<string>();
+        let j = i + 1;
+        while (j < messages.length && messages[j].role === "tool_result") {
+          const tr = messages[j] as Extract<CanonicalMsg, { role: "tool_result" }>;
+          seen.add(tr.toolCallId);
+          repaired.push(tr);
+          j++;
+        }
+        for (const tc of m.toolCalls) {
+          if (!seen.has(tc.id)) {
+            repaired.push({
+              role: "tool_result",
+              toolCallId: tc.id,
+              name: tc.name,
+              content: "[Cancelled: execution interrupted]",
+              isError: true,
+            });
+          }
+        }
+        i = j - 1;
+      }
+    } else if (m.role === "user") {
+      const prev = repaired[repaired.length - 1];
+      if (prev?.role === "user") {
+        repaired[repaired.length - 1] = { role: "user", parts: [...prev.parts, ...m.parts] };
+      } else {
+        repaired.push(m);
+      }
+    } else {
+      // Orphan tool_result without preceding assistant tool call: drop safely
+      const prev = repaired[repaired.length - 1];
+      if (prev && (prev.role === "tool_result" || (prev.role === "assistant" && prev.toolCalls.length > 0))) {
+        repaired.push(m);
+      }
+    }
+  }
+  return repaired;
+}
+
+/** Prunes oversized tool outputs older than `keepRecentTurns` assistant turns to save prompt tokens. */
+export function pruneOldToolOutputs(
+  messages: CanonicalMsg[],
+  keepRecentTurns = PRUNE_KEEP_RECENT_TURNS,
+  maxOldChars = PRUNE_MAX_OLD_CHARS
+): CanonicalMsg[] {
+  let assistantTurns = 0;
+  const turnIndices = new Set<number>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "assistant") {
+      assistantTurns++;
+      if (assistantTurns <= keepRecentTurns) turnIndices.add(i);
+    }
+  }
+  // Find the earliest index considered "recent"
+  let recentCutoff = messages.length;
+  for (const idx of turnIndices) if (idx < recentCutoff) recentCutoff = idx;
+
+  return messages.map((m, idx) => {
+    if (m.role !== "tool_result" || idx >= recentCutoff || m.content.length <= maxOldChars) return m;
+    const headLen = Math.min(600, Math.floor(maxOldChars * 0.55));
+    const tailLen = Math.min(300, Math.floor(maxOldChars * 0.25));
+    const omitted = m.content.length - headLen - tailLen;
+    if (omitted <= 64) return m;
+    const pruned = `${m.content.slice(0, headLen)}\n... [pruned ${omitted} chars of older ${m.name} output] ...\n${m.content.slice(-tailLen)}`;
+    return { ...m, content: pruned };
+  });
+}
+
 // ---------------- Sesi & riwayat ----------------
 
 interface ApprovalWaiter {
-  resolve: (r: { allowed: boolean; reason?: string }) => void;
+  resolve: (r: { allowed: boolean; reason?: string; updatedInput?: Record<string, unknown> }) => void;
 }
 
 interface ByokSession {
   id: string;
   cwd: string;
   mode: string;
+  allowDangerous: boolean;
   profile: ByokProfile;
   messages: CanonicalMsg[];
+  todos: TodoItem[];
   alwaysAllowed: Set<string>;
   approvals: Map<string, ApprovalWaiter>;
   abort: AbortController | null;
@@ -381,6 +661,10 @@ interface ByokSession {
 const sessions = new Map<string, ByokSession>();
 const warmSeq = new Map<string, number>();
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
+
+export function getSessionTodos(key: string): TodoItem[] {
+  return (sessions.get(key)?.todos ?? []).map((t) => ({ ...t }));
+}
 
 function byokSessionDir(ctx: Ctx, cwd: string) {
   return path.join(ctx.userData, "byok-sessions", hash(path.resolve(cwd || os.homedir())));
@@ -471,7 +755,7 @@ function loadCanonicalFromHistory(ctx: Ctx, cwd: string, id: string): CanonicalM
       /* abaikan */
     }
   }
-  return msgs;
+  return reconcileHistory(msgs);
 }
 
 // ---------------- Eksekusi alat & izin ----------------
@@ -510,6 +794,59 @@ function resolveToolPath(cwd: string, rawPath: unknown): string {
   return path.resolve(cwd, rawPath.trim());
 }
 
+const MCP_MUTATING_RE = /(?:^|[_.\-\s])(write|create|delete|remove|rm|drop|update|edit|patch|put|post|insert|upsert|exec|execute|run|shell|cmd|bash|eval|send|publish|deploy|push|merge|commit|reset|kill|stop|start|restart|modify|set|add|append|truncate|rename|move|chmod|chown|install|uninstall|apply|migrate)(?:$|[_.\-\s])/i;
+const MCP_READONLY_RE = /^(?:get|list|read|search|find|query|describe|inspect|show|fetch|check|status|diff|log|logs|count|stat|view|lookup|resolve|health|ping)(?:$|[._-])/i;
+
+export function isMcpToolReadOnly(mcpTarget: DiscoveredMcpTool): boolean {
+  const ann = (mcpTarget.tool as { annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }).annotations;
+  if (ann?.destructiveHint === true) return false;
+  if (ann?.readOnlyHint === false) return false;
+  if (ann?.readOnlyHint === true) return true;
+  const name = mcpTarget.tool.name ?? "";
+  if (MCP_MUTATING_RE.test(name)) return false;
+  return MCP_READONLY_RE.test(name);
+}
+
+const SHELL_CHAIN_RE = /[;&|`\n\r<>]|\$\(/;
+const TWO_TOKEN_RUNNERS = new Set(["npm", "pnpm", "yarn", "npx", "bun", "git", "cargo", "go", "python", "python3", "pip", "uv", "composer", "php", "docker", "kubectl", "dotnet"]);
+
+export function computeAlwaysKey(
+  toolName: string,
+  cwd: string,
+  targetPath: string | null,
+  command?: string,
+  mcpTarget?: DiscoveredMcpTool
+): string | null {
+  if (mcpTarget) {
+    return `mcp:${mcpTarget.serverId}:${mcpTarget.tool.name}`;
+  }
+  if (toolName === "Write" || toolName === "Edit") {
+    if (!targetPath || !isInsideWorkspace(cwd, targetPath)) return null;
+    return `${toolName}:inside`;
+  }
+  if (toolName === "Bash") {
+    const cmd = (command ?? "").trim();
+    if (!cmd || isDangerousCommand(cmd) || SHELL_CHAIN_RE.test(cmd)) return null;
+    const tokens = cmd.split(/\s+/).filter(Boolean);
+    if (!tokens.length) return null;
+    // Refuse always-allow scoping if command explicitly targets paths outside workspace
+    for (const t of tokens.slice(1)) {
+      if (t === ".." || t.startsWith("../") || t.startsWith("..\\") || t.startsWith("~/") || t === "~") return null;
+      if ((t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t)) && !isInsideWorkspace(cwd, t)) return null;
+    }
+    const base = path.basename(tokens[0]).toLowerCase();
+    const prefix = TWO_TOKEN_RUNNERS.has(base) && tokens[1] && !tokens[1].startsWith("-") ? `${base} ${tokens[1]}` : base;
+    return `Bash:${prefix}`;
+  }
+  if (toolName === "Read" || toolName === "Glob" || toolName === "Grep") {
+    if (targetPath && isInsideWorkspace(cwd, targetPath)) return `${toolName}:inside`;
+    return null;
+  }
+  return null;
+}
+
+const SAFE_ALWAYS_KEY_RE = /^(?:(?:Write|Edit|Read|Glob|Grep):inside|Bash:[A-Za-z0-9._-]+(?:\s+[A-Za-z0-9._:-]+)?|mcp:[A-Za-z0-9._-]+:[A-Za-z0-9._:-]+)$/;
+
 async function requestPermission(
   ctx: Ctx,
   key: string,
@@ -517,9 +854,9 @@ async function requestPermission(
   toolName: string,
   toolUseId: string,
   input: Record<string, unknown>,
-  alwaysKey: string
-): Promise<{ allowed: boolean; reason?: string }> {
-  if (s.alwaysAllowed.has(alwaysKey)) return { allowed: true };
+  alwaysKey: string | null
+): Promise<{ allowed: boolean; reason?: string; updatedInput?: Record<string, unknown> }> {
+  if (alwaysKey && s.alwaysAllowed.has(alwaysKey)) return { allowed: true };
   const reqId = `byok-${++s.seq}`;
   emitLine(ctx, key, {
     type: "control_request",
@@ -529,7 +866,7 @@ async function requestPermission(
       tool_name: toolName,
       tool_use_id: toolUseId,
       input,
-      permission_suggestions: [{ type: "byok", scope: "session", key: alwaysKey }],
+      permission_suggestions: alwaysKey ? [{ type: "byok", scope: "session", key: alwaysKey }] : [],
     },
   });
   return new Promise((resolve) => {
@@ -572,24 +909,29 @@ function isInsideWorkspace(cwd: string, targetPath: string): boolean {
   }
 }
 
-function checkPermissionPolicy(
+const ALWAYS_READ_ONLY_BUILTINS = new Set(["GetDiagnostics", "TodoWrite", "Task", "BrowserScreenshot", "BrowserLogs"]);
+
+export function checkPermissionPolicy(
   mode: string,
   toolName: string,
   cwd: string,
   targetPath: string | null,
-  command?: string
+  command?: string,
+  opts?: { allowDangerous?: boolean; mcpTarget?: DiscoveredMcpTool }
 ): "allow" | "ask" | "deny" {
-  if (mode === "bypassPermissions") return "allow";
+  if (mode === "bypassPermissions" && opts?.allowDangerous === true) return "allow";
   const inside = targetPath ? isInsideWorkspace(cwd, targetPath) : true;
+  if (ALWAYS_READ_ONLY_BUILTINS.has(toolName) && inside) return "allow";
   if (mode === "plan") {
-    if ((toolName === "Read" || toolName === "Glob" || toolName === "Grep") && inside) return "allow";
+    if ((toolName === "Read" || toolName === "Glob" || toolName === "Grep" || ALWAYS_READ_ONLY_BUILTINS.has(toolName)) && inside) return "allow";
     return "deny";
   }
   if (!inside) return "ask";
   if (toolName === "Read" || toolName === "Glob" || toolName === "Grep") return "allow";
   if (mode === "acceptEdits" && (toolName === "Write" || toolName === "Edit")) return "allow";
   if (mode === "auto") {
-    if (toolName === "Bash") return command && DANGEROUS_CMD_RE.test(command) ? "ask" : "allow";
+    if (toolName === "Bash") return command && isDangerousCommand(command) ? "ask" : "allow";
+    if (opts?.mcpTarget) return isMcpToolReadOnly(opts.mcpTarget) ? "allow" : "ask";
     return "allow";
   }
   return "ask";
@@ -639,28 +981,187 @@ function runShellCommand(s: ByokSession, command: string, timeoutMs: number): Pr
   });
 }
 
+async function executeReadOnlyTool(cwd: string, name: string, input: Record<string, unknown>, targetPath: string | null): Promise<string> {
+  if (name === "Read") {
+    const abs = targetPath!;
+    const st = await fsp.stat(abs);
+    if (st.isDirectory()) throw new Error("Itu folder, bukan berkas.");
+    if (st.size > MAX_READ_BYTES) throw new Error(`Berkas terlalu besar (${st.size} byte).`);
+    const buf = await fsp.readFile(abs);
+    if (buf.subarray(0, 4096).includes(0)) throw new Error("Berkas biner tidak bisa dibaca sebagai teks.");
+    const lines = buf.toString("utf8").split("\n");
+    const offset = Math.max(1, Number(input.offset) || 1);
+    const limit = Math.min(1000, Math.max(1, Number(input.limit) || 400));
+    const slice = lines.slice(offset - 1, offset - 1 + limit);
+    let content = slice.map((l, i) => `${offset + i}\t${l}`).join("\n");
+    if (offset - 1 + limit < lines.length) content += `\n…(${lines.length - (offset - 1 + limit)} baris lagi)`;
+    return content;
+  }
+  if (name === "Glob") {
+    const pattern = String(input.pattern ?? "").trim();
+    if (!pattern) throw new Error("Pola glob kosong.");
+    const base = targetPath ?? cwd;
+    const all = await walkFiles(base);
+    const rx = globPatternToRegExp(pattern);
+    const hits = all
+      .map((p) => path.relative(base, p).split(path.sep).join("/"))
+      .filter((r) => rx.test(r))
+      .slice(0, 200);
+    return hits.length ? hits.join("\n") : "(tidak ada berkas yang cocok)";
+  }
+  if (name === "Grep") {
+    const pat = String(input.pattern ?? "");
+    if (!pat) throw new Error("Pola grep kosong.");
+    const flags = input.case_sensitive ? "" : "i";
+    let rx: RegExp;
+    try {
+      rx = new RegExp(pat, flags);
+    } catch {
+      rx = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
+    }
+    const base = targetPath ?? cwd;
+    const inc = typeof input.include === "string" ? input.include.toLowerCase() : "";
+    const candidates = fs.existsSync(base) && fs.statSync(base).isFile() ? [base] : await walkFiles(base);
+    const out: string[] = [];
+    for (const p of candidates) {
+      if (out.length >= 150) break;
+      const rel = path.relative(cwd, p).split(path.sep).join("/");
+      if (inc && !rel.toLowerCase().includes(inc)) continue;
+      try {
+        const st = await fsp.stat(p);
+        if (st.size > MAX_READ_BYTES) continue;
+        const buf = await fsp.readFile(p);
+        if (buf.subarray(0, 4096).includes(0)) continue;
+        const lines = buf.toString("utf8").split("\n");
+        for (let i = 0; i < lines.length && out.length < 150; i++) {
+          if (rx.test(lines[i])) out.push(`${rel}:${i + 1}: ${lines[i].slice(0, 240)}`);
+        }
+      } catch {
+        /* lewati berkas tak terbaca */
+      }
+    }
+    return out.length ? out.join("\n") : "(tidak ada kecocokan)";
+  }
+  if (name === "GetDiagnostics") {
+    const fileFilter = typeof input.file_path === "string" && input.file_path.trim() ? input.file_path.trim() : undefined;
+    const sevFilter = typeof input.severity === "string" ? input.severity.toLowerCase() : "all";
+    let list = getWorkspaceDiagnostics(cwd, fileFilter);
+    if (sevFilter === "error" || sevFilter === "warning") list = list.filter((d) => d.severity === sevFilter);
+    if (!list.length) return "(tidak ada diagnostik / masalah ditemukan)";
+    return list
+      .slice(0, 120)
+      .map((d) => {
+        const rel = path.isAbsolute(d.file) ? path.relative(cwd, d.file).split(path.sep).join("/") : d.file;
+        const pos = d.col ? `${d.line}:${d.col}` : `${d.line}`;
+        return `${rel}:${pos} [${d.severity}]${d.source ? ` (${d.source})` : ""} ${d.message}`;
+      })
+      .join("\n");
+  }
+  throw new Error(`Alat baca tidak dikenal: ${name}`);
+}
+
+async function runReadOnlySubAgent(
+  s: ByokSession,
+  apiKey: string | null,
+  prompt: string,
+  maxTurns: number
+): Promise<string> {
+  const cap = Math.min(12, Math.max(1, Math.round(maxTurns) || 8));
+  const subMessages: CanonicalMsg[] = [{ role: "user", parts: [{ type: "text", text: prompt }] }];
+  const systemPrompt = [
+    "You are a focused read-only research sub-agent inside Alexel Studio.",
+    `Workspace directory: ${s.cwd}`,
+    "You ONLY have read-only tools (Read, Glob, Grep, GetDiagnostics). Never claim to modify files.",
+    "Investigate concisely and return a clear, structured summary with exact file paths and line numbers.",
+  ].join("\n");
+
+  const signal = s.abort?.signal ?? AbortSignal.timeout(90_000);
+  let lastText = "";
+  for (let step = 0; step < cap; step++) {
+    if (signal.aborted) throw new Error("interrupted");
+    const turn = await callProviderTurn(
+      s.profile,
+      apiKey,
+      systemPrompt,
+      pruneOldToolOutputs(reconcileHistory(subMessages)),
+      SUBAGENT_READ_ONLY_TOOLS,
+      signal,
+      () => {}
+    );
+    if (turn.text) lastText = turn.text;
+    subMessages.push({
+      role: "assistant",
+      text: turn.text,
+      ...(turn.thinking ? { thinking: turn.thinking } : {}),
+      ...(turn.thoughtSignature ? { thoughtSignature: turn.thoughtSignature } : {}),
+      toolCalls: turn.toolCalls,
+    });
+    if (!turn.toolCalls.length) return turn.text || "(sub-agent returned empty response)";
+
+    for (const tc of turn.toolCalls) {
+      if (signal.aborted) throw new Error("interrupted");
+      let out: string;
+      let isErr = false;
+      try {
+        if (!SUBAGENT_READ_ONLY_TOOLS.some((t) => t.name === tc.name)) {
+          throw new Error(`Alat '${tc.name}' tidak diizinkan di sub-agen read-only.`);
+        }
+        let targetPath: string | null = null;
+        if (tc.name === "Read") targetPath = resolveToolPath(s.cwd, tc.input.file_path);
+        else if ((tc.name === "Glob" || tc.name === "Grep") && typeof tc.input.path === "string" && tc.input.path.trim()) {
+          targetPath = resolveToolPath(s.cwd, tc.input.path);
+        }
+        if (targetPath && !isInsideWorkspace(s.cwd, targetPath)) {
+          throw new Error("Sub-agen read-only hanya boleh mengakses berkas di dalam workspace.");
+        }
+        out = (await executeReadOnlyTool(s.cwd, tc.name, tc.input, targetPath)).slice(0, MAX_TOOL_OUT);
+      } catch (e) {
+        isErr = true;
+        out = e instanceof Error ? e.message : String(e);
+      }
+      subMessages.push({ role: "tool_result", toolCallId: tc.id, name: tc.name, content: out, isError: isErr });
+    }
+  }
+  return lastText || "(sub-agent reached turn limit without final summary)";
+}
+
 async function executeToolCall(
   ctx: Ctx,
   key: string,
   s: ByokSession,
   tc: ToolCallItem,
-  mcpMap: Map<string, DiscoveredMcpTool>
+  mcpMap: Map<string, DiscoveredMcpTool>,
+  apiKey: string | null
 ): Promise<{ content: string; isError: boolean }> {
   const mcpTarget = mcpMap.get(tc.name);
   const displayName = mcpTarget ? "MCP" : tc.name;
-  let cardInput: Record<string, unknown> = tc.input;
+  let execInput: Record<string, unknown> = { ...tc.input };
+  let cardInput: Record<string, unknown> = execInput;
   let targetPath: string | null = null;
-  let alwaysKey = tc.name;
 
   try {
     if (tc.name === "Read" || tc.name === "Write" || tc.name === "Edit") {
-      targetPath = resolveToolPath(s.cwd, tc.input.file_path);
-      cardInput = { ...tc.input, file_path: targetPath };
-    } else if ((tc.name === "Glob" || tc.name === "Grep") && typeof tc.input.path === "string" && tc.input.path.trim()) {
-      targetPath = resolveToolPath(s.cwd, tc.input.path);
+      targetPath = resolveToolPath(s.cwd, execInput.file_path);
+      cardInput = { ...execInput, file_path: targetPath };
+    } else if ((tc.name === "Glob" || tc.name === "Grep") && typeof execInput.path === "string" && execInput.path.trim()) {
+      targetPath = resolveToolPath(s.cwd, execInput.path);
+    } else if (tc.name === "GetDiagnostics" && typeof execInput.file_path === "string" && execInput.file_path.trim()) {
+      targetPath = resolveToolPath(s.cwd, execInput.file_path);
+    } else if (tc.name === "TodoWrite") {
+      const rawTodos = Array.isArray(execInput.todos) ? execInput.todos : [];
+      const normalized: TodoItem[] = rawTodos.map((item: unknown, idx: number) => {
+        const obj = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+        const st = obj.status === "completed" || obj.status === "in_progress" ? obj.status : "pending";
+        return {
+          id: typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : `todo-${idx + 1}`,
+          content: String(obj.content ?? "").trim(),
+          status: st,
+        };
+      });
+      execInput = { todos: normalized };
+      cardInput = execInput;
     } else if (mcpTarget) {
-      cardInput = { server: mcpTarget.serverName, tool: mcpTarget.tool.name, arguments: tc.input };
-      alwaysKey = `mcp:${mcpTarget.serverId}`;
+      cardInput = { server: mcpTarget.serverName, tool: mcpTarget.tool.name, arguments: execInput };
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -669,13 +1170,19 @@ async function executeToolCall(
     return { content: msg, isError: true };
   }
 
+  const commandStr = typeof execInput.command === "string" ? execInput.command : undefined;
+  const alwaysKey = computeAlwaysKey(tc.name, s.cwd, targetPath, commandStr, mcpTarget);
+
   // Emit tool_use SEBELUM eksekusi & izin agar checkpoints.ts menyalin isi berkas asli terlebih dahulu.
   emitLine(ctx, key, {
     type: "assistant",
     message: { id: `t-${tc.id}`, content: [{ type: "tool_use", id: tc.id, name: displayName, input: cardInput }] },
   });
 
-  const policy = checkPermissionPolicy(s.mode, tc.name, s.cwd, targetPath, typeof tc.input.command === "string" ? tc.input.command : undefined);
+  const policy = checkPermissionPolicy(s.mode, tc.name, s.cwd, targetPath, commandStr, {
+    allowDangerous: s.allowDangerous,
+    mcpTarget,
+  });
   if (policy === "deny") {
     const msg = "Mode Rencana aktif: perubahan berkas dan perintah shell tidak diizinkan.";
     emitLine(ctx, key, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: tc.id, content: msg, is_error: true }] } });
@@ -688,33 +1195,96 @@ async function executeToolCall(
       emitLine(ctx, key, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: tc.id, content: msg, is_error: true }] } });
       return { content: msg, isError: true };
     }
+    if (ans.updatedInput && typeof ans.updatedInput === "object") {
+      if (mcpTarget && ans.updatedInput.arguments && typeof ans.updatedInput.arguments === "object" && !Array.isArray(ans.updatedInput.arguments)) {
+        execInput = { ...(ans.updatedInput.arguments as Record<string, unknown>) };
+      } else {
+        execInput = { ...execInput, ...ans.updatedInput };
+      }
+      if ((tc.name === "Read" || tc.name === "Write" || tc.name === "Edit") && typeof execInput.file_path === "string") {
+        targetPath = resolveToolPath(s.cwd, execInput.file_path);
+      } else if ((tc.name === "Glob" || tc.name === "Grep") && typeof execInput.path === "string" && execInput.path.trim()) {
+        targetPath = resolveToolPath(s.cwd, execInput.path);
+      }
+    }
   }
 
   let content: string;
   let isError = false;
   try {
-    if (tc.name === "Read") {
-      const abs = targetPath!;
-      const st = await fsp.stat(abs);
-      if (st.isDirectory()) throw new Error("Itu folder, bukan berkas.");
-      if (st.size > MAX_READ_BYTES) throw new Error(`Berkas terlalu besar (${st.size} byte).`);
-      const buf = await fsp.readFile(abs);
-      if (buf.subarray(0, 4096).includes(0)) throw new Error("Berkas biner tidak bisa dibaca sebagai teks.");
-      const lines = buf.toString("utf8").split("\n");
-      const offset = Math.max(1, Number(tc.input.offset) || 1);
-      const limit = Math.min(1000, Math.max(1, Number(tc.input.limit) || 400));
-      const slice = lines.slice(offset - 1, offset - 1 + limit);
-      content = slice.map((l, i) => `${offset + i}\t${l}`).join("\n");
-      if (offset - 1 + limit < lines.length) content += `\n…(${lines.length - (offset - 1 + limit)} baris lagi)`;
+    if (tc.name === "Read" || tc.name === "Glob" || tc.name === "Grep" || tc.name === "GetDiagnostics") {
+      content = await executeReadOnlyTool(s.cwd, tc.name, execInput, targetPath);
+    } else if (tc.name === "TodoWrite") {
+      const todos = (execInput.todos as TodoItem[]) ?? [];
+      s.todos = todos;
+      const done = todos.filter((t) => t.status === "completed").length;
+      const active = todos.filter((t) => t.status === "in_progress").length;
+      const pending = todos.length - done - active;
+      content = `Daftar tugas diperbarui (${todos.length} item: ${done} selesai, ${active} berjalan, ${pending} menunggu).`;
+    } else if (tc.name === "Task") {
+      const subPrompt = String(execInput.prompt ?? "").trim();
+      if (!subPrompt) throw new Error("Prompt sub-agen Task tidak boleh kosong.");
+      content = await runReadOnlySubAgent(s, apiKey, subPrompt, Number(execInput.max_turns) || 8);
+    } else if (tc.name === "BrowserScreenshot") {
+      if (!browserBridge) throw new Error("Browser bridge belum terhubung.");
+      const cap = await browserBridge.capture({
+        tabId: typeof execInput.tab_id === "string" ? execInput.tab_id : undefined,
+        fullPage: execInput.full_page === true,
+        windowId: ctx.windowId,
+      });
+      if (cap.error) throw new Error(cap.error);
+      const b64Len = (cap.base64 ?? cap.dataUrl ?? "").length;
+      content = JSON.stringify(
+        {
+          captured: true,
+          url: cap.url ?? "",
+          title: cap.title ?? "",
+          width: cap.width,
+          height: cap.height,
+          mediaType: cap.mediaType ?? "image/png",
+          dataBytes: b64Len,
+        },
+        null,
+        2
+      );
+    } else if (tc.name === "BrowserLogs") {
+      if (!browserBridge) throw new Error("Browser bridge belum terhubung.");
+      const tel = await browserBridge.telemetry({
+        tabId: typeof execInput.tab_id === "string" ? execInput.tab_id : undefined,
+        limit: Math.min(200, Math.max(1, Number(execInput.limit) || 50)),
+        windowId: ctx.windowId,
+      });
+      const sections: string[] = [];
+      if (tel.url) sections.push(`URL: ${tel.url}`);
+      if (tel.console?.length) {
+        sections.push(
+          "Console:\n" +
+            tel.console
+              .map((c) => `[${c.level}] ${c.message}${c.source ? ` (${c.source}${c.line ? `:${c.line}` : ""})` : ""}`)
+              .join("\n")
+        );
+      }
+      if (tel.network?.length) {
+        sections.push(
+          "Network Errors:\n" +
+            tel.network
+              .map((n) => `${n.method ?? "GET"} ${n.url} -> ${n.status ?? n.error ?? "failed"}`)
+              .join("\n")
+        );
+      }
+      if (tel.inspected) {
+        sections.push(`Inspected Element:\n${JSON.stringify(tel.inspected, null, 2)}`);
+      }
+      content = sections.length ? sections.join("\n\n") : "(tidak ada log browser terbaru)";
     } else if (tc.name === "Write") {
       const abs = targetPath!;
-      await writeText(ctx, abs, String(tc.input.content ?? ""));
+      await writeText(ctx, abs, String(execInput.content ?? ""));
       content = `Berhasil menulis ${path.relative(s.cwd, abs) || abs}.`;
     } else if (tc.name === "Edit") {
       const abs = targetPath!;
-      const oldStr = String(tc.input.old_string ?? "");
-      const newStr = String(tc.input.new_string ?? "");
-      const replaceAll = tc.input.replace_all === true;
+      const oldStr = String(execInput.old_string ?? "");
+      const newStr = String(execInput.new_string ?? "");
+      const replaceAll = execInput.replace_all === true;
       const cur = await fsp.readFile(abs, "utf8");
       if (!oldStr) throw new Error("old_string tidak boleh kosong.");
       const first = cur.indexOf(oldStr);
@@ -726,56 +1296,13 @@ async function executeToolCall(
       await writeText(ctx, abs, next);
       content = `Berhasil mengedit ${path.relative(s.cwd, abs) || abs}.`;
     } else if (tc.name === "Bash") {
-      const cmd = String(tc.input.command ?? "").trim();
+      const cmd = String(execInput.command ?? "").trim();
       if (!cmd) throw new Error("Perintah kosong.");
-      const res = await runShellCommand(s, cmd, Number(tc.input.timeout_ms) || 30_000);
+      const res = await runShellCommand(s, cmd, Number(execInput.timeout_ms) || 30_000);
       content = res.output;
       isError = res.isError;
-    } else if (tc.name === "Glob") {
-      const pattern = String(tc.input.pattern ?? "").trim();
-      if (!pattern) throw new Error("Pola glob kosong.");
-      const base = targetPath ?? s.cwd;
-      const all = await walkFiles(base);
-      const rx = globPatternToRegExp(pattern);
-      const hits = all
-        .map((p) => path.relative(base, p).split(path.sep).join("/"))
-        .filter((r) => rx.test(r))
-        .slice(0, 200);
-      content = hits.length ? hits.join("\n") : "(tidak ada berkas yang cocok)";
-    } else if (tc.name === "Grep") {
-      const pat = String(tc.input.pattern ?? "");
-      if (!pat) throw new Error("Pola grep kosong.");
-      const flags = tc.input.case_sensitive ? "" : "i";
-      let rx: RegExp;
-      try {
-        rx = new RegExp(pat, flags);
-      } catch {
-        rx = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
-      }
-      const base = targetPath ?? s.cwd;
-      const inc = typeof tc.input.include === "string" ? tc.input.include.toLowerCase() : "";
-      const candidates = fs.existsSync(base) && fs.statSync(base).isFile() ? [base] : await walkFiles(base);
-      const out: string[] = [];
-      for (const p of candidates) {
-        if (out.length >= 150) break;
-        const rel = path.relative(s.cwd, p).split(path.sep).join("/");
-        if (inc && !rel.toLowerCase().includes(inc)) continue;
-        try {
-          const st = await fsp.stat(p);
-          if (st.size > MAX_READ_BYTES) continue;
-          const buf = await fsp.readFile(p);
-          if (buf.subarray(0, 4096).includes(0)) continue;
-          const lines = buf.toString("utf8").split("\n");
-          for (let i = 0; i < lines.length && out.length < 150; i++) {
-            if (rx.test(lines[i])) out.push(`${rel}:${i + 1}: ${lines[i].slice(0, 240)}`);
-          }
-        } catch {
-          /* lewati berkas tak terbaca */
-        }
-      }
-      content = out.length ? out.join("\n") : "(tidak ada kecocokan)";
     } else if (mcpTarget) {
-      const r = await callMcpTool(ctx, mcpTarget.serverId, mcpTarget.tool.name, tc.input, s.cwd);
+      const r = await callMcpTool(ctx, mcpTarget.serverId, mcpTarget.tool.name, execInput, s.cwd);
       isError = !!r.isError;
       content = r.content.map((c) => c.text ?? JSON.stringify(c)).join("\n") || "(kosong)";
     } else {
@@ -798,8 +1325,17 @@ async function executeToolCall(
 
 interface ModelTurnOut {
   text: string;
+  thinking?: string;
+  thoughtSignature?: string;
   toolCalls: ToolCallItem[];
   inputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+}
+
+interface TurnCallbacks {
+  onDelta: (t: string) => void;
+  onThinkingDelta?: (t: string) => void;
 }
 
 async function* iterateSseLines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
@@ -837,7 +1373,7 @@ async function callOpenAiTurn(
   messages: CanonicalMsg[],
   tools: ToolSchema[],
   signal: AbortSignal,
-  onDelta: (t: string) => void,
+  cbs: TurnCallbacks,
   opts?: { maxTokens?: number }
 ): Promise<ModelTurnOut> {
   const apiMsgs: Record<string, unknown>[] = [];
@@ -876,17 +1412,42 @@ async function callOpenAiTurn(
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(profile.headers ?? {}) };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  const body: Record<string, unknown> = {
+  const reasoning = isOpenAiReasoningModel(profile.model);
+  const tokenBudget = opts?.maxTokens ?? profile.maxTokens;
+  const baseBody: Record<string, unknown> = {
     model: profile.model,
     messages: apiMsgs,
     stream: true,
-    ...(profile.temperature !== undefined ? { temperature: profile.temperature } : {}),
-    ...(opts?.maxTokens || profile.maxTokens ? { max_tokens: opts?.maxTokens ?? profile.maxTokens } : {}),
+    ...(!reasoning && profile.temperature !== undefined ? { temperature: profile.temperature } : {}),
+    ...(tokenBudget ? (reasoning ? { max_completion_tokens: tokenBudget } : { max_tokens: tokenBudget }) : {}),
     ...(tools.length ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
   };
 
-  const res = await fetch(`${profile.baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify(body), signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  let res = await fetch(`${profile.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ ...baseBody, stream_options: { include_usage: true } }),
+    signal,
+  });
+  // Graceful fallback when a local OpenAI-compatible server rejects `stream_options`.
+  if ((res.status === 400 || res.status === 422) && !signal.aborted) {
+    const errBody = await res.text();
+    const retry = await fetch(`${profile.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(baseBody),
+      signal,
+    });
+    if (retry.ok) {
+      res = retry;
+    } else {
+      const retryErr = await retry.text();
+      throw new Error(`HTTP ${retry.status}: ${(retryErr || errBody).slice(0, 300)}`);
+    }
+  } else if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+
   const ct = (res.headers.get("content-type") ?? "").toLowerCase();
   if (!res.body || !ct.includes("text/event-stream")) {
     const j = (await res.json()) as {
@@ -895,7 +1456,7 @@ async function callOpenAiTurn(
     };
     const msg = j.choices?.[0]?.message;
     const text = msg?.content ?? "";
-    if (text) onDelta(text);
+    if (text) cbs.onDelta(text);
     const toolCalls: ToolCallItem[] = (msg?.tool_calls ?? []).map((tc, i) => ({
       id: tc.id || `call-${Date.now()}-${i}`,
       name: tc.function?.name || "Alat",
@@ -907,6 +1468,9 @@ async function callOpenAiTurn(
   let text = "";
   let inputTokens: number | undefined;
   const tcAcc = new Map<number, { id: string; name: string; args: string }>();
+  let lastAutoIdx = -1;
+  let nextAutoIdx = 0;
+
   for await (const line of iterateSseLines(res.body)) {
     if (!line.startsWith("data:")) continue;
     const data = line.slice(5).trim();
@@ -925,10 +1489,29 @@ async function callOpenAiTurn(
     if (!delta) continue;
     if (typeof delta.content === "string" && delta.content) {
       text += delta.content;
-      onDelta(delta.content);
+      cbs.onDelta(delta.content);
     }
     for (const tc of delta.tool_calls ?? []) {
-      const idx = tc.index ?? 0;
+      let idx: number;
+      if (typeof tc.index === "number" && Number.isFinite(tc.index)) {
+        idx = tc.index;
+        lastAutoIdx = idx;
+        if (idx >= nextAutoIdx) nextAutoIdx = idx + 1;
+      } else {
+        // Local servers (Ollama / llama.cpp) sometimes omit `tc.index` on parallel tool calls.
+        const current = lastAutoIdx >= 0 ? tcAcc.get(lastAutoIdx) : undefined;
+        const startsNew =
+          !current ||
+          (tc.id && current.id && tc.id !== current.id) ||
+          (!!tc.function?.name && !!current.name);
+        if (startsNew) {
+          while (tcAcc.has(nextAutoIdx)) nextAutoIdx++;
+          idx = nextAutoIdx++;
+          lastAutoIdx = idx;
+        } else {
+          idx = lastAutoIdx;
+        }
+      }
       const cur = tcAcc.get(idx) ?? { id: tc.id || `call-${Date.now()}-${idx}`, name: "", args: "" };
       if (tc.id) cur.id = tc.id;
       if (tc.function?.name) cur.name += tc.function.name;
@@ -949,31 +1532,54 @@ async function callAnthropicTurn(
   messages: CanonicalMsg[],
   tools: ToolSchema[],
   signal: AbortSignal,
-  onDelta: (t: string) => void,
+  cbs: TurnCallbacks,
   opts?: { maxTokens?: number }
 ): Promise<ModelTurnOut> {
   if (!apiKey) throw new Error("API key Anthropic belum diatur.");
-  const apiMsgs: { role: "user" | "assistant"; content: unknown[] }[] = [];
+  const apiMsgs: { role: "user" | "assistant"; content: Record<string, unknown>[] }[] = [];
   for (const m of messages) {
     if (m.role === "user") {
-      apiMsgs.push({
-        role: "user",
-        content: m.parts.map((p) =>
-          p.type === "text" ? { type: "text", text: p.text } : { type: "image", source: { type: "base64", media_type: p.media_type, data: p.data } }
-        ),
-      });
+      const blocks: Record<string, unknown>[] = m.parts.map((p) =>
+        p.type === "text" ? { type: "text", text: p.text } : { type: "image", source: { type: "base64", media_type: p.media_type, data: p.data } }
+      );
+      const prev = apiMsgs[apiMsgs.length - 1];
+      if (prev?.role === "user") prev.content.push(...blocks);
+      else apiMsgs.push({ role: "user", content: blocks });
     } else if (m.role === "assistant") {
-      const blocks: unknown[] = [];
+      const blocks: Record<string, unknown>[] = [];
       if (m.text) blocks.push({ type: "text", text: m.text });
       for (const tc of m.toolCalls) blocks.push({ type: "tool_use", id: tc.id, name: tc.name, input: tc.input });
-      if (blocks.length) apiMsgs.push({ role: "assistant", content: blocks });
+      if (blocks.length) {
+        const prev = apiMsgs[apiMsgs.length - 1];
+        if (prev?.role === "assistant") prev.content.push(...blocks);
+        else apiMsgs.push({ role: "assistant", content: blocks });
+      }
     } else if (m.role === "tool_result") {
-      const part = { type: "tool_result", tool_use_id: m.toolCallId, content: m.content, ...(m.isError ? { is_error: true } : {}) };
+      const part: Record<string, unknown> = { type: "tool_result", tool_use_id: m.toolCallId, content: m.content, ...(m.isError ? { is_error: true } : {}) };
       const prev = apiMsgs[apiMsgs.length - 1];
       if (prev?.role === "user") prev.content.push(part);
       else apiMsgs.push({ role: "user", content: [part] });
     }
   }
+
+  // Prompt Caching: attach ephemeral cache_control breakpoint to the most recent user history turn.
+  for (let i = apiMsgs.length - 1; i >= 0; i--) {
+    if (apiMsgs[i].role === "user" && apiMsgs[i].content.length > 0) {
+      const lastIdx = apiMsgs[i].content.length - 1;
+      const lastBlock = apiMsgs[i].content[lastIdx];
+      if (lastBlock && (lastBlock.type === "text" || lastBlock.type === "tool_result")) {
+        apiMsgs[i].content[lastIdx] = { ...lastBlock, cache_control: { type: "ephemeral" } };
+        break;
+      }
+    }
+  }
+
+  const cachedTools = tools.map((t, i) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: t.parameters,
+    ...(i === tools.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
+  }));
 
   const base = profile.baseUrl.replace(/\/v1$/, "");
   const res = await fetch(`${base}/v1/messages`, {
@@ -987,11 +1593,11 @@ async function callAnthropicTurn(
     body: JSON.stringify({
       model: profile.model,
       max_tokens: opts?.maxTokens ?? profile.maxTokens ?? 4096,
-      ...(systemPrompt ? { system: systemPrompt } : {}),
+      ...(systemPrompt ? { system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }] } : {}),
       ...(profile.temperature !== undefined ? { temperature: profile.temperature } : {}),
       messages: apiMsgs,
       stream: true,
-      ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
+      ...(cachedTools.length ? { tools: cachedTools } : {}),
     }),
     signal,
   });
@@ -1000,46 +1606,66 @@ async function callAnthropicTurn(
   const ct = (res.headers.get("content-type") ?? "").toLowerCase();
   if (!res.body || !ct.includes("text/event-stream")) {
     const j = (await res.json()) as {
-      content?: { type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }[];
-      usage?: { input_tokens?: number };
+      content?: { type: string; text?: string; thinking?: string; id?: string; name?: string; input?: Record<string, unknown> }[];
+      usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
     };
     let text = "";
+    let thinking = "";
     const toolCalls: ToolCallItem[] = [];
     for (const b of j.content ?? []) {
-      if (b.type === "text" && b.text) {
+      if (b.type === "thinking" && b.thinking) {
+        thinking += b.thinking;
+        cbs.onThinkingDelta?.(b.thinking);
+      } else if (b.type === "text" && b.text) {
         text += b.text;
-        onDelta(b.text);
+        cbs.onDelta(b.text);
       } else if (b.type === "tool_use" && b.name) {
         toolCalls.push({ id: b.id || `toolu-${Date.now()}`, name: b.name, input: b.input ?? {} });
       }
     }
-    return { text, toolCalls, inputTokens: j.usage?.input_tokens };
+    return {
+      text,
+      ...(thinking ? { thinking } : {}),
+      toolCalls,
+      inputTokens: j.usage?.input_tokens,
+      cacheReadTokens: j.usage?.cache_read_input_tokens,
+      cacheCreationTokens: j.usage?.cache_creation_input_tokens,
+    };
   }
 
   let text = "";
+  let thinking = "";
   let inputTokens: number | undefined;
+  let cacheReadTokens: number | undefined;
+  let cacheCreationTokens: number | undefined;
   const blocks = new Map<number, { type: string; id?: string; name?: string; buf: string }>();
   for await (const line of iterateSseLines(res.body)) {
     if (!line.startsWith("data:")) continue;
     let ev: {
       type?: string;
       index?: number;
-      message?: { usage?: { input_tokens?: number } };
+      message?: { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
       content_block?: { type: string; id?: string; name?: string };
-      delta?: { type?: string; text?: string; partial_json?: string };
+      delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
     };
     try {
       ev = JSON.parse(line.slice(5).trim());
     } catch {
       continue;
     }
-    if (ev.type === "message_start" && ev.message?.usage?.input_tokens) inputTokens = ev.message.usage.input_tokens;
-    else if (ev.type === "content_block_start" && ev.index !== undefined && ev.content_block) {
+    if (ev.type === "message_start" && ev.message?.usage) {
+      if (ev.message.usage.input_tokens) inputTokens = ev.message.usage.input_tokens;
+      if (ev.message.usage.cache_read_input_tokens) cacheReadTokens = ev.message.usage.cache_read_input_tokens;
+      if (ev.message.usage.cache_creation_input_tokens) cacheCreationTokens = ev.message.usage.cache_creation_input_tokens;
+    } else if (ev.type === "content_block_start" && ev.index !== undefined && ev.content_block) {
       blocks.set(ev.index, { type: ev.content_block.type, id: ev.content_block.id, name: ev.content_block.name, buf: "" });
     } else if (ev.type === "content_block_delta" && ev.index !== undefined && ev.delta) {
-      if (ev.delta.type === "text_delta" && ev.delta.text) {
+      if (ev.delta.type === "thinking_delta" && ev.delta.thinking) {
+        thinking += ev.delta.thinking;
+        cbs.onThinkingDelta?.(ev.delta.thinking);
+      } else if (ev.delta.type === "text_delta" && ev.delta.text) {
         text += ev.delta.text;
-        onDelta(ev.delta.text);
+        cbs.onDelta(ev.delta.text);
       } else if (ev.delta.type === "input_json_delta" && ev.delta.partial_json) {
         const b = blocks.get(ev.index);
         if (b) b.buf += ev.delta.partial_json;
@@ -1050,7 +1676,14 @@ async function callAnthropicTurn(
     .sort((a, b) => a[0] - b[0])
     .filter(([, b]) => b.type === "tool_use" && b.name)
     .map(([, b], i) => ({ id: b.id || `toolu-${Date.now()}-${i}`, name: b.name!, input: safeParseJsonObj(b.buf) }));
-  return { text, toolCalls, inputTokens };
+  return {
+    text,
+    ...(thinking ? { thinking } : {}),
+    toolCalls,
+    inputTokens,
+    cacheReadTokens,
+    cacheCreationTokens,
+  };
 }
 
 async function callGeminiTurn(
@@ -1060,22 +1693,35 @@ async function callGeminiTurn(
   messages: CanonicalMsg[],
   tools: ToolSchema[],
   signal: AbortSignal,
-  onDelta: (t: string) => void,
+  cbs: TurnCallbacks,
   opts?: { maxTokens?: number }
 ): Promise<ModelTurnOut> {
   if (!apiKey) throw new Error("API key Gemini belum diatur.");
   const contents: { role: "user" | "model"; parts: unknown[] }[] = [];
   for (const m of messages) {
     if (m.role === "user") {
-      contents.push({
-        role: "user",
-        parts: m.parts.map((p) => (p.type === "text" ? { text: p.text } : { inlineData: { mimeType: p.media_type, data: p.data } })),
-      });
+      const parts = m.parts.map((p) => (p.type === "text" ? { text: p.text } : { inlineData: { mimeType: p.media_type, data: p.data } }));
+      const prev = contents[contents.length - 1];
+      if (prev?.role === "user") prev.parts.push(...parts);
+      else contents.push({ role: "user", parts });
     } else if (m.role === "assistant") {
       const parts: unknown[] = [];
-      if (m.text) parts.push({ text: m.text });
-      for (const tc of m.toolCalls) parts.push({ functionCall: { name: tc.name, args: tc.input } });
-      if (parts.length) contents.push({ role: "model", parts });
+      if (m.text) {
+        parts.push({
+          text: m.text,
+          ...(m.thoughtSignature && !m.toolCalls.length ? { thoughtSignature: m.thoughtSignature } : {}),
+        });
+      }
+      for (const tc of m.toolCalls) {
+        const fcPart: Record<string, unknown> = { functionCall: { name: tc.name, args: tc.input } };
+        if (tc.thoughtSignature) fcPart.thoughtSignature = tc.thoughtSignature;
+        parts.push(fcPart);
+      }
+      if (parts.length) {
+        const prev = contents[contents.length - 1];
+        if (prev?.role === "model") prev.parts.push(...parts);
+        else contents.push({ role: "model", parts });
+      }
     } else if (m.role === "tool_result") {
       const part = { functionResponse: { name: m.name, response: m.isError ? { error: m.content } : { output: m.content } } };
       const prev = contents[contents.length - 1];
@@ -1120,25 +1766,48 @@ async function callGeminiTurn(
   if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
 
   let text = "";
+  let thinking = "";
+  let thoughtSignature: string | undefined;
   let inputTokens: number | undefined;
   const toolCalls: ToolCallItem[] = [];
   let tcSeq = 0;
 
+  interface GeminiPart {
+    text?: string;
+    thought?: boolean;
+    thoughtSignature?: string;
+    functionCall?: { name: string; args?: Record<string, unknown> };
+  }
+
   const consumeCandidate = (j: {
-    candidates?: { content?: { parts?: { text?: string; functionCall?: { name: string; args?: Record<string, unknown> } }[] } }[];
+    candidates?: { content?: { parts?: GeminiPart[] } }[];
     usageMetadata?: { promptTokenCount?: number };
   }) => {
     if (j.usageMetadata?.promptTokenCount) inputTokens = j.usageMetadata.promptTokenCount;
     for (const part of j.candidates?.[0]?.content?.parts ?? []) {
-      if (typeof part.text === "string" && part.text) {
-        text += part.text;
-        onDelta(part.text);
-      } else if (part.functionCall?.name) {
+      if (part.thought === true) {
+        if (typeof part.text === "string" && part.text) {
+          thinking += part.text;
+          cbs.onThinkingDelta?.(part.text);
+        }
+        if (typeof part.thoughtSignature === "string" && part.thoughtSignature) {
+          thoughtSignature = part.thoughtSignature;
+        }
+        continue;
+      }
+      if (part.functionCall?.name) {
         toolCalls.push({
           id: `gem-${Date.now()}-${++tcSeq}`,
           name: part.functionCall.name,
           input: part.functionCall.args ?? {},
+          ...(typeof part.thoughtSignature === "string" && part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
         });
+      } else if (typeof part.text === "string" && part.text) {
+        text += part.text;
+        cbs.onDelta(part.text);
+        if (typeof part.thoughtSignature === "string" && part.thoughtSignature) {
+          thoughtSignature = part.thoughtSignature;
+        }
       }
     }
   };
@@ -1148,7 +1817,13 @@ async function callGeminiTurn(
     const raw = await res.json();
     const list = Array.isArray(raw) ? raw : [raw];
     for (const item of list) consumeCandidate(item);
-    return { text, toolCalls, inputTokens };
+    return {
+      text,
+      ...(thinking ? { thinking } : {}),
+      ...(thoughtSignature ? { thoughtSignature } : {}),
+      toolCalls,
+      inputTokens,
+    };
   }
 
   for await (const line of iterateSseLines(res.body)) {
@@ -1159,7 +1834,13 @@ async function callGeminiTurn(
       /* lewati */
     }
   }
-  return { text, toolCalls, inputTokens };
+  return {
+    text,
+    ...(thinking ? { thinking } : {}),
+    ...(thoughtSignature ? { thoughtSignature } : {}),
+    toolCalls,
+    inputTokens,
+  };
 }
 
 async function callProviderTurn(
@@ -1170,14 +1851,15 @@ async function callProviderTurn(
   tools: ToolSchema[],
   signal: AbortSignal,
   onDelta: (t: string) => void,
-  opts?: { maxTokens?: number }
+  opts?: { maxTokens?: number; onThinkingDelta?: (t: string) => void }
 ): Promise<ModelTurnOut> {
-  if (profile.provider === "anthropic") return callAnthropicTurn(profile, apiKey, systemPrompt, messages, tools, signal, onDelta, opts);
-  if (profile.provider === "gemini") return callGeminiTurn(profile, apiKey, systemPrompt, messages, tools, signal, onDelta, opts);
-  return callOpenAiTurn(profile, apiKey, systemPrompt, messages, tools, signal, onDelta, opts);
+  const cbs: TurnCallbacks = { onDelta, onThinkingDelta: opts?.onThinkingDelta };
+  if (profile.provider === "anthropic") return callAnthropicTurn(profile, apiKey, systemPrompt, messages, tools, signal, cbs, opts);
+  if (profile.provider === "gemini") return callGeminiTurn(profile, apiKey, systemPrompt, messages, tools, signal, cbs, opts);
+  return callOpenAiTurn(profile, apiKey, systemPrompt, messages, tools, signal, cbs, opts);
 }
 
-// ---------------- Session Send / Control / Warm / Once ----------------
+// ---------------- Session Send / Compact / Control / Warm / Once ----------------
 
 function parseUserParts(content: unknown): ContentPart[] {
   const blocks = (Array.isArray(content) ? content : [{ type: "text", text: String(content) }]) as {
@@ -1199,7 +1881,7 @@ function parseUserParts(content: unknown): ContentPart[] {
 export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unknown> = {}) {
   const token = (warmSeq.get(key) ?? 0) + 1;
   warmSeq.set(key, token);
-  const { profile } = resolveProfileAndKey(ctx, rawCfg);
+  const { profile } = resolveByokProfileAndKey(ctx, rawCfg);
   const localModels = [profile.model, ...(profile.models ?? [])]
     .filter((v, i, a) => v && v !== "default" && a.indexOf(v) === i)
     .map((v) => ({ value: v, displayName: v, description: profile.name }));
@@ -1217,7 +1899,7 @@ export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unk
             { id: "plan", label: "Rencana", hint: "Hanya membaca dan menyusun rencana, tanpa mengubah apa pun." },
             { id: "auto", label: "Otomatis", hint: "Edit dan perintah workspace aman berjalan otomatis." },
           ],
-          commands: [],
+          commands: [{ name: "compact", description: "Ringkas riwayat percakapan BYOK untuk menghemat konteks." }],
         },
       },
     });
@@ -1230,14 +1912,95 @@ export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unk
     .catch(() => {});
 }
 
+export async function byokCompact(
+  ctx: Ctx,
+  opts: { key: string; cwd?: string; profileId?: string; model?: string }
+): Promise<{ ok: boolean; beforeCount: number; afterCount: number; summary: string }> {
+  if (!VALID_KEY.test(opts.key)) throw new Error("Sesi tidak valid.");
+  const s = sessions.get(opts.key);
+  if (!s) {
+    return { ok: false, beforeCount: 0, afterCount: 0, summary: "Belum ada sesi BYOK aktif untuk diringkas." };
+  }
+  if (s.running) throw new Error("Tunggu giliran BYOK selesai sebelum meringkas konteks.");
+  const beforeCount = s.messages.length;
+  if (beforeCount < 2) {
+    return { ok: true, beforeCount, afterCount: beforeCount, summary: "Riwayat masih ringkas." };
+  }
+
+  const { profile, apiKey } = resolveByokProfileAndKey(ctx, {
+    ...(opts.profileId ? { profileId: opts.profileId } : { profile: s.profile }),
+    ...(opts.model ? { model: opts.model } : {}),
+  });
+  if (profile.requiresKey && !apiKey) throw new Error(`API key untuk ${profile.name} belum diatur.`);
+
+  const cleanHistory = reconcileHistory(s.messages);
+  const transcript = cleanHistory
+    .map((m) => {
+      if (m.role === "user") {
+        const txt = m.parts.map((p) => (p.type === "text" ? p.text : "[image]")).join("\n");
+        return `USER:\n${txt.slice(0, 2000)}`;
+      }
+      if (m.role === "assistant") {
+        const calls = m.toolCalls.length ? `\n[Tools: ${m.toolCalls.map((t) => t.name).join(", ")}]` : "";
+        return `ASSISTANT:\n${m.text.slice(0, 2000)}${calls}`;
+      }
+      return `TOOL(${m.name}): ${m.content.slice(0, 600)}`;
+    })
+    .join("\n\n")
+    .slice(-48_000);
+
+  s.running = true;
+  s.abort = new AbortController();
+  try {
+    const compactPrompt = [
+      "Summarize the conversation below into a concise, high-signal technical handoff for continuing the coding session.",
+      "Include: 1) User goals & key decisions, 2) Files read/modified with exact paths, 3) Errors/diagnostics discovered, 4) Remaining tasks & next steps.",
+      "Be compact and factual.",
+      "",
+      transcript,
+    ].join("\n");
+
+    const signal = AbortSignal.any([s.abort.signal, AbortSignal.timeout(60_000)]);
+    const out = await callProviderTurn(
+      profile,
+      apiKey,
+      "You produce crisp, structured context compaction summaries for a coding agent.",
+      [{ role: "user", parts: [{ type: "text", text: compactPrompt }] }],
+      [],
+      signal,
+      () => {},
+      { maxTokens: 1500 }
+    );
+    const summary = out.text.trim() || "Ringkasan konteks percakapan sebelumnya.";
+    s.messages = [
+      { role: "user", parts: [{ type: "text", text: `[Compacted Session Context]\n${summary}` }] },
+      { role: "assistant", text: "Konteks percakapan sebelumnya telah diringkas. Siap melanjutkan.", toolCalls: [] },
+    ];
+    const afterCount = s.messages.length;
+    const noticeId = `byok-compact-${Date.now()}-${++s.seq}`;
+    const noticeText = `Konteks percakapan diringkas (${beforeCount} → ${afterCount} pesan).\n\n${summary}`;
+    emitLine(ctx, opts.key, {
+      type: "assistant",
+      message: { id: noticeId, content: [{ type: "text", text: noticeText }] },
+    });
+    appendHistoryLines(ctx, s.cwd, s.id, [{ type: "assistant", message: { id: noticeId, content: [{ type: "text", text: noticeText }] } }]);
+    return { ok: true, beforeCount, afterCount, summary };
+  } finally {
+    s.running = false;
+    s.abort = null;
+  }
+}
+
 export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknown>, content: unknown) {
   if (!VALID_KEY.test(key)) throw new Error("Sesi tidak valid.");
   const parts = parseUserParts(content);
-  const { profile, apiKey } = resolveProfileAndKey(ctx, raw);
+  const { profile, apiKey } = resolveByokProfileAndKey(ctx, raw);
   if (profile.requiresKey && !apiKey) throw new Error(`API key untuk ${profile.name} belum diatur.`);
 
   const cwd = typeof raw.cwd === "string" && raw.cwd && fs.existsSync(raw.cwd) ? path.resolve(raw.cwd) : os.homedir();
-  const mode = typeof raw.mode === "string" ? raw.mode : "default";
+  const allowDangerous = Boolean(raw.allowDangerous ?? raw.allowDangerousModes);
+  const rawMode = typeof raw.mode === "string" ? raw.mode : "default";
+  const mode = rawMode === "bypassPermissions" && !allowDangerous ? "default" : rawMode;
   const resume = typeof raw.resume === "string" && VALID_KEY.test(raw.resume) ? raw.resume : null;
 
   let s = sessions.get(key);
@@ -1259,8 +2022,10 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
       id: sid,
       cwd,
       mode,
+      allowDangerous,
       profile,
       messages: restoredMsgs,
+      todos: [],
       alwaysAllowed: new Set(),
       approvals: new Map(),
       abort: null,
@@ -1272,11 +2037,23 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
     await byokWarm(ctx, key, raw);
   } else {
     s.profile = profile;
+    s.allowDangerous = allowDangerous;
     s.mode = mode;
   }
 
   if (s.running) throw new Error("Sesi BYOK masih memproses permintaan sebelumnya.");
-  s.messages.push({ role: "user", parts });
+
+  // Normalize prior history before appending so we never send bricked turns
+  s.messages = reconcileHistory(s.messages);
+  const prevSnapshotLen = s.messages.length;
+  const prevLast = s.messages[s.messages.length - 1];
+  const mergedIntoPrevUser = prevLast?.role === "user";
+  const prevUserPartsLen = mergedIntoPrevUser ? prevLast.parts.length : 0;
+  if (mergedIntoPrevUser) {
+    s.messages[s.messages.length - 1] = { role: "user", parts: [...prevLast.parts, ...parts] };
+  } else {
+    s.messages.push({ role: "user", parts });
+  }
   appendHistoryLines(ctx, s.cwd, s.id, [{ type: "user", message: { role: "user", content } }]);
 
   const sess = s;
@@ -1287,7 +2064,9 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
   void (async () => {
     let steps = 0;
     let failed = false;
+    let hitMaxTurns = false;
     let errText = "";
+    let pushedAssistantInTurn = false;
     try {
       const rulesCtx = readProjectRulesContext(sess.cwd);
       const mcpDiscovery = await listAllMcpTools(ctx, sess.cwd).catch(() => ({ tools: [], errors: [] }));
@@ -1303,7 +2082,11 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
         });
       });
 
-      const tools = sess.mode === "plan" ? READ_ONLY_TOOLS : [...READ_ONLY_TOOLS, ...WRITE_TOOLS, ...mcpSchemas];
+      const browserTools = browserBridge ? BROWSER_TOOLS : [];
+      const tools =
+        sess.mode === "plan"
+          ? [...READ_ONLY_TOOLS, ...browserTools]
+          : [...READ_ONLY_TOOLS, ...browserTools, ...WRITE_TOOLS, ...mcpSchemas];
       const systemPrompt = [
         `You are an AI coding agent working inside Alexel Studio.`,
         `Current workspace directory: ${sess.cwd}`,
@@ -1319,48 +2102,153 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
         steps++;
         const msgId = `byok-${Date.now()}-${++sess.seq}`;
         let startedStream = false;
-        const turn = await callProviderTurn(sess.profile, apiKey, systemPrompt, sess.messages, tools, sess.abort!.signal, (delta) => {
-          if (!startedStream) {
-            startedStream = true;
-            emitLine(ctx, key, { type: "stream_event", event: { type: "message_start", message: { id: msgId } } });
+        let sawThinking = false;
+        const promptMessages = pruneOldToolOutputs(reconcileHistory(sess.messages));
+        const turn = await callProviderTurn(
+          sess.profile,
+          apiKey,
+          systemPrompt,
+          promptMessages,
+          tools,
+          sess.abort!.signal,
+          (delta) => {
+            if (!startedStream) {
+              startedStream = true;
+              emitLine(ctx, key, { type: "stream_event", event: { type: "message_start", message: { id: msgId } } });
+            }
+            emitLine(ctx, key, {
+              type: "stream_event",
+              event: { type: "content_block_delta", index: sawThinking ? 1 : 0, delta: { type: "text_delta", text: delta } },
+            });
+          },
+          {
+            onThinkingDelta: (delta) => {
+              sawThinking = true;
+              if (!startedStream) {
+                startedStream = true;
+                emitLine(ctx, key, { type: "stream_event", event: { type: "message_start", message: { id: msgId } } });
+              }
+              emitLine(ctx, key, {
+                type: "stream_event",
+                event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: delta } },
+              });
+            },
           }
-          emitLine(ctx, key, { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta } } });
-        });
-        if (turn.inputTokens) {
-          emitLine(ctx, key, { type: "stream_event", event: { type: "message_start", message: { id: `u-${msgId}`, usage: { input_tokens: turn.inputTokens } } } });
+        );
+        if (turn.inputTokens || turn.cacheReadTokens || turn.cacheCreationTokens) {
+          emitLine(ctx, key, {
+            type: "stream_event",
+            event: {
+              type: "message_start",
+              message: {
+                id: `u-${msgId}`,
+                usage: {
+                  input_tokens: turn.inputTokens ?? 0,
+                  ...(turn.cacheReadTokens ? { cache_read_input_tokens: turn.cacheReadTokens } : {}),
+                  ...(turn.cacheCreationTokens ? { cache_creation_input_tokens: turn.cacheCreationTokens } : {}),
+                },
+              },
+            },
+          });
         }
-        if (turn.text) {
-          emitLine(ctx, key, { type: "assistant", message: { id: msgId, content: [{ type: "text", text: turn.text }] } });
-          appendHistoryLines(ctx, sess.cwd, sess.id, [{ type: "assistant", message: { id: msgId, content: [{ type: "text", text: turn.text }] } }]);
+        if (turn.text || turn.thinking) {
+          const contentBlocks: unknown[] = [];
+          if (turn.thinking) contentBlocks.push({ type: "thinking", thinking: turn.thinking });
+          if (turn.text) contentBlocks.push({ type: "text", text: turn.text });
+          emitLine(ctx, key, { type: "assistant", message: { id: msgId, content: contentBlocks } });
+          if (turn.text) {
+            appendHistoryLines(ctx, sess.cwd, sess.id, [{ type: "assistant", message: { id: msgId, content: [{ type: "text", text: turn.text }] } }]);
+          }
         }
-        sess.messages.push({ role: "assistant", text: turn.text, toolCalls: turn.toolCalls });
+        if (turn.text || turn.toolCalls.length) {
+          sess.messages.push({
+            role: "assistant",
+            text: turn.text,
+            ...(turn.thinking ? { thinking: turn.thinking } : {}),
+            ...(turn.thoughtSignature ? { thoughtSignature: turn.thoughtSignature } : {}),
+            toolCalls: turn.toolCalls,
+          });
+          pushedAssistantInTurn = true;
+        }
         if (!turn.toolCalls.length) break;
 
-        for (const tc of turn.toolCalls) {
-          if (sess.abort?.signal.aborted) throw new Error("interrupted");
-          const res = await executeToolCall(ctx, key, sess, tc, mcpMap);
-          sess.messages.push({ role: "tool_result", toolCallId: tc.id, name: tc.name, content: res.content, isError: res.isError });
+        // Execute contiguous `Task` calls in parallel; all other tools sequentially to preserve permission & checkpoint ordering.
+        for (let i = 0; i < turn.toolCalls.length; ) {
+          if (sess.abort?.signal.aborted) {
+            for (let rem = i; rem < turn.toolCalls.length; rem++) {
+              const rtc = turn.toolCalls[rem];
+              sess.messages.push({
+                role: "tool_result",
+                toolCallId: rtc.id,
+                name: rtc.name,
+                content: "[Cancelled: execution interrupted]",
+                isError: true,
+              });
+            }
+            throw new Error("interrupted");
+          }
+          if (turn.toolCalls[i].name === "Task") {
+            let end = i + 1;
+            while (end < turn.toolCalls.length && turn.toolCalls[end].name === "Task") end++;
+            const batch = turn.toolCalls.slice(i, end);
+            const results = await Promise.all(batch.map((tc) => executeToolCall(ctx, key, sess, tc, mcpMap, apiKey)));
+            for (let k = 0; k < batch.length; k++) {
+              sess.messages.push({
+                role: "tool_result",
+                toolCallId: batch[k].id,
+                name: batch[k].name,
+                content: results[k].content,
+                isError: results[k].isError,
+              });
+            }
+            i = end;
+          } else {
+            const tc = turn.toolCalls[i];
+            const res = await executeToolCall(ctx, key, sess, tc, mcpMap, apiKey);
+            sess.messages.push({ role: "tool_result", toolCallId: tc.id, name: tc.name, content: res.content, isError: res.isError });
+            i++;
+          }
         }
       }
       if (steps >= MAX_TOOL_TURNS) {
-        emitLine(ctx, key, {
-          type: "result",
-          subtype: "error_max_turns",
-          is_error: true,
-          result: "Batas langkah alat tercapai.",
-          session_id: sess.id,
-          duration_ms: Date.now() - started,
-          num_turns: steps,
-        });
-        return;
+        hitMaxTurns = true;
       }
     } catch (e) {
       failed = true;
       errText = sess.abort?.signal.aborted ? "interrupted" : e instanceof Error ? e.message : String(e);
     } finally {
+      // Anti-brick guarantee: repair any unpaired tool_calls and roll back or cap hanging turns.
+      sess.messages = reconcileHistory(sess.messages);
+      if (failed && !pushedAssistantInTurn) {
+        if (mergedIntoPrevUser && sess.messages[prevSnapshotLen - 1]?.role === "user") {
+          const u = sess.messages[prevSnapshotLen - 1] as Extract<CanonicalMsg, { role: "user" }>;
+          sess.messages[prevSnapshotLen - 1] = { role: "user", parts: u.parts.slice(0, prevUserPartsLen) };
+        } else {
+          sess.messages.splice(prevSnapshotLen);
+        }
+      } else if ((failed || hitMaxTurns) && sess.messages[sess.messages.length - 1]?.role === "tool_result") {
+        sess.messages.push({
+          role: "assistant",
+          text: hitMaxTurns ? "[Stopped: tool turn limit reached]" : "[Execution interrupted before final response]",
+          toolCalls: [],
+        });
+      }
       sess.running = false;
       sess.abort = null;
       sess.activeChild = null;
+    }
+
+    if (hitMaxTurns) {
+      emitLine(ctx, key, {
+        type: "result",
+        subtype: "error_max_turns",
+        is_error: true,
+        result: "Batas langkah alat tercapai.",
+        session_id: sess.id,
+        duration_ms: Date.now() - started,
+        num_turns: steps,
+      });
+      return;
     }
 
     emitLine(ctx, key, {
@@ -1382,7 +2270,15 @@ export function byokControl(ctx: Ctx, key: string, msg: unknown): boolean {
   const m = msg as {
     type?: string;
     request?: { subtype?: string; mode?: string; model?: string };
-    response?: { request_id?: string; response?: { behavior?: string; message?: string; updatedPermissions?: unknown[] } };
+    response?: {
+      request_id?: string;
+      response?: {
+        behavior?: string;
+        message?: string;
+        updatedPermissions?: unknown[];
+        updatedInput?: Record<string, unknown>;
+      };
+    };
   };
   if (m?.type === "control_response") {
     const reqId = String(m.response?.request_id ?? "");
@@ -1392,9 +2288,13 @@ export function byokControl(ctx: Ctx, key: string, msg: unknown): boolean {
     const r = m.response?.response ?? {};
     const allow = r.behavior === "allow";
     if (allow && Array.isArray(r.updatedPermissions)) {
-      for (const p of r.updatedPermissions as { key?: string }[]) if (p?.key) s.alwaysAllowed.add(p.key);
+      for (const p of r.updatedPermissions as { key?: string }[]) {
+        if (typeof p?.key === "string" && SAFE_ALWAYS_KEY_RE.test(p.key)) s.alwaysAllowed.add(p.key);
+      }
     }
-    w.resolve({ allowed: allow, reason: r.message });
+    const updatedInput =
+      r.updatedInput && typeof r.updatedInput === "object" && !Array.isArray(r.updatedInput) ? r.updatedInput : undefined;
+    w.resolve({ allowed: allow, reason: r.message, updatedInput });
     return true;
   }
   if (m?.type === "control_request") {
@@ -1408,10 +2308,13 @@ export function byokControl(ctx: Ctx, key: string, msg: unknown): boolean {
     }
     if (sub === "set_model" && m.request?.model) {
       if (m.request.model !== "default") s.profile = { ...s.profile, model: m.request.model };
-      else s.profile = resolveProfileAndKey(ctx).profile;
+      else s.profile = resolveByokProfileAndKey(ctx).profile;
       return true;
     }
     if (sub === "set_permission_mode" && m.request?.mode) {
+      if (m.request.mode === "bypassPermissions" && !s.allowDangerous) {
+        throw new Error("Mode berbahaya belum diizinkan di Pengaturan.");
+      }
       s.mode = m.request.mode;
       return true;
     }
@@ -1453,7 +2356,7 @@ async function runCompletionOnce(
 }
 
 export async function byokOnce(ctx: Ctx, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>): Promise<string> {
-  const { profile, apiKey } = resolveProfileAndKey(ctx, cfg);
+  const { profile, apiKey } = resolveByokProfileAndKey(ctx, cfg);
   if (profile.requiresKey && !apiKey) throw new Error(`API key untuk ${profile.name} belum diatur.`);
   const ctrl = new AbortController();
   onceControllers.set(runId, ctrl);

@@ -11,8 +11,12 @@ import type { AgentStatus, ClaudeInfo, ClaudeModel, ClaudePermMode, FileEntry, G
 import { tl } from "../i18n";
 
 let chatSeq = 0;
-/** Kunci proses percakapan baru (huruf, angka, "-"). */
-export const newChatKey = () => `c-${Date.now().toString(36)}-${++chatSeq}`;
+/** Kunci proses percakapan baru (huruf, angka, "-"), unik lintas jendela. */
+export const newChatKey = () => {
+  const winId = (globalThis as unknown as { nozel?: { windowId?: number } }).nozel?.windowId ?? 0;
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `c-w${winId}-${Date.now().toString(36)}-${++chatSeq}-${rand}`;
+};
 
 export type PanelId = "terminal" | "problems" | "output" | "ports" | "todo" | "history" | "debug" | "db";
 export type SideView = "files" | "search" | "git" | "todo" | "ext" | "outline" | "run" | "exviews" | "tests" | "db" | "api" | "docker" | "remote" | `ext:${string}`;
@@ -101,6 +105,8 @@ export interface Settings {
   emmet: boolean;
   /** Baris pembuka blok tetap terlihat di atas saat menggulir. */
   stickyScroll: boolean;
+  /** AI Ghost-Text Tab Autocomplete di editor. */
+  ghostComplete: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -150,6 +156,7 @@ export const DEFAULT_SETTINGS: Settings = {
   colorSwatches: true,
   emmet: true,
   stickyScroll: true,
+  ghostComplete: true,
 };
 
 export interface Layout {

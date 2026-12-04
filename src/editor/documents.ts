@@ -23,7 +23,8 @@ import {
 } from "@codemirror/view";
 import { api, errMsg } from "../lib/ipc";
 import { basename, isInside } from "../lib/paths";
-import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, type Problem, type Settings } from "../state/store";
+import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, useStore, type Problem, type Settings } from "../state/store";
+import { ghostCompleteExtension } from "./ghostComplete";
 import { blameExtension, refreshBlame } from "./blame";
 import { bracketColors } from "./bracketColors";
 import { colorSwatches } from "./colorPicker";
@@ -35,7 +36,7 @@ import { gitGutter, refreshGitGutter } from "./gitGutter";
 import { languageFor } from "./languages";
 import { inlineClaude } from "./inlineClaude";
 import { mergeConflictExtension } from "./mergeConflict";
-import { detectIndent, minimalChange } from "../lib/text";
+import { detectIndent, minimalChange, stripFences } from "../lib/text";
 import { nozelLinter } from "./lint";
 import { hostFeatures } from "../exthost/features";
 import { minimap } from "./minimap";
@@ -152,13 +153,37 @@ function baseExtensions(doc: Doc, group: number): Extension {
   const saver = isSaver();
   return [
     inlineClaude(),
+    ghostCompleteExtension({
+      isEnabled: () => getState().settings.ghostComplete !== false && !isSaver(),
+      getContext: () => {
+        const probs = getState().problems[doc.path] ?? [];
+        return {
+          filePath: doc.path,
+          language: doc.langId,
+          diagnostics: probs.slice(0, 6).map((p) => `L${p.line}: [${p.severity}] ${p.message}`),
+        };
+      },
+      requestCompletion: async (req) => {
+        try {
+          const r = await api.agentComplete(req);
+          if (!r || r.cancelled) return null;
+          return r.text ?? r.completion ?? null;
+        } catch {
+          return null;
+        }
+      },
+      cancelCompletion: (requestId) => {
+        void api.agentCompleteCancel(requestId).catch(() => {});
+      },
+    }),
     mergeConflictExtension({
       filePath: () => doc.path,
       onResolveWithAi: async ({ block, filePath, documentText }) => {
-        const [{ activeSessionTab, agentNow, effectiveCwd, useAgentSessions }, { agentOnceCall }] = await Promise.all([
+        const [{ activeSessionTab, agentNow, effectiveCwd, ensureConsent, useAgentSessions }, { agentOnceCall }] = await Promise.all([
           import("../claude/claude"),
           import("../claude/agentIpc"),
         ]);
+        if (!(await ensureConsent())) return null;
         const activeAgent = agentNow();
         const s = getState();
         const cwd = effectiveCwd() || s.root || "";
@@ -182,7 +207,7 @@ function baseExtensions(doc: Doc, group: number): Extension {
         ].join("\n\n");
         const runId = `conflict-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const raw = await agentOnceCall(activeAgent, runId, cwd, prompt, cfg);
-        return raw.replace(/^```[^\n]*\n([\s\S]*?)\n?```\s*$/, "$1");
+        return stripFences(raw);
       },
     }),
     debugComp.of(debugExtension(doc.path)),
@@ -440,9 +465,23 @@ export function setDocLanguage(path: string, ext: string | null) {
   const info = languageFor(doc.langFile ?? basename(doc.path));
   doc.langId = info.id;
   doc.langName = info.name;
+  doc.lsp = null;
+  doc.lspName = undefined;
   const tab = getState().tabs[path];
   if (tab) setState((s) => ({ tabs: { ...s.tabs, [path]: { ...tab, lang: info.name } } }));
+  const saver = isSaver();
+  for (let g = 0; g < doc.states.length; g++) {
+    const effects = [
+      editAidComp.reconfigure(editAidExtensions(doc)),
+      lintComp.reconfigure(lezerLinter(doc, saver)),
+      lspComp.reconfigure([]),
+    ];
+    const v = views[g];
+    if (v && shown[g] === doc.path) v.dispatch({ effects });
+    else if (doc.states[g]) doc.states[g] = doc.states[g]!.update({ effects }).state;
+  }
   void loadLanguage(doc);
+  void attachLsp(doc);
 }
 
 /** Ganti akhir baris (LF/CRLF); berlaku saat berkas disimpan. */
@@ -611,7 +650,11 @@ export function showInView(group: number, path: string) {
 /** Terapkan pengaturan editor baru ke semua view dan state tersimpan. */
 export function applyEditorSettings() {
   const ext = currentSettingsExt();
-  views.forEach((v) => v?.dispatch({ effects: settingsComp.reconfigure(ext) }));
+  views.forEach((v) => {
+    if (!v) return;
+    v.dispatch({ effects: settingsComp.reconfigure(ext) });
+    refreshBlame(v);
+  });
   for (const d of docs.values()) {
     d.states = d.states.map((st, g) => {
       const v = views[g];
@@ -1005,4 +1048,30 @@ export function selectionOf(path: string): { text: string; start: { line: number
     return { line: l.number - 1, character: o - l.from };
   };
   return { text: v.state.sliceDoc(r.from, r.to), start: pos(r.from), end: pos(r.to), isEmpty: r.empty };
+}
+
+// Sinkronkan diagnostik workspace (LSP/Lezer/ExtHost) ke backend agar tool BYOK GetDiagnostics selalu mutakhir.
+let diagSyncTimer: number | null = null;
+let lastProblemsRef: Record<string, Problem[]> | null = null;
+if (typeof window !== "undefined") {
+  useStore.subscribe((st) => {
+    if (st.problems === lastProblemsRef) return;
+    lastProblemsRef = st.problems;
+    if (!st.root) return;
+    if (diagSyncTimer !== null) window.clearTimeout(diagSyncTimer);
+    diagSyncTimer = window.setTimeout(() => {
+      diagSyncTimer = null;
+      const cur = getState();
+      if (!cur.root) return;
+      const items: { file: string; line: number; col?: number; severity: "error" | "warning" | "info" | "hint"; message: string; source?: string }[] = [];
+      for (const [file, list] of Object.entries(cur.problems)) {
+        for (const p of list) {
+          items.push({ file, line: p.line, col: p.col, severity: p.severity === "error" || p.severity === "warning" || p.severity === "info" ? p.severity : "hint", message: p.message, source: p.source });
+          if (items.length >= 200) break;
+        }
+        if (items.length >= 200) break;
+      }
+      void api.setWorkspaceDiagnostics(cur.root, items).catch(() => {});
+    }, 450);
+  });
 }

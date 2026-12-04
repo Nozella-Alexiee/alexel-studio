@@ -615,7 +615,7 @@ export function extList(ctx: Ctx, lang = "en"): InstalledExt[] {
 
 export function extRemove(ctx: Ctx, id: string) {
   if (!validId(id)) throw new Error("ID ekstensi tidak valid.");
-  fs.rmSync(path.join(extRoot(ctx), id), { recursive: true, force: true });
+  fs.rmSync(path.join(extRoot(ctx), id), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 /** Baca berkas data ekstensi (relatif terhadap folder ekstensi; tidak bisa keluar folder). */

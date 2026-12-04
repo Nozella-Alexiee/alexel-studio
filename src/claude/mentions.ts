@@ -1,4 +1,4 @@
-// Konteks @ di kotak pesan agen: @problems, @terminal, @git-diff, @git-log, @open-editors, @db,
+// Konteks @ di kotak pesan agen: @problems, @terminal, @git-diff, @git-log, @open-editors, @db, @browser,
 // serta @path/to/file dan @folder.
 // Mention tetap berupa teks di pesan; saat dikirim, isinya disusun sebagai bagian konteks.
 
@@ -9,7 +9,7 @@ import { isInside, join, normalizePath, relative } from "../lib/paths";
 import { getState } from "../state/store";
 
 export interface ContextMention {
-  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db";
+  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser";
   label: string;
   hint: string;
 }
@@ -21,10 +21,11 @@ export const MENTIONS: ContextMention[] = [
   { id: "git-log", label: "@git-log", hint: tl("Riwayat commit Git terbaru") },
   { id: "open-editors", label: "@open-editors", hint: tl("Daftar berkas yang sedang terbuka") },
   { id: "db", label: "@db", hint: tl("Skema database yang tersambung (tanpa data & password)") },
+  { id: "browser", label: "@browser", hint: tl("Screenshot, error console/jaringan & elemen inspect dari tab Browser") },
 ];
 
 const BUILTIN_IDS = new Set<string>(MENTIONS.map((m) => m.id));
-const MENTION_RE = /(^|\s)@(problems|terminal|git-diff|git-log|open-editors|db)(?=$|[\s.,;:!?)])/g;
+const MENTION_RE = /(^|\s)@(problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
 const PATH_MENTION_RE = /(^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g;
 
 /** Mention konteks bawaan di pesan, urut & tanpa duplikat. */
@@ -124,15 +125,21 @@ async function detectKind(abs: string, preferDir: boolean): Promise<"file" | "di
   }
 }
 
-/** Isi tiap mention konteks (@problems, @git-log, @path/to/file, @folder, dll.). */
-export async function resolveMentions(prompt: string, opts?: { cwd?: string }): Promise<{ label: string; body: string }[]> {
+export interface ResolvedMention {
+  label: string;
+  body: string;
+  images?: { media_type: string; data: string }[];
+}
+
+/** Isi tiap mention konteks (@problems, @git-log, @browser, @path/to/file, @folder, dll.). */
+export async function resolveMentions(prompt: string, opts?: { cwd?: string }): Promise<ResolvedMention[]> {
   const ids = parseMentions(prompt);
   const pathTokens = parsePathMentions(prompt);
   if (!ids.length && !pathTokens.length) return [];
   const s = getState();
   const root = opts?.cwd || s.root || "";
   const extraRoots = opts?.cwd ? [] : s.extraRoots;
-  const out: { label: string; body: string }[] = [];
+  const out: ResolvedMention[] = [];
 
   for (const id of ids) {
     if (id === "problems") {
@@ -180,6 +187,61 @@ export async function resolveMentions(prompt: string, opts?: { cwd?: string }): 
         if (text) parts.push(`### ${c.name} (${c.kind}${c.readOnly ? ", read-only" : ""})\n\`\`\`\n${text}\n\`\`\``);
       }
       out.push({ label: tl("Skema database (@db)"), body: parts.join("\n\n") || tl("(tidak ada database yang tersambung)") });
+    } else if (id === "browser") {
+      const br = await import("../browser/state");
+      const viewId = br.activeBrowserViewId();
+      const tabId = br.activeBrowserTabId();
+      const targetId = viewId != null ? String(viewId) : tabId ?? "active";
+      const [tel, cap] = await Promise.all([
+        br.browserTelemetryCall(targetId).catch(() => null),
+        br.browserCaptureCall(targetId).catch(() => null),
+      ]);
+      if (!tel && !cap) {
+        out.push({ label: tl("Tab Browser (@browser)"), body: tl("(tidak ada tab Browser yang terbuka)") });
+      } else {
+        const lines: string[] = [];
+        if (tel?.url) lines.push(`- URL: ${tel.url}`);
+        if (tel?.title) lines.push(`- Title: ${tel.title}`);
+        if (cap) lines.push(`- Viewport: ${cap.width}×${cap.height}`);
+        if (tel?.inspected) {
+          const ins = tel.inspected;
+          lines.push("\n#### Inspected Element");
+          lines.push(`- Selector: \`${ins.selector}\``);
+          lines.push(`- Tag: \`<${ins.tag}>\``);
+          if (ins.text) lines.push(`- Text: ${JSON.stringify(ins.text)}`);
+          lines.push(`- Rect: x=${ins.rect.x}, y=${ins.rect.y}, width=${ins.rect.width}, height=${ins.rect.height}`);
+          const styleEntries = Object.entries(ins.styles ?? {});
+          if (styleEntries.length) {
+            lines.push(`- Styles: ${styleEntries.map(([k, v]) => `${k}: ${v}`).join("; ")}`);
+          }
+        }
+        if (tel?.console?.length) {
+          lines.push("\n#### Console Warnings / Errors");
+          lines.push("```");
+          for (const c of tel.console.slice(-20)) {
+            lines.push(`[${c.level}] ${c.message}${c.sourceId ? ` (${c.sourceId}:${c.line ?? 0})` : ""}`);
+          }
+          lines.push("```");
+        }
+        if (tel?.network?.length) {
+          lines.push("\n#### Failed Network Requests");
+          lines.push("```");
+          for (const n of tel.network.slice(-20)) {
+            lines.push(`${n.method ? `${n.method} ` : ""}${n.url} -> ${n.status ?? n.error ?? "failed"}`);
+          }
+          lines.push("```");
+        }
+        const images: { media_type: string; data: string }[] = [];
+        if (cap?.dataUrl) {
+          const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(cap.dataUrl);
+          if (m) images.push({ media_type: m[1], data: m[2] });
+        }
+        out.push({
+          label: tl("Tab Browser (@browser)"),
+          body: lines.join("\n") || tl("(halaman browser kosong)"),
+          ...(images.length ? { images } : {}),
+        });
+      }
     } else {
       const tabs = Object.values(s.tabs).filter((t) => t.kind === "text");
       out.push({ label: tl("Berkas yang sedang terbuka (@open-editors)"), body: tabs.map((t) => `- ${relative(root, t.id)}${t.dirty ? ` ${tl("(belum disimpan)")}` : ""}`).join("\n") || tl("(tidak ada)") });

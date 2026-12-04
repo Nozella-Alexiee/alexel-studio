@@ -1,12 +1,12 @@
 // Sidebar Remote SSH: host dari ~/.ssh/config atau yang disimpan, sambungkan lewat OpenSSH sistem,
-// jelajahi folder server, buka/edit berkas (disimpan = diunggah), terminal SSH, buat/ganti nama/hapus.
+// jelajahi folder server, buka/edit berkas (disimpan = diunggah), terminal SSH, Port Forwarding, buat/ganti nama/hapus.
 
-import { ChevronDown, ChevronRight, File, Folder, FolderPlus, FilePlus, Pencil, Plug, Plus, RefreshCw, Server, SquareTerminal, Trash2, Unplug } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowRightLeft, ChevronDown, ChevronRight, File, Folder, FolderPlus, FilePlus, Globe, Pencil, Plug, Plus, RefreshCw, Server, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { openFile } from "../app/actions";
 import { runInTerminal } from "../app/run";
 import { Empty, IconButton, Spinner } from "../components/ui";
-import { api, errMsg } from "../lib/ipc";
+import { api, call, errMsg } from "../lib/ipc";
 import { confirmDialog, promptDialog, toast } from "../state/store";
 import { tl } from "../i18n";
 import { create } from "zustand";
@@ -17,6 +17,23 @@ interface Conn {
   system: string;
   root: string;
 }
+
+export interface RemoteForward {
+  id: string;
+  hostId: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  status: "active" | "error";
+  error?: string;
+}
+
+const remoteForwardList = (hostId?: string) => call<RemoteForward[]>("remote_forward_list", hostId ? { hostId } : {});
+const remoteForwardAdd = (hostId: string, localPort: number, remotePort: number, remoteHost = "127.0.0.1") =>
+  call<RemoteForward>("remote_forward_add", { hostId, localPort, remoteHost, remotePort });
+const remoteForwardRemove = (id: string) => call<{ ok: boolean }>("remote_forward_remove", { id });
+const notifyForwardsChanged = () => window.dispatchEvent(new CustomEvent("alexel:remote-forwards"));
+
 const useRemote = create<{ conns: Record<string, Conn>; dirs: Record<string, { name: string; dir: boolean }[] | undefined>; open: Record<string, boolean> }>(() => ({ conns: {}, dirs: {}, open: {} }));
 const key = (t: string, p: string) => `${t}\u0000${p}`;
 const joinR = (a: string, b: string) => (a.endsWith("/") ? a + b : `${a}/${b}`);
@@ -121,12 +138,145 @@ function Node({ target, path, name, dir, depth }: { target: string; path: string
   );
 }
 
+function PortForwardsSection({ target }: { target: string }) {
+  const [forwards, setForwards] = useState<RemoteForward[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [localPort, setLocalPort] = useState("3000");
+  const [remotePort, setRemotePort] = useState("3000");
+  const [busy, setBusy] = useState(false);
+
+  const loadForwards = useCallback(async () => {
+    try {
+      const list = await remoteForwardList(target);
+      setForwards(list.filter((f) => f.hostId === target));
+    } catch {
+      /* backend port forward mungkin belum tersedia di preview */
+    }
+  }, [target]);
+
+  useEffect(() => {
+    void loadForwards();
+    const onChange = () => void loadForwards();
+    window.addEventListener("alexel:remote-forwards", onChange);
+    return () => window.removeEventListener("alexel:remote-forwards", onChange);
+  }, [loadForwards]);
+
+  const addForward = async () => {
+    const lp = Number(localPort);
+    const rp = Number(remotePort);
+    if (!Number.isInteger(lp) || lp < 1 || lp > 65535 || !Number.isInteger(rp) || rp < 1 || rp > 65535) {
+      return toast(tl("Port harus berupa angka antara 1 sampai 65535."), "error");
+    }
+    setBusy(true);
+    try {
+      await remoteForwardAdd(target, lp, rp, "127.0.0.1");
+      setAdding(false);
+      await loadForwards();
+      notifyForwardsChanged();
+      toast(tl("Port forwarding aktif: {local} → {remote}", { local: lp, remote: rp }), "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeForward = async (f: RemoteForward) => {
+    try {
+      await remoteForwardRemove(f.id);
+      await loadForwards();
+      notifyForwardsChanged();
+      toast(tl("Tunnel port {port} dihentikan.", { port: f.localPort }), "info");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  return (
+    <div style={{ margin: "6px 8px 4px 16px", padding: "6px 8px", borderRadius: "var(--radius-sm)", background: "var(--surface-2)", border: "1px solid var(--border)", fontSize: 11.5 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+        <ArrowRightLeft size={12} aria-hidden />
+        <strong>{tl("Port Forwarding")}</strong>
+        {forwards.length > 0 && <span className="count-badge">{forwards.length}</span>}
+        <span className="spacer" />
+        <IconButton label={tl("Tambah port forwarding")} onClick={() => setAdding((v) => !v)}>
+          <Plus size={12} />
+        </IconButton>
+      </div>
+      {adding && (
+        <form
+          style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 6, flexWrap: "wrap" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addForward();
+          }}
+        >
+          <input
+            className="input mono"
+            style={{ width: 68 }}
+            type="number"
+            min={1}
+            max={65535}
+            value={localPort}
+            onChange={(e) => setLocalPort(e.target.value)}
+            placeholder="3000"
+            aria-label={tl("Port lokal")}
+            title={tl("Port lokal")}
+          />
+          <span className="hint">→</span>
+          <input
+            className="input mono"
+            style={{ width: 68 }}
+            type="number"
+            min={1}
+            max={65535}
+            value={remotePort}
+            onChange={(e) => setRemotePort(e.target.value)}
+            placeholder="3000"
+            aria-label={tl("Port remote")}
+            title={tl("Port remote")}
+          />
+          <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
+            {tl("Teruskan")}
+          </button>
+        </form>
+      )}
+      {forwards.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}>
+          {forwards.map((f) => (
+            <div key={f.id} style={{ display: "flex", alignItems: "center", gap: 5 }}>
+              <span
+                className="db-kind-dot"
+                style={{ background: f.status === "active" ? "var(--success)" : "var(--danger)", flexShrink: 0 }}
+                title={f.error || f.status}
+              />
+              <span className="mono ellipsis" style={{ flex: 1, minWidth: 0 }} title={`127.0.0.1:${f.localPort} → ${f.remoteHost}:${f.remotePort}`}>
+                :{f.localPort} → {f.remotePort}
+              </span>
+              <IconButton
+                label={tl("Buka di Browser Tab")}
+                onClick={() => void import("../browser/state").then((m) => m.openBrowser(`http://127.0.0.1:${f.localPort}`))}
+              >
+                <Globe size={12} />
+              </IconButton>
+              <IconButton label={tl("Hentikan tunnel")} onClick={() => void removeForward(f)}>
+                <Trash2 size={12} />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
   const conn = useRemote((s) => s.conns[h.target]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const terminal = () => void api.remoteTerminalCmd(h.target).then((c) => runInTerminal(c, `ssh ${h.target}`)).catch((e) => toast(errMsg(e), "error"));
   const connect = async () => {
+    if (busy) return;
     setBusy(true);
     setErr(null);
     try {
@@ -141,6 +291,16 @@ function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
       setBusy(false);
     }
   };
+  const toggleFocusOrConnect = () => {
+    if (!conn) {
+      void connect();
+      return;
+    }
+    const rootKey = key(h.target, conn.root);
+    const curOpen = !!useRemote.getState().open[rootKey];
+    useRemote.setState((s) => ({ open: { ...s.open, [rootKey]: !curOpen } }));
+    if (!curOpen) void loadDir(h.target, conn.root);
+  };
   const disconnect = () => {
     void api.remoteDisconnect(h.target).catch(() => {});
     useRemote.setState((s) => {
@@ -148,6 +308,7 @@ function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
       delete conns[h.target];
       return { conns };
     });
+    notifyForwardsChanged();
   };
   const changeRoot = async () => {
     const p = await promptDialog(tl("Buka folder di server"), { defaultValue: conn?.root ?? "/", validate: (v) => (v.startsWith("/") ? null : tl("Pakai path absolut, mis. /var/www")) });
@@ -160,14 +321,19 @@ function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
       <div className="tree-row db-conn-row">
         <span className={`db-kind-dot ${conn ? "is-on" : ""}`} style={{ background: conn ? "var(--success)" : undefined }} />
         <Server size={13} className="db-icon" />
-        <span className="db-label db-conn-name" title={h.hostname ?? h.target}>
+        <button
+          type="button"
+          className="db-label db-conn-name"
+          title={conn ? `${h.hostname ?? h.target} (${tl("Klik untuk ciutkan/bentangkan")})` : `${h.hostname ?? h.target} (${tl("Klik untuk sambungkan")})`}
+          onClick={toggleFocusOrConnect}
+        >
           {h.target}
           {h.hostname && <span className="ext-tree-desc">{`${h.user ? h.user + "@" : ""}${h.hostname}${h.port ? ":" + h.port : ""}`}</span>}
-        </span>
+        </button>
         {busy ? (
           <Spinner size={12} />
         ) : (
-          <span className="db-conn-actions is-shown">
+          <span className="db-conn-actions is-shown" onClick={(e) => e.stopPropagation()}>
             <IconButton label={tl("Terminal SSH")} onClick={terminal}>
               <SquareTerminal size={12} />
             </IconButton>
@@ -208,6 +374,7 @@ function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
       )}
       {conn && (
         <div className="rm-tree">
+          <PortForwardsSection target={h.target} />
           <div className="hint rm-root">
             {conn.system} · {conn.root}
           </div>

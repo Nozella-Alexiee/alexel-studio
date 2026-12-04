@@ -7,6 +7,7 @@ import { isPathWithin, resolveRealPath } from "./util";
 
 interface PreviewScope {
   root: string | null;
+  extraRoots: string[];
   overrides: Map<string, string>;
 }
 
@@ -14,18 +15,25 @@ const scopes = new Map<number, PreviewScope>();
 
 function scopeOf(winId: number, create = false): PreviewScope | undefined {
   let s = scopes.get(winId);
-  if (!s && create) scopes.set(winId, (s = { root: null, overrides: new Map() }));
+  if (!s && create) scopes.set(winId, (s = { root: null, extraRoots: [], overrides: new Map() }));
   return s;
 }
 
-export function setRoot(r: string | null, winId = 0) {
+export function setRoot(r: string | null, winId = 0, extraRoots: string[] = []) {
   if (!r) {
     scopes.delete(winId);
     return;
   }
   const s = scopeOf(winId, true)!;
   s.root = resolveRealPath(r);
+  s.extraRoots = extraRoots.filter((x): x is string => typeof x === "string" && x.length > 0).map((x) => resolveRealPath(x));
   s.overrides.clear();
+}
+
+export function setExtraRoots(extraRoots: string[], winId = 0) {
+  const s = scopeOf(winId);
+  if (!s) return;
+  s.extraRoots = extraRoots.filter((x): x is string => typeof x === "string" && x.length > 0).map((x) => resolveRealPath(x));
 }
 
 export function clearPreview(winId: number) {
@@ -88,7 +96,8 @@ export function resolvePreview(urlPath: string, winId = 0): PreviewResponse {
   const s = scopeOf(winId);
   if (!s?.root) return { status: 403, mime: "text/plain", body: "Belum ada project terbuka." };
   const canon = resolveRealPath(p);
-  if (!isPathWithin(canon, s.root, true)) return { status: 403, mime: "text/plain", body: "Di luar folder project." };
+  const allowedRoots = [s.root, ...s.extraRoots];
+  if (!allowedRoots.some((root) => isPathWithin(canon, root, true))) return { status: 403, mime: "text/plain", body: "Di luar folder project." };
   const mime = MIME[path.extname(canon).slice(1).toLowerCase()] ?? "application/octet-stream";
   const o = s.overrides.get(canon);
   if (o !== undefined) return { status: 200, mime, body: o };

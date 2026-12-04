@@ -227,4 +227,49 @@ describe("checkpoint agen", () => {
     expect(res.removed).toEqual([f]);
     expect(fs.existsSync(f)).toBe(false);
   });
+
+  it("berkas baru dari Write yang ditolak tidak masuk manifest dan tidak menghapus berkas user di kemudian hari", async () => {
+    const { root, ctx } = setup();
+    const f = path.join(root, "user-later.ts");
+    await beginTurn(ctx, "chat-deny", "t1", root);
+    observe("chat-deny", line({ type: "control_request", request: { subtype: "can_use_tool", tool_name: "Write", tool_use_id: "tu-1", input: { file_path: f, content: "agent" } } }));
+    observe("chat-deny", line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu-1", is_error: true, content: "Denied by user" }] } }));
+    observe("chat-deny", line({ type: "result" }));
+    await endTurn("chat-deny");
+    expect(checkpointList(ctx, root, "chat-deny")).toEqual([]);
+    // User membuat berkas itu nanti: tidak ada checkpoint yang bisa menghapusnya.
+    fs.writeFileSync(f, "milik user");
+    expect(fs.existsSync(f)).toBe(true);
+  });
+
+  it("sesi paralel di repo git sama: shadow snapshot tidak mencuri berkas milik sesi saudara", async () => {
+    const { root, ctx } = setup();
+    await initGitRepo(root);
+    const fA = path.join(root, "a.ts");
+    const fB = path.join(root, "b.ts");
+    fs.writeFileSync(fA, "A0\n");
+    fs.writeFileSync(fB, "B0\n");
+    await git(root, ["add", "-A"], "add");
+    await git(root, ["commit", "-q", "-m", "init"], "commit");
+
+    await beginTurn(ctx, "chat-A", "tA", root);
+    await beginTurn(ctx, "chat-B", "tB", root);
+
+    // Sesi B menyentuh b.ts via Edit; Sesi A menyentuh a.ts via Edit.
+    observe("chat-B", line({ type: "assistant", message: { content: [{ type: "tool_use", id: "b1", name: "Edit", input: { file_path: fB } }] } }));
+    fs.writeFileSync(fB, "B1\n");
+    observe("chat-A", line({ type: "assistant", message: { content: [{ type: "tool_use", id: "a1", name: "Edit", input: { file_path: fA } }] } }));
+    fs.writeFileSync(fA, "A1\n");
+
+    await endTurn("chat-A");
+    await endTurn("chat-B");
+
+    expect(checkpointList(ctx, root, "chat-A")[0].files.map((x) => x.path)).toEqual([fA]);
+    expect(checkpointList(ctx, root, "chat-B")[0].files.map((x) => x.path)).toEqual([fB]);
+
+    // Pulihkan Sesi A tidak boleh menimpa perubahan Sesi B di b.ts.
+    await checkpointRestore(ctx, root, "chat-A", "tA");
+    expect(fs.readFileSync(fA, "utf8")).toBe("A0\n");
+    expect(fs.readFileSync(fB, "utf8")).toBe("B1\n");
+  });
 });

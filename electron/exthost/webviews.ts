@@ -2,18 +2,18 @@
 // ber-sandbox (origin terpisah dari aplikasi, tanpa allow-same-origin). Berkas lokal (asWebviewUri) hanya
 // dilayani dari folder yang diizinkan panelnya (folder ekstensi, project, localResourceRoots).
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isPathWithin, resolveRealPath } from "../util";
 
 /**
- * Origin tiap ekstensi (dan jendela) berbeda (host `w<hash>` atau `w<hash>-<winId>`):
+ * Origin tiap ekstensi (dan jendela) berbeda (host `w<sha256-128bit>` atau `w<sha256-128bit>-<winId>`):
  * webview boleh memakai localStorage/IndexedDB miliknya sendiri tanpa bisa membaca ekstensi/jendela lain.
  */
 export function ownerHost(owner: string | undefined, winId = 0): string {
-  let h = 0x811c9dc5;
-  for (const c of owner ?? "anon") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
-  const base = `w${h.toString(16).padStart(8, "0")}`;
+  const h = createHash("sha256").update(owner ?? "anon").digest("hex").slice(0, 32);
+  const base = `w${h}`;
   return winId > 0 ? `${base}-${winId}` : base;
 }
 

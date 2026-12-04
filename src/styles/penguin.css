@@ -413,7 +413,7 @@
   font-weight: 700;
 }
 [data-design="kawanan"] .btn-primary {
-  box-shadow: 0 3px 0 #d9682a;
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 70%, #000000);
 }
 [data-design="kawanan"] .tbtn {
   border-radius: 999px;
@@ -421,12 +421,12 @@
 }
 [data-design="kawanan"] .tbtn.tone-run {
   background: var(--accent);
-  color: #fff;
-  box-shadow: 0 3px 0 #d9682a;
+  color: var(--accent-fg);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 70%, #000000);
 }
 [data-design="kawanan"] .tbtn.tone-run:hover {
   background: color-mix(in srgb, var(--accent) 90%, white);
-  color: #fff;
+  color: var(--accent-fg);
 }
 [data-design="kawanan"] .zen-drawer,
 [data-design="kawanan"] .omnibar {

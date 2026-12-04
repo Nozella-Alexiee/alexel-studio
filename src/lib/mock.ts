@@ -1,14 +1,18 @@
-// Backend tiruan untuk mode pratinjau browser (npm run dev tanpa Tauri).
-// Hanya dimuat saat import.meta.env.DEV dan bukan di dalam aplikasi Tauri.
+// Backend tiruan untuk mode pratinjau browser (npm run dev tanpa Electron).
+// Hanya dimuat saat import.meta.env.DEV dan bukan di dalam aplikasi desktop.
 
 import type { FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
 
 const demoPending = new Map<string, () => void>();
 const ROOT = "/Users/demo/nozel-project";
+const DEMO_PROJECTS = [
+  { path: ROOT, name: "alexel-demo", kind: "React / Vite", git: true },
+  { path: "/Users/demo/Projects/toko-online", name: "toko-online", kind: "Laravel", git: true },
+  { path: "/Users/demo/Projects/portofolio", name: "portofolio", kind: "Node", git: true },
+];
 
 const SEED: Record<string, string> = {
   "src/index.tsx": `import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { useDebounce } from "./hooks/useDebounce";
 
 type EditorProps = { path: string; initial: string };
@@ -21,11 +25,11 @@ export function Editor({ path, initial }: EditorProps) {
   // TODO: tampilkan indikator "menyimpan…"
   useEffect(() => {
     if (!dirty) return;
-    invoke("write_file_text", { path, content: debounced });
+    console.log("Saving", path, debounced.length);
     setDirty(false);
-  }, [debounced]);
+  }, [debounced, dirty, path]);
 
-  return <Pane value={doc} onChange={setDoc} />;
+  return <main>{doc}</main>;
 }
 `,
   "src/hooks/useDebounce.ts": `import { useEffect, useState } from "react";
@@ -42,7 +46,6 @@ export function useDebounce<T>(value: T, ms: number): T {
   "src-tauri/src/api.rs": `use std::fs;
 use std::path::Path;
 
-#[tauri::command]
 pub fn write_file_text(path: String, content: String) -> Result<(), String> {
     let p = Path::new(&path);
     if let Some(dir) = p.parent() {
@@ -52,7 +55,6 @@ pub fn write_file_text(path: String, content: String) -> Result<(), String> {
     fs::write(p, content).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
 pub fn read_file_text(path: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| e.to_string())
 }
@@ -77,7 +79,7 @@ if __name__ == "__main__":
 <html lang="id">
 <head>
   <meta charset="utf-8" />
-  <title>Halo Alexel</title>
+  <title>Halo Alexel Studio</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -103,12 +105,53 @@ if __name__ == "__main__":
   background: white;
 }
 `,
-  "README.md": `# Alexel Project
+  "CLAUDE.md": `# Panduan Proyek (Alexel Studio Demo)
+
+- Gunakan TypeScript strict mode tanpa \`any\` yang tidak perlu.
+- Tulis unit test untuk setiap perubahan logika inti.
+- Pertahankan tampilan responsif di layar sempit dan lebar.
+`,
+  ".env": `APP_NAME=AlexelDemo
+PORT=1420
+DATABASE_URL=postgres://demo:secret@localhost:5432/alexel_demo
+OPENAI_API_KEY=sk-demo-placeholder
+`,
+  ".env.example": `APP_NAME=
+PORT=1420
+DATABASE_URL=
+OPENAI_API_KEY=
+`,
+  "docker-compose.yml": `services:
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: alexel_demo
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+`,
+  "api.http": `### Cek status server lokal
+GET http://localhost:1420/
+Accept: text/html
+
+### Contoh POST JSON
+POST https://httpbin.org/post
+Content-Type: application/json
+
+{
+  "studio": "Alexel Studio",
+  "version": "1.5.0"
+}
+`,
+  "README.md": `# Alexel Studio Demo
 
 Contoh project untuk mencoba **Alexel Studio** di browser.
 
 - Tekan \`⌘P\` untuk membuka berkas
-- Tekan \`⌘K\` untuk palette perintah
+- Tekan \`⌘⇧P\` untuk palette perintah
 - Ganti desain di Pengaturan
 
 | Fitur | Shortcut |
@@ -117,7 +160,7 @@ Contoh project untuk mencoba **Alexel Studio** di browser.
 | Terminal | ⌃\` |
 `,
   "package.json": `{
-  "name": "nozel-project",
+  "name": "alexel-demo",
   "private": true,
   "scripts": {
     "dev": "vite",
@@ -127,61 +170,229 @@ Contoh project untuk mencoba **Alexel Studio** di browser.
 }
 `,
   "Cargo.toml": `[package]
-name = "nozel-project"
+name = "alexel-demo"
 version = "0.1.0"
 edition = "2021"
 `,
 };
 
+const DEMO_PNG =
+  "data:image/svg+xml;base64," +
+  btoa(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#0e1016"/><rect x="32" y="32" width="576" height="296" rx="14" fill="#161923" stroke="#2e3446"/><text x="320" y="175" font-size="24" text-anchor="middle" fill="#e8ecf6" font-family="sans-serif">Alexel Studio Preview</text><text x="320" y="210" font-size="14" text-anchor="middle" fill="#818a9e" font-family="sans-serif">http://localhost:1420</text></svg>`
+  );
+
 export function createMockBackend(emit: (event: string, payload: unknown) => void) {
+  // Simpan berkas dengan kunci path relatif agar semua root proyek demo (nozel-project, toko-online, portofolio)
+  // bekerja mulus tanpa mismatch path di Explorer, Search, Git, dan CLAUDE.md.
+  let activeRoot = ROOT;
+  const knownRoots = new Set<string>(DEMO_PROJECTS.map((p) => p.path));
+
   const files = new Map<string, string>();
   const head = new Map<string, string>();
-  for (const [rel, c] of Object.entries(SEED)) {
-    files.set(`${ROOT}/${rel}`, c);
-    head.set(`${ROOT}/${rel}`, c);
+  for (const [r, c] of Object.entries(SEED)) {
+    files.set(r, c);
+    head.set(r, c);
   }
   // Satu berkas dimodifikasi dan satu berkas baru supaya panel Git ada isinya.
-  files.set(`${ROOT}/src/index.tsx`, SEED["src/index.tsx"].replace("2000", "1500"));
-  files.set(`${ROOT}/notes.md`, "# Catatan\n\n- NOTE: coba fitur time-travel\n");
-  const dirs = new Set<string>();
+  files.set("src/index.tsx", SEED["src/index.tsx"].replace("2000", "1500"));
+  files.set("notes.md", "# Catatan\n\n- NOTE: coba fitur time-travel\n");
+
+  const extraDirs = new Set<string>();
   const mtimes = new Map<string, number>();
   const staged = new Set<string>();
   const history = new Map<string, { t: number; c: string }[]>();
   const commits = [
-    { sha: "c2fb9e0a", short: "c2fb9e0", subject: "feat: minimap dan garis error", author: "Nozel", time_s: Date.now() / 1000 - 7200, refs: "HEAD -> main, origin/main" },
-    { sha: "e7b0e8e1", short: "e7b0e8e", subject: "feat: highlight PHP 8", author: "Nozel", time_s: Date.now() / 1000 - 86400, refs: "" },
-    { sha: "1175bf73", short: "1175bf7", subject: "feat: panel Git Bot", author: "Nozel", time_s: Date.now() / 1000 - 172800, refs: "" },
+    { sha: "c2fb9e0a", short: "c2fb9e0", subject: "feat: minimap dan garis error", author: "Alexel", time_s: Date.now() / 1000 - 7200, refs: "HEAD -> main, origin/main" },
+    { sha: "e7b0e8e1", short: "e7b0e8e", subject: "feat: highlight PHP 8", author: "Alexel", time_s: Date.now() / 1000 - 86400, refs: "" },
+    { sha: "1175bf73", short: "1175bf7", subject: "feat: panel Git Bot", author: "Alexel", time_s: Date.now() / 1000 - 172800, refs: "" },
   ];
+  const stashes: { ref: string; message: string; time_s: number }[] = [];
+  const tags: { name: string; sha: string; message?: string }[] = [{ name: "v1.5.0", sha: "c2fb9e0a", message: "Alexel Studio v1.5.0" }];
+
   const now = () => Date.now();
-  const rebuildDirs = () => {
-    dirs.clear();
-    dirs.add(ROOT);
-    for (const p of files.keys()) {
-      let d = p.slice(0, p.lastIndexOf("/"));
-      while (d.length >= ROOT.length) {
-        dirs.add(d);
-        d = d.slice(0, d.lastIndexOf("/"));
+  const clean = (p: string) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+
+  const adoptRoot = (candidate?: string | null) => {
+    const c = clean(candidate ?? "");
+    if (!c) return activeRoot;
+    if (knownRoots.has(c)) {
+      activeRoot = c;
+      return activeRoot;
+    }
+    for (const kr of knownRoots) {
+      if (c === kr || c.startsWith(kr + "/")) {
+        activeRoot = kr;
+        return activeRoot;
       }
     }
+    if (c.startsWith("/Users/demo/")) {
+      const segs = c.split("/");
+      // /Users/demo/<proj> atau /Users/demo/Projects/<proj>
+      const rootGuess = segs[3] === "Projects" && segs.length >= 5 ? segs.slice(0, 5).join("/") : segs.slice(0, 4).join("/");
+      if (rootGuess) {
+        knownRoots.add(rootGuess);
+        activeRoot = rootGuess;
+      }
+    }
+    return activeRoot;
   };
-  rebuildDirs();
-  const extraDirs = new Set<string>();
-  const rel = (p: string) => p.slice(ROOT.length + 1);
-  const changed = () => emit("fs-changed", { root: ROOT, paths: [], git: true });
 
+  const toRel = (p: string): string => {
+    const cp = clean(p);
+    if (!cp) return "";
+    if (cp === activeRoot) return "";
+    if (cp.startsWith(activeRoot + "/")) return cp.slice(activeRoot.length + 1);
+    for (const kr of knownRoots) {
+      if (cp === kr) return "";
+      if (cp.startsWith(kr + "/")) return cp.slice(kr.length + 1);
+    }
+    return cp.replace(/^\/+/, "");
+  };
+
+  const toAbs = (relPath: string, rootDir = activeRoot) => (relPath ? `${rootDir}/${relPath}` : rootDir);
+
+  const allDirs = () => {
+    const out = new Set<string>([""]);
+    for (const r of files.keys()) {
+      const parts = r.split("/");
+      parts.pop();
+      let cur = "";
+      for (const seg of parts) {
+        cur = cur ? `${cur}/${seg}` : seg;
+        out.add(cur);
+      }
+    }
+    for (const d of extraDirs) out.add(d);
+    return out;
+  };
+
+  const changed = (paths: string[] = []) => emit("fs-changed", { root: activeRoot, paths, git: true });
+
+  // Terminal PTY mock
   const ptys = new Map<number, { cwd: string; line: string }>();
   let ptyNext = 1;
-  const prompt = (id: number) => emit("pty-data", { id, data: "\r\n\x1b[32m~/nozel-project\x1b[0m \x1b[35mmain\x1b[0m ❯ " });
+  const prompt = (id: number) => {
+    const name = activeRoot.split("/").pop() || "alexel-demo";
+    emit("pty-data", { id, data: `\r\n\x1b[32m~/${name}\x1b[0m \x1b[35mmain\x1b[0m ❯ ` });
+  };
+
+  // BYOK mock state
+  let byokState = {
+    activeProfileId: "ollama-local",
+    persistentSecrets: true,
+    profiles: [
+      {
+        id: "ollama-local",
+        name: "Ollama Local",
+        provider: "openai" as const,
+        baseUrl: "http://localhost:11434/v1",
+        model: "qwen2.5-coder:7b",
+        models: ["qwen2.5-coder:7b", "deepseek-coder-v2:16b", "llama3.2:latest"],
+        requiresKey: false,
+        hasKey: true,
+      },
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        provider: "openai" as const,
+        baseUrl: "https://openrouter.ai/api/v1",
+        model: "anthropic/claude-3.7-sonnet",
+        models: ["anthropic/claude-3.7-sonnet", "openai/gpt-4.1", "google/gemini-2.5-pro"],
+        requiresKey: true,
+        hasKey: true,
+      },
+      {
+        id: "anthropic-direct",
+        name: "Anthropic API",
+        provider: "anthropic" as const,
+        baseUrl: "https://api.anthropic.com",
+        model: "claude-sonnet-4-20250514",
+        models: ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
+        requiresKey: true,
+        hasKey: false,
+      },
+    ],
+  };
+
+  // MCP mock state
+  let mcpGlobal: Record<string, unknown>[] = [
+    {
+      id: "filesystem",
+      name: "Filesystem (Demo)",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      enabled: true,
+      scope: "global",
+    },
+  ];
+  let mcpProject: Record<string, unknown>[] = [];
+
+  // Worktree mock state
+  const worktrees: { path: string; head: string; branch: string | null; isMain: boolean }[] = [];
+
+  // Docker mock state
+  let dockerContainers = [
+    {
+      id: "dk-pg-1",
+      name: "alexel-postgres",
+      image: "postgres:16-alpine",
+      state: "running",
+      status: "Up 2 hours",
+      ports: "0.0.0.0:5432->5432/tcp",
+      published: [{ host: 5432, container: 5432 }],
+      project: "alexel-demo",
+      service: "postgres",
+      created: "2 days ago",
+      db: "postgres" as const,
+    },
+    {
+      id: "dk-rd-2",
+      name: "alexel-redis",
+      image: "redis:7-alpine",
+      state: "running",
+      status: "Up 2 hours",
+      ports: "0.0.0.0:6379->6379/tcp",
+      published: [{ host: 6379, container: 6379 }],
+      project: "alexel-demo",
+      service: "redis",
+      created: "2 days ago",
+      db: "redis" as const,
+    },
+  ];
+  let dockerImages = [
+    { id: "img-pg", repo: "postgres", tag: "16-alpine", size: "242 MB", created: "3 weeks ago" },
+    { id: "img-rd", repo: "redis", tag: "7-alpine", size: "41 MB", created: "2 weeks ago" },
+  ];
+
+  // Database mock state
+  let dbConns: (Record<string, unknown> & { id: string; name: string; kind: string; connected: boolean })[] = [
+    { id: "demo-pg", name: "alexel_demo (Postgres)", kind: "postgres", host: "127.0.0.1", port: 5432, database: "alexel_demo", user: "demo", env: "dev", connected: true },
+  ];
+
+  // HTTP secrets mock state
+  const httpSecrets = new Set<string>(["DEMO_API_TOKEN"]);
+
+  // Remote SSH & Port Forwarding mock state
+  let sshHosts: { target: string; hostname?: string; user?: string; port?: number; source: "config" | "saved" }[] = [
+    { target: "staging-web", hostname: "10.0.0.24", user: "deploy", port: 22, source: "config" },
+  ];
+  let sshForwards: { id: string; hostId: string; target: string; localPort: number; remoteHost: string; remotePort: number; status: "active" | "error" }[] = [];
+
+  // Browser mock state
+  let browserSeq = 1;
+  const browsers = new Map<number, { url: string; title: string; inspectMode: boolean }>();
 
   const gitFiles = (): GitFile[] => {
     const out: GitFile[] = [];
-    for (const [p, c] of files) {
-      const h = head.get(p);
+    for (const [r, c] of files) {
+      const h = head.get(r);
       if (h === c) continue;
-      const isStaged = staged.has(p);
+      const isStaged = staged.has(r);
       const untracked = h === undefined;
       out.push({
-        path: rel(p),
+        path: r,
         xy: untracked ? (isStaged ? "A " : "??") : isStaged ? "M " : " M",
         staged: isStaged,
         unstaged: !isStaged,
@@ -189,8 +400,8 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         conflicted: false,
       });
     }
-    for (const p of head.keys()) {
-      if (!files.has(p)) out.push({ path: rel(p), xy: " D", staged: false, unstaged: true, untracked: false, conflicted: false });
+    for (const r of head.keys()) {
+      if (!files.has(r)) out.push({ path: r, xy: " D", staged: false, unstaged: true, untracked: false, conflicted: false });
     }
     return out;
   };
@@ -198,96 +409,121 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock IPC untuk pratinjau browser; argumen tiap perintah berbeda
   const handlers: Record<string, (a: any) => unknown> = {
     list_dir: ({ dirPath }) => {
+      adoptRoot(dirPath);
+      const dirRel = toRel(dirPath);
+      const prefix = dirRel ? `${dirRel}/` : "";
       const out: FileEntry[] = [];
       const seen = new Set<string>();
-      for (const d of [...dirs, ...extraDirs]) {
-        if (d !== dirPath && d.startsWith(dirPath + "/") && !d.slice(dirPath.length + 1).includes("/") && !seen.has(d)) {
+      for (const d of allDirs()) {
+        if (!d || d === dirRel) continue;
+        if (prefix && !d.startsWith(prefix)) continue;
+        const rest = prefix ? d.slice(prefix.length) : d;
+        if (!rest.includes("/") && !seen.has(d)) {
           seen.add(d);
-          out.push({ name: d.slice(dirPath.length + 1), path: d, is_dir: true, is_symlink: false });
+          out.push({ name: rest, path: toAbs(d), is_dir: true, is_symlink: false });
         }
       }
-      for (const [p, c] of files) {
-        if (p.startsWith(dirPath + "/") && !p.slice(dirPath.length + 1).includes("/")) {
-          const name = p.slice(dirPath.length + 1);
-          out.push({ name, path: p, is_dir: false, is_symlink: false, size: c.length, extension: name.split(".").pop() });
+      for (const [r, c] of files) {
+        if (prefix && !r.startsWith(prefix)) continue;
+        const rest = prefix ? r.slice(prefix.length) : r;
+        if (!rest.includes("/")) {
+          out.push({ name: rest, path: toAbs(r), is_dir: false, is_symlink: false, size: c.length, extension: rest.includes(".") ? rest.split(".").pop() : undefined });
         }
       }
       return out.sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name));
     },
     read_file_text: ({ path }) => {
-      const c = files.get(path);
+      adoptRoot(path);
+      const r = toRel(path);
+      const c = files.get(r);
       if (c === undefined) throw new Error(`Berkas tidak ditemukan: ${path}`);
-      return { content: c, mtime_ms: mtimes.get(path) ?? 1, eol: "lf" };
+      return { content: c, mtime_ms: mtimes.get(r) ?? 1, eol: "lf" };
+    },
+    read_file_head: ({ path, max = 4096 }) => {
+      const r = toRel(path);
+      const c = files.get(r) ?? "";
+      return { data: btoa(unescape(encodeURIComponent(c.slice(0, max)))), size: c.length };
     },
     read_file_image: () => ({
       data_url:
         "data:image/svg+xml;base64," +
-        btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" rx="16" fill="#7aa2f7"/><text x="160" y="110" font-size="28" text-anchor="middle" fill="#0e1016" font-family="sans-serif">Alexel</text></svg>`),
+        btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" rx="16" fill="#7aa2f7"/><text x="160" y="110" font-size="28" text-anchor="middle" fill="#0e1016" font-family="sans-serif">Alexel Studio</text></svg>`),
       size_bytes: 1200,
       format: "svg",
     }),
     write_file_text: ({ path, content }) => {
-      files.set(path, content);
+      adoptRoot(path);
+      const r = toRel(path);
+      files.set(r, content);
       const t = now();
-      mtimes.set(path, t);
-      const h = history.get(path) ?? [];
+      mtimes.set(r, t);
+      const h = history.get(r) ?? [];
       if (h[h.length - 1]?.c !== content) h.push({ t, c: content });
-      history.set(path, h.slice(-80));
-      rebuildDirs();
+      history.set(r, h.slice(-80));
       return t;
     },
     write_file_base64: () => undefined,
-    file_mtime: ({ path }) => mtimes.get(path) ?? 1,
+    file_mtime: ({ path }) => mtimes.get(toRel(path)) ?? 1,
     create_file: ({ path }) => {
-      if (files.has(path)) throw new Error("Sudah ada berkas dengan nama itu.");
-      files.set(path, "");
-      rebuildDirs();
-      changed();
+      adoptRoot(path);
+      const r = toRel(path);
+      if (files.has(r)) throw new Error("Sudah ada berkas dengan nama itu.");
+      files.set(r, "");
+      changed([toAbs(r)]);
     },
     create_dir: ({ path }) => {
-      extraDirs.add(path);
+      adoptRoot(path);
+      extraDirs.add(toRel(path));
       changed();
     },
     delete_entry: ({ path }) => {
-      for (const p of [...files.keys()]) if (p === path || p.startsWith(path + "/")) files.delete(p);
-      extraDirs.delete(path);
-      rebuildDirs();
-      changed();
+      const r = toRel(path);
+      for (const k of [...files.keys()]) if (k === r || k.startsWith(r + "/")) files.delete(k);
+      extraDirs.delete(r);
+      changed([path]);
+      return null;
     },
+    restore_deleted: () => undefined,
     rename_entry: ({ oldPath, newPath }) => {
-      for (const [p, c] of [...files]) {
-        if (p === oldPath || p.startsWith(oldPath + "/")) {
-          files.delete(p);
-          files.set(newPath + p.slice(oldPath.length), c);
+      const oldRel = toRel(oldPath);
+      const newRel = toRel(newPath);
+      for (const [k, c] of [...files]) {
+        if (k === oldRel || k.startsWith(oldRel + "/")) {
+          files.delete(k);
+          files.set(newRel + k.slice(oldRel.length), c);
         }
       }
-      rebuildDirs();
-      changed();
+      changed([oldPath, newPath]);
     },
     duplicate_entry: ({ path }) => {
-      const i = path.lastIndexOf(".");
-      const np = i > path.lastIndexOf("/") ? `${path.slice(0, i)} copy${path.slice(i)}` : `${path} copy`;
-      files.set(np, files.get(path) ?? "");
-      rebuildDirs();
-      changed();
-      return np;
+      const r = toRel(path);
+      const i = r.lastIndexOf(".");
+      const nr = i > r.lastIndexOf("/") ? `${r.slice(0, i)} copy${r.slice(i)}` : `${r} copy`;
+      files.set(nr, files.get(r) ?? "");
+      const abs = toAbs(nr);
+      changed([abs]);
+      return abs;
     },
     reveal_in_finder: () => undefined,
     history_list: ({ path }): Snapshot[] =>
-      [...(history.get(path) ?? [])].reverse().map((s) => ({ id: String(s.t), time_ms: s.t, size: s.c.length, lines: s.c.split("\n").length })),
-    history_read: ({ path, id }) => history.get(path)?.find((s) => String(s.t) === id)?.c ?? "",
-    list_project_files: () => [...files.keys()].map(rel).sort(),
-    search_project: ({ query, isRegex, caseSensitive, wholeWord }) => {
+      [...(history.get(toRel(path)) ?? [])].reverse().map((s) => ({ id: String(s.t), time_ms: s.t, size: s.c.length, lines: s.c.split("\n").length })),
+    history_read: ({ path, id }) => history.get(toRel(path))?.find((s) => String(s.t) === id)?.c ?? "",
+    list_project_files: ({ root }) => {
+      adoptRoot(root);
+      return [...files.keys()].sort();
+    },
+    search_project: ({ root, query, isRegex, caseSensitive, wholeWord }) => {
+      adoptRoot(root);
       if (!query) return { matches: [], files_searched: 0, truncated: false };
       let src = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       if (wholeWord) src = `\\b(?:${src})\\b`;
       const re = new RegExp(src, caseSensitive ? "g" : "gi");
       const matches: SearchMatch[] = [];
-      for (const [p, c] of files) {
+      for (const [r, c] of files) {
         c.split("\n").forEach((line, i) => {
           for (const m of line.matchAll(re)) {
             if (!m[0]) continue;
-            matches.push({ path: p, rel: rel(p), line: i + 1, col: (m.index ?? 0) + 1, len: m[0].length, text: line });
+            matches.push({ path: toAbs(r), rel: r, line: i + 1, col: (m.index ?? 0) + 1, len: m[0].length, text: line });
           }
         });
       }
@@ -297,30 +533,33 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       const re = new RegExp(isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "g" : "gi");
       let n = 0;
       for (const p of paths) {
-        const c = files.get(p);
+        const r = toRel(p);
+        const c = files.get(r);
         if (!c) continue;
         n += [...c.matchAll(re)].length;
-        files.set(p, c.replace(re, replacement));
+        files.set(r, c.replace(re, replacement));
       }
-      changed();
+      changed(paths);
       return n;
     },
-    scan_todos: () => {
+    scan_todos: ({ root } = {}) => {
+      adoptRoot(root);
       const out: TodoItem[] = [];
       const re = /(?:^|[^A-Za-z0-9_])(TODO|FIXME|HACK|BUG|XXX|NOTE)\b[:\s(]*(.*)/;
-      for (const [p, c] of files) {
+      for (const [r, c] of files) {
         c.split("\n").forEach((line, i) => {
           const m = line.match(re);
-          if (m) out.push({ path: p, rel: rel(p), line: i + 1, tag: m[1], text: m[2].replace(/\*\/|-->/g, "").trim() });
+          if (m) out.push({ path: toAbs(r), rel: r, line: i + 1, tag: m[1], text: m[2].replace(/\*\/|-->/g, "").trim() });
         });
       }
       return out;
     },
-    project_overview: () => {
+    project_overview: ({ root } = {}) => {
+      adoptRoot(root);
       const by = new Map<string, { files: number; bytes: number }>();
       let total = 0;
-      for (const [p, c] of files) {
-        const ext = p.includes(".") ? p.split(".").pop()! : "lainnya";
+      for (const [r, c] of files) {
+        const ext = r.includes(".") ? r.split(".").pop()! : "lainnya";
         const e = by.get(ext) ?? { files: 0, bytes: 0 };
         e.files++;
         e.bytes += c.length;
@@ -328,7 +567,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         total += c.length;
       }
       return {
-        name: "nozel-project",
+        name: activeRoot.split("/").pop() || "alexel-demo",
         file_count: files.size,
         total_bytes: total,
         languages: [...by].map(([ext, v]) => ({ ext, ...v })).sort((a, b) => b.bytes - a.bytes),
@@ -337,45 +576,113 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         truncated: false,
       };
     },
-    git_status: () => ({ is_repo: true, root: ROOT, branch: "main", upstream: "origin/main", ahead: 1, behind: 0, files: gitFiles() }),
+
+    // Git
+    git_status: ({ projectDir } = {}) => {
+      adoptRoot(projectDir);
+      return { is_repo: true, root: activeRoot, branch: "main", upstream: "origin/main", ahead: 1, behind: 0, files: gitFiles() };
+    },
+    git_has_head: () => commits.length > 0,
     git_stage: ({ paths }) => {
-      const list = paths.length ? paths.map((p: string) => `${ROOT}/${p}`) : gitFiles().map((f) => `${ROOT}/${f.path}`);
-      list.forEach((p: string) => staged.add(p));
+      const list: string[] = paths?.length ? paths.map((p: string) => toRel(p)) : gitFiles().map((f) => f.path);
+      list.forEach((r) => staged.add(r));
     },
     git_unstage: ({ paths }) => {
-      if (!paths.length) staged.clear();
-      paths.forEach((p: string) => staged.delete(`${ROOT}/${p}`));
+      if (!paths?.length) staged.clear();
+      else paths.forEach((p: string) => staged.delete(toRel(p)));
     },
-    git_discard: ({ paths, untracked }) => {
+    git_discard: ({ paths = [], untracked = [] }) => {
       paths.forEach((p: string) => {
-        const h = head.get(`${ROOT}/${p}`);
-        if (h !== undefined) files.set(`${ROOT}/${p}`, h);
+        const r = toRel(p);
+        const h = head.get(r);
+        if (h !== undefined) files.set(r, h);
       });
-      untracked.forEach((p: string) => files.delete(`${ROOT}/${p}`));
-      rebuildDirs();
+      untracked.forEach((p: string) => files.delete(toRel(p)));
       changed();
     },
-    git_commit: ({ message }) => {
-      if (!staged.size) throw new Error("Commit gagal: tidak ada perubahan yang di-stage.");
-      for (const p of staged) head.set(p, files.get(p) ?? "");
+    git_commit: ({ message, amend }) => {
+      if (!amend && !staged.size) throw new Error("Commit gagal: tidak ada perubahan yang di-stage.");
+      for (const r of staged) head.set(r, files.get(r) ?? "");
       staged.clear();
       const sha = Math.random().toString(16).slice(2, 9);
-      commits.unshift({ sha, short: sha, subject: message, author: "Kamu", time_s: Date.now() / 1000, refs: "HEAD -> main" });
+      if (amend && commits.length) commits[0] = { ...commits[0], sha, short: sha, subject: message || commits[0].subject, time_s: Date.now() / 1000 };
+      else commits.unshift({ sha, short: sha, subject: message, author: "Kamu", time_s: Date.now() / 1000, refs: "HEAD -> main" });
       changed();
       return sha;
     },
-    git_push: () => "To github.com:demo/nozel-project.git\n   c2fb9e0..a91c3d2  main -> main",
+    git_push: () => "To github.com:demo/alexel-demo.git\n   c2fb9e0..a91c3d2  main -> main",
     git_pull: () => "Already up to date.",
+    git_fetch: () => "Fetched origin (mode pratinjau).",
     git_log: () => commits,
+    git_stash_list: () => stashes,
+    git_stash_push: ({ message }) => {
+      stashes.unshift({ ref: `stash@{${stashes.length}}`, message: message || "WIP on main", time_s: Date.now() / 1000 });
+    },
+    git_stash_apply: ({ ref, pop }) => {
+      if (pop) {
+        const i = stashes.findIndex((s) => s.ref === ref);
+        if (i >= 0) stashes.splice(i, 1);
+      }
+      return { ok: true, conflicts: false, output: "Applied stash (mode pratinjau)." };
+    },
+    git_stash_drop: ({ ref }) => {
+      const i = stashes.findIndex((s) => s.ref === ref);
+      if (i >= 0) stashes.splice(i, 1);
+    },
     git_branches: () => ({ current: "main", local: ["main", "fitur/tema"] }),
+    git_remote_branches: () => ["origin/main"],
+    git_branch_delete: () => undefined,
+    git_branch_rename: () => undefined,
+    git_tags: () => tags,
+    git_tag_create: ({ name, target, message }) => {
+      tags.unshift({ name, sha: target || commits[0]?.sha || "c2fb9e0a", message });
+    },
+    git_tag_delete: ({ name }) => {
+      const i = tags.findIndex((t) => t.name === name);
+      if (i >= 0) tags.splice(i, 1);
+    },
+    git_op_state: () => ({ op: null, conflicts: 0 }),
+    git_merge: () => ({ ok: true, conflicts: false, output: "Already up to date." }),
+    git_rebase: () => ({ ok: true, conflicts: false, output: "Current branch main is up to date." }),
+    git_cherry_pick: () => ({ ok: true, conflicts: false, output: "Cherry-pick selesai (mode pratinjau)." }),
+    git_revert_commit: () => ({ ok: true, conflicts: false, output: "Revert selesai (mode pratinjau)." }),
+    git_op_continue: () => ({ ok: true, conflicts: false, output: "Operasi dilanjutkan." }),
+    git_op_abort: () => undefined,
+    git_apply_patch: () => undefined,
+    git_blame: ({ path }) => {
+      const r = toRel(path);
+      const count = (files.get(r) ?? "").split("\n").length;
+      const sha = commits[0].sha;
+      return {
+        lines: Array.from({ length: count }, () => sha),
+        commits: { [sha]: { author: commits[0].author, time_s: commits[0].time_s, summary: commits[0].subject } },
+      };
+    },
+    git_show_commit: ({ sha }) => {
+      const c = commits.find((x) => x.sha === sha) ?? commits[0];
+      return { text: `commit ${c.sha}\nAuthor: ${c.author}\n\n    ${c.subject}\n\ndiff --git a/src/index.tsx b/src/index.tsx\n--- a/src/index.tsx\n+++ b/src/index.tsx\n@@ -1,3 +1,3 @@\n-const debounced = useDebounce(doc, 2000);\n+const debounced = useDebounce(doc, 1500);\n`, truncated: false };
+    },
     git_checkout: () => undefined,
     git_init: () => undefined,
-    git_head_content: ({ path }) => head.get(path) ?? null,
+    git_head_content: ({ path }) => head.get(toRel(path)) ?? null,
+    git_show_index: ({ path }) => files.get(toRel(path)) ?? null,
     git_diff_file: () => "",
     git_auto_commit_file: () => "Commit a91c3d2 (mode pratinjau)",
+    git_commit_context: () => {
+      const list = gitFiles();
+      return {
+        staged: list.some((f) => f.staged),
+        files: list.map((f) => f.path),
+        diff: list.length ? `diff --git a/src/index.tsx b/src/index.tsx\n-  const debounced = useDebounce(doc, 2000);\n+  const debounced = useDebounce(doc, 1500);\n` : "",
+        truncated: false,
+        recent: commits.map((c) => c.subject),
+      };
+    },
+
+    // Terminal
     pty_spawn: ({ command }) => {
       const id = ptyNext++;
-      ptys.set(id, { cwd: ROOT, line: "" });
+      ptys.set(id, { cwd: activeRoot, line: "" });
       setTimeout(() => {
         emit("pty-data", { id, data: "\x1b[2mMode pratinjau browser: terminal tiruan. Di aplikasi Alexel Studio ini shell zsh sungguhan.\x1b[0m" });
         if (command) {
@@ -395,7 +702,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
           const cmd = s.line.trim();
           s.line = "";
           let out = "";
-          if (cmd === "ls") out = "README.md  Cargo.toml  package.json  public  scripts  src  src-tauri";
+          if (cmd === "ls") out = [...new Set([...files.keys()].map((k) => k.split("/")[0]))].sort().join("  ");
           else if (cmd === "pwd") out = s.cwd;
           else if (cmd.startsWith("echo ")) out = cmd.slice(5);
           else if (cmd === "clear") emit("pty-data", { id, data: "\x1b[2J\x1b[H" });
@@ -422,37 +729,99 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       ptys.delete(id);
       emit("pty-exit", { id, code: 130, elapsed_ms: 0 });
     },
+
+    // Run
     command_for_file: ({ filePath }): RunTarget => {
-      const ext = filePath.split(".").pop();
+      const ext = String(filePath).split(".").pop();
       const map: Record<string, string> = { py: "python3", ts: "npx tsx", tsx: "npx tsx", js: "node", rs: "cargo run", php: "php", html: "open" };
       const bin = map[ext ?? ""];
       if (!bin) throw new Error(`Belum ada runner untuk berkas .${ext}.`);
-      return { id: "file", label: "Jalankan", command: bin === "cargo run" ? bin : `${bin} '${filePath}'`, cwd: ROOT, kind: "file", detail: "" };
+      return { id: "file", label: "Jalankan", command: bin === "cargo run" ? bin : `${bin} '${filePath}'`, cwd: activeRoot, kind: "file", detail: "" };
     },
     detect_run_targets: (): RunTarget[] => [
-      { id: "npm:dev", label: "npm dev", command: "npm run dev", cwd: ROOT, kind: "npm", detail: "vite" },
-      { id: "npm:build", label: "npm build", command: "npm run build", cwd: ROOT, kind: "npm", detail: "tsc && vite build" },
-      { id: "npm:test", label: "npm test", command: "npm test", cwd: ROOT, kind: "npm", detail: "vitest run" },
-      { id: "cargo:run", label: "cargo run", command: "cargo run", cwd: ROOT, kind: "cargo", detail: "Cargo.toml" },
-      { id: "cargo:test", label: "cargo test", command: "cargo test", cwd: ROOT, kind: "cargo", detail: "Cargo.toml" },
+      { id: "npm:dev", label: "npm dev", command: "npm run dev", cwd: activeRoot, kind: "npm", detail: "vite" },
+      { id: "npm:build", label: "npm build", command: "npm run build", cwd: activeRoot, kind: "npm", detail: "tsc && vite build" },
+      { id: "npm:test", label: "npm test", command: "npm test", cwd: activeRoot, kind: "npm", detail: "vitest run" },
+      { id: "cargo:run", label: "cargo run", command: "cargo run", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
+      { id: "cargo:test", label: "cargo test", command: "cargo test", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
     ],
+
+    // Agents & Claude
     claude_detect: () => ({ installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0 (Claude Code) — pratinjau", error: null, loggedIn: true, plan: "pro" }),
+    claude_inline: ({ prompt: p }) => `// Perubahan AI (pratinjau): ${String(p || "").slice(0, 60)}`,
+    claude_cancel: () => undefined,
+    agent_warm: () => undefined,
+    agent_once: ({ prompt: p }) => {
+      const s = String(p ?? "");
+      if (/commit message/i.test(s)) return "feat(editor): percepat jeda debounce autosave menjadi 1500ms";
+      if (/merge conflict/i.test(s)) return "// Konflik diselesaikan oleh AI (pratinjau)";
+      if (/shell command|perintah shell|terminal/i.test(s)) return "git status -sb";
+      return `// Hasil AI (pratinjau browser)\n`;
+    },
+    agent_once_cancel: () => undefined,
+    agent_complete: ({ prefix = "" }) => {
+      const trimmed = String(prefix).trimEnd();
+      if (trimmed.endsWith("return")) return { text: " null;", completion: " null;", provider: "ollama", model: "qwen2.5-coder:7b", latencyMs: 32 };
+      return { text: "", completion: "", provider: "ollama", model: "qwen2.5-coder:7b", latencyMs: 18 };
+    },
+    agent_complete_cancel: () => true,
+    set_workspace_diagnostics: () => null,
+    git_pull_safe: () => ({ ok: true, output: "Already up to date." }),
+    worktree_cleanup_tab: () => ({ removed: true, hadChanges: false }),
     agent_send: ({ key, content }) => {
       const sid = "demo-session";
       const text = (content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("");
       const send = (o: unknown) => emit("agent-event", { run_id: key, line: JSON.stringify(o) });
-      const reply = `Ini jawaban tiruan dari mode pratinjau browser. Kamu mengirim ${text.length} karakter. Di aplikasi Alexel Studio, Claude Code CLI menjawab dengan langganan Pro/Max kamu.`;
-      setTimeout(() => send({ type: "control_response", response: { subtype: "success", request_id: `init-${key}`, response: { models: [
-        { value: "default", displayName: "Default (recommended)", description: "Opus 5.5", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-        { value: "opus", displayName: "Opus 5.5", description: "Untuk tugas sehari-hari yang rumit", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-        { value: "sonnet", displayName: "Sonnet 5.5", description: "Efisien untuk tugas rutin", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-        { value: "haiku", displayName: "Haiku 5.5", description: "Paling cepat", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-      ], commands: [{ name: "compact", description: "Ringkas percakapan" }, { name: "review", description: "Tinjau perubahan" }] } } }), 50);
+      const reply = `Ini jawaban tiruan dari mode pratinjau browser. Kamu mengirim ${text.length} karakter. Di aplikasi Alexel Studio desktop, agen terhubung langsung ke model pilihanmu.`;
+      setTimeout(
+        () =>
+          send({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: `init-${key}`,
+              response: {
+                models: [
+                  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+                  { value: "opus", displayName: "Opus 5.5", description: "Untuk tugas sehari-hari yang rumit", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+                  { value: "sonnet", displayName: "Sonnet 5.5", description: "Efisien untuk tugas rutin", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+                  { value: "haiku", displayName: "Haiku 5.5", description: "Paling cepat", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+                ],
+                commands: [
+                  { name: "compact", description: "Ringkas percakapan" },
+                  { name: "review", description: "Tinjau perubahan" },
+                ],
+              },
+            },
+          }),
+        50
+      );
       setTimeout(() => send({ type: "system", subtype: "init", session_id: sid, model: "claude-opus-5-5" }), 100);
-      setTimeout(() => send({ type: "assistant", message: { id: "a1", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: `${ROOT}/src/App.tsx` } }] } }), 400);
-      setTimeout(() => send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }), 600);
-      setTimeout(() => send({ type: "assistant", message: { id: "a2", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: `${ROOT}/README.md`, old_string: "# Alexel Project", new_string: "# Alexel Project\n\nDicoba dari panel Claude." } }] } }), 800);
-      setTimeout(() => send({ type: "control_request", request_id: "perm1", request: { subtype: "can_use_tool", tool_name: "Edit", tool_use_id: "t2", input: { file_path: `${ROOT}/README.md`, old_string: "# Alexel Project", new_string: "# Alexel Project\n\nDicoba dari panel Claude." }, permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] } }), 900);
+      setTimeout(() => send({ type: "assistant", message: { id: "a1", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: toAbs("src/index.tsx") } }] } }), 350);
+      setTimeout(() => send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }), 520);
+      setTimeout(
+        () =>
+          send({
+            type: "assistant",
+            message: { id: "a2", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: toAbs("README.md"), old_string: "# Alexel Studio Demo", new_string: "# Alexel Studio Demo\n\nDicoba dari panel Agen AI." } }] },
+          }),
+        700
+      );
+      setTimeout(
+        () =>
+          send({
+            type: "control_request",
+            request_id: "perm1",
+            request: {
+              subtype: "can_use_tool",
+              tool_name: "Edit",
+              tool_use_id: "t2",
+              input: { file_path: toAbs("README.md"), old_string: "# Alexel Studio Demo", new_string: "# Alexel Studio Demo\n\nDicoba dari panel Agen AI." },
+              permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
+            },
+          }),
+        820
+      );
       demoPending.set(key, () => {
         send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }] } });
         let i = 0;
@@ -465,7 +834,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
             send({ type: "assistant", message: { id: "a3", content: [{ type: "text", text: reply }] } });
             send({ type: "result", subtype: "success", session_id: sid, duration_ms: 2100, num_turns: 3, total_cost_usd: 0.012, result: reply, modelUsage: { "claude-opus-5-5": { contextWindow: 200000 } } });
           }
-        }, 40);
+        }, 35);
       });
     },
     agent_control: ({ key, msg }) => {
@@ -475,7 +844,18 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       return true;
     },
     agent_close: () => undefined,
-    agent_status: ({ agent }) => (agent === "claude" ? { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" } : { installed: false, error: null }),
+    agent_status: ({ agent }) => {
+      if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" };
+      if (agent === "byok") {
+        const active = byokState.profiles.find((p) => p.id === byokState.activeProfileId) ?? byokState.profiles[0];
+        return { installed: true, path: active.baseUrl, version: active.model, loggedIn: !active.requiresKey || active.hasKey, plan: active.name, source: "byok" };
+      }
+      return { installed: false, error: null };
+    },
+    agent_installed: () => null,
+    agent_login: () => "Mode pratinjau browser.",
+    agent_install: () => ({ version: "1.0.0", target: "preview", binary: "demo" }),
+    agent_uninstall: () => undefined,
     agent_sessions: () => [
       { id: "demo-1", title: "Rapikan komponen Dashboard", time_ms: Date.now() - 3600e3, messages: 14 },
       { id: "demo-2", title: "Kenapa test fuzzy gagal?", time_ms: Date.now() - 86400e3 * 2, messages: 6 },
@@ -484,7 +864,327 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       JSON.stringify({ type: "user", message: { role: "user", content: "Rapikan komponen Dashboard" } }),
       JSON.stringify({ type: "assistant", message: { id: "x", content: [{ type: "text", text: "Sudah kurapikan: tiga bagian dipisah jadi komponen kecil." }] } }),
     ],
+
+    // BYOK
+    byok_config: () => byokState,
+    byok_save: ({ config }) => {
+      if (config && typeof config === "object") {
+        byokState = { ...byokState, ...(config as typeof byokState) };
+      }
+      return byokState;
+    },
+    byok_set_key: ({ profileId, apiKey }) => {
+      byokState = {
+        ...byokState,
+        profiles: byokState.profiles.map((p) => (p.id === profileId ? { ...p, hasKey: !!apiKey } : p)),
+      };
+    },
+    byok_models: ({ cfg } = {}) => {
+      const id = (cfg as { profileId?: string } | null)?.profileId ?? byokState.activeProfileId;
+      const p = byokState.profiles.find((x) => x.id === id) ?? byokState.profiles[0];
+      return (p.models ?? [p.model]).map((m) => ({ value: m, displayName: m, description: p.name }));
+    },
+    byok_test: ({ cfg } = {}) => {
+      const id = (cfg as { profileId?: string } | null)?.profileId ?? byokState.activeProfileId;
+      const p = byokState.profiles.find((x) => x.id === id) ?? byokState.profiles[0];
+      return { ok: true, latencyMs: 42, model: p.model };
+    },
+    byok_compact: () => ({
+      ok: true,
+      summary: "Ringkasan konteks (pratinjau): struktur proyek dan tugas aktif telah dipadatkan agar hemat token.",
+    }),
+
+    // MCP
+    mcp_list: () => [...mcpGlobal, ...mcpProject],
+    mcp_save_global: ({ servers }) => {
+      mcpGlobal = Array.isArray(servers) ? (servers as Record<string, unknown>[]) : [];
+      return mcpGlobal;
+    },
+    mcp_save_project: ({ servers }) => {
+      mcpProject = Array.isArray(servers) ? (servers as Record<string, unknown>[]) : [];
+      return mcpProject;
+    },
+    mcp_probe: () => ({
+      ok: true,
+      tools: [
+        {
+          name: "read_file",
+          description: "Baca isi berkas proyek (mode pratinjau)",
+          inputSchema: { type: "object", properties: { path: { type: "string", description: "Path relatif berkas" } }, required: ["path"] },
+        },
+        {
+          name: "list_directory",
+          description: "Daftar berkas dalam direktori (mode pratinjau)",
+          inputSchema: { type: "object", properties: { path: { type: "string", description: "Path direktori" } } },
+        },
+      ],
+    }),
+    mcp_tools: () => ({
+      tools: [
+        {
+          serverId: "filesystem",
+          serverName: "Filesystem (Demo)",
+          tool: {
+            name: "read_file",
+            description: "Baca isi berkas proyek (mode pratinjau)",
+            inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+          },
+        },
+      ],
+      errors: [],
+    }),
+    mcp_call_tool: ({ serverId, toolName, args }) => ({
+      content: [{ type: "text", text: JSON.stringify({ serverId, toolName, args, status: "ok", mode: "preview" }, null, 2) }],
+      isError: false,
+    }),
+
+    // Rules
+    rules_list: ({ root } = {}) => {
+      const rRoot = adoptRoot(root);
+      const candidates = [
+        { id: "claude-md", rel: "CLAUDE.md" },
+        { id: "agents-md", rel: "AGENTS.md" },
+        { id: "alexel-rules", rel: ".alexel/rules/project.md" },
+      ];
+      return candidates.map((c) => ({
+        id: c.id,
+        rel: c.rel,
+        path: toAbs(c.rel, rRoot),
+        exists: files.has(c.rel),
+        content: files.get(c.rel) ?? "",
+      }));
+    },
+    rules_save: ({ root, relPath, content }) => {
+      const rRoot = adoptRoot(root);
+      const r = clean(relPath).replace(/^\/+/, "");
+      files.set(r, content);
+      changed([toAbs(r, rRoot)]);
+      return { id: r.replace(/[^\w]+/g, "-"), rel: r, path: toAbs(r, rRoot), exists: true, content };
+    },
+    rules_context: () => files.get("CLAUDE.md") ?? "",
+
+    // Worktree
+    worktree_list: ({ repoDir } = {}) => {
+      const rRoot = adoptRoot(repoDir);
+      return [{ path: rRoot, head: commits[0].sha, branch: "main", isMain: true }, ...worktrees];
+    },
+    worktree_create: ({ repoDir, label }) => {
+      const rRoot = adoptRoot(repoDir);
+      const slug = (label ? String(label).replace(/[^\w-]+/g, "-") : `agent-${Date.now().toString(36)}`).slice(0, 32);
+      const branch = `alexel/${slug}`;
+      const path = `${rRoot}/.worktrees/${slug}`;
+      worktrees.push({ path, head: commits[0].sha, branch, isMain: false });
+      return { path, branch, baseBranch: "main", repoRoot: rRoot };
+    },
+    worktree_diff: () => ({
+      dirty: [],
+      committed: ["src/index.tsx"],
+      stat: " src/index.tsx | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+      hasChanges: true,
+    }),
+    worktree_merge: () => ({ ok: true, conflicts: false, output: "Berhasil digabung ke main (mode pratinjau)." }),
+    worktree_remove: ({ worktreePath }) => {
+      const i = worktrees.findIndex((w) => w.path === worktreePath);
+      if (i >= 0) worktrees.splice(i, 1);
+    },
+
+    // Checkpoints
+    checkpoint_list: () => [],
+    checkpoint_pre: () => null,
+    checkpoint_restore: () => ({ restored: [], removed: [], failed: [] }),
+
+    // Docker & .env
+    docker_info: () => ({ installed: true, running: true, version: "27.3.1 (preview)" }),
+    docker_containers: () => dockerContainers,
+    docker_images: () => dockerImages,
+    docker_stats: () => ({
+      "dk-pg-1": { cpu: "0.4%", mem: "48 MiB" },
+      "dk-rd-2": { cpu: "0.1%", mem: "11 MiB" },
+    }),
+    docker_action: ({ id, action }) => {
+      if (action === "remove") {
+        dockerContainers = dockerContainers.filter((c) => c.id !== id);
+        return;
+      }
+      dockerContainers = dockerContainers.map((c) => {
+        if (c.id !== id) return c;
+        if (action === "stop") return { ...c, state: "exited", status: "Exited (0) just now" };
+        if (action === "pause") return { ...c, state: "paused", status: "Up 2 hours (Paused)" };
+        return { ...c, state: "running", status: "Up just now" };
+      });
+    },
+    docker_rmi: ({ id }) => {
+      dockerImages = dockerImages.filter((im) => im.id !== id);
+    },
+    docker_db_connect: () => dbConns[0],
+    env_git_ignored: () => true,
+
+    // HTTP Client
+    http_send: ({ req }) => ({
+      status: 200,
+      statusText: "OK",
+      headers: [["content-type", "application/json"]],
+      body: JSON.stringify({ ok: true, preview: true, method: req?.method ?? "GET", url: req?.url ?? "" }, null, 2),
+      timeMs: 38,
+      size: 96,
+    }),
+    http_cancel: () => undefined,
+    http_secrets: () => [...httpSecrets],
+    http_secret_set: ({ name, value }) => {
+      if (value == null) httpSecrets.delete(name);
+      else httpSecrets.add(name);
+    },
+
+    // Database
+    db_list: () => dbConns,
+    db_save: ({ conn }) => {
+      const id = conn?.id || `db-${Date.now().toString(36)}`;
+      const next = { ...conn, id, name: conn?.name || "Database", kind: conn?.kind || "postgres", connected: true };
+      const idx = dbConns.findIndex((c) => c.id === id);
+      if (idx >= 0) dbConns[idx] = next;
+      else dbConns = [...dbConns, next];
+      return next;
+    },
+    db_remove: ({ id }) => {
+      dbConns = dbConns.filter((c) => c.id !== id);
+    },
+    db_test: () => "Koneksi berhasil (mode pratinjau).",
+    db_disconnect: ({ id }) => {
+      dbConns = dbConns.map((c) => (c.id === id ? { ...c, connected: false } : c));
+    },
+    db_schema: () => [
+      {
+        name: "public",
+        tables: [
+          {
+            name: "users",
+            columns: [
+              { name: "id", type: "bigint", pk: true, nullable: false },
+              { name: "name", type: "text", pk: false, nullable: false },
+              { name: "email", type: "text", pk: false, nullable: false },
+            ],
+          },
+          {
+            name: "projects",
+            columns: [
+              { name: "id", type: "bigint", pk: true, nullable: false },
+              { name: "title", type: "text", pk: false, nullable: false },
+              { name: "owner_id", type: "bigint", pk: false, nullable: true, fk: "users.id" },
+            ],
+          },
+        ],
+      },
+    ],
+    db_schema_text: () => "users(id, name, email)\nprojects(id, title, owner_id)",
+    db_query: () => ({
+      columns: ["id", "name", "email"],
+      rows: [
+        [1, "Alexel", "alexel@example.com"],
+        [2, "Nozi", "nozi@example.com"],
+      ],
+      ms: 12,
+      affected: 2,
+      truncated: false,
+    }),
+    db_cancel: () => undefined,
+    db_browse: () => ({
+      columns: ["id", "name", "email"],
+      rows: [
+        [1, "Alexel", "alexel@example.com"],
+        [2, "Nozi", "nozi@example.com"],
+      ],
+      ms: 8,
+      affected: 2,
+      total: 2,
+      truncated: false,
+    }),
+    db_edit: () => ({ affected: 1 }),
+    db_export: () => ({ rows: 2 }),
+    db_history: () => [{ text: "SELECT * FROM users LIMIT 20;", at: now() - 120_000, ms: 12, rows: 2, ok: true }],
+    db_detect: () => [{ key: "env:DATABASE_URL", name: "alexel_demo (.env)", kind: "postgres", url: "postgres://demo@localhost:5432/alexel_demo", source: ".env", hasPassword: true }],
+    db_add_detected: () => dbConns[0],
+
+    // Remote SSH (+ Port Forwarding)
+    remote_hosts: () => sshHosts,
+    remote_save_host: ({ target, remove }) => {
+      if (remove) sshHosts = sshHosts.filter((h) => h.target !== target);
+      else if (!sshHosts.some((h) => h.target === target)) sshHosts = [...sshHosts, { target, source: "saved" }];
+    },
+    remote_connect: () => ({ home: "/home/deploy", system: "Linux x86_64 (preview)" }),
+    remote_list: () => [
+      { name: "app", dir: true },
+      { name: "nginx.conf", dir: false },
+      { name: ".env", dir: false },
+    ],
+    remote_open: ({ path }) => {
+      const r = `remote/${clean(path).split("/").pop() || "remote.txt"}`;
+      if (!files.has(r)) files.set(r, `# Remote preview: ${path}\n`);
+      return toAbs(r);
+    },
+    remote_push: () => null,
+    remote_from_mirror: () => null,
+    remote_op: () => undefined,
+    remote_terminal_cmd: ({ target, dir }) => `ssh ${target}${dir ? ` -t 'cd ${dir}; exec $SHELL'` : ""}`,
+    remote_disconnect: ({ target }) => {
+      sshForwards = sshForwards.filter((f) => f.hostId !== target && f.target !== target);
+    },
+    remote_forward_list: ({ hostId, target } = {}) => {
+      const key = hostId ?? target;
+      return key ? sshForwards.filter((f) => f.hostId === key || f.target === key) : sshForwards;
+    },
+    remote_forward_add: ({ hostId, target, localPort, remoteHost = "127.0.0.1", remotePort }) => {
+      const key = String(hostId ?? target ?? "staging-web");
+      const entry = { id: `fwd-${Date.now().toString(36)}`, hostId: key, target: key, localPort: Number(localPort), remoteHost, remotePort: Number(remotePort), status: "active" as const };
+      sshForwards = [...sshForwards, entry];
+      return entry;
+    },
+    remote_forward_remove: ({ id }) => {
+      const before = sshForwards.length;
+      sshForwards = sshForwards.filter((f) => f.id !== id);
+      const removed = sshForwards.length < before;
+      return { ok: removed, removed };
+    },
+
+    // Browser (@browser)
+    browser_create: ({ url }) => {
+      const id = browserSeq++;
+      browsers.set(id, { url: url || "http://localhost:1420", title: "Alexel Preview", inspectMode: false });
+      return id;
+    },
+    browser_bounds: () => undefined,
+    browser_navigate: ({ id, url }) => {
+      const b = browsers.get(id);
+      if (b) b.url = url;
+      return url;
+    },
+    browser_control: () => undefined,
+    browser_emulate: () => undefined,
+    browser_screenshot: () => DEMO_PNG,
+    browser_destroy: ({ id }) => {
+      browsers.delete(id);
+    },
+    browser_clear_data: () => undefined,
+    browser_telemetry: ({ id }) => {
+      const b = browsers.get(Number(id)) ?? [...browsers.values()][0];
+      return {
+        url: b?.url ?? "http://localhost:1420",
+        title: b?.title ?? "Alexel Studio Preview",
+        console: [],
+        network: [],
+        inspected: null,
+      };
+    },
+    browser_capture: () => ({ dataUrl: DEMO_PNG, width: 640, height: 360 }),
+    browser_inspect_mode: ({ id, enabled }) => {
+      const b = browsers.get(Number(id));
+      if (b) b.inspectMode = !!enabled;
+      return { ok: true };
+    },
+    browser_clear_telemetry: () => undefined,
+
+    // Sistem & misc
     discover_projects: () => [
+      { path: ROOT, name: "alexel-demo", kind: "React / Vite", mtimeMs: Date.now() - 1800e3, git: true },
       { path: "/Users/demo/Projects/toko-online", name: "toko-online", kind: "Laravel", mtimeMs: Date.now() - 3600e3, git: true },
       { path: "/Users/demo/Projects/portofolio", name: "portofolio", kind: "Node", mtimeMs: Date.now() - 86400e3, git: true },
     ],
@@ -495,6 +1195,31 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { pid: 5170, process: "php", port: 8000, address: "127.0.0.1", command: "php artisan serve" },
     ],
     kill_process: () => undefined,
+    app_info: () => ({ version: "1.5.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
+    app_repo: () => "Nozella-Alexiee/alexel-studio",
+    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "1.5.0", latest: "1.5.0", url: null, newer: false }),
+    update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
+    settings_path: () => toAbs("settings.json"),
+    path_is_dir: ({ path }) => {
+      adoptRoot(path);
+      const r = toRel(path);
+      return r === "" || allDirs().has(r);
+    },
+    path_kinds: ({ paths = [] }) =>
+      (paths as string[]).map((p) => {
+        const r = toRel(p);
+        if (files.has(r)) return "file";
+        if (r === "" || allDirs().has(r)) return "dir";
+        return null;
+      }),
+    window_new: () => undefined,
+    window_action: () => undefined,
+    lsp_status: () => [],
+    dap_status: ({ kind }) => ({ kind, available: false, installable: false, detail: "Mode pratinjau browser" }),
+    jupyter_specs: () => ({ default: "python3", specs: [{ name: "python3", display: "Python 3 (preview)", language: "python" }] }),
+    ext_list: () => [],
+    ext_search: () => [],
+    ide_status: () => ({ running: false }),
     store_load: ({ key }) => localStorage.getItem(`nozel-demo:${key}`),
     store_save: ({ key, json }) => localStorage.setItem(`nozel-demo:${key}`, json),
     watch_project: () => undefined,

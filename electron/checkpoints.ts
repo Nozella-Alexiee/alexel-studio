@@ -24,6 +24,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_TURNS_PER_CHAT = 60;
 const ID_RE = /^[A-Za-z0-9-]{1,80}$/;
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "ApplyPatch"]);
+const SHELL_TOOLS = new Set(["Bash", "execute", "RunCommand", "Terminal"]);
 const SHADOW_GIT_TIMEOUT_MS = 15_000;
 
 export interface CheckpointFile {
@@ -51,19 +52,41 @@ interface Manifest {
   files: CheckpointFile[];
 }
 
+interface PendingNewFile {
+  abs: string;
+  source: CheckpointFile["source"];
+  toolUseId?: string;
+}
+
 interface Active {
   ctx: Ctx;
   dir: string;
   roots: string[];
   manifest: Manifest;
   seen: Set<string>;
-  /** Blok tool_use yang sedang mengalir (Claude partial messages): index → nama & JSON parsial. */
-  blocks: Map<number, { name: string; buf: string; done: boolean }>;
+  /** Path yang secara eksplisit disentuh sesi ini (dipakai pemisahan sesi paralel di repo sama). */
+  claimedPaths: Set<string>;
+  /** Berkas baru (existed: false) menunggu konfirmasi benar-benar tercipta sebelum masuk manifest. */
+  pendingNew: Map<string, PendingNewFile>;
+  /** Blok tool_use yang sedang mengalir (Claude partial messages): index → nama, id, & JSON parsial. */
+  blocks: Map<number, { name: string; id?: string; buf: string; done: boolean }>;
   shadows: ShadowEntry[];
+  ranShell: boolean;
+  startedAt: number;
+}
+
+interface TurnWindow {
+  chatKey: string;
+  repoKeys: Set<string>;
+  paths: Set<string>;
+  startedAt: number;
+  endedAt?: number;
 }
 
 const active = new Map<string, Active>();
 const ending = new Map<string, Promise<void>>();
+const recentTurns: TurnWindow[] = [];
+const MAX_RECENT_TURNS = 40;
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
 
 /** Normalisasi path untuk perbandingan & kunci map/hash (case-insensitive di Windows). */
@@ -239,28 +262,99 @@ export async function beginTurn(ctx: Ctx, chatKey: string, turnId: unknown, root
     roots,
     manifest: { turnId, chatKey, time: Date.now(), root: resolvedRoot, ...(roots.length > 1 ? { roots } : {}), files: [] },
     seen: new Set(),
+    claimedPaths: new Set(),
+    pendingNew: new Map(),
     blocks: new Map(),
     shadows: [],
+    ranShell: false,
+    startedAt: Date.now(),
   };
   active.set(chatKey, entry);
   prune(ctx, resolvedRoot, chatKey);
   const shadows = await captureShadowSnapshots(dir, roots);
-  if (active.get(chatKey) === entry) entry.shadows = shadows;
+  if (active.get(chatKey) === entry) {
+    entry.shadows = shadows;
+    const repoKeys = new Set(shadows.map((s) => pathKey(s.repoRoot)));
+    if (repoKeys.size) {
+      recentTurns.push({ chatKey, repoKeys, paths: entry.claimedPaths, startedAt: entry.startedAt });
+      if (recentTurns.length > MAX_RECENT_TURNS) recentTurns.splice(0, recentTurns.length - MAX_RECENT_TURNS);
+    }
+  }
+}
+
+function commitNewFile(a: Active, item: PendingNewFile) {
+  const k = pathKey(item.abs);
+  if (a.manifest.files.some((f) => pathKey(f.path) === k)) return;
+  try {
+    fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
+    a.manifest.files.push({ path: item.abs, existed: false, source: item.source });
+    fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
+    a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: item.abs, created: true });
+  } catch {
+    /* checkpoint gagal tidak boleh mengganggu agen */
+  }
+}
+
+function overlappingSessionsInRepo(a: Active, repoRoot: string): { hasParallel: boolean; siblingPaths: Set<string> } {
+  const rk = pathKey(repoRoot);
+  const siblingPaths = new Set<string>();
+  let hasParallel = false;
+  for (const [otherKey, other] of active) {
+    if (otherKey === a.manifest.chatKey) continue;
+    if (other.shadows.some((s) => pathKey(s.repoRoot) === rk) || other.roots.some((r) => isWithin(repoRoot, r, true))) {
+      hasParallel = true;
+      for (const p of other.claimedPaths) siblingPaths.add(p);
+      for (const p of other.seen) siblingPaths.add(p);
+    }
+  }
+  for (const w of recentTurns) {
+    if (w.chatKey === a.manifest.chatKey || !w.repoKeys.has(rk)) continue;
+    // Tumpang tindih jika giliran lain masih berjalan atau selesai setelah giliran ini mulai.
+    if (w.endedAt === undefined || w.endedAt >= a.startedAt) {
+      hasParallel = true;
+      for (const p of w.paths) siblingPaths.add(p);
+    }
+  }
+  return { hasParallel, siblingPaths };
 }
 
 async function finalizeTurn(a: Active): Promise<void> {
+  // Promosikan berkas baru hanya jika benar-benar tercipta di disk (mencegah Write yang ditolak menghapus berkas user nanti).
+  for (const [k, item] of a.pendingNew) {
+    if (fs.existsSync(item.abs)) {
+      commitNewFile(a, item);
+    } else {
+      a.seen.delete(k);
+    }
+  }
+  a.pendingNew.clear();
+
   for (const f of a.manifest.files) {
     if (f.binary) continue;
     const now = readSmallText(f.path);
     if (now !== null) snapshot(a.ctx, f.path, now);
   }
+  const markEnded = () => {
+    const now = Date.now();
+    for (let i = recentTurns.length - 1; i >= 0; i--) {
+      if (recentTurns[i].chatKey === a.manifest.chatKey && recentTurns[i].endedAt === undefined) {
+        recentTurns[i].endedAt = now;
+        break;
+      }
+    }
+  };
   if (!a.shadows.length) {
+    markEnded();
     if (!a.manifest.files.length) fs.rmSync(a.dir, { recursive: true, force: true });
     return;
   }
 
   let idx = 0;
   for (const sh of a.shadows) {
+    const { hasParallel, siblingPaths } = overlappingSessionsInRepo(a, sh.repoRoot);
+    // Saat ada sesi paralel di repo sama dan sesi ini tidak menjalankan shell/Bash,
+    // hindari menangkap perubahan repo-wide milik sesi lain (Edit/Write sudah tercatat via observe).
+    if (hasParallel && !a.ranShell) continue;
     const afterTree = await writeShadowTree(sh.repoRoot, sh.pathspecs, path.join(a.dir, `shadow-end-${idx++}.idx`));
     if (!afterTree || afterTree === sh.treeSha) continue;
     const diff = await runCapture(
@@ -276,10 +370,11 @@ async function finalizeTurn(a: Active): Promise<void> {
       if (!status || !rel) continue;
       const abs = path.resolve(sh.repoRoot, rel);
       const k = pathKey(abs);
-      if (!isWithinRoots(a.roots, abs) || a.seen.has(k)) continue;
+      if (!isWithinRoots(a.roots, abs) || a.seen.has(k) || siblingPaths.has(k)) continue;
       try {
         if (status.startsWith("A")) {
           a.seen.add(k);
+          a.claimedPaths.add(k);
           fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
           a.manifest.files.push({ path: abs, existed: false, source: "shadow" });
           fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
@@ -292,6 +387,7 @@ async function finalizeTurn(a: Active): Promise<void> {
         fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
         fs.writeFileSync(preFilePath(a.dir, abs, isBin ? "bin" : "txt"), buf);
         a.seen.add(k);
+        a.claimedPaths.add(k);
         a.manifest.files.push({ path: abs, existed: true, source: "shadow", ...(isBin ? { binary: true } : {}) });
         fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
         a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: abs, created: false });
@@ -304,6 +400,7 @@ async function finalizeTurn(a: Active): Promise<void> {
       }
     }
   }
+  markEnded();
   if (!a.manifest.files.length) fs.rmSync(a.dir, { recursive: true, force: true });
 }
 
@@ -319,12 +416,13 @@ export function endTurn(chatKey: string): Promise<void> {
   return p;
 }
 
-function record(a: Active, raw: unknown, before?: unknown, kind?: unknown) {
+function record(a: Active, raw: unknown, before?: unknown, kind?: unknown, toolUseId?: string) {
   if (typeof raw !== "string" || !raw) return;
   const abs = path.resolve(a.manifest.root, raw);
   const k = pathKey(abs);
   if (!isWithinRoots(a.roots, abs) || a.seen.has(k)) return;
   a.seen.add(k);
+  a.claimedPaths.add(k);
   // Belum pernah dicatat di giliran sebelumnya pun tidak masalah: tiap giliran menyimpan keadaannya sendiri.
   let content: string | null = null;
   let existed = fs.existsSync(abs);
@@ -338,12 +436,17 @@ function record(a: Active, raw: unknown, before?: unknown, kind?: unknown) {
     content = readSmallText(abs);
     if (content === null) return; // biner / terlalu besar: tidak bisa dipulihkan, lewati
   }
+  // Untuk berkas baru (existed: false), tunda pencatatan ke manifest sampai eksekusi tool berhasil / berkas benar-benar ada di disk.
+  if (!existed) {
+    a.pendingNew.set(k, { abs, source, toolUseId });
+    return;
+  }
   try {
     fs.mkdirSync(path.join(a.dir, "pre"), { recursive: true });
-    if (existed && content !== null) fs.writeFileSync(preFilePath(a.dir, abs, "txt"), content);
-    a.manifest.files.push({ path: abs, existed, source });
+    if (content !== null) fs.writeFileSync(preFilePath(a.dir, abs, "txt"), content);
+    a.manifest.files.push({ path: abs, existed: true, source });
     fs.writeFileSync(path.join(a.dir, "manifest.json"), JSON.stringify(a.manifest));
-    a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: abs, created: !existed });
+    a.ctx.emit("checkpoint-touched", { chat_key: a.manifest.chatKey, turn_id: a.manifest.turnId, path: abs, created: false });
   } catch {
     /* checkpoint gagal tidak boleh mengganggu agen */
   }
@@ -351,12 +454,16 @@ function record(a: Active, raw: unknown, before?: unknown, kind?: unknown) {
 
 const FILE_RE = /"(?:file_path|notebook_path)"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 
-function fromInput(a: Active, name: unknown, input: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function fromInput(a: Active, name: unknown, input: any, toolUseId?: string) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (typeof name === "string" && SHELL_TOOLS.has(name)) {
+    a.ranShell = true;
+    return;
+  }
   if (typeof name !== "string" || !EDIT_TOOLS.has(name) || !input || typeof input !== "object") return;
   // Prioritaskan input.before dari ACP sebelum iterasi input.changes supaya diffs[0] tidak tertimpa pembacaan disk.
   const firstKind = Array.isArray(input.changes) ? input.changes[0]?.kind : undefined;
-  record(a, input.file_path ?? input.notebook_path, input.before, firstKind);
-  if (Array.isArray(input.changes)) for (const c of input.changes) record(a, c?.path, c?.before, c?.kind);
+  record(a, input.file_path ?? input.notebook_path, input.before, firstKind, toolUseId);
+  if (Array.isArray(input.changes)) for (const c of input.changes) record(a, c?.path, c?.before, c?.kind, toolUseId);
 }
 
 /** Satu baris event agen (format stream-json Claude). Dipanggil sebelum diteruskan ke renderer. */
@@ -371,8 +478,11 @@ export function observe(chatKey: string, line: string) {
   }
   if (ev?.type === "stream_event") {
     const e = ev.event;
-    if (e?.type === "content_block_start" && e.content_block?.type === "tool_use" && EDIT_TOOLS.has(e.content_block.name)) {
-      a.blocks.set(e.index, { name: e.content_block.name, buf: "", done: false });
+    if (e?.type === "content_block_start" && e.content_block?.type === "tool_use") {
+      if (SHELL_TOOLS.has(e.content_block.name)) a.ranShell = true;
+      if (EDIT_TOOLS.has(e.content_block.name)) {
+        a.blocks.set(e.index, { name: e.content_block.name, id: typeof e.content_block.id === "string" ? e.content_block.id : undefined, buf: "", done: false });
+      }
     } else if (e?.type === "content_block_delta" && e.delta?.type === "input_json_delta") {
       const b = a.blocks.get(e.index);
       if (!b || b.done) return;
@@ -381,7 +491,7 @@ export function observe(chatKey: string, line: string) {
       if (m) {
         b.done = true;
         try {
-          record(a, JSON.parse(`"${m[1]}"`));
+          record(a, JSON.parse(`"${m[1]}"`), undefined, undefined, b.id);
         } catch {
           /* string JSON rusak */
         }
@@ -390,11 +500,29 @@ export function observe(chatKey: string, line: string) {
     return;
   }
   if (ev?.type === "assistant" && Array.isArray(ev.message?.content)) {
-    for (const c of ev.message.content) if (c?.type === "tool_use") fromInput(a, c.name, c.input);
+    for (const c of ev.message.content) {
+      if (c?.type === "tool_use") fromInput(a, c.name, c.input, typeof c.id === "string" ? c.id : undefined);
+    }
+    return;
+  }
+  if (ev?.type === "user" && Array.isArray(ev.message?.content)) {
+    for (const c of ev.message.content) {
+      if (c?.type !== "tool_result" || typeof c.tool_use_id !== "string") continue;
+      for (const [k, item] of [...a.pendingNew.entries()]) {
+        if (item.toolUseId !== c.tool_use_id) continue;
+        if (c.is_error) {
+          a.pendingNew.delete(k);
+          if (!fs.existsSync(item.abs)) a.seen.delete(k);
+        } else if (fs.existsSync(item.abs)) {
+          a.pendingNew.delete(k);
+          commitNewFile(a, item);
+        }
+      }
+    }
     return;
   }
   if (ev?.type === "control_request" && ev.request?.subtype === "can_use_tool") {
-    fromInput(a, ev.request.tool_name, ev.request.input);
+    fromInput(a, ev.request.tool_name, ev.request.input, typeof ev.request.tool_use_id === "string" ? ev.request.tool_use_id : undefined);
     return;
   }
   if (ev?.type === "result") void endTurn(chatKey);

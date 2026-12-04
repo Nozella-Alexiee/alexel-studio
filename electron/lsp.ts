@@ -124,7 +124,11 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   let initializationOptions: unknown = undefined;
   if (managed) initializationOptions = managed.init?.(managedInstalled(ctx, managed)?.dir ?? "");
   if (def?.bundled) initializationOptions = { tsserver: { fallbackPath: bundledPath("bundled-typescript/lib/tsserver.js") }, preferences: { includeCompletionsForModuleExports: true, includeCompletionsWithInsertText: true } };
-  if (running.has(key)) return { key, initializationOptions, settings };
+  const existing = running.get(key);
+  if (existing && existing.proc.exitCode === null && !existing.proc.killed) {
+    return { key, initializationOptions, settings };
+  }
+  if (existing) running.delete(key);
 
   let cmd: string;
   let args: string[];
@@ -210,6 +214,32 @@ export function stopLspById(serverId: string) {
     running.delete(key);
     killTree(r.proc);
   }
+}
+
+/** Hentikan semua proses LSP milik satu serverId dan tunggu proses benar-benar keluar (mencegah EBUSY di Windows). */
+export async function stopLspByIdAndWait(serverId: string, timeoutMs = 3000): Promise<void> {
+  const waits: Promise<void>[] = [];
+  for (const [key, r] of [...running.entries()]) {
+    if (r.serverId !== serverId) continue;
+    running.delete(key);
+    const proc = r.proc;
+    if (proc.exitCode === null) {
+      waits.push(
+        new Promise<void>((res) => {
+          const timer = setTimeout(res, timeoutMs);
+          const done = () => {
+            clearTimeout(timer);
+            res();
+          };
+          proc.once("exit", done);
+          proc.once("close", done);
+          proc.once("error", done);
+        })
+      );
+    }
+    killTree(proc);
+  }
+  if (waits.length) await Promise.all(waits);
 }
 
 /** Hentikan semua proses LSP milik satu jendela. */

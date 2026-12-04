@@ -233,7 +233,10 @@ export function ContextMenuHost() {
     requestAnimationFrame(() => {
       const r = ref.current?.getBoundingClientRect();
       if (!r) return;
-      setPos({ x: Math.min(m.x, window.innerWidth - r.width - 8), y: Math.min(m.y, window.innerHeight - r.height - 8) });
+      setPos({
+        x: Math.max(8, Math.min(m.x, window.innerWidth - r.width - 8)),
+        y: Math.max(8, Math.min(m.y, window.innerHeight - r.height - 8)),
+      });
       ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     });
   }, [m]);

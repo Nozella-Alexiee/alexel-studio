@@ -75,6 +75,11 @@ function macBundle(): string | null {
   return m ? m[1] : null;
 }
 
+function findFeedAsset(assets: { name: string; url: string }[]) {
+  const primary = feedName(process.platform, process.arch);
+  return assets.find((a) => a.name === primary) ?? (process.platform === "linux" ? assets.find((a) => a.name === "latest-linux.yml") : undefined);
+}
+
 export async function updateCheck(): Promise<UpdateOffer> {
   const repo = repoSlug();
   if (!repo) return { version: null, kind: null, manualReason: "no-repo", url: null };
@@ -82,7 +87,7 @@ export async function updateCheck(): Promise<UpdateOffer> {
   if (!newerThan(rel.tag, app.getVersion())) return { version: null, kind: null, manualReason: null, url: rel.url };
   const version = rel.tag.replace(/^v/, "");
   if (!app.isPackaged) return { version, kind: null, manualReason: "dev", url: rel.url };
-  const feedAsset = rel.assets.find((a) => a.name === feedName(process.platform));
+  const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) return { version, kind: null, manualReason: "no-feed", url: rel.url };
   const feed = await fetchFeed(feedAsset.url);
   const pick = pickInstaller(feed, { platform: process.platform, arch: process.arch, appImage: isAppImage() });
@@ -106,7 +111,7 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   const repo = repoSlug();
   if (!repo) throw new Error("Repositori tidak diketahui.");
   const rel = await latestRelease(repo);
-  const feedAsset = rel.assets.find((a) => a.name === feedName(process.platform));
+  const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) throw new Error("Feed pembaruan tidak ada di rilis.");
   const feed = await fetchFeed(feedAsset.url);
   if (!newerThan(feed.version, app.getVersion())) throw new Error("Sudah versi terbaru.");
@@ -120,53 +125,55 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, name);
-  // Unduhan macet tidak boleh mengunci pembaruan selamanya: batas total 30 menit.
-  const res = await fetch(asset.url, { headers: { "User-Agent": "Alexel-Studio" }, signal: AbortSignal.timeout(30 * 60_000) });
-  if (!res.ok || !res.body) throw new Error(`Gagal mengunduh pembaruan (${res.status}).`);
-  const total = pick.file.size;
-  const hash = createHash("sha512");
-  const out = fs.createWriteStream(dest);
-  // Galat tulis setelah dibatalkan (folder sudah dihapus) tidak boleh menjadi unhandled error.
-  let writeErr: Error | null = null;
-  out.on("error", (e) => (writeErr = e));
-  let got = 0;
-  let last = 0;
   try {
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-      got += chunk.length;
-      // Server tidak boleh mengirim lebih dari ukuran di feed (cegah disk penuh sebelum checksum dicek).
-      if (got > total) throw new Error("Berkas pembaruan lebih besar dari yang diumumkan; dibatalkan.");
-      hash.update(chunk);
-      if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
-      const pct = Math.min(99, Math.floor((got / total) * 100));
-      if (pct !== last) {
-        last = pct;
-        ctx.emit("update-progress", { pct });
+    // Unduhan macet tidak boleh mengunci pembaruan selamanya: batas total 30 menit.
+    const res = await fetch(asset.url, { headers: { "User-Agent": "Alexel-Studio" }, signal: AbortSignal.timeout(30 * 60_000) });
+    if (!res.ok || !res.body) throw new Error(`Gagal mengunduh pembaruan (${res.status}).`);
+    const total = pick.file.size;
+    const hash = createHash("sha512");
+    const out = fs.createWriteStream(dest);
+    // Galat tulis setelah dibatalkan (folder sudah dihapus) tidak boleh menjadi unhandled error.
+    let writeErr: Error | null = null;
+    out.on("error", (e) => (writeErr = e));
+    let got = 0;
+    let last = 0;
+    try {
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        got += chunk.length;
+        // Server tidak boleh mengirim lebih dari ukuran di feed (cegah disk penuh sebelum checksum dicek).
+        if (got > total) throw new Error("Berkas pembaruan lebih besar dari yang diumumkan; dibatalkan.");
+        hash.update(chunk);
+        if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+        const pct = Math.min(99, Math.floor((got / total) * 100));
+        if (pct !== last) {
+          last = pct;
+          ctx.emit("update-progress", { pct });
+        }
+      }
+      await new Promise<void>((r, j) => out.end((e: unknown) => (e ? j(e) : r())));
+      if (writeErr) throw writeErr;
+    } catch (e) {
+      out.destroy();
+      throw e;
+    }
+    if (got !== total || hash.digest("base64") !== pick.file.sha512) {
+      throw new Error("Berkas pembaruan rusak (checksum tidak cocok); dibatalkan.");
+    }
+    if (pick.kind === "mac-zip") {
+      // ditto = pengekstrak zip bawaan macOS yang menjaga atribut & symlink bundel .app.
+      // Asinkron: pembukaan zip ±130 MB tidak membekukan jendela.
+      const code = await new Promise<number | null>((resolve) => {
+        const p = spawn("/usr/bin/ditto", ["-x", "-k", dest, path.join(dir, "app")], { stdio: "ignore" });
+        p.on("error", () => resolve(-1));
+        p.on("close", resolve);
+      });
+      if (code !== 0) {
+        throw new Error("Gagal mengekstrak pembaruan.");
       }
     }
-    await new Promise<void>((r, j) => out.end((e: unknown) => (e ? j(e) : r())));
-    if (writeErr) throw writeErr;
   } catch (e) {
-    out.destroy();
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;
-  }
-  if (got !== total || hash.digest("base64") !== pick.file.sha512) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    throw new Error("Berkas pembaruan rusak (checksum tidak cocok); dibatalkan.");
-  }
-  if (pick.kind === "mac-zip") {
-    // ditto = pengekstrak zip bawaan macOS yang menjaga atribut & symlink bundel .app.
-    // Asinkron: pembukaan zip ±130 MB tidak membekukan jendela.
-    const code = await new Promise<number | null>((resolve) => {
-      const p = spawn("/usr/bin/ditto", ["-x", "-k", dest, path.join(dir, "app")], { stdio: "ignore" });
-      p.on("error", () => resolve(-1));
-      p.on("close", resolve);
-    });
-    if (code !== 0) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      throw new Error("Gagal mengekstrak pembaruan.");
-    }
   }
   prepared = { version: feed.version, kind: pick.kind, file: dest };
   ctx.emit("update-progress", { pct: 100 });
@@ -193,7 +200,19 @@ export function updateApply(): void {
 export function runScheduledUpdate() {
   const u = scheduled;
   scheduled = null;
-  if (!u) return;
+  if (!u) {
+    // Bersihkan direktori unduhan sementara bila pembaruan sudah diunduh tapi tidak jadi dipasang.
+    if (prepared) {
+      try {
+        fs.rmSync(path.dirname(prepared.file), { recursive: true, force: true });
+      } catch {
+        /* abaikan */
+      }
+      prepared = null;
+    }
+    return;
+  }
+  prepared = null;
   try {
     if (u.kind === "nsis") {
       // Opsi yang sama dengan electron-updater: senyap, tandai sebagai pembaruan, jalankan lagi setelahnya.
@@ -209,6 +228,11 @@ export function runScheduledUpdate() {
       fs.copyFileSync(u.file, `${cur}.new`);
       fs.chmodSync(`${cur}.new`, 0o755);
       fs.renameSync(`${cur}.new`, cur);
+      try {
+        fs.rmSync(path.dirname(u.file), { recursive: true, force: true });
+      } catch {
+        /* abaikan */
+      }
       spawn(cur, [], { detached: true, stdio: "ignore" }).unref();
     } else {
       const bundle = macBundle()!;

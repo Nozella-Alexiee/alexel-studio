@@ -21,7 +21,7 @@ let settingsTimer = 0;
 let restoring = true;
 
 export function persistSession() {
-  if (restoring) return;
+  if (restoring || bridge?.noRestore) return;
   clearTimeout(sessionTimer);
   sessionTimer = window.setTimeout(() => {
     const s = getState();
@@ -106,8 +106,9 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   s.colorSwatches = s.colorSwatches !== false;
   s.emmet = s.emmet !== false;
   s.stickyScroll = s.stickyScroll !== false;
+  s.ghostComplete = s.ghostComplete !== false;
   if (!["auto", "id", "en"].includes(s.language)) s.language = "auto";
-  if (!["claude", "codex", "gemini", "antigravity", "acp"].includes(s.agent)) s.agent = "claude";
+  if (!["claude", "codex", "gemini", "antigravity", "acp", "byok"].includes(s.agent)) s.agent = "claude";
   if (!s.agentPrefs || typeof s.agentPrefs !== "object") s.agentPrefs = {};
   if (typeof s.acpCommand !== "string") s.acpCommand = "";
   const kb: Record<string, string> = {};

@@ -7,7 +7,7 @@ import { openFile } from "../app/actions";
 import { runInTerminal } from "../app/run";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import { api, errMsg, isWindows, openExternal, type DockerContainer, type DockerImage } from "../lib/ipc";
-import { relative } from "../lib/paths";
+import { join, relative } from "../lib/paths";
 import { confirmDialog, setLayout, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
 
@@ -152,9 +152,12 @@ export default function DockerPanel() {
   }, []);
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    if (!info?.installed || !info?.running) return;
     const t = setInterval(() => document.visibilityState === "visible" && void api.dockerContainers().then(setContainers).catch(() => {}), 5000);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [info?.installed, info?.running]);
   useEffect(() => {
     if (!root) return setComposeFiles([]);
     void api
@@ -245,11 +248,12 @@ export default function DockerPanel() {
         {composeFiles.length > 0 && (
           <Group title="Compose" count={composeFiles.length}>
             {composeFiles.map((f) => {
-              const rel = root ? relative(root, f) : f;
+              const full = root && !/^([A-Za-z]:)?[\\/]/.test(f) ? join(root, f) : f;
+              const rel = root ? relative(root, full) : f;
               return (
-                <div key={f} className="tree-row dk-row" title={f}>
+                <div key={f} className="tree-row dk-row" title={full}>
                   <FileCode2 size={13} className="db-icon" />
-                  <button className="db-label" onClick={() => void openFile(f)}>
+                  <button className="db-label" onClick={() => void openFile(full)}>
                     {rel}
                   </button>
                   <span className="dk-actions is-shown">

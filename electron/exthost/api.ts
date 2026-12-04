@@ -302,9 +302,32 @@ export function buildContext(hc: HostCtx, ext: LoadedExt): Record<string, unknow
     globalState,
     workspaceState,
     secrets: {
-      get: async (k: string) => secrets.get(k),
-      store: async (k: string, v: string) => void (secrets.set(k, v), secretEmitter.fire({ key: k })),
-      delete: async (k: string) => void (secrets.delete(k), secretEmitter.fire({ key: k })),
+      get: async (k: string) => {
+        try {
+          const v = await hc.rpc.request<string | null>("secret/get", { extId: ext.id, key: String(k) });
+          return typeof v === "string" ? v : undefined;
+        } catch {
+          return secrets.get(k);
+        }
+      },
+      store: async (k: string, v: string) => {
+        secrets.set(k, v);
+        try {
+          await hc.rpc.request("secret/store", { extId: ext.id, key: String(k), value: String(v) });
+        } catch {
+          /* fallback memori bila dijalankan tanpa main handler */
+        }
+        secretEmitter.fire({ key: k });
+      },
+      delete: async (k: string) => {
+        secrets.delete(k);
+        try {
+          await hc.rpc.request("secret/delete", { extId: ext.id, key: String(k) });
+        } catch {
+          /* fallback memori bila dijalankan tanpa main handler */
+        }
+        secretEmitter.fire({ key: k });
+      },
       onDidChange: secretEmitter.event,
     },
     extension: extensionObject(hc, ext),

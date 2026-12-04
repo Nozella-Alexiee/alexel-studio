@@ -47,6 +47,7 @@ parentPort.on("message", (m) => {
 export async function sqliteDriver(file: string, readOnly: boolean): Promise<Driver> {
   let worker: Worker;
   let seq = 0;
+  let restarting: Promise<void> | null = null;
   const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
   const spawn = () => {
     worker = new Worker(WORKER, { eval: true, workerData: { file, readOnly } });
@@ -62,19 +63,29 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
     });
   };
   spawn();
-  const call = <T>(msg: Record<string, unknown>) =>
-    new Promise<T>((res, rej) => {
+  const call = async <T>(msg: Record<string, unknown>): Promise<T> => {
+    if (restarting) await restarting;
+    return new Promise<T>((res, rej) => {
       const id = ++seq;
       pending.set(id, { res: res as (v: unknown) => void, rej });
       worker.postMessage({ ...msg, id });
     });
+  };
   const cancel = async () => {
     for (const p of pending.values()) p.rej(new Error("Query dibatalkan."));
     pending.clear();
-    // Langkah SQLite yang sedang berjalan di kode native tidak bisa diinterupsi: worker lama dihentikan
-    // (selesai begitu kembali ke JS) dan worker baru langsung dipakai.
-    void worker.terminate();
-    spawn();
+    if (!restarting) {
+      const old = worker;
+      restarting = (async () => {
+        try {
+          await old.terminate().catch(() => {});
+        } finally {
+          spawn();
+          restarting = null;
+        }
+      })();
+    }
+    await restarting;
   };
   // Buka gagal (berkas bukan SQLite) terdeteksi di sini.
   await call({ op: "all", sql: "SELECT sqlite_version() AS v" });

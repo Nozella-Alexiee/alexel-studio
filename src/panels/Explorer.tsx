@@ -186,6 +186,7 @@ export function FileTree() {
         }
       } else if (e.key === "Enter") {
         e.preventDefault();
+        if (row.root) return;
         void A.renamePath(row.entry.path);
       } else if (e.key === " ") {
         e.preventDefault();
@@ -193,6 +194,7 @@ export function FileTree() {
         else void A.openFile(row.entry.path);
       } else if ((e.key === "Backspace" && e.metaKey && isMac) || (e.key === "Delete" && !isMac)) {
         e.preventDefault();
+        if (row.root) return;
         void A.deletePath(row.entry.path);
       }
     },
@@ -203,7 +205,7 @@ export function FileTree() {
     return (
       // Halaman Welcome sudah menampilkan daftar project; di sini cukup petunjuk singkat.
       <div className="tree-empty-hint">
-        Pilih project di halaman sambutan, atau{" "}
+        {tl("Pilih project di halaman sambutan, atau")}{" "}
         <button className="link" onClick={() => void A.openProjectDialog()}>
           {tl("buka folder")}
         </button>

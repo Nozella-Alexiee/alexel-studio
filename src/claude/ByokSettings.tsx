@@ -189,10 +189,10 @@ export function ByokSettings({ onClose }: { onClose: () => void }) {
 
       {draft && cfg && (
         <div className="ag-subbody">
-          <div className="ag-form-row">
-            <label className="ag-field">
+          <div className="ag-form-row" style={{ flexWrap: "wrap" }}>
+            <label className="ag-field" style={{ minWidth: 140 }}>
               <span>{tl("Profil")}</span>
-              <select className="input select" value={selectedId} onChange={(e) => pickProfile(e.target.value)} aria-label={tl("Pilih profil BYOK")}>
+              <select className="input select" style={{ width: "100%", minWidth: 0 }} value={selectedId} onChange={(e) => pickProfile(e.target.value)} aria-label={tl("Pilih profil BYOK")}>
                 {cfg.profiles.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.id === cfg.activeProfileId ? `★ ${p.name}` : p.name}
@@ -208,14 +208,14 @@ export function ByokSettings({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="ag-form">
-            <div className="ag-form-row">
-              <label className="ag-field">
+            <div className="ag-form-row" style={{ flexWrap: "wrap" }}>
+              <label className="ag-field" style={{ minWidth: 130 }}>
                 <span>{tl("Nama tampilan")}</span>
                 <input className="input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} aria-label={tl("Nama tampilan profil")} />
               </label>
-              <label className="ag-field">
+              <label className="ag-field" style={{ minWidth: 150 }}>
                 <span>{tl("Protokol")}</span>
-                <select className="input select" value={draft.provider} onChange={(e) => setDraft({ ...draft, provider: e.target.value as ByokProvider })} aria-label={tl("Protokol API")}>
+                <select className="input select" style={{ width: "100%", minWidth: 0 }} value={draft.provider} onChange={(e) => setDraft({ ...draft, provider: e.target.value as ByokProvider })} aria-label={tl("Protokol API")}>
                   <option value="openai">OpenAI / Ollama / LM Studio</option>
                   <option value="anthropic">Anthropic Messages</option>
                   <option value="gemini">Google Gemini REST</option>
@@ -228,8 +228,8 @@ export function ByokSettings({ onClose }: { onClose: () => void }) {
               <input className="input mono" value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} aria-label="Base URL" />
             </label>
 
-            <div className="ag-form-row">
-              <label className="ag-field">
+            <div className="ag-form-row" style={{ flexWrap: "wrap" }}>
+              <label className="ag-field" style={{ minWidth: 140 }}>
                 <span>Model</span>
                 <input className="input mono" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} aria-label="Model" />
               </label>
@@ -241,7 +241,7 @@ export function ByokSettings({ onClose }: { onClose: () => void }) {
             {fetchedModels.length > 0 && (
               <label className="ag-field">
                 <span>{tl("Pilih dari endpoint")}</span>
-                <select className="input select mono" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} aria-label={tl("Daftar model endpoint")}>
+                <select className="input select mono" style={{ width: "100%", minWidth: 0 }} value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} aria-label={tl("Daftar model endpoint")}>
                   {fetchedModels.map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.displayName}
@@ -250,6 +250,20 @@ export function ByokSettings({ onClose }: { onClose: () => void }) {
                 </select>
               </label>
             )}
+
+            <p className="ag-banner-info" style={{ margin: "2px 0" }}>
+              <Sparkles size={12} aria-hidden />
+              <span>
+                Ghost-Text FIM:{" "}
+                {draft.provider === "anthropic"
+                  ? "claude-3-5-haiku-20241022"
+                  : draft.provider === "gemini"
+                    ? "gemini-2.5-flash / gemini-2.5-flash-lite"
+                    : /11434|ollama/i.test(`${draft.baseUrl} ${draft.id} ${draft.name}`)
+                      ? "Ollama native FIM (/api/generate · qwen2.5-coder:7b)"
+                      : "Codestral / gpt-4o-mini / OpenRouter"}
+              </span>
+            </p>
 
             <label className="ag-check">
               <input type="checkbox" checked={draft.requiresKey !== false} onChange={(e) => setDraft({ ...draft, requiresKey: e.target.checked })} />

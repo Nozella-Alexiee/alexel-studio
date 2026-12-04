@@ -216,6 +216,10 @@ export async function byokTestConnection(cfg?: Record<string, unknown>): Promise
   return await invokeOrCall("byokTestConnection", "byok_test", { cfg: cfg ?? null }, [cfg]);
 }
 
+export async function byokCompact(key: string, cwd?: string | null): Promise<{ ok: boolean; summary?: string; error?: string }> {
+  return await invokeOrCall<{ ok: boolean; summary?: string; error?: string }>("byokCompact", "byok_compact", { key, ...(cwd ? { cwd } : {}) }, [key, cwd]);
+}
+
 // ---------------- MCP Server Manager ----------------
 
 const DEMO_MCP_KEY = "alexel.demo.mcp";
@@ -283,6 +287,20 @@ export async function mcpProbe(server: Partial<McpServerConfig>, cwd?: string | 
 export async function mcpListTools(cwd?: string | null): Promise<{ tools: DiscoveredMcpTool[]; errors: { serverId: string; error: string }[] }> {
   if (typeof apiExt().mcpTools === "function") return (await apiExt().mcpTools!(cwd)) as { tools: DiscoveredMcpTool[]; errors: { serverId: string; error: string }[] };
   return await invokeOrCall("mcpListTools", "mcp_tools", { cwd: cwd ?? null }, [cwd]);
+}
+
+export async function mcpCallTool(
+  serverId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  cwd?: string | null
+): Promise<{ content: { type: string; text?: string }[]; isError?: boolean }> {
+  return await invokeOrCall<{ content: { type: string; text?: string }[]; isError?: boolean }>(
+    "mcpCallTool",
+    "mcp_call_tool",
+    { serverId, toolName, args, cwd: cwd ?? null },
+    [serverId, toolName, args, cwd]
+  );
 }
 
 // ---------------- Project Rules ----------------

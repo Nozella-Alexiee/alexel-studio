@@ -3,6 +3,7 @@
 
 import { Boxes, Database, FlaskConical, Send, Server, Layers, ListTodo, ListTree, Bug, Files, GitBranch, PanelBottom, PanelLeft, PanelRight, Puzzle, Search, Settings } from "lucide-react";
 import type { ReactNode } from "react";
+import { agentInfo } from "../agents/registry";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { Kepi } from "../components/CrabMascot";
@@ -26,6 +27,7 @@ export default function StudioShell() {
   const l = useFitLayout(48);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
+  const agent = useStore((s) => s.settings.agent);
   const debugging = useDebug((s) => s.status === "running" || s.status === "paused" || s.status === "starting");
 
   const hasViews = useHasExtViews();
@@ -135,7 +137,7 @@ export default function StudioShell() {
               {(hasViews || l.rightView !== "claude") && (
                 <div className="ctl-right-tabs" role="tablist">
                   <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                    CLAUDE
+                    {agentInfo(agent).short.toUpperCase()}
                   </button>
                   <ExtContainerTabs />
                   {l.rightView === "git" && (

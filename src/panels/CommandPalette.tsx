@@ -13,8 +13,8 @@ import * as docs from "../editor/documents";
 import { extractSymbols } from "../editor/symbols";
 import type { WorkspaceSymbol } from "../editor/lsp";
 import { fuzzyFilter } from "../lib/fuzzy";
-import { join } from "../lib/paths";
-import { activeTab, getState, setState, useStore } from "../state/store";
+import { basename, join, relative } from "../lib/paths";
+import { activeTab, getState, isFileTab, setState, useStore } from "../state/store";
 import { modKey } from "../lib/keys";
 import { projectFiles, workspaceExtraFiles } from "../lib/projectFiles";
 import { tl } from "../i18n";
@@ -139,19 +139,38 @@ export function CommandPalette() {
       if (!query) return [];
       return [{ key: "ask", icon: <CrabMascot size={15} />, label: `${tl("Tanya agen AI")}: ${query}`, detail: tl("dengan berkas aktif sebagai konteks"), run: () => void import("../claude/claude").then((m) => m.sendToClaude(query, { includeFile: s.settings.claudeIncludeFile })) }];
     }
-    // Berkas: tab terbuka dulu (urutan terbaru), lalu seluruh project.
-    const openIds = s.groups.flatMap((g) => g.tabs).filter((id, i, a) => a.indexOf(id) === i && s.tabs[id]?.kind !== "settings");
+    // Berkas: tab terbuka dulu (urutan terbaru, tanpa tab virtual nozel:*), lalu seluruh project.
+    const openIds = s.groups
+      .flatMap((g) => g.tabs)
+      .filter((id, i, a) => a.indexOf(id) === i && !id.startsWith("nozel:") && isFileTab(s.tabs[id]?.kind ?? "settings"));
     const rootDir = root ?? "";
-    const rels = files.length ? files : openIds.map((p) => p.slice(rootDir.length + 1));
+    const rels = files.length ? files : openIds.map((p) => (rootDir ? relative(rootDir, p) : p));
     if (!query) {
       const recent = openIds.slice(-12).reverse();
-      return recent.map((p) => ({
+      const seen = new Set(recent);
+      const out: Item[] = recent.map((p) => ({
         key: p,
         icon: <FileIcon filename={p} size={14} />,
-        label: p.split("/").pop()!,
-        detail: p.startsWith(rootDir) ? p.slice(rootDir.length + 1) : p,
+        label: basename(p),
+        detail: rootDir && p.startsWith(rootDir) ? relative(rootDir, p) : p,
         run: (side?: boolean) => void A.openFile(p, { group: side ? 1 : undefined }),
       }));
+      // Tetap isi daftar berkas proyek walau belum ada tab terbuka.
+      for (const rel of rels) {
+        if (out.length >= 30) break;
+        const abs = rootDir ? join(rootDir, rel) : rel;
+        if (seen.has(abs)) continue;
+        seen.add(abs);
+        const nameStart = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\")) + 1;
+        out.push({
+          key: abs,
+          icon: <FileIcon filename={rel} size={14} />,
+          label: rel.slice(nameStart),
+          detail: rel.slice(0, Math.max(0, nameStart - 1)),
+          run: (side?: boolean) => void A.openFile(abs, { group: side ? 1 : undefined }),
+        });
+      }
+      return out;
     }
     const lineMatch = query.match(/^(.*?):(\d+)$/);
     const q = lineMatch ? lineMatch[1] : query;

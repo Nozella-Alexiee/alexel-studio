@@ -131,20 +131,21 @@ export function postgresSslConfig(c: Pick<DbConnection, "ssl" | "sslVerify" | "s
   return { rejectUnauthorized, ...(ca ? { ca } : {}) };
 }
 
-async function makeDriver(ctx: Ctx, c: DbConnection): Promise<Driver> {
-  const pw = getSecret(ctx, secretKey(c.id));
+async function makeDriver(ctx: Ctx, c: DbConnection, opts?: { password?: string | null; onError?: (err: Error) => void }): Promise<Driver> {
+  const pw = opts?.password !== undefined ? opts.password : getSecret(ctx, secretKey(c.id));
   const ro = !!c.readOnly;
+  const onError = opts?.onError;
   switch (c.kind) {
     case "postgres": {
       const { postgresDriver } = await import("./drivers/postgres");
       const conf = c.url ? { connectionString: fullUrl(c, pw) } : { host: c.host || "localhost", port: c.port || 5432, user: c.user, password: pw ?? undefined, database: c.database };
       const ssl = postgresSslConfig(c);
-      return postgresDriver({ ...conf, ...(ssl ? { ssl } : {}) }, ro);
+      return postgresDriver({ ...conf, ...(ssl ? { ssl } : {}) }, ro, onError);
     }
     case "mysql": {
       const { mysqlDriver } = await import("./drivers/mysql");
       const conf = c.url ? { uri: fullUrl(c, pw) } : { host: c.host || "localhost", port: c.port || 3306, user: c.user, password: pw ?? undefined, database: c.database };
-      return mysqlDriver({ ...conf, ...(c.ssl ? { ssl: {} } : {}) }, ro);
+      return mysqlDriver({ ...conf, ...(c.ssl ? { ssl: {} } : {}) }, ro, onError);
     }
     case "sqlite": {
       const { sqliteDriver } = await import("./drivers/sqlite");
@@ -160,7 +161,7 @@ async function makeDriver(ctx: Ctx, c: DbConnection): Promise<Driver> {
     case "redis": {
       const { redisDriver } = await import("./drivers/redis");
       const n = c.database && /^\d+$/.test(c.database) ? Number(c.database) : undefined;
-      return redisDriver(fullUrl(c, pw), n, ro);
+      return redisDriver(fullUrl(c, pw), n, ro, onError);
     }
   }
 }
@@ -174,9 +175,25 @@ function connection(ctx: Ctx, id: string): DbConnection {
 async function driverFor(ctx: Ctx, id: string): Promise<Driver> {
   let d = drivers.get(id);
   if (!d) {
-    d = makeDriver(ctx, connection(ctx, id));
+    const conn = connection(ctx, id);
+    let evicted = false;
+    const onError = (err: Error) => {
+      if (evicted) return;
+      evicted = true;
+      const cur = drivers.get(id);
+      if (cur && cur === d) {
+        drivers.delete(id);
+        void cur.then((drv) => drv.close()).catch(() => {});
+      }
+      const message = String(err?.message ?? err);
+      console.warn(`[db] connection ${id} error:`, message);
+      ctx.emit?.("db-error", { id, name: conn.name, message });
+    };
+    d = makeDriver(ctx, conn, { onError });
     drivers.set(id, d);
-    d.catch(() => drivers.delete(id));
+    d.catch(() => {
+      if (drivers.get(id) === d) drivers.delete(id);
+    });
   }
   return d;
 }
@@ -192,18 +209,11 @@ export async function testConnection(ctx: Ctx, input: Partial<DbConnection> & { 
     if (s.password && !input.password) pw = s.password;
   }
   if (c.kind === "sqlite" && !c.file && c.url) c.file = c.url.replace(/^(file|sqlite):(\/\/)?/i, "");
-  const tmpKey = `db:__test__${Date.now()}`;
-  const tmp = { ...c, id: tmpKey.slice(3) };
-  if (pw) setSecret(ctx, tmpKey, pw);
+  const d = await makeDriver(ctx, c, { password: pw ?? null, onError: () => {} });
   try {
-    const d = await makeDriver(ctx, tmp);
-    try {
-      return await d.version();
-    } finally {
-      await d.close();
-    }
+    return await d.version();
   } finally {
-    setSecret(ctx, tmpKey, null);
+    await d.close().catch(() => {});
   }
 }
 
@@ -371,14 +381,59 @@ export function toJson(r: Pick<QueryResult, "columns" | "rows">): string {
   return JSON.stringify(r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c.name, row[i]]))), null, 2) + "\n";
 }
 
-/** Jalankan query lagi tanpa batas tampilan (maks 1 juta baris) dan tulis ke berkas. */
+async function writeChunk(ws: fs.WriteStream, chunk: string): Promise<void> {
+  if (!ws.write(chunk)) {
+    await new Promise<void>((res, rej) => {
+      const onDrain = () => {
+        ws.off("error", onErr);
+        res();
+      };
+      const onErr = (e: Error) => {
+        ws.off("drain", onDrain);
+        rej(e);
+      };
+      ws.once("drain", onDrain);
+      ws.once("error", onErr);
+    });
+  }
+}
+
+/** Jalankan query lagi tanpa batas tampilan (maks 1 juta baris) dan tulis ke berkas secara streaming. */
 export async function exportQuery(ctx: Ctx, id: string, text: string, format: "csv" | "json", target: string): Promise<{ rows: number }> {
   const c = connection(ctx, id);
   // Ekspor menjalankan query tanpa konfirmasi: perintah tulis MongoDB/Redis juga ditolak, bukan hanya SQL.
   const writes = await isWriteFor(c.kind, text);
   if (writes) throw new Error("Ekspor hanya untuk query baca.");
   const r = await (await driverFor(ctx, id)).query(text, { limit: 1_000_000, timeoutMs: 600_000 });
-  fs.writeFileSync(target, format === "csv" ? toCsv(r) : toJson(r));
+  const ws = fs.createWriteStream(target, { encoding: "utf8" });
+  const done = new Promise<void>((res, rej) => {
+    ws.once("finish", res);
+    ws.once("error", rej);
+  });
+  try {
+    if (format === "csv") {
+      await writeChunk(ws, r.columns.map((col) => csvCell(col.name)).join(",") + "\n");
+      for (const row of r.rows) {
+        await writeChunk(ws, row.map(csvCell).join(",") + "\n");
+      }
+    } else if (r.rows.length === 0) {
+      await writeChunk(ws, "[]\n");
+    } else {
+      await writeChunk(ws, "[\n");
+      for (let idx = 0; idx < r.rows.length; idx++) {
+        const row = r.rows[idx];
+        const obj = Object.fromEntries(r.columns.map((col, i) => [col.name, row[i]]));
+        const entry = JSON.stringify(obj, null, 2).replace(/^/gm, "  ");
+        await writeChunk(ws, (idx > 0 ? ",\n" : "") + entry);
+      }
+      await writeChunk(ws, "\n]\n");
+    }
+    ws.end();
+    await done;
+  } catch (e) {
+    ws.destroy();
+    throw e;
+  }
   return { rows: r.rows.length };
 }
 

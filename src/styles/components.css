@@ -550,6 +550,7 @@ button.crumb:hover {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  min-width: 0;
 }
 .panel-head {
   display: flex;
@@ -559,9 +560,16 @@ button.crumb:hover {
   border-bottom: 1px solid var(--border);
   flex: none;
   gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+.panel-head > .icon-btn {
+  flex: none;
 }
 .panel-tabs {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -611,11 +619,26 @@ button.crumb:hover {
 .term-tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   padding: 4px 6px;
   flex: none;
+  min-width: 0;
+  overflow: hidden;
+}
+.term-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.term-tabs-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
 }
 .term-tab {
   display: inline-flex;
@@ -779,6 +802,13 @@ button.crumb:hover {
   overflow-x: auto;
   flex: 1;
   min-height: 0;
+}
+.sidebar .todo-board,
+.zen-nav .todo-board {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .todo-col {
   background: var(--surface-1);
@@ -1201,19 +1231,37 @@ button.crumb:hover {
 .claude-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 40px;
-  padding: 0 8px 0 14px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--border);
   flex: none;
+  min-width: 0;
+  overflow: visible;
 }
 .claude-mark {
   color: var(--claude);
+  flex: none;
 }
 .claude-title {
   font-weight: 600;
   color: var(--fg-strong);
   white-space: nowrap;
+  min-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.claude-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.ag-tab {
+  min-width: 0;
+}
+.ag-tab-x {
+  flex: none;
 }
 .claude-status {
   white-space: nowrap;
@@ -1474,7 +1522,7 @@ button.crumb:hover {
 .dash-cols,
 .welcome-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 14px;
 }
 .lang-bar {
@@ -1760,12 +1808,15 @@ button.crumb:hover {
 
 /* ---------- Pengaturan ---------- */
 .settings {
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   flex: 1;
-  padding: 30px 40px 60px;
+  min-width: 0;
+  padding: 0 clamp(14px, 3vw, 40px) 60px;
   max-width: 920px;
   width: 100%;
   margin: 0 auto;
+  box-sizing: border-box;
 }
 .settings h1 {
   font-size: 24px;
@@ -1774,6 +1825,7 @@ button.crumb:hover {
 .set-section {
   padding: 18px 0;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
 }
 .set-section h2 {
   font-size: 14px;
@@ -1781,22 +1833,28 @@ button.crumb:hover {
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
+  flex-wrap: wrap;
 }
 .set-row {
   display: flex;
   align-items: center;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 10px 0;
+  min-width: 0;
 }
 .set-label {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 .set-control {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
 }
 .stepper {
   display: flex;
@@ -1805,7 +1863,7 @@ button.crumb:hover {
 }
 .design-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
   gap: 12px;
   margin: 12px 0 8px;
 }
@@ -2132,14 +2190,15 @@ button.crumb:hover {
 
 .toasts {
   position: fixed;
-  left: 16px;
+  left: 60px;
   bottom: calc(var(--status-h) + 14px);
   z-index: 120;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(420px, calc(100vw - 76px));
+  max-height: 45vh;
 }
 .toast {
   pointer-events: auto;
@@ -2180,6 +2239,8 @@ button.crumb:hover {
   position: fixed;
   z-index: 130;
   min-width: 210px;
+  max-height: min(70vh, 420px);
+  overflow-y: auto;
   padding: 5px;
   background: var(--surface-popover);
   border: 1px solid var(--border-strong);
@@ -2504,8 +2565,9 @@ button.crumb:hover {
 }
 .cm-ai-panel {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 7px 8px 7px 10px;
   border-radius: 12px;
   border: 1px solid var(--claude);
@@ -2515,15 +2577,15 @@ button.crumb:hover {
   font-size: 12.5px;
   color: var(--fg);
   animation: pop 0.16s ease both;
-  max-width: 640px;
+  max-width: min(640px, calc(100% - 16px));
 }
 .cm-ai-kepi {
   display: inline-flex;
   flex: none;
 }
 .cm-ai-input {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 160px;
+  min-width: 140px;
   height: 28px;
   padding: 0 10px;
   border-radius: 8px;
@@ -3347,6 +3409,8 @@ button.crumb:hover {
   z-index: 40;
   width: 250px;
   max-width: calc(100vw - 24px);
+  max-height: min(70vh, 420px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -3491,13 +3555,14 @@ button.crumb:hover {
 select.input.select {
   height: 28px;
   padding: 0 8px;
-  min-width: 140px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Welcome ala VS Code */
 .welcome-v2 {
   max-width: 980px;
-  padding: 56px 48px 48px;
+  padding: clamp(20px, 4vw, 56px) clamp(16px, 4vw, 48px) 48px;
   gap: 28px;
 }
 .welcome-head {
@@ -3522,8 +3587,8 @@ select.input.select {
 }
 .welcome-cols {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 40px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: clamp(18px, 3vw, 40px);
 }
 .welcome-col {
   display: flex;
@@ -3593,13 +3658,14 @@ select.input.select {
 /* Pengaturan: pencarian & shortcut */
 .settings-top {
   position: sticky;
-  top: -30px;
+  top: 0;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 0 12px;
+  padding: 18px 0 12px;
   background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 .settings-top h1 {
@@ -3608,6 +3674,13 @@ select.input.select {
 .settings-search {
   flex: 1;
   min-width: 200px;
+}
+.shortcut-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.shortcut-table td {
+  overflow-wrap: anywhere;
 }
 .shortcut-table tr.is-changed td:first-child {
   font-weight: 600;
@@ -4465,7 +4538,7 @@ button.ext-link:not(:disabled):hover {
   font-size: 12.5px;
 }
 .ext-tree-row:hover {
-  background: var(--hover);
+  background: var(--surface-hover);
 }
 .ext-tree-label {
   overflow: hidden;
@@ -4880,7 +4953,8 @@ button.ext-link:not(:disabled):hover {
   gap: 1px;
 }
 .db-conn-row:hover .db-conn-actions,
-.db-conn-row:focus-within .db-conn-actions {
+.db-conn-row:focus-within .db-conn-actions,
+.db-conn-actions.is-shown {
   display: flex;
 }
 .db-icon {
@@ -6217,6 +6291,20 @@ button.ext-link:not(:disabled):hover {
 .rm-row {
   gap: 6px;
 }
+.rm-row .db-label,
+.rm-host-btn {
+  cursor: pointer;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rm-row:hover .db-label,
+.rm-host-btn:hover {
+  color: var(--fg-strong);
+}
 .rm-root {
   padding: 2px 10px 2px 28px;
   font-family: var(--font-mono);
@@ -6230,4 +6318,293 @@ button.ext-link:not(:disabled):hover {
   font-size: 11px;
   margin-top: 12px;
   line-height: 1.45;
+}
+
+/* ═════════════════════ v1.5.0 UI & Feature Components ═════════════════════ */
+
+/* Git conflict row styling */
+.git-row.git-conflict .git-letter {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* OverflowTabs (Aurora & Zen sidebar tab overflow) */
+.overflow-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+.overflow-tabs.is-compact {
+  background: transparent;
+  border: 0;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.overflow-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--fg-muted);
+  font-size: var(--ui-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.overflow-tabs.is-compact .overflow-tab {
+  height: 28px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+}
+.overflow-tab:hover {
+  color: var(--fg-strong);
+  background: var(--surface-hover);
+}
+.overflow-tab.is-on {
+  background: var(--surface-3);
+  color: var(--fg-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+.overflow-more {
+  flex: 0 1 auto;
+  padding: 0 7px;
+}
+.overflow-more-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 72px;
+}
+.overflow-tabs-pop {
+  width: 210px;
+  bottom: auto;
+}
+.overflow-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--fg);
+  font-size: 12.5px;
+}
+.overflow-pop-item:hover {
+  background: var(--surface-hover);
+  color: var(--fg-strong);
+}
+.overflow-pop-item.is-on {
+  background: var(--accent-softer);
+  color: var(--fg-strong);
+  font-weight: 500;
+}
+.overflow-pop-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  color: var(--fg-muted);
+  flex: none;
+}
+.overflow-pop-lbl {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overflow-pop-check {
+  color: var(--accent-text, var(--accent));
+  flex: none;
+}
+
+/* StatusBar Ghost-Text (FIM) toggle pill */
+.sb-fim {
+  gap: 4px;
+  font-weight: 500;
+}
+.sb-fim.is-on {
+  color: var(--accent-text, var(--accent));
+}
+.sb-fim.is-off {
+  opacity: 0.6;
+}
+
+/* AI Ghost-Text Autocomplete (CodeMirror 6 FIM) */
+.cm-ghost-text {
+  color: var(--fg-subtle);
+  opacity: 0.62;
+  font-style: italic;
+  pointer-events: none;
+  user-select: none;
+}
+.cm-ghost-block {
+  color: var(--fg-subtle);
+  opacity: 0.58;
+  font-style: italic;
+  font-family: var(--font-mono);
+  white-space: pre;
+  pointer-events: none;
+  user-select: none;
+  line-height: var(--code-line-height, 1.6);
+}
+
+/* Floating Merge Conflict Navigation Bar */
+.conflict-nav-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface-2));
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+  font-size: var(--ui-small);
+  flex: none;
+  z-index: 5;
+}
+.conflict-nav-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  white-space: nowrap;
+}
+.conflict-nav-count > svg {
+  color: var(--warning);
+}
+.conflict-nav-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.conflict-nav-ai {
+  gap: 5px;
+}
+
+/* Terminal AI Inline Bar (Cmd+K) & Fix Error FAB */
+.term-ai-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--surface-popover);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  flex: none;
+  z-index: 6;
+}
+.term-ai-bar .input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  font-size: 12px;
+}
+.term-fix-fab {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--claude);
+  color: var(--claude-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+  transition: transform var(--dur) var(--ease), opacity var(--dur);
+}
+.term-fix-fab:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--claude) 88%, white);
+}
+
+/* Interactive MCP Tool Playground */
+.mcp-playground {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mcp-playground pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Browser Inspect Element for AI Banner */
+.browser-inspect-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  font-size: var(--ui-small);
+  color: var(--fg-strong);
+  flex: none;
+}
+
+/* Composer Per-Tab Prompt Queue Bar */
+.prompt-queue-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: var(--ui-small);
+}
+
+/* Remote SSH Port Forwarding List */
+.ssh-forward-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 8px 24px;
+}
+.ssh-forward-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }

@@ -15,11 +15,11 @@ export function ownerHost(owner: string | undefined): string {
   const winId = bridge?.windowId ?? 0;
   return winId > 0 ? `${base}-${winId}` : base;
 }
-export const webviewSrc = (id: number, owner: string | undefined) => `nozelweb://${ownerHost(owner)}/v/${id}/index.html`;
+export const webviewSrc = (id: number, owner: string | undefined, host?: string) => `nozelweb://${host || ownerHost(owner)}/v/${id}/index.html`;
 export const webviewTabId = (id: number) => `${WEBVIEW_PREFIX}${id}`;
 export const webviewIdOf = (tabId: string): number | null => (tabId.startsWith(WEBVIEW_PREFIX) ? Number(tabId.slice(WEBVIEW_PREFIX.length)) : null);
 
-export const useWebviews = create<{ panels: Record<number, { title: string; rev: number; viewType: string; owner?: string; icon?: string; iconLight?: string }>; views: Record<string, number> }>(() => ({ panels: {}, views: {} }));
+export const useWebviews = create<{ panels: Record<number, { title: string; rev: number; viewType: string; owner?: string; host?: string; icon?: string; iconLight?: string }>; views: Record<string, number> }>(() => ({ panels: {}, views: {} }));
 
 const frames = new Map<number, HTMLIFrameElement>();
 const loaded = new Set<number>();
@@ -110,12 +110,12 @@ export function listenWebviewMessages() {
 }
 
 /** Webview untuk tampilan sidebar (tanpa tab): hanya dicatat; iframe-nya dirender panel Tampilan ekstensi. */
-export function registerViewWebview(id: number, viewId: string, title: string, viewType: string, owner?: string) {
-  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner } }, views: { ...s.views, [viewId]: id } }));
+export function registerViewWebview(id: number, viewId: string, title: string, viewType: string, owner?: string, host?: string) {
+  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host } }, views: { ...s.views, [viewId]: id } }));
 }
 
-export function openWebviewTab(id: number, title: string, viewType: string, owner: string | undefined, column: number) {
-  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner } } }));
+export function openWebviewTab(id: number, title: string, viewType: string, owner: string | undefined, column: number, host?: string) {
+  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host } } }));
   const tid = webviewTabId(id);
   setState((s) => ({ tabs: { ...s.tabs, [tid]: { id: tid, name: title, kind: "webview", dirty: false, lang: "", preview: "code" } } }));
   void import("../app/actions").then((A) => A.showTab(tid, column === -2 || column === 2 ? 1 : getState().focusedGroup));

@@ -1,14 +1,21 @@
 // Sisi main process untuk extension host: menjalankan proses host, meneruskan permintaan UI dari host
 // ke renderer (dan jawabannya), serta panggilan dari renderer ke host.
 
+import { createHash } from "node:crypto";
 import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
+import { getSecret, setSecret } from "../secrets";
 import { childEnv, killTree, type Ctx } from "../util";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
-import { webviewClear, webviewCreate, webviewDispose, webviewHtml } from "./webviews";
+import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml } from "./webviews";
+
+function extSecretKey(extId: string, key: string): string {
+  const h = createHash("sha256").update(`${extId}\0${key}`).digest("hex").slice(0, 40);
+  return `ext:${h}`;
+}
 
 export interface HostStart {
   root: string | null;
@@ -86,6 +93,7 @@ export class ExtHostManager {
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private seq = 0;
   private stopping = false;
+  private startChain: Promise<unknown> = Promise.resolve();
 
   constructor(private ctx: Ctx, private script = hostScriptPath()) {}
 
@@ -101,7 +109,16 @@ export class ExtHostManager {
     return !!this.child && !this.child.killed;
   }
 
-  async start(o: HostStart): Promise<{ count: number }> {
+  start(o: HostStart): Promise<{ count: number }> {
+    const next = this.startChain.then(
+      () => this.doStart(o),
+      () => this.doStart(o)
+    );
+    this.startChain = next.catch(() => {});
+    return next;
+  }
+
+  private async doStart(o: HostStart): Promise<{ count: number }> {
     await this.stop();
     const exts = runnableExtensions(this.ctx, o.trusted, o.disabled);
     if (!exts.length) return { count: 0 };
@@ -124,8 +141,12 @@ export class ExtHostManager {
         if (m.m === "ready") return ready();
         if (m.m === "ui/webview") {
           const w = m.p as { op: string; id: number; roots?: string[]; html?: string; owner?: string };
-          if (w.op === "create") webviewCreate(w.id, w.roots ?? [], w.owner, this.winId);
-          else if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""), this.winId);
+          if (w.op === "create") {
+            webviewCreate(w.id, w.roots ?? [], w.owner, this.winId);
+            this.ctx.emit("exthost-event", { e: m.m, p: { ...w, host: ownerHost(w.owner, this.winId) } });
+            return;
+          }
+          if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""), this.winId);
           else if (w.op === "dispose") webviewDispose(w.id, this.winId);
         }
         this.ctx.emit("exthost-event", { e: m.m, p: m.p });
@@ -183,14 +204,41 @@ export class ExtHostManager {
     } catch {
       /* langsung dimatikan */
     }
-    // Seluruh grup proses (POSIX), supaya anak-anak ekstensi tidak yatim; Windows memakai taskkill /T.
+    // Seluruh grup proses (POSIX): kirim SIGTERM, tunggu grace timeout, lalu eskalasi SIGKILL bila belum berhenti.
     if (process.platform !== "win32" && child.pid) {
+      const pid = child.pid;
+      const waitExit =
+        child.exitCode !== null || child.signalCode !== null
+          ? Promise.resolve(true)
+          : new Promise<boolean>((res) => {
+              const t = setTimeout(() => {
+                child.off("exit", done);
+                child.off("close", done);
+                res(false);
+              }, 2000);
+              const done = () => {
+                clearTimeout(t);
+                res(true);
+              };
+              child.once("exit", done);
+              child.once("close", done);
+            });
       try {
-        process.kill(-child.pid, "SIGTERM");
-        return;
+        process.kill(-pid, "SIGTERM");
       } catch {
         /* grup sudah tidak ada */
+        return;
       }
+      const exited = await waitExit;
+      if (!exited) {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          /* grup sudah mati */
+        }
+        killTree(child);
+      }
+      return;
     }
     killTree(child);
   }
@@ -218,6 +266,14 @@ export class ExtHostManager {
     const a = (p ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     const win = (this.winId > 0 ? windowLookup?.(this.winId) : null) ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     switch (m) {
+      case "secret/get":
+        return getSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")));
+      case "secret/store":
+        setSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")), String(a.value ?? ""));
+        return null;
+      case "secret/delete":
+        setSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")), null);
+        return null;
       case "ui/clipboardRead":
         return clipboard.readText();
       case "ui/clipboardWrite":

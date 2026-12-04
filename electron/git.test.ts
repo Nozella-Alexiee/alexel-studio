@@ -267,4 +267,51 @@ describe.skipIf(!hasGit)("git lanjutan", () => {
     expect(await G.gitShowIndex(link, path.join(real, "sub/x.ts"))).toBe("v2\n");
     fs.rmSync(linkParent, { recursive: true, force: true });
   });
+
+  it("gitCommitContext menyertakan preview isi berkas untracked di repo baru (tanpa rahasia/lockfile)", async () => {
+    const d = await repo("fresh-ctx");
+    write(d, "hello.ts", "export const greeting = 'halo';\n");
+    write(d, ".env", "API_KEY=jangan-bocor\n");
+    write(d, "package-lock.json", '{"lock":true}');
+    const ctx = await G.gitCommitContext(d);
+    expect(ctx.staged).toBe(false);
+    expect(ctx.diff).toContain("hello.ts");
+    expect(ctx.diff).toContain("+export const greeting = 'halo';");
+    expect(ctx.diff).not.toContain("jangan-bocor");
+    expect(ctx.diff).toContain("package-lock.json");
+    expect(ctx.diff).not.toContain('{"lock":true}');
+  });
+
+  it("gitPullSafe mendeteksi cabang bercabang saat --ff-only dan berhasil dengan fallback rebase/merge", async () => {
+    const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nozel-pull-bare-")));
+    await G.git(remote, ["init", "--bare", "-q", "-b", "main"], "init bare");
+    const a = await repo("pull-a");
+    write(a, "base.txt", "0\n");
+    await commitAll(a, "init");
+    await G.git(a, ["remote", "add", "origin", remote], "add remote");
+    await G.git(a, ["push", "-u", "origin", "main"], "push");
+
+    const b = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nozel-pull-b-")));
+    await G.git(b, ["clone", "-q", remote, "."], "clone");
+    await G.git(b, ["config", "user.email", "t@t"], "cfg");
+    await G.git(b, ["config", "user.name", "t"], "cfg");
+    await G.git(b, ["config", "commit.gpgsign", "false"], "cfg");
+
+    // Diverge: a pushes a.txt, b commits b.txt
+    write(a, "from-a.txt", "A\n");
+    await commitAll(a, "from a");
+    await G.git(a, ["push"], "push a");
+
+    write(b, "from-b.txt", "B\n");
+    await commitAll(b, "from b");
+
+    const ff = await G.gitPullSafe(b, "ff-only");
+    expect(ff.ok).toBe(false);
+    expect(ff.needsStrategy).toBe(true);
+
+    const reb = await G.gitPullSafe(b, "rebase");
+    expect(reb.ok).toBe(true);
+    expect(fs.existsSync(path.join(b, "from-a.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(b, "from-b.txt"))).toBe(true);
+  });
 });

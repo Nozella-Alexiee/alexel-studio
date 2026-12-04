@@ -1,8 +1,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+
+vi.mock("./browser", () => ({
+  browserTelemetry: vi.fn(() => ({ url: "http://localhost:5173", title: "Demo", console: [{ level: "error", message: "boom", ts: 1 }], network: [], inspected: null })),
+  getActiveBrowserTelemetry: vi.fn(() => ({ url: "http://localhost:5173", title: "Demo", console: [{ level: "error", message: "boom", ts: 1 }], network: [], inspected: null })),
+  browserCapture: vi.fn(async () => ({ dataUrl: "data:image/png;base64,iVBORw0KGgo=", width: 800, height: 600 })),
+  captureActiveBrowser: vi.fn(async () => ({ dataUrl: "data:image/png;base64,iVBORw0KGgo=", width: 800, height: 600, url: "http://localhost:5173", title: "Demo" })),
+}));
+
 import { IdeServer, lockDir } from "./ide";
 import type { Ctx } from "./util";
 
@@ -77,7 +85,20 @@ describe("server IDE (MCP)", () => {
     const init = await rpc(ws, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "claude-code", version: "2" } });
     expect(init.result).toMatchObject({ protocolVersion: "2025-03-26", serverInfo: { name: "alexel-studio", version: "9.9.9" } });
     const list = await rpc(ws, "tools/list");
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(["openDiff", "getDiagnostics", "getOpenEditors", "getCurrentSelection", "openFile", "close_tab", "closeAllDiffTabs", "checkDocumentDirty", "saveDocument", "getWorkspaceFolders", "getLatestSelection"]));
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(["openDiff", "getDiagnostics", "getOpenEditors", "getCurrentSelection", "openFile", "close_tab", "closeAllDiffTabs", "checkDocumentDirty", "saveDocument", "getWorkspaceFolders", "getLatestSelection", "BrowserScreenshot", "BrowserLogs"]));
+    ws.close();
+  });
+
+  it("BrowserScreenshot dan BrowserLogs tersedia langsung dari main process", async () => {
+    const ws = await connect(server.token);
+    const logs = await rpc(ws, "tools/call", { name: "BrowserLogs", arguments: {} });
+    const parsed = JSON.parse(logs.result.content[0].text);
+    expect(parsed.url).toBe("http://localhost:5173");
+    expect(parsed.console[0].message).toBe("boom");
+
+    const shot = await rpc(ws, "tools/call", { name: "BrowserScreenshot", arguments: {} });
+    expect(shot.result.content[0]).toEqual({ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" });
+    expect(JSON.parse(shot.result.content[1].text)).toMatchObject({ width: 800, height: 600, url: "http://localhost:5173" });
     ws.close();
   });
 

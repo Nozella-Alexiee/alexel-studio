@@ -1,14 +1,14 @@
-// Tab Browser: bilah alamat + navigasi + perangkat + DevTools; halaman dirender oleh WebContentsView
-// di main process yang ditempel tepat di area ini. View disembunyikan saat tab tidak terlihat atau
-// ada dialog/menu/palette terbuka (view native selalu berada di atas HTML).
+// Tab Browser: bilah alamat + navigasi + perangkat + Inspect Element AI + DevTools; halaman dirender
+// oleh WebContentsView di main process yang ditempel tepat di area ini. View disembunyikan saat tab
+// tidak terlihat atau ada dialog/menu/palette/popover terbuka (view native selalu berada di atas HTML).
 
-import { ArrowLeft, ArrowRight, Bug, Camera, ExternalLink, Globe, Loader2, RotateCw, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Bug, Camera, ExternalLink, Globe, Loader2, MousePointerClick, RotateCw, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "../components/ui";
 import { api, errMsg, openExternal } from "../lib/ipc";
-import { toast } from "../state/store";
+import { setLayout, toast } from "../state/store";
 import { tl } from "../i18n";
-import { ensureView, useBrowser } from "./state";
+import { browserClearTelemetryCall, browserInspectModeCall, ensureView, useBrowser } from "./state";
 
 export const DEVICES: Record<string, { label: string; width: number; height: number; mobile: boolean; scale?: number } | null> = {
   responsive: null,
@@ -18,7 +18,7 @@ export const DEVICES: Record<string, { label: string; width: number; height: num
   laptop: { label: "Laptop 1280", width: 1280, height: 800, mobile: false, scale: 1 },
 };
 
-const OVERLAY = ".scrim, .palette, .ctx-menu, .mb-menu, .tour, [role='dialog'][aria-modal='true']";
+const OVERLAY = ".scrim, .palette, .ctx-menu, .mb-menu, .tour, .cz-pop, .cz-suggest, .drop-overlay, .nozi-bubble, [role='dialog'][aria-modal='true']";
 
 export default function BrowserTab({ tabId }: { tabId: string }) {
   const b = useBrowser((s) => s.tabs[tabId]);
@@ -36,7 +36,7 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
     if (!editing && url !== undefined) setAddr(url === "about:blank" ? "" : url);
   }, [url, editing]);
 
-  // Overlay (dialog, menu, palette) → sembunyikan view supaya tidak menutupi.
+  // Overlay (dialog, menu, palette, popover) → sembunyikan view supaya tidak menutupi.
   useEffect(() => {
     const check = () => setBlocked(!!document.querySelector(OVERLAY));
     check();
@@ -58,8 +58,6 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
       last = key;
       void api.browserBounds(view, { x: r.x, y: r.y, width: r.width, height: r.height, visible }).catch(() => {});
     };
-    // Ukuran berubah (panel, sidebar, split) → ResizeObserver; pergeseran posisi tanpa ubah ukuran
-    // tertangkap pemeriksaan ringan berkala.
     const ro = new ResizeObserver(send);
     ro.observe(el);
     window.addEventListener("resize", send);
@@ -93,6 +91,30 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
     } catch (e) {
       toast(errMsg(e), "error");
     }
+  };
+  const toggleInspect = async () => {
+    if (view === null) return;
+    const next = !b.inspectMode;
+    try {
+      const res = await browserInspectModeCall(String(view), next);
+      if (res?.ok) {
+        useBrowser.setState((s) => ({ tabs: { ...s.tabs, [tabId]: { ...s.tabs[tabId], inspectMode: next } } }));
+      } else {
+        toast(tl("Gagal mengaktifkan mode Inspect pada halaman ini."), "error");
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+  const sendToAi = async () => {
+    setLayout({ right: true, rightView: "claude" });
+    const [{ insertIntoComposer }, { focusComposer }] = await Promise.all([import("../claude/claude"), import("../claude/Composer")]);
+    insertIntoComposer("@browser ");
+    requestAnimationFrame(() => focusComposer());
+  };
+  const clearTelemetry = async () => {
+    if (view !== null) void browserClearTelemetryCall(String(view)).catch(() => {});
+    useBrowser.setState((s) => ({ tabs: { ...s.tabs, [tabId]: { ...s.tabs[tabId], errorCount: 0, inspected: null } } }));
   };
   const dev = DEVICES[b.device];
   return (
@@ -142,6 +164,21 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
             </option>
           ))}
         </select>
+        <IconButton label={tl("Inspect Element untuk AI")} onClick={() => void toggleInspect()} active={!!b.inspectMode} disabled={view === null}>
+          <MousePointerClick size={13} />
+        </IconButton>
+        {(b.errorCount ?? 0) > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ color: "var(--danger)", gap: 4, padding: "2px 6px" }}
+            title={tl("{n} error console/jaringan terdeteksi — klik untuk kirim ke AI (@browser)", { n: b.errorCount ?? 0 })}
+            onClick={() => void sendToAi()}
+          >
+            <AlertTriangle size={12} aria-hidden />
+            <span>{b.errorCount}</span>
+          </button>
+        )}
         <IconButton label={tl("Salin screenshot halaman")} onClick={() => void shot()}>
           <Camera size={13} />
         </IconButton>
@@ -152,6 +189,32 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
           <ExternalLink size={13} />
         </IconButton>
       </div>
+      {b.inspectMode && (
+        <div className="env-warn" style={{ background: "color-mix(in srgb, var(--accent) 12%, var(--surface-2))", borderColor: "var(--accent)", color: "var(--fg)" }}>
+          <MousePointerClick size={13} aria-hidden />
+          <span>{tl("Mode Inspect aktif — klik elemen di halaman untuk memilihnya bagi AI (Esc untuk batal).")}</span>
+          <span className="spacer" />
+          <button className="btn btn-sm" onClick={() => void toggleInspect()}>
+            {tl("Batal")}
+          </button>
+        </div>
+      )}
+      {!b.inspectMode && b.inspected && (
+        <div className="env-warn" style={{ background: "var(--surface-2)", borderColor: "var(--border)", color: "var(--fg)" }}>
+          <MousePointerClick size={13} aria-hidden />
+          <code className="mono ellipsis" style={{ maxWidth: 260 }} title={b.inspected.selector}>
+            {b.inspected.selector}
+          </code>
+          {b.inspected.text && <span className="hint ellipsis" style={{ maxWidth: 200 }}>{b.inspected.text}</span>}
+          <span className="spacer" />
+          <button className="btn btn-sm btn-primary" onClick={() => void sendToAi()}>
+            <Sparkles size={12} aria-hidden /> {tl("Kirim ke AI (@browser)")}
+          </button>
+          <IconButton label={tl("Bersihkan elemen inspect")} onClick={() => void clearTelemetry()}>
+            <X size={12} />
+          </IconButton>
+        </div>
+      )}
       {b.error && (
         <div className="env-warn">
           <span>{b.error}</span>

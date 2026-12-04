@@ -344,3 +344,193 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Header AI Responsif & Popover Alat & Konfigurasi */
+.ag-head-responsive {
+  gap: 4px;
+  min-width: 0;
+}
+.ag-head-responsive .agent-pick {
+  flex: 0 1 auto;
+  min-width: 64px;
+  max-width: 140px;
+}
+.ag-head-responsive .claude-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-tab-close {
+  flex-shrink: 0;
+}
+.ag-head-more {
+  position: relative;
+  flex-shrink: 0;
+}
+.ag-head-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ag-head-more-btn:hover,
+.ag-head-more-btn.is-on {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+.ag-head-pop {
+  top: calc(100% + 4px);
+  bottom: auto;
+  right: 0;
+  left: auto;
+  min-width: 230px;
+  z-index: 60;
+}
+
+/* Live TodoWrite progress bar */
+.ag-todo-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  margin: 4px 0 6px;
+}
+.ag-todo-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 180ms ease;
+}
+
+/* Composer Prompt Queue */
+.cz-queue {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cz-queue-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.cz-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cz-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.cz-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.cz-queue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.cz-queue-btn:hover {
+  background: var(--surface-hover);
+  color: var(--fg-strong);
+}
+
+/* Worktree file row with diff + open */
+.ag-wt-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+.ag-wt-file-row .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* MCP Tool Playground */
+.ag-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+}
+.ag-tool-info {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ag-playground {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ag-playground-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-strong);
+}
+.ag-playground-res {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--fg);
+  font: 11px/1.45 var(--font-mono);
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ag-playground-res.is-error {
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  color: var(--danger);
+}

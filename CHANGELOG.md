@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0
+
+Major stability sweep (30+ UI/UX, CSS, editor, and Electron backend bug fixes) plus 6 flagship productivity & AI workflow features.
+
+**New Features**
+
+- **AI Ghost-Text Tab Autocomplete (FIM)**: Real-time inline code completion powered by local Ollama FIM (`/api/generate` with `prompt` + `suffix`), Codestral, OpenAI-compatible/OpenRouter, Gemini, and Anthropic endpoints. Includes smart debounce, LRU caching, instant cancellation, `Tab` (accept all), `Cmd+Right`/`Ctrl+Right` (accept word), `Esc` (dismiss), and a quick toggle in StatusBar & Settings.
+- **Visual Browser-to-Agent Loop (`@browser`)**: Built-in Browser tabs now record console warnings/errors and failed network requests (`>= 400`), feature an interactive **Inspect Element for AI** picker, expose `BrowserScreenshot` & `BrowserLogs` tools to BYOK & IDE MCP, and let you type `@browser` in AI chat to attach live viewport screenshots, DOM metadata, and logs.
+- **BYOK Pro Engine**: Automatic Anthropic Prompt Caching (`cache_control: ephemeral`), `/compact` slash command & old tool-output pruning, plus built-in `GetDiagnostics` (live LSP/Problems feed), `TodoWrite` (live progress card in `ClaudePanel`), and parallel read-only `Task` sub-agents.
+- **Terminal AI (`Cmd+K` & Fix Error with AI)**: Press `Cmd+K` (`Ctrl+K` on Win/Linux) inside any terminal to generate OS/shell-aware commands from natural language (inserted into the prompt without pressing Enter) and click the floating **Fix Error with AI** button whenever a command fails.
+- **Responsive UI/UX Overhaul, Prompt Queue & MCP Playground**: Adaptive `<OverflowTabs>` (`More ▾`) popovers for `AuroraShell` and `ZenShell`, narrow-screen AI auto-collapse (`< 960px`), portal-rendered unclipped AI Tools menu, floating **Merge Conflict Navigation Bar** with *Resolve All with AI*, per-tab composer drafts & follow-up **Prompt Queue** while streaming, side-by-side Worktree file diffs, and an **Interactive MCP Tool Playground** inside MCP Manager.
+- **Remote SSH v2**: Integrated SSH port forwarding (`-L`) over `ControlMaster` displayed in both Remote SSH and bottom **Ports** panel with 1-click **Open in Browser Tab**, plus portable POSIX permission preservation, IPv6 bracketed hosts, and remote `mtime` conflict detection before overwriting.
+
+**Bug Fixes & Hardening**
+
+- **Frontend Crashes & Workflows**: Fixed `GitPanel` `<GraphCell>` crash after staging/committing, `U` (Untracked) mislabeled as Conflict, `Cmd+K` `RangeError` on empty lines, Docker/API relative path `ENOENT` & idle daemon polling, `EnvTab` `Cmd+S` & dirty close trap, Quick Open virtual `nozel:*` items, `SearchPanel` disk reload after `replaceAll`, live CodeMirror settings reconfiguration (`indentGuides`, `bracketColors`, `colorSwatches`, `stickyScroll`, `gitBlame`, `setDocLanguage`), Explorer root rename/delete keyboard guard, Windows `\` `basename()` handling, and full `mock.ts` parity.
+- **CSS, Themes & Multi-Tab AI State**: Fixed dynamic WCAG contrast for custom accents (`--accent-fg`/`--accent-text`), global `.spin` animation, `.settings-top` sticky clipping, narrow-pane Settings/Terminal/BottomPanel layout overflow, popover viewport clamping, BYOK persistence in `sanitizeSettings`, per-tab AI mode/model/draft/permission isolation, `RulesEditor` dirty confirmation, and `McpManager` `cwd` + scoped probe keys.
+- **Electron Backend & Security**: Attached `.on("error")` handlers to Postgres/MySQL/Redis drivers (preventing idle socket crashes), streamed `exportQuery` to disk, guarded Mongo `$out`/`$merge` pipelines, cleaned up all per-window processes/LSP/Jupyter/MCP on reload (`did-start-navigation`), upgraded `nozelweb://` origins to 128-bit SHA-256 & persisted `context.secrets` via `safeStorage`, enforced Workspace Trust & cross-origin header stripping in `.http` client, fixed BYOK anti-brick history (`reconcileHistory`), Gemini 2.5/3 `thoughtSignature` & thinking separation, OpenAI reasoning models (`max_completion_tokens`), permission hardening, MCP SSE streaming & dead-client eviction, Checkpoints denied-write safety, and Linux ARM64 AppImage auto-update support.
+
 ## 1.2.0
 
 Major feature expansion, multi-window architecture, and comprehensive security & stability fixes.

@@ -1,10 +1,11 @@
-import { ArrowLeftRight, Check, Eye, GitBranch, GitMerge, Trash2, X } from "lucide-react";
+import { ArrowLeftRight, Check, Eye, FileDiff, GitBranch, GitMerge, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { openFile } from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
-import { errMsg } from "../lib/ipc";
-import { join } from "../lib/paths";
+import { api, errMsg } from "../lib/ipc";
+import { basename, join } from "../lib/paths";
+import { openCompare } from "../panels/compare";
 import { confirmDialog, toast } from "../state/store";
 import { worktreeDiff, worktreeMerge, worktreeRemove, type WorktreeDiff, type WorktreeInfo } from "./agentIpc";
 import { closeAgentTab, updateTabWorktree } from "./claude";
@@ -13,6 +14,26 @@ export function WorktreeBar({ tabKey, worktree, running }: { tabKey: string; wor
   const [busy, setBusy] = useState<"diff" | "merge" | "remove" | null>(null);
   const [diff, setDiff] = useState<WorktreeDiff | null>(null);
   const [merged, setMerged] = useState(false);
+
+  const openFileDiff = async (rel: string, label?: string) => {
+    try {
+      const wtAbs = join(worktree.path, rel);
+      const [baseContent, wtContent] = await Promise.all([
+        api.gitHead(worktree.repoRoot, rel).then((v) => v ?? "").catch(() => ""),
+        api.readText(wtAbs).then((r) => r.content).catch(() => ""),
+      ]);
+      openCompare({
+        title: `${label ?? rel} (${worktree.branch})`,
+        filename: basename(rel),
+        leftLabel: worktree.baseBranch,
+        rightLabel: worktree.branch,
+        left: baseContent.replace(/\r\n/g, "\n"),
+        right: wtContent.replace(/\r\n/g, "\n"),
+      });
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
 
   const inspect = async () => {
     if (diff) {
@@ -128,9 +149,14 @@ export function WorktreeBar({ tabKey, worktree, running }: { tabKey: string; wor
                 const rawRel = line.replace(/^[A-Z?]{1,2}\s+/, "");
                 const rel = rawRel.includes(" -> ") ? rawRel.split(" -> ").pop()! : rawRel;
                 return (
-                  <button key={i} className="link-btn" onClick={() => void openFile(join(worktree.path, rel))}>
-                    {line}
-                  </button>
+                  <div key={i} className="ag-wt-file-row">
+                    <button className="link-btn" onClick={() => void openFileDiff(rel, line)} title={tl("Bandingkan diff berkas ini")}>
+                      <FileDiff size={11} aria-hidden /> {line}
+                    </button>
+                    <button className="btn btn-sm btn-ghost" onClick={() => void openFile(join(worktree.path, rel))} title={tl("Buka di editor")}>
+                      {tl("Buka")}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -139,9 +165,14 @@ export function WorktreeBar({ tabKey, worktree, running }: { tabKey: string; wor
             <div className="ag-wt-files">
               <span className="hint">{tl("Sudah di-commit")}:</span>
               {diff.committed.map((rel) => (
-                <button key={rel} className="link-btn" onClick={() => void openFile(join(worktree.path, rel))}>
-                  {rel}
-                </button>
+                <div key={rel} className="ag-wt-file-row">
+                  <button className="link-btn" onClick={() => void openFileDiff(rel)} title={tl("Bandingkan diff berkas ini")}>
+                    <FileDiff size={11} aria-hidden /> {rel}
+                  </button>
+                  <button className="btn btn-sm btn-ghost" onClick={() => void openFile(join(worktree.path, rel))} title={tl("Buka di editor")}>
+                    {tl("Buka")}
+                  </button>
+                </div>
               ))}
             </div>
           )}

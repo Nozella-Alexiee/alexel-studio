@@ -16,13 +16,15 @@ import { ask, confirmDialog, getState, toast, toastOnError, useLayout, useStore 
 import { prettyKeys, modKey } from "../lib/keys";
 import { tl } from "../i18n";
 
-const STATUS: Record<string, string> = { M: tl("Diubah"), A: tl("Ditambahkan"), D: tl("Dihapus"), R: tl("Diganti nama"), C: tl("Disalin"), U: tl("Konflik"), "?": tl("Baru") };
+const STATUS: Record<string, string> = { M: tl("Diubah"), A: tl("Ditambahkan"), D: tl("Dihapus"), R: tl("Diganti nama"), C: tl("Disalin"), U: tl("Baru (untracked)"), "!": tl("Konflik"), "?": tl("Baru") };
+
+const CONFLICT_XY = new Set(["UU", "AA", "DD", "AU", "UA", "DU", "UD"]);
 
 function letter(f: GitFile, staged: boolean): string {
+  if (f.conflicted || CONFLICT_XY.has(f.xy)) return "!";
   if (f.untracked) return "U";
-  if (f.conflicted) return "!";
   const c = staged ? f.xy[0] : f.xy[1];
-  return c === "?" ? "U" : c;
+  return c === "?" ? "U" : c === "U" ? "!" : c;
 }
 
 /** Rekonstruksi isi berkas dari diff unified bila IPC `git_show_index` belum tersambung. */
@@ -121,7 +123,7 @@ export default function GitPanel() {
       setWriting(null);
       return;
     }
-    const { ensureConsent, agentNow } = await import("../claude/claude");
+    const { ensureConsent, agentNow, activeSessionTab, useAgentSessions } = await import("../claude/claude");
     if (!(await ensureConsent())) return;
     const C = await import("../app/commitMessage");
     const runId = `commit-${Date.now().toString(36)}`;
@@ -131,7 +133,18 @@ export default function GitPanel() {
       if (!ctx.diff.trim()) return toast(C.noChangesMessage());
       const prompt = C.buildCommitPrompt(ctx, msg);
       if (getState().settings.claudeConfirm && !(await ask({ kind: "confirm", title: tl("Kirim diff ke agen AI?"), message: tl("Diff berikut dikirim untuk menulis pesan commit."), detail: prompt, okLabel: tl("Kirim") }))) return;
-      const text = C.cleanCommitMessage(await api.agentOnce(agentNow(), runId, repo, prompt));
+      const activeAgent = agentNow();
+      const s = getState();
+      const byokId = activeSessionTab()?.byokProfileId ?? useAgentSessions.getState().byokProfileId;
+      const cfg =
+        activeAgent === "claude"
+          ? { model: s.settings.claudeInlineModel }
+          : activeAgent === "acp"
+            ? { command: s.settings.acpCommand }
+            : activeAgent === "byok" && byokId
+              ? { profileId: byokId }
+              : undefined;
+      const text = C.cleanCommitMessage(await api.agentOnce(activeAgent, runId, repo, prompt, cfg));
       if (text) setMsg(text);
       else toast(tl("Agen tidak memberi pesan commit."), "info");
     } catch (e) {
@@ -385,7 +398,7 @@ export default function GitPanel() {
     const deletedOnDisk = !isDir && (f.xy[1] === "D" || (f.xy[0] === "D" && f.xy[1] === " "));
     return (
       <div
-        className={`git-row git-${l}`}
+        className={`git-row ${l === "!" ? "git-conflict" : `git-${l}`}`}
         onContextMenu={(e) =>
           openMenu(
             e,
@@ -593,22 +606,25 @@ const LANE_COLORS = ["var(--accent)", "var(--success)", "var(--warning)", "var(-
 const laneX = (i: number) => LANE_W / 2 + i * LANE_W + 2;
 const laneColor = (i: number) => LANE_COLORS[i % LANE_COLORS.length];
 
+const FALLBACK_ROW: GraphRow = { lane: 0, width: 1, through: [], into: [], out: [] };
+
 /** Satu baris graph: garis lewat, garis masuk ke titik, garis keluar ke parent, lalu titik commit. */
-function GraphCell({ row, width, head }: { row: GraphRow; width: number; head: boolean }) {
+function GraphCell({ row, width, head }: { row?: GraphRow; width: number; head: boolean }) {
+  const r = row ?? FALLBACK_ROW;
   const mid = ROW_H / 2;
-  const x = laneX(row.lane);
+  const x = laneX(r.lane);
   return (
-    <svg className="git-graph-cell" width={laneX(width - 1) + LANE_W / 2 + 2} height={ROW_H} aria-hidden>
-      {row.through.map((i) => (
-        <line key={`t${i}`} x1={laneX(i)} y1={0} x2={laneX(i)} y2={ROW_H} stroke={laneColor(i)} />
+    <svg className="git-graph-cell" width={laneX(Math.max(1, width) - 1) + LANE_W / 2 + 2} height={ROW_H} aria-hidden>
+      {r.through.map((lane, idx) => (
+        <line key={`t-${lane}-${idx}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={ROW_H} stroke={laneColor(lane)} />
       ))}
-      {row.into.map((i) => (
-        <line key={`i${i}`} x1={laneX(i)} y1={0} x2={x} y2={mid} stroke={laneColor(i)} />
+      {r.into.map((lane, idx) => (
+        <line key={`i-${lane}-${idx}`} x1={laneX(lane)} y1={0} x2={x} y2={mid} stroke={laneColor(lane)} />
       ))}
-      {row.out.map((i) => (
-        <line key={`o${i}`} x1={x} y1={mid} x2={laneX(i)} y2={ROW_H} stroke={laneColor(i)} />
+      {r.out.map((lane, idx) => (
+        <line key={`o-${lane}-${idx}`} x1={x} y1={mid} x2={laneX(lane)} y2={ROW_H} stroke={laneColor(lane)} />
       ))}
-      <circle cx={x} cy={mid} r={head ? 4.5 : 3.5} fill={head ? laneColor(row.lane) : "var(--surface-1)"} stroke={laneColor(row.lane)} strokeWidth={2} />
+      <circle cx={x} cy={mid} r={head ? 4.5 : 3.5} fill={head ? laneColor(r.lane) : "var(--surface-1)"} stroke={laneColor(r.lane)} strokeWidth={2} />
     </svg>
   );
 }
@@ -625,9 +641,9 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
       {open && (
         <ol className="git-log git-graph">
           {log.map((c, i) => {
-            const refs = c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 "));
+            const refs = [...new Set(c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 ")))];
             return (
-              <li key={c.sha}>
+              <li key={`${c.sha}-${i}`}>
                 <button
                   className="git-commit-row"
                   title={`${c.short} · ${c.author}\n${c.subject}`}
@@ -644,8 +660,8 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
                   }
                 >
                   <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !log.some((x) => /HEAD/.test(x.refs)))} />
-                  {refs.map((r) => (
-                    <span key={r} className="git-ref">{r}</span>
+                  {refs.map((r, ri) => (
+                    <span key={`${r}-${ri}`} className="git-ref">{r}</span>
                   ))}
                   <span className="git-subject">{c.subject}</span>
                   <span className="git-time">{timeAgo(c.time_s * 1000)}</span>

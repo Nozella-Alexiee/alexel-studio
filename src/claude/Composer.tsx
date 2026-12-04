@@ -12,6 +12,7 @@ import {
   Gauge,
   ImagePlus,
   ListChecks,
+  ListPlus,
   Pencil,
   ShieldAlert,
   ShieldCheck,
@@ -34,8 +35,12 @@ import {
   agentChoice,
   agentMeta,
   cancelClaude,
+  compactConversation,
   cycleClaudeMode,
+  editQueuedPrompt,
+  enqueuePrompt,
   newConversation,
+  removeQueuedPrompt,
   sendToClaude,
   setClaudeEffort,
   setClaudeMode,
@@ -43,20 +48,21 @@ import {
   setClaudeUltracode,
   setClaudeFast,
   setClaudeThinking,
+  setTabDraft,
   modesAvailable,
   useAgentSessions,
+  type ComposerImage,
 } from "./claude";
 import { CLAUDE_DEFAULT_EFFORTS, claudeEffortLevels, effortLabel, EFFORTS, modelChoices, selectedModel } from "./options";
 import { tl } from "../i18n";
 
-interface Img {
-  media_type: string;
-  data: string;
-  url: string;
-  name: string;
-}
+type Img = ComposerImage;
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function formatMentionToken(word: string): string {
+  return /\s/.test(word) ? `"${word}"` : word;
+}
 
 function readImage(file: File): Promise<Img | null> {
   return new Promise((resolve) => {
@@ -94,6 +100,7 @@ function Picker<T extends string>({
   value,
   choices,
   onPick,
+  onOpen,
   className = "",
   title,
 }: {
@@ -102,6 +109,7 @@ function Picker<T extends string>({
   value: T;
   choices: Choice<T>[];
   onPick: (v: T) => void;
+  onOpen?: () => void;
   className?: string;
   title: string;
 }) {
@@ -124,7 +132,12 @@ function Picker<T extends string>({
         aria-haspopup="listbox"
         aria-expanded={open}
         title={title}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() =>
+          setOpen((v) => {
+            if (!v) onOpen?.();
+            return !v;
+          })
+        }
         onKeyDown={(e) => {
           if (e.key === "Escape") setOpen(false);
         }}
@@ -194,6 +207,7 @@ function uniqueFolders(paths: string[]): string[] {
 }
 
 const LOCAL_CMDS = [
+  { name: "compact", description: tl("Ringkas konteks percakapan panjang") },
   { name: "model", description: tl("Ganti model") },
   { name: "effort", description: tl("Ganti tingkat effort") },
   { name: "mode", description: tl("Ganti mode izin") },
@@ -206,6 +220,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const running = useStore((s) => s.chatRunning);
   const storeRoot = useStore((s) => s.root);
   const storeAgent = useStore((s) => s.settings.agent);
+  const activeTabKey = useAgentSessions((s) => s.activeTabKey);
   const activeTabSession = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey));
   const byokName = useAgentSessions((s) => s.byokProfileName);
   const root = activeTabSession?.worktree?.path ?? storeRoot;
@@ -214,11 +229,11 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const dynModes = useStore((s) => s.agentModes);
   const meta = agentMeta(agent, byokName);
   const baseCaps = meta.caps;
-  // Pilihan per agen (Claude memakai claudeModel dsb., agen lain agentPrefs).
+  // Pilihan per tab & per agen.
+  const tabChoiceKey = `${activeTabKey}|${activeTabSession?.mode ?? ""}|${activeTabSession?.model ?? ""}|${activeTabSession?.effort ?? ""}`;
   const choice = useStore((s) => (agent === "claude" ? `${s.settings.claudeModel}|${s.settings.claudeEffort}|${s.settings.claudeMode}` : JSON.stringify(s.settings.agentPrefs[agent] ?? {})));
-  // agentChoice membaca store langsung; `choice` hanya pemicu hitung ulang saat pilihan berubah.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const { model, effort, mode } = useMemo(() => agentChoice(agent), [agent, choice]);
+  const { model, effort, mode } = useMemo(() => agentChoice(agent, activeTabKey), [agent, choice, tabChoiceKey, activeTabKey]);
   const models = useStore((s) => s.claudeModels);
   const claudeInfo = useStore((s) => s.claude);
   const allowDangerous = useStore((s) => s.settings.allowDangerousModes);
@@ -227,15 +242,26 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const thinkingOn = useStore((s) => s.settings.claudeThinking);
   const fastInfo = useStore((s) => s.claudeFastInfo);
   const ultracodeAvail = useStore((s) => s.claudeUltracodeAvailable);
-  const caps = useMemo(() => ({ ...baseCaps, modes: modesAvailable(agent) }), [agent, baseCaps, dynModes, claudeInfo, models, allowDangerous]); // eslint-disable-line react-hooks/exhaustive-deps
+  const caps = useMemo(() => ({ ...baseCaps, modes: modesAvailable(agent) }), [agent, baseCaps, dynModes, claudeInfo, models, allowDangerous, tabChoiceKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const cliCommands = useStore((s) => s.claudeCommands);
   const usage = useStore((s) => s.chatUsage);
   const tab = useStore((s) => activeTab(s));
   const cursor = useStore((s) => s.cursor);
   const focusedGroup = useStore((s) => s.focusedGroup);
 
-  const [text, setText] = useState("");
-  const [images, setImages] = useState<Img[]>([]);
+  const text = activeTabSession?.draftText ?? "";
+  const images = activeTabSession?.draftImages ?? [];
+  const queue = activeTabSession?.queue ?? [];
+  const setText = (next: string | ((prev: string) => string)) => {
+    const cur = useAgentSessions.getState().tabs.find((t) => t.key === activeTabKey)?.draftText ?? "";
+    const val = typeof next === "function" ? next(cur) : next;
+    setTabDraft(activeTabKey, { draftText: val });
+  };
+  const setImages = (next: Img[] | ((prev: Img[]) => Img[])) => {
+    const cur = useAgentSessions.getState().tabs.find((t) => t.key === activeTabKey)?.draftImages ?? [];
+    const val = typeof next === "function" ? next(cur) : next;
+    setTabDraft(activeTabKey, { draftImages: val });
+  };
   const [includeFile, setIncludeFile] = useState(includeDefault);
   const [useSel, setUseSel] = useState(true);
   const [suggest, setSuggest] = useState<Suggest | null>(null);
@@ -243,6 +269,10 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const [dragOver, setDragOver] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<string[]>([]);
+
+  useEffect(() => {
+    setSuggest(null);
+  }, [activeTabKey]);
 
   useEffect(() => setIncludeFile(includeDefault), [includeDefault]);
   useEffect(() => {
@@ -278,24 +308,25 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const refreshSuggest = (value: string, caret: number) => {
     const before = value.slice(0, caret);
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
-    if (at && root) {
+    if (at) {
       const q = at[2];
       // Baru mengetik "@": muat ulang daftar berkas (berkas baru, termasuk buatan agen).
-      if (!q) void projectFiles(root).then((f) => (files.current = f));
+      if (!q && root) void projectFiles(root).then((f) => (files.current = f));
       const start = caret - q.length - 1;
-      const hits = fuzzyFilter(q, files.current, (f) => f, 8);
+      const hits = root ? fuzzyFilter(q, files.current, (f) => f, 8) : [];
       const insert = (word: string) => {
-        const next = value.slice(0, start) + "@" + word + " " + value.slice(caret);
+        const formatted = formatMentionToken(word);
+        const next = value.slice(0, start) + "@" + formatted + " " + value.slice(caret);
         setText(next);
         setSuggest(null);
         requestAnimationFrame(() => {
-          const pos = start + word.length + 2;
+          const pos = start + formatted.length + 2;
           area.current?.setSelectionRange(pos, pos);
           area.current?.focus();
         });
       };
       const ctxHits = MENTIONS.filter((m) => m.id.startsWith(q.toLowerCase()));
-      const folderHits = q ? fuzzyFilter(q, uniqueFolders(files.current), (f) => f, 4) : [];
+      const folderHits = root && q ? fuzzyFilter(q, uniqueFolders(files.current), (f) => f, 4) : [];
       setSuggest({
         kind: "file",
         items: [
@@ -311,7 +342,21 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     if (slash) {
       const q = slash[1].toLowerCase();
       const all = [
-        ...LOCAL_CMDS.filter((c) => (c.name === "ultracode" ? agent === "claude" && ultracodeAvail : c.name === "resume" ? caps.history : c.name === "effort" ? caps.effort : c.name === "mode" ? caps.modes.length > 0 : c.name === "model" ? caps.models : true)).map((c) => ({ ...c, local: true })),
+        ...LOCAL_CMDS.filter((c) =>
+          c.name === "compact"
+            ? agent === "byok" || agent === "claude"
+            : c.name === "ultracode"
+              ? agent === "claude" && ultracodeAvail
+              : c.name === "resume"
+                ? caps.history
+                : c.name === "effort"
+                  ? caps.effort
+                  : c.name === "mode"
+                    ? caps.modes.length > 0
+                    : c.name === "model"
+                      ? caps.models
+                      : true
+        ).map((c) => ({ ...c, local: true })),
         ...cliCommands
           .filter((c) => !LOCAL_CMDS.some((l) => l.name === c.name))
           .map((c) => ({ ...c, local: false })),
@@ -340,7 +385,8 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
       return;
     }
     setText("");
-    if (name === "clear") newConversation();
+    if (name === "compact") void compactConversation(activeTabKey);
+    else if (name === "clear") newConversation();
     else if (name === "resume") onShowHistory();
     else if (name === "mode") cycleClaudeMode();
     else if (name === "ultracode") void setClaudeUltracode(!ultracodeOn);
@@ -353,10 +399,27 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   };
 
   const send = async () => {
-    if (running) return;
     const prompt = text.trim();
     if (!prompt && !images.length) return;
     const withSel = !!selection && useSel;
+    if (running) {
+      enqueuePrompt(activeTabKey, {
+        text: prompt,
+        includeFile: includeFile && !withSel,
+        includeSelection: withSel,
+        images: [...images],
+      });
+      setText("");
+      setImages([]);
+      setSuggest(null);
+      return;
+    }
+    if (/^\/compact\b/i.test(prompt) && (agent === "byok" || agent === "claude")) {
+      setText("");
+      setSuggest(null);
+      await compactConversation(activeTabKey);
+      return;
+    }
     const ok = await sendToClaude(prompt, {
       includeFile: includeFile && !withSel,
       includeSelection: withSel,
@@ -406,7 +469,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
         if (internal) {
           e.preventDefault();
           const rel = root ? relative(root, internal) : internal;
-          setText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${rel} `);
+          setText((t) => `${t}${t && !t.endsWith(" ") ? " " : ""}@${formatMentionToken(rel)} `);
           return;
         }
         if (e.dataTransfer.files.length) {
@@ -415,6 +478,44 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
         }
       }}
     >
+      {queue.length > 0 && (
+        <div className="cz-queue" aria-label={tl("Antrean pesan")}>
+          <div className="cz-queue-head">
+            <ListPlus size={12} aria-hidden />
+            <span>{tl("Antrean ({n}) — dikirim otomatis setelah selesai", { n: queue.length })}</span>
+          </div>
+          <ul className="cz-queue-list">
+            {queue.map((q) => (
+              <li key={q.id} className="cz-queue-item">
+                <span className="cz-queue-text" title={q.text}>
+                  {q.text || tl("({n} gambar)", { n: q.images.length })}
+                </span>
+                <button
+                  type="button"
+                  className="cz-queue-btn"
+                  title={tl("Edit pesan antrean")}
+                  aria-label={tl("Edit pesan antrean")}
+                  onClick={() => {
+                    editQueuedPrompt(activeTabKey, q.id);
+                    area.current?.focus();
+                  }}
+                >
+                  <Pencil size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="cz-queue-btn"
+                  title={tl("Batalkan dari antrean")}
+                  aria-label={tl("Batalkan dari antrean")}
+                  onClick={() => removeQueuedPrompt(activeTabKey, q.id)}
+                >
+                  <X size={11} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="cz-box">
         <div className="cz-chips">
           {selection && relTab ? (
@@ -497,7 +598,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
           className="cz-input"
           placeholder={
             running
-              ? tl("{name} sedang menjawab…", { name: meta.short })
+              ? tl("Ketik pesan berikutnya untuk diantrekan saat {name} selesai…", { name: meta.short })
               : tl("Tanya {name}, @ untuk berkas, / untuk perintah", { name: meta.short })
           }
           value={text}
@@ -566,6 +667,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
                 label: m.label,
                 hint: m.hint,
               }))}
+              onOpen={() => setSuggest(null)}
               onPick={(v) => void setClaudeMode(v)}
             />
             )}
@@ -580,6 +682,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
                 label: m.displayName,
                 hint: m.description,
               }))}
+              onOpen={() => setSuggest(null)}
               onPick={(v) => void setClaudeModel(v)}
             />
             {showEffort && (
@@ -596,6 +699,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
                 label: effortLabel(e.id),
                 hint: e.id === "auto" ? tl("Bawaan model") : undefined,
               }))}
+              onOpen={() => setSuggest(null)}
               onPick={(v) => void setClaudeEffort(v)}
             />
             )}
@@ -652,14 +756,26 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
               <AtSign size={14} aria-hidden />
             </button>
             {running ? (
-              <button
-                className="cz-send is-stop"
-                onClick={() => void cancelClaude()}
-                aria-label={tl("Hentikan")}
-                title={tl("Hentikan")}
-              >
-                <Square size={12} />
-              </button>
+              <>
+                {(text.trim() || images.length > 0) && (
+                  <button
+                    className="cz-send"
+                    onClick={() => void send()}
+                    aria-label={tl("Antrekan pesan")}
+                    title={tl("Antrekan pesan berikutnya (Enter)")}
+                  >
+                    <ListPlus size={14} />
+                  </button>
+                )}
+                <button
+                  className="cz-send is-stop"
+                  onClick={() => void cancelClaude()}
+                  aria-label={tl("Hentikan")}
+                  title={tl("Hentikan")}
+                >
+                  <Square size={12} />
+                </button>
+              </>
             ) : (
               <button
                 className="cz-send"

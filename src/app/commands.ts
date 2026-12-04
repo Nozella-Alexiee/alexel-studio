@@ -45,7 +45,8 @@ const debugging = () => isDebugging();
 
 /** Buka panel Claude dan fokus ke kotak pesan (⌘⎋ / Ctrl+Esc, seperti ekstensi VS Code). */
 function focusClaude() {
-  setLayout({ right: true, rightView: "claude" });
+  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
+  setLayout({ right: true, rightView: "claude", ...(narrow ? { sidebar: false } : {}) });
   requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("claude-input")?.focus()));
 }
 
@@ -112,7 +113,7 @@ export const COMMANDS: Command[] = [
   { id: "keyboardShortcuts", label: tl("Shortcut keyboard"), group: tl("Bantuan"), run: () => A.openSettings(undefined, "keys") },
   { id: "newFile", label: tl("Berkas baru"), group: tl("Berkas"), keys: "Mod+N", run: () => A.newFile() },
   { id: "newFolder", label: tl("Folder baru"), group: tl("Berkas"), run: () => A.newFolder() },
-  { id: "save", label: tl("Simpan"), group: tl("Berkas"), keys: "Mod+S", run: A.saveActive, when: hasText },
+  { id: "save", label: tl("Simpan"), group: tl("Berkas"), keys: "Mod+S", run: A.saveActive, when: () => { const k = activeTab()?.kind; return k === "text" || k === "env"; } },
   { id: "saveAll", label: tl("Simpan semua"), group: tl("Berkas"), keys: "Mod+Alt+S", run: A.saveAll },
   { id: "closeTab", label: tl("Tutup tab"), group: tl("Berkas"), keys: "Mod+W", run: () => void A.closeTab(getState().groups[getState().focusedGroup]?.active ?? ""), when: hasTab },
   { id: "closeAll", label: tl("Tutup semua tab"), group: tl("Berkas"), run: () => void A.closeUnpinnedTabs() },

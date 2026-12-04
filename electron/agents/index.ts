@@ -8,6 +8,7 @@ import { agyClose, agyControl, agyOnce, agyOnceCancel, agySend, agyStatus, killA
 import { acpClose, acpControl, acpLogin, acpOnce, acpOnceCancel, acpSend, acpStatus, killAllAcp } from "./acp";
 import {
   byokClose,
+  byokCompact,
   byokControl,
   byokOnce,
   byokOnceCancel,
@@ -17,12 +18,22 @@ import {
   byokStatus,
   byokWarm,
   getByokPublicConfig,
+  getSessionTodos,
+  getWorkspaceDiagnostics,
   killAllByok,
   listByokModels,
+  registerBrowserBridge,
   saveByokConfig,
   setByokKey,
+  setWorkspaceDiagnostics,
   testByokConnection,
+  type BrowserBridge,
+  type BrowserCaptureResult,
+  type BrowserTelemetryResult,
+  type TodoItem,
+  type WorkspaceDiagnostic,
 } from "./byok";
+import { fimCancel, fimComplete, type FimRequest, type FimResponse } from "./fim";
 import { codexClose, codexControl, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, killAllCodex } from "./codex";
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
@@ -38,7 +49,7 @@ import {
   saveProjectMcpServers,
   saveProjectRule,
 } from "./mcp";
-import { createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
+import { cleanupWorktreeOnTabClose, createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
 import { beginTurn, endTurn, observe } from "../checkpoints";
 import type { Ctx } from "../util";
 
@@ -195,6 +206,7 @@ export function agentSessionLoad(ctx: Ctx, id: unknown, cwd: string, sid: string
 }
 export function killAllAgents() {
   for (const d of Object.values(drivers)) d?.killAll();
+  fimCancel();
   killAllMcp();
 }
 
@@ -236,13 +248,20 @@ export const agentLogin = (ctx: Ctx, id: unknown, cfg?: Record<string, unknown>)
 };
 export const agentInstalled = (ctx: Ctx, id: unknown) => installedAgent(ctx, String(id));
 
-// Ekspor bersih helper MCP, BYOK, Worktree, dan Project Rules untuk integrasi commands.ts.
+// Ekspor bersih helper MCP, BYOK, FIM, Diagnostics, Browser Bridge, Worktree, dan Project Rules untuk integrasi commands.ts.
 export {
+  byokCompact,
+  fimComplete,
+  fimCancel,
   getByokPublicConfig,
   saveByokConfig,
   setByokKey,
   listByokModels,
   testByokConnection,
+  setWorkspaceDiagnostics,
+  getWorkspaceDiagnostics,
+  registerBrowserBridge,
+  getSessionTodos,
   loadMcpServers,
   saveGlobalMcpServers,
   saveProjectMcpServers,
@@ -258,4 +277,6 @@ export {
   diffAgentWorktree,
   mergeAgentWorktree,
   removeAgentWorktree,
+  cleanupWorktreeOnTabClose,
 };
+export type { BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, FimRequest, FimResponse, TodoItem, WorkspaceDiagnostic };

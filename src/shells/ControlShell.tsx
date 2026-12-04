@@ -4,6 +4,7 @@
 import { Boxes, Bug, ChevronDown, Database, Send, Server, Columns2, Files, FlaskConical, Layers, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, Settings, Square, Network, TerminalSquare } from "lucide-react";
 import { Kepi } from "../components/CrabMascot";
 import { useState, type ReactNode } from "react";
+import { agentInfo } from "../agents/registry";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile, runTarget } from "../app/run";
@@ -15,6 +16,7 @@ import { BottomPanel } from "../panels/BottomPanel";
 import { getState, setLayout, useStore } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
 import { prettyKeys } from "../lib/keys";
+import { basename } from "../lib/paths";
 import { tl } from "../i18n";
 import { ContainerIcon, ExtContainerTabs, useSidebarContainers } from "../panels/ExtContainerTabs";
 import { useExtContainers } from "../exthost/views";
@@ -62,6 +64,7 @@ export default function ControlShell() {
   const l = useFitLayout(46);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
+  const agent = useStore((s) => s.settings.agent);
   const split = useStore((s) => s.groups.length > 1);
   const problems = useStore((s) => Object.values(s.problems).reduce((a, x) => a + x.filter((p) => p.severity === "error").length, 0));
 
@@ -95,7 +98,7 @@ export default function ControlShell() {
         <RunConfig />
         <div className="ctl-center">
           <button className="ctl-project" onClick={openProjectMenu} title={tl("Ganti project")} aria-haspopup="menu">
-            <FolderOpen size={12} aria-hidden /> {root ? root.split("/").pop() : tl("Buka project")}
+            <FolderOpen size={12} aria-hidden /> {root ? basename(root) : tl("Buka project")}
             {git?.is_repo && <span className="ctl-branch">· {git.branch}</span>}
           </button>
           <button className="ctl-search" onClick={() => openPalette("")} title={`${tl("Cari berkas")} (${prettyKeys("Mod+P")})`} aria-label={tl("Cari berkas")}>
@@ -166,7 +169,7 @@ export default function ControlShell() {
                   GIT
                 </button>
                 <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                  CLAUDE
+                  {agentInfo(agent).short.toUpperCase()}
                 </button>
                 <ExtContainerTabs />
               </div>

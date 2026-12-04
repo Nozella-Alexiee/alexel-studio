@@ -2,14 +2,14 @@
 
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import { AlertCircle, Check, CheckCircle2, ChevronRight, Circle, CircleDot, Copy, FileCode2, FileDiff, ImageIcon, Info, ListChecks, Loader2, RotateCcw, ShieldAlert, TerminalSquare, TextCursorInput, Wrench, X } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, ChevronRight, Circle, Copy, FileCode2, FileDiff, ImageIcon, Info, ListChecks, Loader2, RotateCcw, ShieldAlert, TerminalSquare, TextCursorInput, Wrench, X } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
 import * as A from "../app/actions";
 import * as docs from "../editor/documents";
 import { IconButton } from "../components/ui";
 import { diffRows, unifiedRows } from "../lib/diff";
 import { openExternal } from "../lib/ipc";
-import { basename, relative, uiPath } from "../lib/paths";
+import { basename, join, relative, uiPath } from "../lib/paths";
 import { getState, useStore, type ChatMessage } from "../state/store";
 import { answerPermission, applyCodeToActive, agentMeta, effectiveCwd, proposedEdit, restoreTurn, reviewTurn, toolTarget, useAgentSessions } from "./claude";
 import { tl } from "../i18n";
@@ -102,16 +102,23 @@ function DiffView({ before, after, unified }: { before?: string; after?: string;
   );
 }
 
-function useProposed(toolName: string, input: Record<string, unknown>, active: boolean) {
+function resolveToolFilePath(raw: string, cwd: string): string {
+  const p = uiPath(raw);
+  if (!p) return "";
+  if (p.startsWith("/") || /^[A-Za-z]:/.test(p)) return p;
+  return cwd ? join(cwd, p) : p;
+}
+
+function useProposed(toolName: string, input: Record<string, unknown>, active: boolean, cwd?: string) {
   const [p, setP] = useState<{ path: string; before: string; after: string } | null>(null);
   useEffect(() => {
     if (!active || !["Edit", "MultiEdit", "Write"].includes(toolName)) return;
     let live = true;
-    void proposedEdit(input, toolName).then((r) => live && setP(r));
+    void proposedEdit(input, toolName, cwd).then((r) => live && setP(r));
     return () => {
       live = false;
     };
-  }, [toolName, input, active]);
+  }, [toolName, input, active, cwd]);
   return p;
 }
 
@@ -129,14 +136,15 @@ const patchOf = (input: Record<string, unknown>) => (typeof input.diff === "stri
 /** Agen ACP mengirim isi lama & baru. */
 const pairOf = (input: Record<string, unknown>) => (typeof input.after === "string" ? { before: String(input.before ?? ""), after: input.after } : null);
 
-function ToolCard({ m }: { m: ChatMessage }) {
+function ToolCard({ m, tabKey }: { m: ChatMessage; tabKey?: string }) {
   const t = m.tool!;
   const [open, setOpen] = useState(false);
-  const proposed = useProposed(t.name, t.input, open && isEdit(t.name));
+  const cwd = effectiveCwd(tabKey);
+  const proposed = useProposed(t.name, t.input, open && isEdit(t.name), cwd);
   const status =
     t.status === "running" ? <Loader2 size={12} className="spin" aria-label={tl("berjalan")} /> : t.status === "ok" ? <Check size={12} aria-label={tl("selesai")} /> : t.status === "denied" ? <X size={12} aria-label={tl("ditolak")} /> : <AlertCircle size={12} aria-label={tl("gagal")} />;
   const icon = t.name === "Bash" ? <TerminalSquare size={12} aria-hidden /> : isEdit(t.name) ? <FileDiff size={12} aria-hidden /> : <Wrench size={12} aria-hidden />;
-  const file = typeof t.input.file_path === "string" ? uiPath(t.input.file_path as string) : null;
+  const file = typeof t.input.file_path === "string" ? resolveToolFilePath(t.input.file_path, cwd) : null;
   return (
     <div className={`chat-tool is-${t.status}`}>
       <button className="chat-tool-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
@@ -167,7 +175,7 @@ function ToolCard({ m }: { m: ChatMessage }) {
 
 // ---------------- Izin ----------------
 
-function AskQuestions({ m }: { m: ChatMessage }) {
+function AskQuestions({ m, tabKey }: { m: ChatMessage; tabKey?: string }) {
   const p = m.perm!;
   const qs = (Array.isArray(p.input.questions) ? p.input.questions : []) as { question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] }[];
   const [picked, setPicked] = useState<Record<string, string[]>>({});
@@ -176,7 +184,7 @@ function AskQuestions({ m }: { m: ChatMessage }) {
   const submit = () => {
     const answers: Record<string, string> = {};
     for (const q of qs) answers[q.question] = [...(picked[q.question] ?? []), ...((other[q.question] ?? "").trim() ? [other[q.question].trim()] : [])].join(", ");
-    void answerPermission(m.id, "allow", { updatedInput: { ...p.input, answers } });
+    void answerPermission(m.id, "allow", { tabKey, updatedInput: { ...p.input, answers } });
   };
   return (
     <div className="perm-questions">
@@ -209,7 +217,7 @@ function AskQuestions({ m }: { m: ChatMessage }) {
         <button className="btn btn-claude btn-sm" disabled={!done} onClick={submit}>
           {tl("Kirim jawaban")}
         </button>
-        <button className="btn btn-sm" onClick={() => void answerPermission(m.id, "deny", { reason: "The user chose not to answer." })}>
+        <button className="btn btn-sm" onClick={() => void answerPermission(m.id, "deny", { tabKey, reason: "The user chose not to answer." })}>
           {tl("Lewati")}
         </button>
       </div>
@@ -217,16 +225,16 @@ function AskQuestions({ m }: { m: ChatMessage }) {
   );
 }
 
-function PermissionCard({ m }: { m: ChatMessage }) {
+function PermissionCard({ m, tabKey }: { m: ChatMessage; tabKey?: string }) {
   const p = m.perm!;
   const pending = p.state === "pending";
   const [reason, setReason] = useState("");
   const [denying, setDenying] = useState(false);
-  const proposed = useProposed(p.toolName, p.input, isEdit(p.toolName));
-  const activeAgent = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey)?.agent ?? getState().settings.agent);
+  const root = effectiveCwd(tabKey) || getState().root || "";
+  const proposed = useProposed(p.toolName, p.input, isEdit(p.toolName), root);
+  const activeAgent = useAgentSessions((s) => (tabKey ? s.tabs.find((t) => t.key === tabKey)?.agent : s.tabs.find((t) => t.key === s.activeTabKey)?.agent) ?? getState().settings.agent);
   const byokName = useAgentSessions((s) => s.byokProfileName);
   const agentShort = agentMeta(activeAgent, byokName).short;
-  const root = effectiveCwd() || getState().root || "";
   const target = toolTarget(p.toolName, p.input, root);
   const canAlways = Array.isArray(p.suggestions) && p.suggestions.length > 0;
   const done =
@@ -243,10 +251,10 @@ function PermissionCard({ m }: { m: ChatMessage }) {
         </div>
         {pending ? (
           <div className="perm-actions">
-            <button className="btn btn-claude btn-sm" onClick={() => void answerPermission(m.id, "allow", { mode: "acceptEdits" })}>
+            <button className="btn btn-claude btn-sm" onClick={() => void answerPermission(m.id, "allow", { tabKey, mode: "acceptEdits" })}>
               {tl("Setujui, edit otomatis")}
             </button>
-            <button className="btn btn-sm" onClick={() => void answerPermission(m.id, "allow", { mode: "default" })}>
+            <button className="btn btn-sm" onClick={() => void answerPermission(m.id, "allow", { tabKey, mode: "default" })}>
               {tl("Setujui, tanya tiap edit")}
             </button>
             <button className="btn btn-sm" onClick={() => setDenying(true)}>
@@ -256,7 +264,7 @@ function PermissionCard({ m }: { m: ChatMessage }) {
         ) : (
           <div className="chat-perm-done">{done}</div>
         )}
-        {pending && denying && <DenyBox reason={reason} setReason={setReason} onSend={() => void answerPermission(m.id, "deny", { reason: reason || "Not approved yet. Keep planning." })} />}
+        {pending && denying && <DenyBox reason={reason} setReason={setReason} onSend={() => void answerPermission(m.id, "deny", { tabKey, reason: reason || "Not approved yet. Keep planning." })} />}
       </div>
     );
 
@@ -266,7 +274,7 @@ function PermissionCard({ m }: { m: ChatMessage }) {
         <div className="chat-perm-head">
           <Info size={14} aria-hidden /> {tl("{name} bertanya", { name: agentShort })}
         </div>
-        {pending ? <AskQuestions m={m} /> : <div className="chat-perm-done">{p.state === "allowed" ? tl("Terjawab") : done}</div>}
+        {pending ? <AskQuestions m={m} tabKey={tabKey} /> : <div className="chat-perm-done">{p.state === "allowed" ? tl("Terjawab") : done}</div>}
       </div>
     );
 
@@ -278,9 +286,9 @@ function PermissionCard({ m }: { m: ChatMessage }) {
           {p.toolName === "Bash"
             ? tl("Jalankan perintah?")
             : p.toolName === "ApplyPatch"
-              ? tl("Ubah {target}?", { target: Array.isArray(p.input.changes) && p.input.changes.length > 1 ? tl("{n} berkas", { n: p.input.changes.length }) : target ? relative(root, uiPath(String(p.input.file_path ?? target))) : tl("berkas") })
+              ? tl("Ubah {target}?", { target: Array.isArray(p.input.changes) && p.input.changes.length > 1 ? tl("{n} berkas", { n: p.input.changes.length }) : target ? relative(root, resolveToolFilePath(String(p.input.file_path ?? target), root)) : tl("berkas") })
               : isEdit(p.toolName)
-                ? tl(p.toolName === "Write" ? "Tulis {target}?" : "Edit {target}?", { target: target ? relative(root, uiPath(String(p.input.file_path ?? target))) : tl("berkas") })
+                ? tl(p.toolName === "Write" ? "Tulis {target}?" : "Edit {target}?", { target: target ? relative(root, resolveToolFilePath(String(p.input.file_path ?? target), root)) : tl("berkas") })
                 : tl("Izinkan {what}?", { what: m.text })}
         </span>
       </div>
@@ -295,7 +303,7 @@ function PermissionCard({ m }: { m: ChatMessage }) {
       {isEdit(p.toolName) && !patchOf(p.input) && !pairOf(p.input) && proposed && (
         <>
           <DiffView before={proposed.before} after={proposed.after} />
-          <button className="link-btn" onClick={() => openDiff(proposed, tl("Usulan agen untuk {file}", { file: basename(proposed.path) }), pending ? () => void answerPermission(m.id, "allow") : undefined)}>
+          <button className="link-btn" onClick={() => openDiff(proposed, tl("Usulan agen untuk {file}", { file: basename(proposed.path) }), pending ? () => void answerPermission(m.id, "allow", { tabKey }) : undefined)}>
             {tl("Buka diff lengkap")}
           </button>
         </>
@@ -305,11 +313,11 @@ function PermissionCard({ m }: { m: ChatMessage }) {
       {pending ? (
         <>
           <div className="perm-actions">
-            <button className="btn btn-claude btn-sm" onClick={() => void answerPermission(m.id, "allow")} autoFocus>
+            <button className="btn btn-claude btn-sm" onClick={() => void answerPermission(m.id, "allow", { tabKey })} autoFocus>
               {tl("Izinkan")}
             </button>
             {canAlways && (
-              <button className="btn btn-sm" onClick={() => void answerPermission(m.id, "always")} title={tl("Jangan tanya lagi untuk jenis ini sampai percakapan selesai")}>
+              <button className="btn btn-sm" onClick={() => void answerPermission(m.id, "always", { tabKey })} title={tl("Jangan tanya lagi untuk jenis ini sampai percakapan selesai")}>
                 {tl("Izinkan selama sesi")}
               </button>
             )}
@@ -317,7 +325,7 @@ function PermissionCard({ m }: { m: ChatMessage }) {
               {tl("Tolak")}
             </button>
           </div>
-          {denying && <DenyBox reason={reason} setReason={setReason} onSend={() => void answerPermission(m.id, "deny", { reason })} />}
+          {denying && <DenyBox reason={reason} setReason={setReason} onSend={() => void answerPermission(m.id, "deny", { tabKey, reason })} />}
         </>
       ) : (
         <div className="chat-perm-done">{done}</div>
@@ -361,22 +369,36 @@ function DenyBox({ reason, setReason, onSend }: { reason: string; setReason: (v:
 function TodoCard({ m }: { m: ChatMessage }) {
   const todos = useMemo(() => {
     try {
-      return JSON.parse(m.text) as { content: string; status: string }[];
+      return JSON.parse(m.text) as { content: string; status: string; activeForm?: string }[];
     } catch {
       return [];
     }
   }, [m.text]);
   const done = todos.filter((t) => t.status === "completed").length;
+  const pct = todos.length ? Math.round((done / todos.length) * 100) : 0;
   return (
     <div className="chat-todo">
       <div className="chat-todo-head">
         <ListChecks size={13} aria-hidden /> {tl("Rencana kerja")} <span className="hint">{done}/{todos.length}</span>
+        {todos.length > 0 && <span className="spacer" />}
+        {todos.length > 0 && <span className="hint">{pct}%</span>}
       </div>
+      {todos.length > 0 && (
+        <div className="ag-todo-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+          <div className="ag-todo-bar-fill" style={{ width: `${pct}%` }} />
+        </div>
+      )}
       <ul>
         {todos.map((t, i) => (
           <li key={i} className={`is-${t.status}`}>
-            {t.status === "completed" ? <CheckCircle2 size={12} aria-label={tl("selesai")} /> : t.status === "in_progress" ? <CircleDot size={12} aria-label={tl("dikerjakan")} /> : <Circle size={12} aria-label={tl("belum")} />}
-            <span>{t.content}</span>
+            {t.status === "completed" ? (
+              <CheckCircle2 size={12} aria-label={tl("selesai")} />
+            ) : t.status === "in_progress" ? (
+              <Loader2 size={12} className="spin" aria-label={tl("dikerjakan")} />
+            ) : (
+              <Circle size={12} aria-label={tl("belum")} />
+            )}
+            <span>{t.status === "in_progress" && t.activeForm ? t.activeForm : t.content}</span>
           </li>
         ))}
       </ul>
@@ -444,9 +466,9 @@ function ChangesCard({ m }: { m: ChatMessage }) {
 // ---------------- Pesan ----------------
 
 // memo: pesan lama tidak di-render ulang (marked + DOMPurify) setiap ada pesan baru.
-export const Message = memo(function Message({ m }: { m: ChatMessage }) {
-  if (m.role === "tool" && m.tool) return <ToolCard m={m} />;
-  if (m.role === "permission" && m.perm) return <PermissionCard m={m} />;
+export const Message = memo(function Message({ m, tabKey }: { m: ChatMessage; tabKey?: string }) {
+  if (m.role === "tool" && m.tool) return <ToolCard m={m} tabKey={tabKey} />;
+  if (m.role === "permission" && m.perm) return <PermissionCard m={m} tabKey={tabKey} />;
   if (m.role === "todo") return <TodoCard m={m} />;
   if (m.role === "changes" && m.changes) return <ChangesCard m={m} />;
   if (m.role === "info") return <div className="chat-info">{m.text}</div>;

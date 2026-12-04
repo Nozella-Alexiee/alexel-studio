@@ -215,6 +215,8 @@ describe("Multi-Tab Agent Sessions, Worktree, BYOK & IPC Adapters", () => {
     const { api } = await import("../lib/ipc");
     const { rulesList, rulesSave } = await import("../claude/agentIpc");
 
+    vi.spyOn(api, "rulesList").mockRejectedValueOnce(new Error("Perintah tidak dikenal: rules_list"));
+    vi.spyOn(api, "rulesSave").mockRejectedValueOnce(new Error("Perintah tidak dikenal: rules_save"));
     vi.spyOn(api, "pathKinds").mockResolvedValue([null]);
     vi.spyOn(api, "readText").mockImplementation(async (p) => {
       if (p === "/proj-rules/CLAUDE.md") return { content: "# Rules\n", mtime_ms: 1, eol: "lf" };

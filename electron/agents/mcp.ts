@@ -157,7 +157,7 @@ export async function saveProjectMcpServers(root: string, raw: Partial<McpServer
   if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
   const servers = raw.map((s) => sanitizeMcpServer(s, "project")).filter((s): s is McpServerConfig => !!s);
   await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
-  closePooledScope("project");
+  closePooledScope("project", path.resolve(root));
   return servers;
 }
 
@@ -201,7 +201,7 @@ function resolveStdioCommand(command: string): string {
   return findExecutable(command) ?? command;
 }
 
-function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null): Promise<McpClientHandle> {
+function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, onClose?: () => void): Promise<McpClientHandle> {
   return new Promise((resolve, reject) => {
     const cmd = resolveStdioCommand(server.command!);
     const sp = spawnable(cmd, server.args ?? []);
@@ -218,6 +218,14 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null): 
     } catch (e) {
       return reject(e instanceof Error ? e : new Error(String(e)));
     }
+    let closed = false;
+    const notifyClose = () => {
+      if (closed) return;
+      closed = true;
+      onClose?.();
+    };
+    child.on("close", notifyClose);
+    child.on("error", notifyClose);
     let stderr = "";
     child.stderr?.on("data", (b: Buffer) => {
       if (stderr.length < 4000) stderr += b.toString("utf8");
@@ -231,6 +239,7 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null): 
       true
     );
     const close = () => {
+      notifyClose();
       try {
         child.stdin?.end();
       } catch {
@@ -270,28 +279,59 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null): 
   });
 }
 
-async function parseSseJsonRpc(bodyText: string, reqId: number): Promise<unknown> {
-  const blocks = bodyText.split(/\r?\n\r?\n/);
-  for (const b of blocks) {
-    const dataLines = b
+/** Baca aliran SSE secara bertahap dan langsung kembalikan begitu pesan JSON-RPC dengan `reqId` diterima (tanpa menunggu stream ditutup). */
+async function readSseJsonRpcStream(res: Response, reqId: number): Promise<unknown> {
+  if (!res.body) throw new Error("Respons SSE MCP kosong.");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const parseBlock = (block: string): { matched: true; value: unknown } | { matched: false } => {
+    const dataLines = block
       .split(/\r?\n/)
       .filter((l) => l.startsWith("data:"))
       .map((l) => l.slice(5).trimStart());
-    if (!dataLines.length) continue;
+    if (!dataLines.length) return { matched: false };
     try {
       const msg = JSON.parse(dataLines.join("\n")) as { id?: number; result?: unknown; error?: { message?: string } };
       if (msg.id === reqId) {
         if (msg.error) throw new Error(msg.error.message || "MCP HTTP error");
-        return msg.result;
+        return { matched: true, value: msg.result };
       }
     } catch (e) {
       if (e instanceof Error && e.message !== "Unexpected end of JSON input" && !/JSON/i.test(e.message)) throw e;
     }
+    return { matched: false };
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value) buf += dec.decode(value, { stream: !done });
+      let idx: number;
+      while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx).replace(/^\r?\n\r?\n/, "");
+        const hit = parseBlock(block);
+        if (hit.matched) {
+          await reader.cancel().catch(() => {});
+          return hit.value;
+        }
+      }
+      if (done) {
+        if (buf.trim()) {
+          const hit = parseBlock(buf);
+          if (hit.matched) return hit.value;
+        }
+        break;
+      }
+    }
+    throw new Error("Respons SSE MCP tidak berisi hasil JSON-RPC.");
+  } catch (e) {
+    await reader.cancel().catch(() => {});
+    throw e;
   }
-  throw new Error("Respons SSE MCP tidak berisi hasil JSON-RPC.");
 }
 
-async function connectHttpMcp(server: McpServerConfig): Promise<McpClientHandle> {
+async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Promise<McpClientHandle> {
   const url = server.url!;
   let seq = 0;
   let sessionId: string | null = null;
@@ -313,17 +353,20 @@ async function connectHttpMcp(server: McpServerConfig): Promise<McpClientHandle>
     });
     const sid = res.headers.get("mcp-session-id");
     if (sid) sessionId = sid;
-    if (notify) return undefined as T;
+    if (notify) {
+      await res.body?.cancel().catch(() => {});
+      return undefined as T;
+    }
     if (!res.ok) throw new Error(`MCP HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (ct.includes("text/event-stream")) return (await readSseJsonRpcStream(res, id!)) as T;
     const raw = await res.text();
-    if (ct.includes("text/event-stream")) return (await parseSseJsonRpc(raw, id!)) as T;
     const msg = JSON.parse(raw) as { result?: T; error?: { message?: string } };
     if (msg.error) throw new Error(msg.error.message || "MCP error");
     return msg.result as T;
   };
 
-  await post("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "1.2.0" } }, false, MCP_INIT_TIMEOUT_MS);
+  await post("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "1.5.0" } }, false, MCP_INIT_TIMEOUT_MS);
   await post("notifications/initialized", {}, true).catch(() => {});
 
   return {
@@ -337,23 +380,34 @@ async function connectHttpMcp(server: McpServerConfig): Promise<McpClientHandle>
     },
     close() {
       ctrl.abort();
+      onClose?.();
     },
   };
 }
 
-async function connectSseMcp(server: McpServerConfig): Promise<McpClientHandle> {
+async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Promise<McpClientHandle> {
   const sseUrl = server.url!;
   const ctrl = new AbortController();
-  const res = await fetch(sseUrl, {
-    method: "GET",
-    headers: { Accept: "text/event-stream", ...(server.headers ?? {}) },
-    signal: ctrl.signal,
-  });
+  const connectTimer = setTimeout(() => ctrl.abort(new Error("MCP SSE connect timeout.")), MCP_INIT_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(sseUrl, {
+      method: "GET",
+      headers: { Accept: "text/event-stream", ...(server.headers ?? {}) },
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    clearTimeout(connectTimer);
+    if (ctrl.signal.aborted && ctrl.signal.reason instanceof Error) throw ctrl.signal.reason;
+    throw e;
+  }
+  clearTimeout(connectTimer);
   if (!res.ok || !res.body) {
     ctrl.abort();
     throw new Error(`MCP SSE ${res.status}`);
   }
   let seq = 0;
+  let closed = false;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let endpointResolve!: (u: string) => void;
   let endpointReject!: (e: Error) => void;
@@ -371,6 +425,10 @@ async function connectSseMcp(server: McpServerConfig): Promise<McpClientHandle> 
       p.reject(err);
     }
     pending.clear();
+    if (!closed) {
+      closed = true;
+      onClose?.();
+    }
   };
 
   void (async () => {
@@ -465,18 +523,22 @@ async function connectSseMcp(server: McpServerConfig): Promise<McpClientHandle> 
     },
     close: () => {
       ctrl.abort();
+      if (!closed) {
+        closed = true;
+        onClose?.();
+      }
     },
   };
 }
 
-export function connectMcpServer(server: McpServerConfig, cwd?: string | null): Promise<McpClientHandle> {
+export function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void): Promise<McpClientHandle> {
   if (server.transport === "stdio") {
     if (!server.command) return Promise.reject(new Error("Perintah server stdio kosong."));
-    return connectStdioMcp(server, cwd);
+    return connectStdioMcp(server, cwd, onClose);
   }
   if (!server.url || !isValidHttpUrl(server.url)) return Promise.reject(new Error("URL server MCP tidak valid."));
-  if (server.transport === "sse") return connectSseMcp(server);
-  return connectHttpMcp(server);
+  if (server.transport === "sse") return connectSseMcp(server, onClose);
+  return connectHttpMcp(server, onClose);
 }
 
 /** Uji satu konfigurasi MCP server dan ambil daftar tool-nya, lalu tutup koneksi. */
@@ -497,13 +559,27 @@ export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string
 
 interface PooledClient {
   scope: McpScope;
+  root: string | null;
+  winIds: Set<number>;
   promise: Promise<McpClientHandle>;
 }
 const clientPool = new Map<string, PooledClient>();
 
-function closePooledScope(scope: McpScope) {
+function closePooledScope(scope: McpScope, root?: string | null) {
+  const normRoot = root ? path.resolve(root) : null;
   for (const [k, v] of clientPool) {
-    if (v.scope === scope) {
+    if (v.scope !== scope) continue;
+    if (scope === "project" && normRoot && v.root !== normRoot) continue;
+    clientPool.delete(k);
+    void v.promise.then((c) => c.close()).catch(() => {});
+  }
+}
+
+/** Tutup koneksi MCP project yang hanya dimiliki jendela `winId` (tanpa mengganggu jendela lain). */
+export function closeWindowMcp(winId: number) {
+  for (const [k, v] of [...clientPool.entries()]) {
+    v.winIds.delete(winId);
+    if (v.scope === "project" && v.winIds.size === 0) {
       clientPool.delete(k);
       void v.promise.then((c) => c.close()).catch(() => {});
     }
@@ -517,22 +593,34 @@ export function killAllMcp() {
   clientPool.clear();
 }
 
-async function getPooledClient(server: McpServerConfig, cwd?: string | null): Promise<McpClientHandle> {
-  const key = `${server.scope ?? "global"}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}:${cwd ?? ""}`;
+async function getPooledClient(server: McpServerConfig, cwd?: string | null, winId = 0): Promise<McpClientHandle> {
+  const normRoot = cwd ? path.resolve(cwd) : null;
+  const scope = server.scope ?? "global";
+  const key = `${scope}:${normRoot ?? ""}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}`;
   const hit = clientPool.get(key);
   if (hit) {
+    hit.winIds.add(winId);
     try {
       return await hit.promise;
     } catch {
-      clientPool.delete(key);
+      if (clientPool.get(key) === hit) clientPool.delete(key);
     }
   }
-  const promise = connectMcpServer(server, cwd);
-  clientPool.set(key, { scope: server.scope ?? "global", promise });
+  const entry: PooledClient = {
+    scope,
+    root: scope === "project" ? normRoot : null,
+    winIds: new Set([winId]),
+    promise: Promise.resolve(null as unknown as McpClientHandle),
+  };
+  const onClose = () => {
+    if (clientPool.get(key) === entry) clientPool.delete(key);
+  };
+  entry.promise = connectMcpServer(server, cwd, onClose);
+  clientPool.set(key, entry);
   try {
-    return await promise;
+    return await entry.promise;
   } catch (e) {
-    clientPool.delete(key);
+    if (clientPool.get(key) === entry) clientPool.delete(key);
     throw e;
   }
 }
@@ -548,10 +636,11 @@ export async function listAllMcpTools(ctx: Ctx, cwd?: string | null): Promise<{ 
   const servers = loadMcpServers(ctx, cwd).filter((s) => s.enabled);
   const tools: DiscoveredMcpTool[] = [];
   const errors: { serverId: string; error: string }[] = [];
+  const winId = ctx.windowId ?? 0;
   await Promise.all(
     servers.map(async (s) => {
       try {
-        const c = await getPooledClient(s, cwd);
+        const c = await getPooledClient(s, cwd, winId);
         const list = await c.listTools();
         for (const t of list) tools.push({ serverId: s.id, serverName: s.name, tool: t });
       } catch (e) {
@@ -565,9 +654,12 @@ export async function listAllMcpTools(ctx: Ctx, cwd?: string | null): Promise<{ 
 export async function callMcpTool(ctx: Ctx, serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null): Promise<McpToolCallResult> {
   const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
   if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
-  const client = await getPooledClient(server, cwd);
+  const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
   return client.callTool(toolName, args);
 }
+
+/** Alias untuk Interactive MCP Playground (`mcp_call_tool`). */
+export const mcpCallTool = callMcpTool;
 
 // ---------------- Project Rules (CLAUDE.md, AGENTS.md, .alexel/rules) ----------------
 

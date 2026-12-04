@@ -1,12 +1,12 @@
 // Isi panel bawah: Masalah, Port & proses, Papan TODO.
 
-import { AlertCircle, AlertTriangle, ExternalLink, Info, RefreshCw, Square, Trash2, Wand2, Zap } from "lucide-react";
+import { AlertCircle, AlertTriangle, ExternalLink, Globe, Info, RefreshCw, Square, Trash2, Unplug, Wand2, Zap } from "lucide-react";
 import { CrabMascot } from "../components/CrabMascot";
 import { useEffect, useMemo, useState } from "react";
 import * as A from "../app/actions";
 import { FileIcon } from "../components/FileIcon";
 import { Empty, IconButton, Segmented, Spinner } from "../components/ui";
-import { api, errMsg, openExternal } from "../lib/ipc";
+import { api, call, errMsg, openExternal } from "../lib/ipc";
 import { relative } from "../lib/paths";
 import { openCopyMenu } from "../components/textMenu";
 import type { ListeningPort, TodoItem } from "../lib/types";
@@ -73,27 +73,50 @@ export function ProblemsPanel() {
 
 // ---------------- Port & proses ----------------
 
+interface SshForwardEntry {
+  id: string;
+  hostId: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  status: "active" | "error";
+  error?: string;
+}
+
 export function PortsPanel() {
   const [ports, setPorts] = useState<ListeningPort[] | null>(null);
+  const [forwards, setForwards] = useState<SshForwardEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const load = async () => {
     setBusy(true);
     try {
-      setPorts(await api.ports());
+      const [localPorts, sshForwards] = await Promise.all([
+        api.ports(),
+        call<SshForwardEntry[]>("remote_forward_list", {}).catch(() => [] as SshForwardEntry[]),
+      ]);
+      setPorts(localPorts);
+      setForwards(Array.isArray(sshForwards) ? sshForwards : []);
       setLoadErr(null);
     } catch (e) {
       // Ditampilkan di panel, bukan toast: pemanggilan ini diulang tiap beberapa detik.
       setLoadErr(errMsg(e));
       setPorts([]);
+      const sshForwards = await call<SshForwardEntry[]>("remote_forward_list", {}).catch(() => [] as SshForwardEntry[]);
+      setForwards(Array.isArray(sshForwards) ? sshForwards : []);
     } finally {
       setBusy(false);
     }
   };
   useEffect(() => {
     void load();
+    const onFwd = () => void load();
+    window.addEventListener("alexel:remote-forwards", onFwd);
     const t = setInterval(() => void load(), isSaver() ? 30000 : 8000);
-    return () => clearInterval(t);
+    return () => {
+      window.removeEventListener("alexel:remote-forwards", onFwd);
+      clearInterval(t);
+    };
   }, []);
 
   const stop = async (p: ListeningPort, force = false) => {
@@ -107,10 +130,23 @@ export function PortsPanel() {
     }
   };
 
+  const stopForward = async (f: SshForwardEntry) => {
+    try {
+      await call<{ ok: boolean }>("remote_forward_remove", { id: f.id });
+      toast(tl("Tunnel port {port} dihentikan.", { port: f.localPort }), "info");
+      window.dispatchEvent(new CustomEvent("alexel:remote-forwards"));
+      void load();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const totalCount = (ports?.length ?? 0) + forwards.length;
+
   return (
     <div className="ports">
       <div className="panel-toolbar">
-        <span className="hint">{tl("Server yang sedang mendengarkan port TCP milikmu.")}</span>
+        <span className="hint">{tl("Server lokal dan tunnel SSH yang sedang mendengarkan port TCP.")}</span>
         <IconButton label={tl("Muat ulang")} onClick={() => void load()}>
           {busy ? <Spinner size={12} /> : <RefreshCw size={13} />}
         </IconButton>
@@ -119,9 +155,9 @@ export function PortsPanel() {
         <div className="pad">
           <Spinner />
         </div>
-      ) : loadErr ? (
+      ) : loadErr && forwards.length === 0 ? (
         <Empty title={tl("Daftar port tidak bisa dibaca")}>{loadErr}</Empty>
-      ) : ports.length === 0 ? (
+      ) : totalCount === 0 ? (
         <Empty title={tl("Tidak ada port terbuka")}>{tl("Jalankan dev server (mis. npm run dev), lalu muncul di sini.")}</Empty>
       ) : (
         <table className="ports-table selectable">
@@ -135,6 +171,30 @@ export function PortsPanel() {
             </tr>
           </thead>
           <tbody>
+            {forwards.map((f) => (
+              <tr key={`ssh-${f.id}`}>
+                <td className="mono strong">{f.localPort}</td>
+                <td>
+                  <span className="ag-badge" style={{ marginRight: 5 }}>SSH</span>
+                  {f.hostId}
+                </td>
+                <td className="mono hint">127.0.0.1:{f.localPort}</td>
+                <td className="mono ellipsis" title={`ssh -L ${f.localPort}:${f.remoteHost}:${f.remotePort} ${f.hostId}`}>
+                  → {f.remoteHost}:{f.remotePort}{f.status === "error" && f.error ? ` (${f.error})` : ""}
+                </td>
+                <td className="row-actions">
+                  <IconButton
+                    label={tl("Buka di Browser Tab")}
+                    onClick={(e) => (e.altKey ? void openExternal(`http://127.0.0.1:${f.localPort}`) : void import("../browser/state").then((m) => m.openBrowser(`http://127.0.0.1:${f.localPort}`)))}
+                  >
+                    <Globe size={13} />
+                  </IconButton>
+                  <IconButton label={tl("Hentikan tunnel")} tone="danger" onClick={() => void stopForward(f)}>
+                    <Unplug size={12} />
+                  </IconButton>
+                </td>
+              </tr>
+            ))}
             {ports.map((p) => (
               <tr key={`${p.port}-${p.pid}`}>
                 <td className="mono strong">{p.port}</td>

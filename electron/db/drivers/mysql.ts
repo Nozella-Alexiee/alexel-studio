@@ -13,10 +13,14 @@ const typeName = (f: FieldPacket) => {
   return t === undefined ? undefined : (TYPE_NAMES[t]?.toLowerCase() ?? String(t));
 };
 
-export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean): Promise<Driver> {
+export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean, onError?: (err: Error) => void): Promise<Driver> {
   const mysql = await import("mysql2");
   TYPE_NAMES = Object.fromEntries(Object.entries((mysql as unknown as { Types: Record<string, number> }).Types ?? {}).map(([k, v]) => [v, k]));
   const conn: Connection = mysql.createConnection({ ...config, connectTimeout: 10_000, multipleStatements: false, dateStrings: true, supportBigNumbers: true, bigNumberStrings: true });
+  let closed = false;
+  conn.on("error", (err: Error) => {
+    if (!closed) onError?.(err);
+  });
   const p = <T = unknown>(sql: string, params: unknown[] = []) => new Promise<T>((res, rej) => conn.query(sql, params, (e, r) => (e ? rej(e) : res(r as T))));
   await new Promise<void>((res, rej) => conn.connect((e) => (e ? rej(e) : res())));
   if (readOnly) await p("SET SESSION TRANSACTION READ ONLY");
@@ -25,8 +29,9 @@ export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean):
   const cancel = async () => {
     if (!busy) return;
     const c2 = mysql.createConnection({ ...config, connectTimeout: 5000 });
+    c2.on("error", () => {});
     await new Promise<void>((res) => c2.query(`KILL QUERY ${Number(conn.threadId)}`, () => res()));
-    c2.end();
+    c2.end(() => {});
   };
 
   const runOne = (sql: string, limit: number) =>
@@ -93,7 +98,17 @@ export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean):
     },
     cancel,
     async close() {
-      await new Promise<void>((res) => conn.end(() => res()));
+      closed = true;
+      await new Promise<void>((res) => {
+        const t = setTimeout(() => {
+          conn.destroy();
+          res();
+        }, 2000);
+        conn.end(() => {
+          clearTimeout(t);
+          res();
+        });
+      });
     },
   };
 }

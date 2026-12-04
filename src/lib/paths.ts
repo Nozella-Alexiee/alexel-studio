@@ -7,14 +7,14 @@ const isDrive = (p: string) => /^[A-Za-z]:\//.test(p);
 const fold = (p: string, root: string) => (isDrive(root) ? p.toLowerCase() : p);
 
 export function basename(p: string): string {
-  const s = p.replace(/\/+$/, "");
-  const i = s.lastIndexOf("/");
+  const s = p.replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
   return i >= 0 ? s.slice(i + 1) : s;
 }
 
 export function dirname(p: string): string {
-  const s = p.replace(/\/+$/, "");
-  const i = s.lastIndexOf("/");
+  const s = p.replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
   if (i <= 0) return "/";
   const d = s.slice(0, i);
   return /^[A-Za-z]:$/.test(d) ? d + "/" : d;

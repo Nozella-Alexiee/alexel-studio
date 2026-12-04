@@ -15,5 +15,5 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
     return () => registerFrame(id, null);
   }, [id, panel?.rev]);
   if (!panel) return null;
-  return <iframe key={panel.rev} ref={ref} onLoad={(e) => frameLoaded(id, e.currentTarget)} className={className} title={panel.title} src={webviewSrc(id, panel.owner)} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" />;
+  return <iframe key={panel.rev} ref={ref} onLoad={(e) => frameLoaded(id, e.currentTarget)} className={className} title={panel.title} src={webviewSrc(id, panel.owner, panel.host)} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" />;
 }

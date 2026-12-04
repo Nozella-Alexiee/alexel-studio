@@ -105,10 +105,12 @@ interface Session {
   started: number;
   stderr: string;
   seq: number;
+  busy: boolean;
   aborted?: boolean;
 }
 
 const sessions = new Map<string, Session>();
+const sending = new Set<string>();
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
 
 function flushText(ctx: Ctx, key: string, s: Session) {
@@ -192,7 +194,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   if (!l) throw new Error(agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : "Gemini belum terpasang.");
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const child = spawn(l.cmd, l.args, { cwd, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
-  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0 } as unknown as Session;
+  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
   sessions.set(key, s);
   child.stderr?.on("data", (b: Buffer) => {
@@ -200,6 +202,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   });
   child.on("error", (e) => (s.stderr += e.message));
   child.on("close", (code, signal) => {
+    s.busy = false;
     if (sessions.get(key) === s) sessions.delete(key);
     ctx.emit("agent-done", { run_id: key, code: s.aborted || signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
   });
@@ -240,43 +243,56 @@ function toPrompt(content: unknown) {
 
 export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<string, unknown>, content: unknown) {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(key)) throw new Error("Sesi tidak valid.");
+  if (sending.has(key) || sessions.get(key)?.busy) {
+    throw new Error("Agen sedang memproses pesan sebelumnya. Tunggu selesai atau hentikan dulu.");
+  }
   const prompt = toPrompt(content);
   const rawCmd = agent === "acp" && typeof raw.command === "string" ? raw.command.trim() || null : null;
   const rawCwd = typeof raw.cwd === "string" ? raw.cwd : "";
   const normCwd = rawCwd && fs.existsSync(rawCwd) ? rawCwd : os.homedir();
   const cfg = { cwd: normCwd, model: typeof raw.model === "string" && raw.model !== "default" ? raw.model : null, mode: typeof raw.mode === "string" && raw.mode !== "default" ? raw.mode : null, command: rawCmd };
-  let s = sessions.get(key);
-  if (s && (s.cfg.cwd !== normCwd || (agent === "acp" && s.cfg.command !== rawCmd))) {
-    acpClose(key);
-    s = undefined;
-  }
-  const reused = !!s;
-  if (!s) s = await start(ctx, key, agent, cfg, rawCmd ?? undefined);
+  sending.add(key);
   try {
-    await s.ready;
-  } catch (e) {
-    if (sessions.get(key) === s) sessions.delete(key);
-    throw new Error(authHint(e), { cause: e });
+    let s = sessions.get(key);
+    if (s && (s.cfg.cwd !== normCwd || (agent === "acp" && s.cfg.command !== rawCmd))) {
+      acpClose(key);
+      s = undefined;
+    }
+    const reused = !!s;
+    if (!s) s = await start(ctx, key, agent, cfg, rawCmd ?? undefined);
+    try {
+      await s.ready;
+    } catch (e) {
+      if (sessions.get(key) === s) sessions.delete(key);
+      throw new Error(authHint(e), { cause: e });
+    }
+    if (sessions.get(key) !== s) throw new Error("Sesi ACP sudah ditutup.");
+    if (reused) {
+      if (cfg.model && cfg.model !== s.cfg.model) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: cfg.model }, 30_000).catch(() => {});
+      if (cfg.mode && cfg.mode !== s.cfg.mode) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: cfg.mode }, 30_000).catch(() => {});
+      s.cfg = { ...s.cfg, model: cfg.model, mode: cfg.mode };
+    }
+    s.busy = true;
+    s.started = Date.now();
+    s.tools.clear();
+    const sess = s;
+    void sess.rpc
+      .request<{ stopReason?: string }>("session/prompt", { sessionId: sess.sessionId, prompt })
+      .then((r) => {
+        flushText(ctx, key, sess);
+        const cancelled = r?.stopReason === "cancelled";
+        emitLine(ctx, key, { type: "result", subtype: cancelled ? "error_during_execution" : "success", is_error: cancelled, result: cancelled ? "interrupted" : "", session_id: sess.sessionId, duration_ms: Date.now() - sess.started });
+      })
+      .catch((e) => {
+        flushText(ctx, key, sess);
+        emitLine(ctx, key, { type: "result", subtype: "error_during_execution", is_error: true, result: authHint(e), session_id: sess.sessionId, duration_ms: Date.now() - sess.started });
+      })
+      .finally(() => {
+        sess.busy = false;
+      });
+  } finally {
+    sending.delete(key);
   }
-  if (reused) {
-    if (cfg.model && cfg.model !== s.cfg.model) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: cfg.model }, 30_000).catch(() => {});
-    if (cfg.mode && cfg.mode !== s.cfg.mode) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: cfg.mode }, 30_000).catch(() => {});
-    s.cfg = { ...s.cfg, model: cfg.model, mode: cfg.mode };
-  }
-  s.started = Date.now();
-  s.tools.clear();
-  const sess = s;
-  void sess.rpc
-    .request<{ stopReason?: string }>("session/prompt", { sessionId: sess.sessionId, prompt })
-    .then((r) => {
-      flushText(ctx, key, sess);
-      const cancelled = r?.stopReason === "cancelled";
-      emitLine(ctx, key, { type: "result", subtype: cancelled ? "error_during_execution" : "success", is_error: cancelled, result: cancelled ? "interrupted" : "", session_id: sess.sessionId, duration_ms: Date.now() - sess.started });
-    })
-    .catch((e) => {
-      flushText(ctx, key, sess);
-      emitLine(ctx, key, { type: "result", subtype: "error_during_execution", is_error: true, result: authHint(e), session_id: sess.sessionId, duration_ms: Date.now() - sess.started });
-    });
 }
 
 const authHint = (e: unknown) => {
@@ -304,6 +320,7 @@ export function acpControl(key: string, msg: unknown): boolean {
       if (s.sessionId) s.rpc.notify("session/cancel", { sessionId: s.sessionId });
       else {
         s.aborted = true;
+        s.busy = false;
         sessions.delete(key);
         emitLine(s.ctx, key, { type: "result", subtype: "error_during_execution", is_error: true, result: "interrupted", session_id: null, duration_ms: Date.now() - s.started });
         killTree(s.child);

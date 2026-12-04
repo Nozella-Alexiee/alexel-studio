@@ -71,7 +71,7 @@ function LanguageServers() {
   useEffect(refresh, []);
   return (
     <section className="set-section">
-      <h2>Server bahasa (autocomplete & go-to-definition)</h2>
+      <h2>{tl("Server bahasa (autocomplete & go-to-definition)")}</h2>
       <p className="hint">{tl("TypeScript/JavaScript sudah dibundel. Bahasa lain memakai server yang terpasang di komputermu. Pintasan: F12 ke definisi (atau {mod}+klik), F2 rename, {fmt} format, {refs} referensi.", { mod: isMac ? "⌘" : "Ctrl", fmt: prettyKeys("Shift+Alt+F"), refs: prettyKeys("Shift+F12") })}</p>
       {list === null ? (
         <p className="hint">{tl("Memeriksa…")}</p>
@@ -79,7 +79,7 @@ function LanguageServers() {
         <p className="hint">{tl("Hanya tersedia di aplikasi desktop.")}</p>
       ) : (
         list.map((s) => (
-          <Row key={s.id} label={s.name} hint={s.bundled ? "Dibundel bersama Alexel Studio" : s.managed ? (s.available ? tl("Terpasang dari Alexel Studio (v{v})", { v: s.version ?? "" }) : tl("Pasang sekali klik dari Open VSX")) : s.available ? tl("Terpasang") : s.install ?? undefined}>
+          <Row key={s.id} label={s.name} hint={s.bundled ? tl("Dibundel bersama Alexel Studio") : s.managed ? (s.available ? tl("Terpasang dari Alexel Studio (v{v})", { v: s.version ?? "" }) : tl("Pasang sekali klik dari Open VSX")) : s.available ? tl("Terpasang") : s.install ?? undefined}>
             {s.managed ? (
               s.available ? (
                 <>
@@ -174,7 +174,7 @@ function Keybindings() {
                         delete next[c.id];
                         A.updateSettings({ keybindings: next });
                       }}
-                      title={defaultKeysOf(c.id) ? `Bawaan: ${prettyKeys(defaultKeysOf(c.id))}` : "Bawaan: tanpa shortcut"}
+                      title={defaultKeysOf(c.id) ? tl("Bawaan: {keys}", { keys: prettyKeys(defaultKeysOf(c.id)) }) : tl("Bawaan: tanpa shortcut")}
                     >
                       {tl("Kembalikan")}
                     </button>
@@ -365,6 +365,13 @@ export default function SettingsView() {
         <Row label="Emmet" hint={tl("Ketik singkatan seperti ul>li*3 lalu Tab di HTML, CSS, dan JSX.")}>
           <Toggle label="Emmet" value={s.emmet} onChange={(v) => set({ emmet: v })} />
         </Row>
+        <Row label={tl("AI Ghost-Text Autocomplete")} hint={tl("Saran kode otomatis abu-abu (FIM) saat mengetik lewat Ollama / BYOK. Tab terima penuh, {word} terima per kata, Esc tutup.", { word: isMac ? "⌘→" : "Ctrl+→" })}>
+          <Toggle
+            label={tl("AI Ghost-Text Autocomplete")}
+            value={(s as Settings & { ghostComplete?: boolean }).ghostComplete ?? true}
+            onChange={(v) => set({ ghostComplete: v } as Partial<Settings>)}
+          />
+        </Row>
         <Row label={tl("Bungkus baris panjang")}>
           <Toggle label={tl("Bungkus baris")} value={s.wordWrap} onChange={(v) => set({ wordWrap: v })} />
         </Row>
@@ -410,10 +417,10 @@ export default function SettingsView() {
 
       <section className="set-section">
         <h2>
-          <Leaf size={16} aria-hidden /> Mode hemat daya
+          <Leaf size={16} aria-hidden /> {tl("Mode hemat daya")}
         </h2>
         <p className="hint">{tl("Mengurangi polling, animasi, minimap, dan pemindaian di latar saat laptop memakai baterai.")}</p>
-        <Row label={tl("Aktifkan")} hint={power ? `Sekarang: ${power.on_battery ? "baterai" : "listrik"}${power.percent != null ? ` ${power.percent}%` : ""}${power.low_power_mode ? " · Low Power Mode" : ""}` : undefined}>
+        <Row label={tl("Aktifkan")} hint={power ? `${tl("Sekarang")}: ${power.on_battery ? tl("baterai") : tl("listrik")}${power.percent != null ? ` ${power.percent}%` : ""}${power.low_power_mode ? " · Low Power Mode" : ""}` : undefined}>
           <Segmented
             label={tl("Mode hemat daya")}
             value={s.powerMode}

@@ -7,7 +7,7 @@ import type { Ctx } from "../util";
 import * as DB from "./index";
 import { composeServices, detect, detectFull, parseEnv } from "./detect";
 import { looseToJson, splitArgs } from "./loose";
-import { mongoIsWrite, mongoRisk, parseMongo } from "./drivers/mongo";
+import { buildAggregatePipeline, mongoIsWrite, mongoRisk, parseMongo } from "./drivers/mongo";
 import { redisIsWrite, redisRisk, splitRedis } from "./drivers/redis";
 import { isWrite, riskOf, splitStatements } from "./risk";
 
@@ -94,6 +94,9 @@ describe("mongo & redis parsing", () => {
     expect(mongoIsWrite("db.users.find({}).limit(5)")).toBe(false);
     expect(mongoIsWrite('db.users.aggregate([{ $match: {} }, { $out: "salinan" }])')).toBe(true);
     expect(mongoIsWrite("db.users.aggregate([{ $match: { a: 1 } }])")).toBe(false);
+    expect(buildAggregatePipeline([{ $match: { a: 1 } }], 10)).toEqual([{ $match: { a: 1 } }, { $limit: 11 }]);
+    expect(buildAggregatePipeline([{ $match: {} }, { $out: "copy" }], 10)).toEqual([{ $match: {} }, { $out: "copy" }]);
+    expect(buildAggregatePipeline([{ $match: {} }, { $merge: { into: "copy" } }], 10)).toEqual([{ $match: {} }, { $merge: { into: "copy" } }]);
   });
   it("mengurai perintah redis-cli", () => {
     expect(splitRedis(`SET "user:1" 'a b' plain`)).toEqual(["SET", "user:1", "a b", "plain"]);
@@ -240,6 +243,23 @@ describe("SQLite end-to-end", () => {
     const out = path.join(tmp("exp"), "u.csv");
     expect(await DB.exportQuery(ctx, id, "SELECT id, name FROM users ORDER BY id", "csv", out)).toEqual({ rows: 3 });
     expect(fs.readFileSync(out, "utf8")).toBe('id,name\n1,Nozi\n2,Pingu 2\n3,"Al,ex"\n');
+    const outJson = path.join(tmp("exp"), "u.json");
+    expect(await DB.exportQuery(ctx, id, "SELECT id, name FROM users ORDER BY id", "json", outJson)).toEqual({ rows: 3 });
+    expect(JSON.parse(fs.readFileSync(outJson, "utf8"))).toEqual([
+      { id: 1, name: "Nozi" },
+      { id: 2, name: "Pingu 2" },
+      { id: 3, name: "Al,ex" },
+    ]);
+    const outEmpty = path.join(tmp("exp"), "empty.json");
+    expect(await DB.exportQuery(ctx, id, "SELECT id, name FROM users WHERE id = -1", "json", outEmpty)).toEqual({ rows: 0 });
+    expect(fs.readFileSync(outEmpty, "utf8")).toBe("[]\n");
+  });
+
+  it("testConnection tidak menulis secrets.json ke disk", async () => {
+    const cleanUd = tmp("clean-test-conn");
+    const cleanCtx = ctxFor(cleanUd);
+    expect(await DB.testConnection(cleanCtx, { kind: "sqlite", file, password: "ephemeral-password" })).toMatch(/^SQLite 3/);
+    expect(fs.existsSync(path.join(cleanUd, "secrets.json"))).toBe(false);
   });
 
   it("read-only memblokir tulis", async () => {

@@ -1,13 +1,16 @@
-import { AlertTriangle, ChevronRight, Database, Globe, KeyRound, NotebookPen, Send, Columns2, Code2, Eye, Pin, Play, Puzzle, Settings as Cog, Sparkle, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Database, GitMerge, Globe, KeyRound, NotebookPen, Send, Columns2, Code2, Eye, Pin, Play, Puzzle, Settings as Cog, Sparkle, Sparkles, X } from "lucide-react";
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { runActiveFile } from "../app/run";
 import { FileIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
 import { IconButton, Segmented } from "../components/ui";
-import { relative } from "../lib/paths";
-import { isFileTab, setState, useStore, type Tab } from "../state/store";
+import { errMsg } from "../lib/ipc";
+import { basename, relative } from "../lib/paths";
+import { isFileTab, setState, toast, useStore, type Tab } from "../state/store";
 import { CodeEditor } from "./CodeEditor";
+import * as docs from "./documents";
+import { findMergeConflicts, nextConflictLine, prevConflictLine, resolveAllConflicts, resolveAllConflictsWithAi } from "./mergeConflict";
 import { useWebviews } from "../exthost/webview";
 import { HtmlPreview, ImageViewer, MarkdownPreview } from "./Previews";
 import { tl } from "../i18n";
@@ -203,8 +206,8 @@ export function TabStrip({ group, extra }: { group: number; extra?: React.ReactN
 export function Breadcrumb({ path }: { path: string }) {
   const root = useStore((s) => s.root) ?? "";
   const rel = relative(root, path);
-  const parts = rel.split("/");
-  const rootName = root.split("/").pop();
+  const parts = rel.split(/[\\/]/);
+  const rootName = root ? basename(root) : "";
   return (
     <nav className="crumbs" aria-label={tl("Lokasi berkas")}>
       {root && path.startsWith(root) && (
@@ -288,6 +291,89 @@ function ConflictBar({ tab }: { tab: Tab }) {
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+/** Bar navigasi konflik merge Git mengambang di atas editor bila berkas berisi marker konflik. */
+function MergeConflictNavBar({ path, group }: { path: string; group: number }) {
+  const [count, setCount] = useState(() => findMergeConflicts(docs.currentText(path) ?? "").length);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setCount(findMergeConflicts(docs.currentText(path) ?? "").length);
+    sync();
+    const offChange = docs.onDocTextChange((p) => {
+      if (p === path) sync();
+    });
+    const offDoc = docs.onDocEvent((ev) => {
+      if ((ev.type === "open" && ev.doc.path === path) || (ev.type === "replace" && ev.path === path) || (ev.type === "change" && ev.path === path)) sync();
+    });
+    return () => {
+      offChange();
+      offDoc();
+    };
+  }, [path]);
+
+  if (count === 0) return null;
+
+  const currentLine = () => {
+    const view = docs.viewOf(group);
+    if (!view) return 1;
+    return view.state.doc.lineAt(view.state.selection.main.head).number;
+  };
+
+  const jump = (dir: "prev" | "next") => {
+    const text = docs.currentText(path) ?? "";
+    const line = dir === "next" ? nextConflictLine(text, currentLine()) : prevConflictLine(text, currentLine());
+    if (line !== null) docs.revealPosition(group, line);
+  };
+
+  const resolveAll = (choice: "current" | "incoming") => {
+    const view = docs.viewOf(group);
+    if (!view) return;
+    const n = resolveAllConflicts(view, choice);
+    if (n > 0) setCount(findMergeConflicts(view.state.doc).length);
+  };
+
+  const resolveAllAi = async () => {
+    const view = docs.viewOf(group);
+    if (!view || busy) return;
+    setBusy(true);
+    try {
+      const n = await resolveAllConflictsWithAi(view);
+      setCount(findMergeConflicts(view.state.doc).length);
+      if (n > 0) toast(tl("{n} konflik merge diselesaikan dengan AI", { n }), "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="conflict-nav-bar" role="region" aria-label={tl("Navigasi konflik merge")}>
+      <span className="conflict-nav-count">
+        <GitMerge size={13} aria-hidden />
+        <span>{tl("{n} konflik merge", { n: count })}</span>
+      </span>
+      <div className="conflict-nav-actions">
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => jump("prev")} title={tl("Konflik sebelumnya")}>
+          <ArrowUp size={12} aria-hidden /> {tl("Sebelumnya")}
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => jump("next")} title={tl("Konflik berikutnya")}>
+          <ArrowDown size={12} aria-hidden /> {tl("Berikutnya")}
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => resolveAll("current")}>
+          {tl("Semua Current")}
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => resolveAll("incoming")}>
+          {tl("Semua Incoming")}
+        </button>
+        <button type="button" className="btn btn-sm btn-primary conflict-nav-ai" onClick={() => void resolveAllAi()} disabled={busy}>
+          <Sparkles size={12} aria-hidden /> {busy ? tl("Menyelesaikan…") : tl("Selesaikan Semua dengan AI")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -487,6 +573,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
       )}
       <div className={`editor-split mode-${mode}`}>
         <div className="editor-pane" hidden={mode === "preview"}>
+          <MergeConflictNavBar path={tab.id} group={group} />
           <CodeEditor group={group} path={tab.id} />
         </div>
         {mode !== "code" && <div className="preview-pane">{isMd ? <MarkdownPreview path={tab.id} /> : <HtmlPreview path={tab.id} />}</div>}

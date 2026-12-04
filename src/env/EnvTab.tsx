@@ -2,8 +2,8 @@
 // dibanding .env.example, peringatan bila .env tidak di-.gitignore, dan "Buat .env.example".
 
 import { AlertTriangle, Eye, EyeOff, FileCode2, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { openFile, showTab } from "../app/actions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { openFile, registerTabSaver, showTab } from "../app/actions";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import * as docs from "../editor/documents";
 import { api, errMsg } from "../lib/ipc";
@@ -100,6 +100,9 @@ export default function EnvTab({ tabId }: { tabId: string }) {
     if (tab && tab.dirty !== dirty) setState((s) => ({ tabs: { ...s.tabs, [tabId]: { ...tab, dirty } } }));
   }, [dirty, tabId]);
 
+  const saveRef = useRef<() => Promise<boolean>>(async () => true);
+  useEffect(() => registerTabSaver(tabId, () => saveRef.current()), [tabId]);
+
   const pairs = useMemo(() => (lines ?? []).flatMap((l, i) => (l.kind === "pair" ? [{ ...l, i }] : [])), [lines]);
   if (!lines)
     return (
@@ -111,18 +114,21 @@ export default function EnvTab({ tabId }: { tabId: string }) {
     setLines(next);
     setDirty(true);
   };
-  const save = async () => {
-    if (editorDirty && !(await confirmDialog(tl("Berkas punya editan yang belum disimpan"), tl("Simpan dari tabel akan menimpa editan di tab {name}.", { name: basename(path) }), tl("Timpa"), true))) return;
+  const save = async (): Promise<boolean> => {
+    if (editorDirty && !(await confirmDialog(tl("Berkas punya editan yang belum disimpan"), tl("Simpan dari tabel akan menimpa editan di tab {name}.", { name: basename(path) }), tl("Timpa"), true))) return false;
     try {
       await api.writeText(path, serializeEnv(lines));
       setDirty(false);
       if (docs.getDoc(path)) await docs.reloadFromDisk(path);
       setStatus(await envStatus(path, envKeys(lines)));
       toast(tl("Tersimpan: {name}", { name: basename(path) }), "success");
+      return true;
     } catch (e) {
       toast(errMsg(e), "error");
+      return false;
     }
   };
+  saveRef.current = save;
   const add = (key: string, value = "") => {
     const k = key.trim();
     if (!/^[A-Za-z_][\w.-]*$/.test(k)) return toast(tl("Nama kunci tidak valid."), "error");
@@ -199,7 +205,7 @@ export default function EnvTab({ tabId }: { tabId: string }) {
               </span>
               <span className="env-val">
                 {p.value.includes("\n") ? (
-                  <textarea className="input mono" value={p.value} onChange={(e) => update(setEnvValue(lines, p.key, e.target.value))} aria-label={tl("Nilai {name}", { name: p.key })} rows={Math.min(6, p.value.split("\n").length)} />
+                  <textarea className="input textarea mono" value={p.value} onChange={(e) => update(setEnvValue(lines, p.key, e.target.value))} aria-label={tl("Nilai {name}", { name: p.key })} rows={Math.min(6, p.value.split("\n").length)} />
                 ) : (
                   <input className="input mono" type={masked ? "password" : "text"} value={p.value} onChange={(e) => update(setEnvValue(lines, p.key, e.target.value))} aria-label={tl("Nilai {name}", { name: p.key })} autoComplete="off" spellCheck={false} />
                 )}

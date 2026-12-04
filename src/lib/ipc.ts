@@ -216,6 +216,11 @@ export const api = {
   agentOnce: (agent: string, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>) =>
     call<string>("agent_once", { agent, runId, cwd, prompt, cfg: cfg ?? null }),
   agentOnceCancel: (runId: string) => call<void>("agent_once_cancel", { runId }),
+  agentComplete: (req: { requestId?: string; prefix: string; suffix: string; filePath?: string; language?: string; diagnostics?: string[]; profileId?: string; model?: string; maxTokens?: number; timeoutMs?: number }) =>
+    call<{ text?: string; completion?: string; provider?: string; model?: string; latencyMs?: number; cancelled?: boolean }>("agent_complete", req),
+  agentCompleteCancel: (requestId?: string) => call<boolean>("agent_complete_cancel", { requestId }),
+  setWorkspaceDiagnostics: (root: string, items: { file: string; line: number; col?: number; severity: "error" | "warning" | "info" | "hint"; message: string; source?: string }[]) =>
+    call<void>("set_workspace_diagnostics", { root, items }),
   // BYOK / Local LLM
   byokConfig: () =>
     call<{ activeProfileId: string; persistentSecrets: boolean; profiles: { id: string; name: string; provider: "openai" | "anthropic" | "gemini"; baseUrl: string; model: string; models?: string[]; headers?: Record<string, string>; requiresKey?: boolean; temperature?: number; maxTokens?: number; hasKey: boolean }[] }>("byok_config"),
@@ -223,6 +228,8 @@ export const api = {
   byokSetKey: (profileId: string, apiKey: string | null) => call<void>("byok_set_key", { profileId, apiKey }),
   byokModels: (cfg?: Record<string, unknown>) => call<{ value: string; displayName: string; description?: string }[]>("byok_models", { cfg: cfg ?? null }),
   byokTest: (cfg?: Record<string, unknown>) => call<{ ok: boolean; latencyMs: number; model: string; error?: string }>("byok_test", { cfg: cfg ?? null }),
+  byokCompact: (opts: { key: string; cwd?: string; profileId?: string; model?: string }) =>
+    call<{ ok: boolean; beforeCount?: number; afterCount?: number; summary?: string; error?: string }>("byok_compact", opts),
   // MCP & Project Rules
   mcpList: (root?: string | null) => call<unknown[]>("mcp_list", { root: root ?? null }),
   mcpSaveGlobal: (servers: unknown[]) => call<unknown[]>("mcp_save_global", { servers }),
@@ -238,19 +245,27 @@ export const api = {
   worktreeCreate: (repoDir: string, label?: string) => call<{ path: string; branch: string; baseBranch: string; repoRoot: string }>("worktree_create", { repoDir, label }),
   worktreeList: (repoDir: string) => call<{ path: string; head: string; branch: string | null; isMain: boolean }[]>("worktree_list", { repoDir }),
   worktreeDiff: (worktreePath: string, baseBranch?: string) => call<{ dirty: string[]; committed: string[]; stat: string; hasChanges: boolean }>("worktree_diff", { worktreePath, baseBranch }),
-  worktreeMerge: (repoDir: string, worktreePath: string, branch: string) => call<{ ok: boolean; conflicts: boolean; output: string }>("worktree_merge", { repoDir, worktreePath, branch }),
+  worktreeMerge: (repoDir: string, worktreePath: string, branch: string, baseBranch?: string) =>
+    call<{ ok: boolean; conflicts: boolean; output: string }>("worktree_merge", { repoDir, worktreePath, branch, ...(baseBranch ? { baseBranch } : {}) }),
   worktreeRemove: (repoDir: string, worktreePath: string, branch?: string, force = false) => call<void>("worktree_remove", { repoDir, worktreePath, branch, force }),
+  worktreeCleanupTab: (repoDir: string, worktreePath: string, branch?: string, opts?: { force?: boolean; baseBranch?: string }) =>
+    call<{ removed: boolean; hadChanges: boolean; reason?: string }>("worktree_cleanup_tab", { repoDir, worktreePath, branch, ...opts }),
   // Remote SSH
   remoteHosts: () => call<{ target: string; hostname?: string; user?: string; port?: number; source: "config" | "saved" }[]>("remote_hosts"),
   remoteSaveHost: (target: string, remove = false) => call<void>("remote_save_host", { target, remove }),
   remoteConnect: (target: string) => call<{ home: string; system: string }>("remote_connect", { target }),
   remoteList: (target: string, dir: string) => call<{ name: string; dir: boolean }[]>("remote_list", { target, dir }),
   remoteOpen: (target: string, path: string) => call<string>("remote_open", { target, path }),
-  remotePush: (local: string) => call<{ target: string; remote: string } | null>("remote_push", { local }),
+  remotePush: (local: string, force = false) => call<{ target: string; remote: string; mtime?: number } | null>("remote_push", { local, force }),
   remoteFromMirror: (local: string) => call<{ target: string; remote: string } | null>("remote_from_mirror", { local }),
   remoteOp: (target: string, op: "mkdir" | "touch" | "rm" | "mv", a: string, b?: string) => call<void>("remote_op", { target, op, a, b }),
   remoteTerminalCmd: (target: string, dir?: string) => call<string>("remote_terminal_cmd", { target, dir }),
   remoteDisconnect: (target: string) => call<void>("remote_disconnect", { target }),
+  remoteForwardList: (hostId?: string) =>
+    call<{ id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number; status: "active" | "error"; error?: string }[]>("remote_forward_list", hostId ? { hostId } : {}),
+  remoteForwardAdd: (opts: { hostId: string; localPort: number; remoteHost?: string; remotePort: number }) =>
+    call<{ id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number; status: "active" | "error"; error?: string }>("remote_forward_add", opts),
+  remoteForwardRemove: (id: string) => call<{ ok: boolean; removed: boolean }>("remote_forward_remove", { id }),
   // Notebook (Jupyter)
   jupyterSpecs: (root: string, jupyter?: string | null) => call<{ default: string; specs: { name: string; display: string; language: string }[] }>("jupyter_specs", { root, jupyter }),
   jupyterStart: (root: string, name: string | null, jupyter?: string | null) => call<{ id: string; name: string }>("jupyter_start", { root, name, jupyter }),
@@ -267,6 +282,10 @@ export const api = {
   browserScreenshot: (id: number) => call<string>("browser_screenshot", { id }),
   browserDestroy: (id: number) => call<void>("browser_destroy", { id }),
   browserClearData: () => call<void>("browser_clear_data"),
+  browserTelemetry: (id: string | number) => call<unknown>("browser_telemetry", { id }),
+  browserCapture: (id: string | number) => call<{ dataUrl: string; width: number; height: number } | null>("browser_capture", { id }),
+  browserInspectMode: (id: string | number, enabled: boolean) => call<{ ok: boolean }>("browser_inspect_mode", { id, enabled }),
+  browserClearTelemetry: (id: string | number) => call<void>("browser_clear_telemetry", { id }),
   // Docker (CLI) & .env
   dockerInfo: () => call<{ installed: boolean; running: boolean; version: string | null }>("docker_info"),
   dockerContainers: () => call<DockerContainer[]>("docker_containers"),
@@ -319,7 +338,7 @@ export const api = {
   // Watcher & pratinjau
   watch: (root: string, debounceMs: number, extra: string[] = []) => call<void>("watch_project", { root, debounceMs, extra }),
   unwatch: () => call<void>("unwatch_project"),
-  previewRoot: (root: string | null) => call<void>("preview_set_root", { root }),
+  previewRoot: (root: string | null, extraRoots: string[] = []) => call<void>("preview_set_root", { root, extraRoots }),
   previewOverride: (path: string, content: string | null) => call<void>("preview_set_override", { path, content }),
 };
 

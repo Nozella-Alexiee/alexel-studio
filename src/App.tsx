@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { X } from "lucide-react";
 import * as A from "./app/actions";
 import { handleGlobalKey } from "./app/commands";
 import { restoreAll, whenRestored } from "./app/persist";
@@ -190,9 +191,22 @@ export default function App() {
   const snapshot = useStore((s) => s.snapshotOpen);
   const shell = designById(design).shell;
   const Shell = shell === "studio" ? StudioShell : shell === "zen" ? ZenShell : shell === "control" ? ControlShell : AuroraShell;
+  const [demoDismissed, setDemoDismissed] = useState(false);
   return (
     <>
-      {isDemo && <div className="demo-ribbon">{tl("Pratinjau browser")}</div>}
+      {isDemo && !demoDismissed && (
+        <div className="demo-ribbon" role="status">
+          <span>{tl("Pratinjau browser")}</span>
+          <button
+            type="button"
+            className="demo-ribbon-x"
+            aria-label={tl("Tutup")}
+            onClick={() => setDemoDismissed(true)}
+          >
+            <X size={11} aria-hidden />
+          </button>
+        </div>
+      )}
       {ready ? (
         <ErrorBoundary label={tl("Tampilan mengalami error")} onReset={() => A.resetLayout()}>
           <Suspense fallback={<div className="boot" />}>

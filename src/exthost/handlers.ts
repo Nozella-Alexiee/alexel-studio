@@ -303,8 +303,8 @@ export function handleEvent(e: string, p: Any) {
       break;
     case "ui/webview": {
       void import("./webview").then((w) => {
-        if (p.op === "create" && p.viewId) w.registerViewWebview(p.id, p.viewId, p.title, p.viewType, p.owner);
-        else if (p.op === "create") w.openWebviewTab(p.id, p.title, p.viewType, p.owner, p.column);
+        if (p.op === "create" && p.viewId) w.registerViewWebview(p.id, p.viewId, p.title, p.viewType, p.owner, p.host);
+        else if (p.op === "create") w.openWebviewTab(p.id, p.title, p.viewType, p.owner, p.column, p.host);
         else if (p.op === "html") w.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], rev: s.panels[p.id].rev + 1 } } } : {}));
         else if (p.op === "title") {
           w.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], title: p.title } } } : {}));

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     lspSend: vi.fn(),
     lspStop: vi.fn(),
     stopLspById: vi.fn(),
+    stopLspByIdAndWait: vi.fn().mockResolvedValue(undefined),
     killAllLsp: vi.fn(),
   },
   managedRemove: vi.fn(),
@@ -38,6 +39,11 @@ const mocks = vi.hoisted(() => ({
     agentSessions: vi.fn(),
     agentOnce: vi.fn(),
     agentOnceCancel: vi.fn(),
+    fimComplete: vi.fn(),
+    fimCancel: vi.fn(),
+    byokCompact: vi.fn(),
+    setWorkspaceDiagnostics: vi.fn(),
+    registerBrowserBridge: vi.fn(),
     agentWarm: vi.fn(),
     agentSessionLoad: vi.fn(),
     getByokPublicConfig: vi.fn(),
@@ -59,6 +65,7 @@ const mocks = vi.hoisted(() => ({
     diffAgentWorktree: vi.fn(),
     mergeAgentWorktree: vi.fn(),
     removeAgentWorktree: vi.fn(),
+    cleanupWorktreeOnTabClose: vi.fn(),
   },
 }));
 
@@ -124,7 +131,7 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
 
     cmds.preview_set_root({ root: "/p2" }, win2);
     cmds.preview_set_override({ path: "/p2/a.html", content: "hi" }, win2);
-    expect(mocks.preview.setRoot).toHaveBeenCalledWith("/p2", 2);
+    expect(mocks.preview.setRoot).toHaveBeenCalledWith("/p2", 2, []);
     expect(mocks.preview.setOverride).toHaveBeenCalledWith("/p2/a.html", "hi", 2);
 
     cmds.dap_send({ id: "dbg", message: { seq: 1 } }, win1);
@@ -144,10 +151,10 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     expect(hooks.trackAgent).toHaveBeenNthCalledWith(2, win1, "byok", "k1", false);
   });
 
-  it("lsp_remove stops only the target server id instead of killAllLsp", () => {
+  it("lsp_remove stops only the target server id instead of killAllLsp", async () => {
     const cmds = buildCommands(ctx0, hooks);
-    cmds.lsp_remove({ id: "typescript-language-server" }, win1);
-    expect(mocks.lsp.stopLspById).toHaveBeenCalledWith("typescript-language-server");
+    await cmds.lsp_remove({ id: "typescript-language-server" }, win1);
+    expect(mocks.lsp.stopLspByIdAndWait).toHaveBeenCalledWith("typescript-language-server");
     expect(mocks.managedRemove).toHaveBeenCalledWith(ctx1, "typescript-language-server");
     expect(mocks.lsp.killAllLsp).not.toHaveBeenCalled();
   });
@@ -205,10 +212,21 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     cmds.worktree_diff({ worktreePath: "/wt", baseBranch: "main" }, win1);
     cmds.worktree_merge({ root: "/ws", worktreePath: "/wt", branch: "feat" }, win1);
     cmds.worktree_remove({ root: "/ws", worktreePath: "/wt", branch: "feat", force: true }, win1);
+    cmds.worktree_cleanup_tab({ root: "/ws", worktreePath: "/wt", branch: "feat" }, win1);
+    cmds.agent_complete({ prefix: "const x = ", suffix: ";", language: "ts" }, win1);
+    cmds.agent_complete_cancel({ requestId: "r1" }, win1);
+    cmds.byok_compact({ key: "k1", cwd: "/ws" }, win1);
+    cmds.set_workspace_diagnostics({ root: "/ws", items: [] }, win1);
     expect(mocks.agents.createAgentWorktree).toHaveBeenCalledWith(ctx1, "/ws", "feat");
     expect(mocks.agents.listAgentWorktrees).toHaveBeenCalledWith("/ws");
     expect(mocks.agents.diffAgentWorktree).toHaveBeenCalledWith("/wt", "main");
-    expect(mocks.agents.mergeAgentWorktree).toHaveBeenCalledWith("/ws", "/wt", "feat");
+    expect(mocks.agents.mergeAgentWorktree).toHaveBeenCalledWith("/ws", "/wt", "feat", undefined);
     expect(mocks.agents.removeAgentWorktree).toHaveBeenCalledWith("/ws", "/wt", "feat", true);
+    expect(mocks.agents.cleanupWorktreeOnTabClose).toHaveBeenCalledWith("/ws", "/wt", "feat", { force: false, baseBranch: undefined });
+    expect(mocks.agents.fimComplete).toHaveBeenCalledWith(ctx1, expect.objectContaining({ prefix: "const x = ", suffix: ";", language: "ts", windowId: 1 }));
+    expect(mocks.agents.fimCancel).toHaveBeenCalledWith("r1");
+    expect(mocks.agents.byokCompact).toHaveBeenCalledWith(ctx1, expect.objectContaining({ key: "k1", cwd: "/ws" }));
+    expect(mocks.agents.setWorkspaceDiagnostics).toHaveBeenCalledWith("/ws", []);
+    expect(mocks.agents.registerBrowserBridge).toHaveBeenCalledTimes(1);
   });
 });

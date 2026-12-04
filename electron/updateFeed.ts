@@ -48,7 +48,14 @@ export function parseFeed(text: string): Feed {
 
 export type UpdateKind = "nsis" | "mac-zip" | "appimage";
 
-export const feedName = (platform: NodeJS.Platform): string => (platform === "win32" ? "latest.yml" : platform === "darwin" ? "latest-mac.yml" : "latest-linux.yml");
+export const feedName = (platform: NodeJS.Platform, arch?: string): string =>
+  platform === "win32"
+    ? "latest.yml"
+    : platform === "darwin"
+      ? "latest-mac.yml"
+      : arch === "arm64"
+        ? "latest-linux-arm64.yml"
+        : "latest-linux.yml";
 
 /**
  * Berkas pemasang untuk pembaruan otomatis. Windows: pemasang NSIS; macOS: zip .app (dmg dipakai
@@ -64,9 +71,15 @@ export function pickInstaller(feed: Feed, o: { platform: NodeJS.Platform; arch: 
     const file = find(new RegExp(`-mac-${o.arch}\\.zip$`));
     return file ? { file, kind: "mac-zip" } : null;
   }
-  if (o.platform === "linux" && o.appImage && o.arch === "x64") {
-    const file = find(/\.AppImage$/);
-    return file ? { file, kind: "appimage" } : null;
+  if (o.platform === "linux" && o.appImage) {
+    if (o.arch === "x64") {
+      const file = find(/(?:x86_64|x64|amd64)\.AppImage$/i) ?? find(/^(?!.*(?:arm64|aarch64)).*\.AppImage$/i);
+      return file ? { file, kind: "appimage" } : null;
+    }
+    if (o.arch === "arm64") {
+      const file = find(/(?:arm64|aarch64)\.AppImage$/i);
+      return file ? { file, kind: "appimage" } : null;
+    }
   }
   return null;
 }

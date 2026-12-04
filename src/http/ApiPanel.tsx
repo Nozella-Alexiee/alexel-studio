@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { openFile } from "../app/actions";
 import { Empty, IconButton } from "../components/ui";
 import { api, errMsg } from "../lib/ipc";
-import { relative } from "../lib/paths";
+import { join, relative } from "../lib/paths";
 import { promptDialog, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
 import { fromCurl } from "./parse";
@@ -114,12 +114,15 @@ export default function ApiPanel() {
             <span>{tl("Berkas .http")}</span>
           </div>
           {files.length ? (
-            files.map((f) => (
-              <button key={f} className="tree-row http-file" onClick={() => void openFile(f)} title={f}>
-                <FileCode2 size={13} />
-                <span>{root ? relative(root, f) : f}</span>
-              </button>
-            ))
+            files.map((f) => {
+              const full = root && !/^([A-Za-z]:)?[\\/]/.test(f) ? join(root, f) : f;
+              return (
+                <button key={f} className="tree-row http-file" onClick={() => void openFile(full)} title={full}>
+                  <FileCode2 size={13} />
+                  <span>{root ? relative(root, full) : f}</span>
+                </button>
+              );
+            })
           ) : (
             <Empty title={tl("Belum ada berkas .http")}>
               <button className="btn btn-sm" onClick={() => openBuilder()}>

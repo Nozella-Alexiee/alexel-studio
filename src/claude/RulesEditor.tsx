@@ -4,7 +4,7 @@ import { openFile } from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { errMsg } from "../lib/ipc";
-import { promptDialog, toast, useStore } from "../state/store";
+import { confirmDialog, promptDialog, toast, useStore } from "../state/store";
 import { rulesList, rulesSave, type ProjectRuleFile } from "./agentIpc";
 
 const DEFAULT_TEMPLATE = `# Project Rules
@@ -13,8 +13,9 @@ const DEFAULT_TEMPLATE = `# Project Rules
 - Jalankan unit test dan typecheck sebelum menyelesaikan perubahan.
 `;
 
-export function RulesEditor({ onClose }: { onClose: () => void }) {
-  const root = useStore((s) => s.root);
+export function RulesEditor({ onClose, cwd }: { onClose: () => void; cwd?: string }) {
+  const storeRoot = useStore((s) => s.root);
+  const root = cwd || storeRoot;
   const [rules, setRules] = useState<ProjectRuleFile[]>([]);
   const [activeRel, setActiveRel] = useState<string>("CLAUDE.md");
   const activeRelRef = useRef(activeRel);
@@ -22,6 +23,16 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const confirmDiscard = async (): Promise<boolean> => {
+    if (!dirty) return true;
+    return await confirmDialog(
+      tl("Buang perubahan yang belum disimpan?"),
+      tl("Perubahan pada {file} belum disimpan dan akan hilang.", { file: activeRel }),
+      tl("Buang"),
+      true
+    );
+  };
 
   const load = useCallback(async (preferredRel?: string) => {
     if (!root) {
@@ -47,10 +58,22 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
     void load();
   }, [load]);
 
-  const selectFile = (r: ProjectRuleFile) => {
+  const selectFile = async (r: ProjectRuleFile) => {
+    if (r.rel === activeRel) return;
+    if (!(await confirmDiscard())) return;
     setActiveRel(r.rel);
     setDraft(r.content);
     setDirty(false);
+  };
+
+  const handleClose = async () => {
+    if (!(await confirmDiscard())) return;
+    onClose();
+  };
+
+  const handleReload = async () => {
+    if (!(await confirmDiscard())) return;
+    await load();
   };
 
   const save = async () => {
@@ -74,6 +97,7 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
 
   const addCustomRule = async () => {
     if (!root) return;
+    if (!(await confirmDiscard())) return;
     const name = await promptDialog(tl("Buat aturan di .alexel/rules/"), {
       placeholder: "typescript.md",
       validate: (v) => (/^[\w.-]+\.(md|txt|rules)$/i.test(v.trim()) ? null : tl("Nama berkas harus berakhiran .md, .txt, atau .rules")),
@@ -95,7 +119,7 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
   return (
     <div className="ag-subpanel">
       <div className="ag-subhead">
-        <IconButton label={tl("Kembali ke percakapan")} onClick={onClose}>
+        <IconButton label={tl("Kembali ke percakapan")} onClick={() => void handleClose()}>
           <ArrowLeft size={14} />
         </IconButton>
         <BookText size={14} aria-hidden />
@@ -106,7 +130,7 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
             <IconButton label={tl("Tambah berkas aturan (.alexel/rules)")} onClick={() => void addCustomRule()}>
               <FilePlus2 size={13} />
             </IconButton>
-            <IconButton label={tl("Muat ulang")} onClick={() => void load()}>
+            <IconButton label={tl("Muat ulang")} onClick={() => void handleReload()}>
               <RefreshCw size={13} />
             </IconButton>
           </>
@@ -127,7 +151,7 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
                 role="tab"
                 aria-selected={r.rel === activeRel}
                 className={`ag-rule-tab ${r.rel === activeRel ? "is-on" : ""}`}
-                onClick={() => selectFile(r)}
+                onClick={() => void selectFile(r)}
               >
                 <span className={`ag-dot ${r.exists ? "is-live" : ""}`} aria-hidden />
                 <span>{r.rel}</span>
@@ -136,7 +160,7 @@ export function RulesEditor({ onClose }: { onClose: () => void }) {
           </div>
 
           <textarea
-            className="input mono ag-rule-area"
+            className="input textarea mono ag-rule-area"
             value={draft}
             placeholder={DEFAULT_TEMPLATE}
             onChange={(e) => {
