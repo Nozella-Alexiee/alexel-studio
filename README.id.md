@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/assets/alexel-studio-banner.svg" alt="Alexel Studio" width="100%" />
+  <img src="build/icon.svg" alt="Alexel Studio" width="92" height="92" />
 </p>
+
+<h1 align="center">Alexel Studio</h1>
 
 <p align="center">
   Code editor gratis dan open-source dengan Claude Code, Codex, Gemini, dan Antigravity bawaan.<br/>
