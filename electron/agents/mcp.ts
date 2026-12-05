@@ -8,7 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../fsOps";
-import { childEnv, findExecutable, isWithin, killTree, spawnable, type Ctx } from "../util";
+import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
 import { LineRpc } from "./rpc";
 
 export type McpTransport = "stdio" | "http" | "sse";
@@ -129,8 +129,9 @@ export function loadGlobalMcpServers(ctx: Ctx): McpServerConfig[] {
   }
 }
 
-export function loadProjectMcpServers(root?: string | null): McpServerConfig[] {
+export function loadProjectMcpServers(root?: string | null, ctx?: Ctx): McpServerConfig[] {
   if (!root || !fs.existsSync(root)) return [];
+  if (ctx && !isTrustedWorkspace(ctx, root)) return [];
   try {
     return parseServerList(fs.readFileSync(projectMcpPath(root), "utf8"), "project");
   } catch {
@@ -138,11 +139,11 @@ export function loadProjectMcpServers(root?: string | null): McpServerConfig[] {
   }
 }
 
-/** Gabungan server MCP global + per-project (server project menimpa id yang sama). */
+/** Gabungan server MCP global + per-project (server project menimpa id yang sama hanya pada workspace tepercaya). */
 export function loadMcpServers(ctx: Ctx, root?: string | null): McpServerConfig[] {
   const map = new Map<string, McpServerConfig>();
   for (const s of loadGlobalMcpServers(ctx)) map.set(s.id, s);
-  for (const s of loadProjectMcpServers(root)) map.set(s.id, s);
+  for (const s of loadProjectMcpServers(root, ctx)) map.set(s.id, s);
   return [...map.values()];
 }
 
@@ -349,6 +350,7 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Pr
       method: "POST",
       headers,
       body: JSON.stringify({ jsonrpc: "2.0", ...(id !== undefined ? { id } : {}), method, ...(params !== undefined ? { params } : {}) }),
+      redirect: "error",
       signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
     });
     const sid = res.headers.get("mcp-session-id");
@@ -394,6 +396,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
     res = await fetch(sseUrl, {
       method: "GET",
       headers: { Accept: "text/event-stream", ...(server.headers ?? {}) },
+      redirect: "error",
       signal: ctrl.signal,
     });
   } catch (e) {
@@ -457,6 +460,9 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
             try {
               const resolved = new URL(data, sseUrl);
               if (!isValidHttpUrl(resolved.toString())) throw new Error("Endpoint SSE tidak valid.");
+              if (resolved.origin !== new URL(sseUrl).origin) {
+                throw new Error("Endpoint SSE lintas origin tidak diizinkan.");
+              }
               endpointResolve(resolved.toString());
             } catch (e) {
               endpointReject(e instanceof Error ? e : new Error(String(e)));
@@ -491,6 +497,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
       method: "POST",
       headers: { "Content-Type": "application/json", ...(server.headers ?? {}) },
       body,
+      redirect: "error",
       signal: ctrl.signal,
     });
     if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
@@ -680,12 +687,12 @@ export function listProjectRules(root?: string | null): ProjectRuleFile[] {
   const out: ProjectRuleFile[] = [];
   const readOne = (rel: string, id = rel) => {
     const abs = path.resolve(base, rel);
-    if (!isWithin(base, abs)) return;
+    if (!isWithin(base, abs) || !isRealPathWithin(base, abs)) return;
     let exists = false;
     let content = "";
     try {
-      const st = fs.statSync(abs);
-      if (st.isFile() && st.size <= MAX_RULE_BYTES) {
+      const st = fs.lstatSync(abs);
+      if (!st.isSymbolicLink() && st.isFile() && st.size <= MAX_RULE_BYTES) {
         exists = true;
         content = fs.readFileSync(abs, "utf8");
       }
@@ -722,11 +729,14 @@ export async function saveProjectRule(root: string, relPath: string, content: st
   if (!ALLOWED_RULE_REL.test(normRel)) throw new Error("Path aturan project tidak diizinkan.");
   const base = path.resolve(root);
   let target = path.resolve(base, normRel);
-  if (!isWithin(base, target)) throw new Error("Path keluar dari folder project.");
+  if (!isWithin(base, target) || !isRealPathWithin(base, target)) throw new Error("Path keluar dari folder project.");
   // Jika .alexel/rules sudah berupa direktori, tulis ke .alexel/rules/default.md.
-  if (normRel === ".alexel/rules" && fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+  if (normRel === ".alexel/rules" && fs.existsSync(target) && fs.lstatSync(target).isDirectory()) {
     target = path.join(target, "default.md");
+    if (!isRealPathWithin(base, target)) throw new Error("Path keluar dari folder project.");
   }
+  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) throw new Error("Symlink aturan project tidak diizinkan.");
   await fsp.mkdir(path.dirname(target), { recursive: true });
   await writeAtomic(target, content);
   const rel = path.relative(base, target).split(path.sep).join("/");
@@ -734,7 +744,8 @@ export async function saveProjectRule(root: string, relPath: string, content: st
 }
 
 /** Gabungkan semua aturan project yang ada untuk disuntikkan ke prompt sistem agen BYOK. */
-export function readProjectRulesContext(root?: string | null): string {
+export function readProjectRulesContext(root?: string | null, ctx?: Ctx): string {
+  if (ctx && root && !isTrustedWorkspace(ctx, root)) return "";
   const rules = listProjectRules(root).filter((r) => r.exists && r.content.trim());
   if (!rules.length) return "";
   let out = "";

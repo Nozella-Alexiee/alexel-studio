@@ -8,7 +8,7 @@ import vm from "node:vm";
 import ignore, { type Ignore } from "ignore";
 import { snapshot } from "./history";
 import { writeAtomic } from "./fsOps";
-import { HEAVY_DIRS, killTree, type Ctx } from "./util";
+import { HEAVY_DIRS, isAppPackaged, killTree, type Ctx } from "./util";
 
 const MAX_FILES = 60_000;
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
@@ -234,7 +234,7 @@ export function matchSearchGlob(relPath: string, parsed: { includes: string[]; e
 
 /** Lokasi biner `rg` bawaan (`vendor/ripgrep` saat dev/test, `resources/ripgrep` saat terpaket). */
 export function findRipgrep(): string | null {
-  if (process.env.NOZEL_RIPGREP && fs.existsSync(process.env.NOZEL_RIPGREP)) return process.env.NOZEL_RIPGREP;
+  if (!isAppPackaged() && process.env.NOZEL_RIPGREP && fs.existsSync(process.env.NOZEL_RIPGREP)) return process.env.NOZEL_RIPGREP;
   const osName = process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux";
   const exe = process.platform === "win32" ? "rg.exe" : "rg";
   const relPath = path.join("vendor", "ripgrep", `${osName}-${process.arch}`, exe);

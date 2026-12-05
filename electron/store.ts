@@ -8,9 +8,10 @@ import { writeAtomic } from "./fsOps";
 import type { Ctx } from "./util";
 
 export const validKey = (k: string) => /^[a-z0-9_-]{1,64}$/.test(k);
+const ALLOWED_STORE_KEYS = new Set(["settings", "session", "recents", "profiles"]);
 
 export function storeLoad(ctx: Ctx, key: string): string | null {
-  if (!validKey(key)) throw new Error("Kunci tidak valid.");
+  if (!validKey(key) || !ALLOWED_STORE_KEYS.has(key)) throw new Error("Kunci tidak valid.");
   try {
     return fs.readFileSync(path.join(ctx.userData, `${key}.json`), "utf8");
   } catch {
@@ -19,7 +20,7 @@ export function storeLoad(ctx: Ctx, key: string): string | null {
 }
 
 export async function storeSave(ctx: Ctx, key: string, json: string) {
-  if (!validKey(key)) throw new Error("Kunci tidak valid.");
+  if (!validKey(key) || !ALLOWED_STORE_KEYS.has(key)) throw new Error("Kunci tidak valid.");
   JSON.parse(json);
   await writeAtomic(path.join(ctx.userData, `${key}.json`), json);
 }

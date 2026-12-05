@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { childEnv, findExecutable, isAppPackaged, killTree, runCapture, spawnable, type Ctx } from "./util";
 
 const MAX_PROMPT_BYTES = 400 * 1024;
 const runs = new Map<string, ChildProcess>();
@@ -38,7 +38,7 @@ export function findExtensionBundledClaude(): string | null {
 
   // 1. Ekstensi di Alexel Studio (userData/extensions)
   const appDataDirs = [
-    process.env.NOZEL_USER_DATA,
+    !isAppPackaged() ? process.env.NOZEL_USER_DATA : null,
     process.platform === "darwin" ? path.join(home, "Library", "Application Support", "alexel-studio") : null,
     process.platform === "win32" ? (process.env.APPDATA ? path.join(process.env.APPDATA, "alexel-studio") : null) : null,
     path.join(home, ".config", "alexel-studio"),
@@ -49,7 +49,7 @@ export function findExtensionBundledClaude(): string | null {
     try {
       if (fs.existsSync(extDir)) {
         for (const f of fs.readdirSync(extDir)) {
-          if (/anthropic\.claude-code/i.test(f)) {
+          if (/^anthropic\.claude-code(?:-|$)/i.test(f)) {
             candidates.push(
               path.join(extDir, f, "ext", "resources", "native-binary", exeName),
               path.join(extDir, f, "resources", "native-binary", exeName),
@@ -73,7 +73,7 @@ export function findExtensionBundledClaude(): string | null {
     try {
       if (fs.existsSync(extDir)) {
         for (const f of fs.readdirSync(extDir)) {
-          if (/anthropic\.claude-code/i.test(f)) {
+          if (/^anthropic\.claude-code(?:-|$)/i.test(f)) {
             candidates.push(
               path.join(extDir, f, "resources", "native-binary", exeName),
               path.join(extDir, f, "ext", "resources", "native-binary", exeName),

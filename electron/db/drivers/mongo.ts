@@ -191,7 +191,9 @@ export async function mongoDriver(url: string, database: string | undefined, rea
       case "count":
         return { columns: [{ name: "count" }], rows: [[await col.countDocuments(parse(c.args[0]))]], truncated: false, ms: Date.now() - t0 };
       case "distinct": {
-        const vals = await col.distinct(JSON.parse(looseToJson(c.args[0])), parse(c.args[1]));
+        const rawField = JSON.parse(looseToJson(c.args[0]));
+        if (typeof rawField !== "string" || !rawField) throw new Error("Field distinct harus string.");
+        const vals = await col.distinct(rawField, parse(c.args[1]));
         return { columns: [{ name: "value" }], rows: vals.slice(0, limit).map((v) => [cell(v)]), truncated: vals.length > limit, ms: Date.now() - t0 };
       }
       case "insertOne":

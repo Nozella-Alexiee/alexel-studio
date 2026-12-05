@@ -6,10 +6,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { app, shell } from "electron";
-import { feedName, parseFeed, pickInstaller, safeName, type UpdateKind } from "./updateFeed";
+import { feedName, parseFeed, pickInstaller, safeName, verifyFeedSignature, type UpdateKind } from "./updateFeed";
 import { newerThan, repoSlug } from "./update";
 import type { Ctx } from "./util";
 
@@ -44,6 +43,8 @@ interface Prepared {
   version: string;
   kind: UpdateKind;
   file: string;
+  sha512: string;
+  size: number;
 }
 let prepared: Prepared | null = null;
 let scheduled: Prepared | null = null;
@@ -57,11 +58,24 @@ async function latestRelease(repo: string): Promise<{ tag: string; url: string; 
   return { tag: j.tag_name, url: j.html_url, assets: (j.assets ?? []).map((a) => ({ name: a.name, url: a.browser_download_url })) };
 }
 
+const updatePubKey = () => process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
+
 /** Unduh feed latest*.yml: wajib HTTP 200 (halaman galat 404/HTML jangan dianggap feed kosong). */
-async function fetchFeed(url: string) {
+async function fetchFeed(url: string, sigUrl?: string) {
   const r = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!r.ok) throw new Error(`Feed pembaruan tidak bisa diunduh (${r.status}).`);
-  const feed = parseFeed(await r.text());
+  const raw = await r.text();
+  const pubKey = updatePubKey();
+  if (pubKey) {
+    if (!sigUrl) throw new Error("Tanda tangan Ed25519 feed pembaruan tidak ditemukan.");
+    const sr = await fetch(sigUrl, { signal: AbortSignal.timeout(15_000) });
+    if (!sr.ok) throw new Error(`Tanda tangan pembaruan tidak bisa diunduh (${sr.status}).`);
+    const sig = await sr.text();
+    if (!verifyFeedSignature(raw, sig, pubKey)) {
+      throw new Error("Tanda tangan Ed25519 feed pembaruan tidak valid; dibatalkan.");
+    }
+  }
+  const feed = parseFeed(raw);
   // Versi dipakai sebagai bagian nama folder sementara: hanya bentuk semver yang diterima.
   if (!/^\d+\.\d+\.\d+([-+.\w]*)$/.test(feed.version)) throw new Error("Feed pembaruan tidak valid.");
   return feed;
@@ -89,7 +103,8 @@ export async function updateCheck(): Promise<UpdateOffer> {
   if (!app.isPackaged) return { version, kind: null, manualReason: "dev", url: rel.url };
   const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) return { version, kind: null, manualReason: "no-feed", url: rel.url };
-  const feed = await fetchFeed(feedAsset.url);
+  const sigAsset = rel.assets.find((a) => a.name === `${feedAsset.name}.sig`);
+  const feed = await fetchFeed(feedAsset.url, sigAsset?.url);
   const pick = pickInstaller(feed, { platform: process.platform, arch: process.arch, appImage: isAppImage() });
   if (!pick) return { version, kind: null, manualReason: process.platform === "linux" ? "linux-package" : "no-asset", url: rel.url };
   if (process.platform === "darwin" && !macBundle()) return { version, kind: null, manualReason: "dev", url: rel.url };
@@ -113,7 +128,8 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   const rel = await latestRelease(repo);
   const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) throw new Error("Feed pembaruan tidak ada di rilis.");
-  const feed = await fetchFeed(feedAsset.url);
+  const sigAsset = rel.assets.find((a) => a.name === `${feedAsset.name}.sig`);
+  const feed = await fetchFeed(feedAsset.url, sigAsset?.url);
   if (!newerThan(feed.version, app.getVersion())) throw new Error("Sudah versi terbaru.");
   const pick = pickInstaller(feed, { platform: process.platform, arch: process.arch, appImage: isAppImage() });
   const name = pick && safeName(pick.file.url);
@@ -121,9 +137,11 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   const asset = rel.assets.find((a) => a.name === name);
   if (!asset?.url.startsWith(`https://github.com/${repo}/releases/download/`)) throw new Error("Berkas pembaruan tidak ada di rilis.");
 
-  const dir = path.join(app.getPath("temp"), `alexel-update-${feed.version}`);
+  const stageBase = ctx.userData ? path.join(ctx.userData, "updates") : app.getPath("temp");
+  if (ctx.userData) fs.mkdirSync(stageBase, { recursive: true, mode: 0o700 });
+  const dir = path.join(stageBase, `alexel-update-${feed.version}`);
   fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const dest = path.join(dir, name);
   try {
     // Unduhan macet tidak boleh mengunci pembaruan selamanya: batas total 30 menit.
@@ -175,7 +193,7 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;
   }
-  prepared = { version: feed.version, kind: pick.kind, file: dest };
+  prepared = { version: feed.version, kind: pick.kind, file: dest, sha512: pick.file.sha512, size: pick.file.size };
   ctx.emit("update-progress", { pct: 100 });
   return { version: feed.version, kind: pick.kind };
 }
@@ -214,6 +232,10 @@ export function runScheduledUpdate() {
   }
   prepared = null;
   try {
+    const st = fs.statSync(u.file);
+    if (!st.isFile() || st.size !== u.size) throw new Error("Ukuran berkas pembaruan berubah.");
+    const rehash = createHash("sha512").update(fs.readFileSync(u.file)).digest("base64");
+    if (rehash !== u.sha512) throw new Error("Checksum berkas pembaruan tidak cocok saat pemasangan.");
     if (u.kind === "nsis") {
       // Opsi yang sama dengan electron-updater: senyap, tandai sebagai pembaruan, jalankan lagi setelahnya.
       const p = spawn(u.file, ["/S", "--updated", "--force-run"], { detached: true, stdio: "ignore" });
@@ -225,6 +247,8 @@ export function runScheduledUpdate() {
       p.unref();
     } else if (u.kind === "appimage") {
       const cur = process.env.APPIMAGE!;
+      const curStat = fs.lstatSync(cur);
+      if (curStat.isSymbolicLink() || !curStat.isFile()) throw new Error("Path APPIMAGE bukan berkas biasa.");
       fs.copyFileSync(u.file, `${cur}.new`);
       fs.chmodSync(`${cur}.new`, 0o755);
       fs.renameSync(`${cur}.new`, cur);
@@ -238,8 +262,8 @@ export function runScheduledUpdate() {
       const bundle = macBundle()!;
       const fresh = fs.readdirSync(path.join(path.dirname(u.file), "app")).find((n) => n.endsWith(".app"));
       if (!fresh) throw new Error("Bundel .app tidak ditemukan di pembaruan.");
-      const script = path.join(os.tmpdir(), `alexel-update-${process.pid}.sh`);
-      fs.writeFileSync(script, macSwapScript());
+      const script = path.join(path.dirname(u.file), `alexel-update-${process.pid}.sh`);
+      fs.writeFileSync(script, macSwapScript(), { mode: 0o700 });
       spawn("/bin/sh", [script, String(process.pid), path.join(path.dirname(u.file), "app", fresh), bundle], { detached: true, stdio: "ignore" }).unref();
     }
   } catch (e) {

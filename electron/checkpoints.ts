@@ -613,6 +613,11 @@ export async function checkpointRestore(ctx: Ctx, root: string, chatKey: string,
     const p = f.path;
     if (!isWithinRoots(allowedRoots, p)) continue;
     try {
+      const existingStat = fs.lstatSync(p, { throwIfNoEntry: false });
+      if (existingStat?.isSymbolicLink()) {
+        failed.push(p);
+        continue;
+      }
       if (f.existed) {
         if (f.binary) {
           const bin = fs.readFileSync(preFilePath(dir, p, "bin"));

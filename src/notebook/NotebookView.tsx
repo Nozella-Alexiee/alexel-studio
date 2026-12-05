@@ -20,7 +20,7 @@ import { ensureKernel, interruptKernel, NOTEBOOK_CLOSED, restartKernel, runCell,
 import { appendOutput, newId, parseNotebook, serializeNotebook, stripAnsi, textOf, type NbCell, type NbOutput, type Notebook } from "./model";
 
 const md = (s: string) => DOMPurify.sanitize(marked.parse(s, { async: false, gfm: true }) as string, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "script", "iframe"], FORBID_ATTR: ["style"] });
-const html = (s: string) => DOMPurify.sanitize(s, { USE_PROFILES: { html: true, svg: true }, FORBID_TAGS: ["script", "iframe", "form", "input", "button"] });
+const html = (s: string) => DOMPurify.sanitize(s, { USE_PROFILES: { html: true, svg: true }, FORBID_TAGS: ["style", "script", "iframe", "form", "input", "button"], FORBID_ATTR: ["style"] });
 
 /** Tautan di markdown/HTML output: http(s)/mailto dibuka di browser sistem; tautan relatif/lain tidak boleh menavigasi jendela aplikasi. */
 const onLinkClick = (e: React.MouseEvent) => {

@@ -216,7 +216,7 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
           initializationOptions,
           timeout: 8000,
           workspace: (c) => new NozelWorkspace(c),
-          sanitizeHTML: (html) => DOMPurify.sanitize(html),
+          sanitizeHTML: (html) => DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "iframe"], FORBID_ATTR: ["style"] }),
           extensions: languageServerExtensions(),
           notificationHandlers: {
             "textDocument/publishDiagnostics": (_c, params: { uri: string; diagnostics: { range: { start: { line: number; character: number } }; severity?: number; message: string; source?: string }[] }) => {

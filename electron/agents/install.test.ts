@@ -52,6 +52,7 @@ describe("pasang agen dari VSIX", () => {
 
   it("mendeteksi biner Claude dari ekstensi di userData/extensions", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-inst-"));
+    fs.writeFileSync(path.join(tmp, "settings.json"), JSON.stringify({ trustedExts: ["Anthropic.claude-code"] }));
     const extDir = path.join(tmp, "extensions", "Anthropic.claude-code", "ext", "resources", "native-binary");
     fs.mkdirSync(extDir, { recursive: true });
     const dummy = path.join(extDir, process.platform === "win32" ? "claude.exe" : "claude");

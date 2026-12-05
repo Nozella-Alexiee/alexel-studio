@@ -10,7 +10,7 @@ import { getSecret, setSecret } from "../secrets";
 import { childEnv, killTree, type Ctx } from "../util";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
-import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml } from "./webviews";
+import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml, webviewSessionSecret } from "./webviews";
 
 function extSecretKey(extId: string, key: string): string {
   const h = createHash("sha256").update(`${extId}\0${key}`).digest("hex").slice(0, 40);
@@ -124,7 +124,7 @@ export class ExtHostManager {
     if (!exts.length) return { count: 0 };
     if (!fs.existsSync(this.script)) throw new Error("Extension host tidak ditemukan di build ini.");
     this.stopping = false;
-    const child = fork(this.script, [], { env: childEnv({ ELECTRON_RUN_AS_NODE: "1", ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}), ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}), ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}) }), // "advanced" = structured clone: pesan webview boleh berisi ArrayBuffer/typed array (mis. Cap'n Proto di Codex).
+    const child = fork(this.script, [], { env: childEnv({ ELECTRON_RUN_AS_NODE: "1", NOZEL_WEBVIEW_SECRET: webviewSessionSecret(), ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}), ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}), ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}) }), // "advanced" = structured clone: pesan webview boleh berisi ArrayBuffer/typed array (mis. Cap'n Proto di Codex).
       serialization: "advanced", stdio: ["ignore", "pipe", "pipe", "ipc"], cwd: o.root && fs.existsSync(o.root) ? o.root : undefined, windowsHide: true,
       // POSIX: grup proses sendiri supaya server bahasa/CLI yang dijalankan ekstensi ikut berhenti bersama host.
       detached: process.platform !== "win32" });

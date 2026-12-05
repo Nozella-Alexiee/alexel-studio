@@ -10,7 +10,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { findExecutable, isWin, killTree, psQuote, runCapture, type Ctx } from "./util";
+import { findExecutable, isAppPackaged, isWin, isWithin, killTree, psQuote, runCapture, type Ctx } from "./util";
 
 export interface RemoteHost {
   /** Alias di ~/.ssh/config atau `user@host[:port]` / `user@[ipv6]:port`. */
@@ -49,8 +49,8 @@ export class RemoteConflictError extends Error {
 }
 
 const MAX_FILE = 20 * 1024 * 1024;
-/** Hanya untuk uji otomatis: config ssh terpisah supaya ~/.ssh milik pengguna tidak disentuh. */
-const TEST_CONFIG = process.env.NOZEL_SSH_CONFIG || null;
+/** Hanya untuk uji otomatis (mode dev/test): config ssh terpisah supaya ~/.ssh milik pengguna tidak disentuh. */
+const testConfig = () => (!isAppPackaged() ? process.env.NOZEL_SSH_CONFIG || null : null);
 
 /** Host dari ~/.ssh/config (tanpa pola wildcard). */
 export function parseSshConfig(text: string): RemoteHost[] {
@@ -78,7 +78,7 @@ const savedFile = (ctx: Ctx) => path.join(ctx.userData, "remote-hosts.json");
 export function listHosts(ctx: Ctx): RemoteHost[] {
   let config: RemoteHost[] = [];
   try {
-    config = parseSshConfig(fs.readFileSync(TEST_CONFIG ?? path.join(os.homedir(), ".ssh", "config"), "utf8"));
+    config = parseSshConfig(fs.readFileSync(testConfig() ?? path.join(os.homedir(), ".ssh", "config"), "utf8"));
   } catch {
     /* tidak ada config */
   }
@@ -152,8 +152,9 @@ export function sshOptions(target: string, opts?: { controlMaster?: boolean }): 
   const host = parsed?.host ?? target;
   const port = parsed?.port ?? null;
   const ctl = opts?.controlMaster === false ? null : controlDir();
+  const cfgFile = testConfig();
   return [
-    ...(TEST_CONFIG ? ["-F", TEST_CONFIG] : []),
+    ...(cfgFile ? ["-F", cfgFile] : []),
     "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=10",
     "-o", "ServerAliveInterval=30",
@@ -208,9 +209,15 @@ export async function listDir(target: string, dir: string): Promise<RemoteEntry[
 const mirrorRoot = (ctx: Ctx) => path.join(ctx.userData, "remote");
 /** Salinan lokal: userData/remote/<target>/<path remote>. */
 export function mirrorPath(ctx: Ctx, target: string, remote: string): string {
+  if (!validTarget(target)) throw new Error("Host tidak valid.");
+  if (remote.includes("\\") || remote.includes("\0") || /^[A-Za-z]:/.test(remote)) {
+    throw new Error("Path tidak valid.");
+  }
   const rel = path.posix.normalize(remote).replace(/^\/+/, "");
   if (rel.split("/").includes("..")) throw new Error("Path tidak valid.");
-  return path.join(mirrorRoot(ctx), encodeURIComponent(target), ...rel.split("/"));
+  const out = path.join(mirrorRoot(ctx), encodeURIComponent(target), ...rel.split("/"));
+  if (!isWithin(mirrorRoot(ctx), out, false)) throw new Error("Path tidak valid.");
+  return out;
 }
 
 /** Kebalikan mirrorPath, atau null bila bukan salinan remote. */

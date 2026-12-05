@@ -202,9 +202,14 @@ export function findExecutable(name: string, extraDirs: string[] = []): string |
  * Quote argumen untuk cmd.exe /c. Hanya dipakai untuk shim .cmd dengan argumen sederhana
  * (flag seperti --stdio); data panjang (prompt) selalu lewat stdin, bukan argumen.
  */
-function cmdQuote(s: string): string {
+export function cmdQuote(s: string): string {
+  if (/[\0\r\n]/.test(s)) throw new Error("Argumen perintah tidak valid.");
   if (/^[\w.:\\/=-]+$/.test(s)) return s;
-  return `"${s.replace(/"/g, '""')}"`;
+  // Tolak atau netralkan karakter ekspansi / pemisah perintah cmd.exe (%VAR%, !VAR!, &, |, <, >, ^, ").
+  if (/[%!&|<>^"]/.test(s)) {
+    throw new Error("Argumen mengandung karakter shell Windows yang tidak diizinkan.");
+  }
+  return `"${s}"`;
 }
 
 /**
@@ -358,6 +363,64 @@ export function isPathWithin(file: string, root: string, allowSame = true, win =
   const sep = win ? "\\" : path.sep;
   const prefix = b.endsWith(sep) ? b : b + sep;
   return (allowSame && a === b) || a.startsWith(prefix);
+}
+
+/** Cek batas folder dengan canonicalization symlink pada parent dan child. */
+export function isRealPathWithin(parent: string, child: string, allowSame = false): boolean {
+  return isPathWithin(resolveRealPath(child), resolveRealPath(parent), allowSame);
+}
+
+const SENSITIVE_ALLOW_ENV = new Set([".env.example", ".env.sample", ".env.template", ".env.dist", ".env.schema"]);
+
+/** True bila path mengarah ke berkas kredensial/kunci/env yang sensitif. */
+export function isSensitiveFilePath(filePath: string): boolean {
+  const base = path.basename(filePath).toLowerCase();
+  if (!base) return false;
+  if (base === ".env" || (base.startsWith(".env.") && !SENSITIVE_ALLOW_ENV.has(base))) return true;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base)) return true;
+  if (/^(id_rsa|id_ed25519|id_ecdsa|id_dsa)(\.pub)?$/.test(base) && !base.endsWith(".pub")) return true;
+  if (base === ".npmrc" || base === ".netrc" || base === ".pypirc" || base === "http-client.private.env.json") return true;
+  if (/^(secrets?|credentials?)\.(json|ya?ml|toml|ini|txt|env)$/.test(base)) return true;
+  if (base === "kubeconfig" || /^kubeconfig\./.test(base)) return true;
+  return false;
+}
+
+let appPackagedFlag = false;
+export function setAppPackaged(packaged: boolean) {
+  appPackagedFlag = packaged;
+}
+export function isAppPackaged(): boolean {
+  return appPackagedFlag;
+}
+
+function readSettingsJson(ctx: Ctx): Record<string, unknown> | null {
+  try {
+    if (!ctx.userData) return null;
+    const raw = fs.readFileSync(path.join(ctx.userData, "settings.json"), "utf8");
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** Periksa apakah folder workspace dipercaya di userData/settings.json (otoritatif di main process). */
+export function isTrustedWorkspace(ctx: Ctx, root: string): boolean {
+  const s = readSettingsJson(ctx);
+  const trusted = Array.isArray(s?.trustedFolders) ? s.trustedFolders.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+  if (!trusted.length) return false;
+  const r = resolveRealPath(root);
+  return trusted.some((t) => {
+    const tr = resolveRealPath(t);
+    return r === tr || isPathWithin(r, tr, true);
+  });
+}
+
+/** Periksa apakah ekstensi kode dipercaya pengguna di userData/settings.json. */
+export function isTrustedExtension(ctx: Ctx, extId: string): boolean {
+  const s = readSettingsJson(ctx);
+  const trusted = Array.isArray(s?.trustedExts) ? s.trustedExts.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+  const norm = extId.toLowerCase();
+  return trusted.some((t) => t.toLowerCase() === norm);
 }
 
 /** Env git: prompt kredensial mati, ssh batch mode, lock opsional mati. */

@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isPathWithin, resolveRealPath } from "./util";
+import { isPathWithin, isSensitiveFilePath, resolveRealPath } from "./util";
 
 interface PreviewScope {
   root: string | null;
@@ -79,7 +79,7 @@ export interface PreviewResponse {
   body: Buffer | string;
 }
 
-export function resolvePreview(urlPath: string, winId = 0): PreviewResponse {
+export function resolvePreview(urlPath: string, winId = 0, opts?: { pdfMode?: boolean }): PreviewResponse {
   let p: string;
   try {
     p = decodeURIComponent(urlPath);
@@ -98,11 +98,23 @@ export function resolvePreview(urlPath: string, winId = 0): PreviewResponse {
   const canon = resolveRealPath(p);
   const allowedRoots = [s.root, ...s.extraRoots];
   if (!allowedRoots.some((root) => isPathWithin(canon, root, true))) return { status: 403, mime: "text/plain", body: "Di luar folder project." };
-  const mime = MIME[path.extname(canon).slice(1).toLowerCase()] ?? "application/octet-stream";
+  if (isSensitiveFilePath(canon) || canon.split(/[\\/]/).includes(".git")) {
+    return { status: 403, mime: "text/plain", body: "Akses berkas sensitif ditolak." };
+  }
+  const ext = path.extname(canon).slice(1).toLowerCase();
+  let mime = MIME[ext] ?? "application/octet-stream";
   const o = s.overrides.get(canon);
-  if (o !== undefined) return { status: 200, mime, body: o };
+  if (o !== undefined) {
+    if (ext === "pdf") mime = "application/octet-stream";
+    return { status: 200, mime, body: o };
+  }
   try {
-    return { status: 200, mime, body: fs.readFileSync(canon) };
+    const body = fs.readFileSync(canon);
+    if (ext === "pdf") {
+      const isRealPdf = body.subarray(0, 5).equals(Buffer.from("%PDF-"));
+      if (!opts?.pdfMode || !isRealPdf) mime = "application/octet-stream";
+    }
+    return { status: 200, mime, body };
   } catch {
     return { status: 404, mime: "text/plain", body: "Tidak ditemukan." };
   }

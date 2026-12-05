@@ -363,7 +363,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     },
 
     // Notebook (Jupyter Server lokal)
-    jupyter_specs: (a) => JP.kernelSpecs(String(a.root), a.jupyter ?? null),
+    jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root), a.jupyter ?? null, ctxOf(w)),
     jupyter_start: (a, w) => JP.startKernel(ctxOf(w), String(a.root), a.name ?? null, a.jupyter ?? null),
     jupyter_execute: (a) => JP.execute(String(a.id), String(a.cell), String(a.code ?? "")),
     jupyter_interrupt: (a) => JP.interrupt(String(a.id)),
@@ -375,14 +375,14 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       if (!win) throw new Error("Jendela tidak ditemukan.");
       return BR.createBrowser(ctxOf(win), win, String(a.url ?? ""), String(a.tag ?? ""));
     },
-    browser_bounds: (a) => BR.setBounds(Number(a.id), { x: Number(a.x) || 0, y: Number(a.y) || 0, width: Number(a.width) || 0, height: Number(a.height) || 0, visible: !!a.visible }),
-    browser_navigate: (a) => BR.navigate(Number(a.id), String(a.url ?? "")),
-    browser_control: (a) => BR.control(Number(a.id), a.action),
-    browser_emulate: (a) => BR.emulate(Number(a.id), a.device ?? null),
-    browser_screenshot: (a) => BR.screenshot(Number(a.id)),
-    browser_destroy: (a) => BR.destroyBrowser(Number(a.id)),
+    browser_bounds: (a, w) => BR.setBounds(Number(a.id), { x: Number(a.x) || 0, y: Number(a.y) || 0, width: Number(a.width) || 0, height: Number(a.height) || 0, visible: !!a.visible }, winIdOf(w)),
+    browser_navigate: (a, w) => BR.navigate(Number(a.id), String(a.url ?? ""), winIdOf(w)),
+    browser_control: (a, w) => BR.control(Number(a.id), a.action, winIdOf(w)),
+    browser_emulate: (a, w) => BR.emulate(Number(a.id), a.device ?? null, winIdOf(w)),
+    browser_screenshot: (a, w) => BR.screenshot(Number(a.id), winIdOf(w)),
+    browser_destroy: (a, w) => BR.destroyBrowser(Number(a.id), winIdOf(w)),
     browser_clear_data: () => BR.clearBrowserData(),
-    browser_telemetry: (a) => BR.browserTelemetry(a.id),
+    browser_telemetry: (a, w) => BR.browserTelemetry(a.id, winIdOf(w)),
     browser_capture: (a) => BR.browserCapture(a.id),
     browser_inspect_mode: (a) => BR.browserInspectMode(a.id, !!a.enabled),
     browser_clear_telemetry: (a) => {

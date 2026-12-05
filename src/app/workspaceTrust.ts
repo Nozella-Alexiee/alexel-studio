@@ -12,7 +12,17 @@ import * as A from "./actions";
 
 export const isFolderTrusted = (dir: string, trusted = getState().settings.trustedFolders) => trusted.some((t) => t === dir || isInside(t, dir));
 
-const RISKY = [".vscode/tasks.json", ".vscode/launch.json", ".alexel/run.json"];
+const RISKY = [
+  ".vscode/tasks.json",
+  ".vscode/launch.json",
+  ".alexel/run.json",
+  ".alexel/mcp.json",
+  ".alexel/rules",
+  ".venv",
+  "venv",
+  "node_modules/typescript/lib/tsserver.js",
+  ".git/config",
+];
 
 async function hasRunnableConfig(dir: string): Promise<boolean> {
   for (const rel of RISKY) if (await call<boolean>("path_exists", { path: join(dir, rel) }).catch(() => false)) return true;

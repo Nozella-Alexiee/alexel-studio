@@ -155,13 +155,31 @@ export function cancelHttp(id: string) {
 }
 
 export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { trusted?: boolean }): Promise<HttpResponse> {
-  const allowPrivate = req.trusted !== false && (!req.root || isTrustedWorkspace(ctx, req.root));
+  const allowPrivate = req.trusted !== false && req.root !== "" && (!req.root || isTrustedWorkspace(ctx, req.root));
   let envCache: Record<string, string> | null = null;
   const env = () => {
     if (!allowPrivate) throw new Error("Workspace belum dipercaya: pembacaan .env diblokir di mode terbatas.");
     return (envCache ??= dotenv(req.root));
   };
-  const fill = (s: string) => fillPrivate(ctx, s, env, { allowPrivate });
+  const redactedValues: string[] = [];
+  const fill = (s: string) => {
+    const res = fillPrivate(ctx, s, env, { allowPrivate });
+    if (PRIVATE_PLACEHOLDER_RE.test(s) && res !== s) {
+      s.replace(/\{\{\s*\$(?:secret|dotenv)\s+([\w.-]+)\s*\}\}/g, (_m, _k) => "");
+      // Track resolved secret values to prevent reflection in returned URL/error strings
+      const matches = s.matchAll(/\{\{\s*\$(secret|dotenv)\s+([\w.-]+)\s*\}\}/g);
+      for (const m of matches) {
+        const v = m[1] === "secret" ? getSecret(ctx, secretKey(m[2])) : env()[m[2]];
+        if (v && v.length >= 3) redactedValues.push(v);
+      }
+    }
+    return res;
+  };
+  const redact = (text: string) => {
+    let out = text;
+    for (const v of redactedValues) out = out.split(v).join("***");
+    return out;
+  };
   const url = fill(req.url.trim());
   let parsed: URL;
   try {
@@ -182,6 +200,7 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
   }
   if (!headers.has("user-agent")) headers.set("user-agent", "AlexelStudio-HTTP/1.0");
   let body: RequestInit["body"];
+  const usedSensitiveBody = !!req.bodyFile || (typeof req.body === "string" && PRIVATE_PLACEHOLDER_RE.test(req.body));
   if (req.bodyFile) {
     const p = resolveBodyFile(ctx, req);
     body = new Uint8Array(fs.readFileSync(p));
@@ -223,6 +242,11 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
       if (nextUrl.origin !== currentUrl.origin) {
         for (const h of SENSITIVE_REDIRECT_HEADERS) currentHeaders.delete(h);
         for (const h of secretHeaders) currentHeaders.delete(h);
+        if (usedSensitiveBody && currentBody !== undefined) {
+          currentBody = undefined;
+          currentHeaders.delete("content-type");
+          currentHeaders.delete("content-length");
+        }
       }
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
         currentMethod = "GET";
@@ -264,13 +288,13 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
       size,
       truncated,
       ms,
-      url: currentUrl.toString(),
+      url: redact(currentUrl.toString()),
       redirected,
     };
   } catch (e) {
     if (ac.signal.aborted) throw new Error(ac.signal.reason instanceof Error && ac.signal.reason.message === "timeout" ? `Tidak ada respons dalam ${Math.round(timeout / 1000)} detik.` : "Request dibatalkan.", { cause: e });
     const err = e as Error & { cause?: { code?: string; message?: string } };
-    throw new Error(err.cause?.code ? `${err.cause.code}: ${err.cause.message ?? err.message}` : err.message, { cause: e });
+    throw new Error(redact(err.cause?.code ? `${err.cause.code}: ${err.cause.message ?? err.message}` : err.message), { cause: e });
   } finally {
     clearTimeout(timer);
     running.delete(id);

@@ -2,17 +2,20 @@
 // ber-sandbox (origin terpisah dari aplikasi, tanpa allow-same-origin). Berkas lokal (asWebviewUri) hanya
 // dilayani dari folder yang diizinkan panelnya (folder ekstensi, project, localResourceRoots).
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isPathWithin, resolveRealPath } from "../util";
+
+const SESSION_SECRET = process.env.NOZEL_WEBVIEW_SECRET || (process.env.NOZEL_WEBVIEW_SECRET = randomBytes(16).toString("hex"));
+export const webviewSessionSecret = () => SESSION_SECRET;
 
 /**
  * Origin tiap ekstensi (dan jendela) berbeda (host `w<sha256-128bit>` atau `w<sha256-128bit>-<winId>`):
  * webview boleh memakai localStorage/IndexedDB miliknya sendiri tanpa bisa membaca ekstensi/jendela lain.
  */
 export function ownerHost(owner: string | undefined, winId = 0): string {
-  const h = createHash("sha256").update(owner ?? "anon").digest("hex").slice(0, 32);
+  const h = createHash("sha256").update(`${SESSION_SECRET}:${owner ?? "anon"}`).digest("hex").slice(0, 32);
   const base = `w${h}`;
   return winId > 0 ? `${base}-${winId}` : base;
 }
@@ -92,7 +95,7 @@ export function prepareWebviewHtml(id: number, html: string): string {
     const allowsUnsafeInline = /'unsafe-inline'/i.test(scriptSrc);
 
     if (!allowsUnsafeInline) {
-      const gen = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const gen = randomBytes(16).toString("base64url");
       nonce = gen;
       let patched = false;
       html = html.replace(metaRegex, (tag) => {
@@ -129,7 +132,7 @@ export const DEFAULT_STYLES = (nonce?: string) =>
 
 /** Skrip awal: API acquireVsCodeApi + penerapan tema dari aplikasi (variabel --vscode-*). */
 export const bootstrap = (id: number, nonce?: string) =>
-  `<script${nonce ? ` nonce="${nonce}"` : ""}>(function(){var id=${id};var state;var api={postMessage:function(m){parent.postMessage({__alexelWebview:id,type:"msg",message:m},"*")},getState:function(){return state},setState:function(s){state=s;parent.postMessage({__alexelWebview:id,type:"state",state:s},"*");return s}};window.acquireVsCodeApi=function(){return api};var send=function(l,a){try{parent.postMessage({__alexelWebview:id,type:"log",level:l,text:Array.prototype.map.call(a,function(x){try{return x instanceof Error?(x.stack||x.message):typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["error","warn"].forEach(function(l){var o=console[l];console[l]=function(){send(l,arguments);return o.apply(console,arguments)}});window.addEventListener("error",function(e){send("error",[e.message+" ("+(e.filename||"")+":"+e.lineno+")"])});window.addEventListener("unhandledrejection",function(e){send("error",["unhandledrejection: ",e.reason])});var seen={};var scan=function(){var found=[];var add=function(t){var re=/--vscode-[A-Za-z0-9.-]+/g,m;while((m=re.exec(t))){if(!seen[m[0]]){seen[m[0]]=1;found.push(m[0])}}};try{for(var i=0;i<document.styleSheets.length;i++){var sh=document.styleSheets[i];try{for(var j=0;j<sh.cssRules.length;j++)add(sh.cssRules[j].cssText)}catch(x){}}}catch(x){}document.querySelectorAll("[style]").forEach(function(el){add(el.getAttribute("style")||"")});if(found.length)parent.postMessage({__alexelWebview:id,type:"vars",names:found},"*")};var scanSoon=function(){clearTimeout(scan.t);scan.t=setTimeout(scan,300)};window.addEventListener("load",function(){scan();try{new MutationObserver(function(ms){for(var k=0;k<ms.length;k++){var n=ms[k].addedNodes;for(var q=0;q<n.length;q++){var nn=n[q];if(nn.nodeName==="STYLE"||nn.nodeName==="LINK"){scanSoon();return}}}}).observe(document.head||document.documentElement,{childList:true,subtree:true})}catch(x){}});window.addEventListener("message",function(e){var d=e.data;if(d&&d.__alexelPost){e.stopImmediatePropagation();window.dispatchEvent(new MessageEvent("message",{data:d.message,origin:location.origin,source:window}));return}if(d&&d.__alexelTheme){var r=document.documentElement;for(var k in d.vars)r.style.setProperty(k,d.vars[k]);var kind=d.dark?"vscode-dark":"vscode-light";r.style.colorScheme=d.dark?"dark":"light";var apply=function(el){if(!el)return;el.classList.remove("vscode-dark","vscode-light");el.classList.add(kind);if(el===document.body){el.setAttribute("data-vscode-theme-kind",kind);el.setAttribute("data-vscode-theme-name",d.dark?"Dark Modern":"Light Modern");el.setAttribute("data-vscode-theme-id",d.dark?"Default Dark Modern":"Default Light Modern")}};apply(r);if(document.body)apply(document.body);else document.addEventListener("DOMContentLoaded",function(){apply(document.body)});e.stopImmediatePropagation()}},true)})();</script>`;
+  `<script${nonce ? ` nonce="${nonce}"` : ""}>(function(){var id=${id};var state;var api={postMessage:function(m){parent.postMessage({__alexelWebview:id,type:"msg",message:m},"*")},getState:function(){return state},setState:function(s){state=s;parent.postMessage({__alexelWebview:id,type:"state",state:s},"*");return s}};window.acquireVsCodeApi=function(){return api};var send=function(l,a){try{parent.postMessage({__alexelWebview:id,type:"log",level:l,text:Array.prototype.map.call(a,function(x){try{return x instanceof Error?(x.stack||x.message):typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["error","warn"].forEach(function(l){var o=console[l];console[l]=function(){send(l,arguments);return o.apply(console,arguments)}});window.addEventListener("error",function(e){send("error",[e.message+" ("+(e.filename||"")+":"+e.lineno+")"])});window.addEventListener("unhandledrejection",function(e){send("error",["unhandledrejection: ",e.reason])});var seen={};var scan=function(){var found=[];var add=function(t){var re=/--vscode-[A-Za-z0-9.-]+/g,m;while((m=re.exec(t))){if(!seen[m[0]]){seen[m[0]]=1;found.push(m[0])}}};try{for(var i=0;i<document.styleSheets.length;i++){var sh=document.styleSheets[i];try{for(var j=0;j<sh.cssRules.length;j++)add(sh.cssRules[j].cssText)}catch(x){}}}catch(x){}document.querySelectorAll("[style]").forEach(function(el){add(el.getAttribute("style")||"")});if(found.length)parent.postMessage({__alexelWebview:id,type:"vars",names:found},"*")};var scanSoon=function(){clearTimeout(scan.t);scan.t=setTimeout(scan,300)};window.addEventListener("load",function(){scan();try{new MutationObserver(function(ms){for(var k=0;k<ms.length;k++){var n=ms[k].addedNodes;for(var q=0;q<n.length;q++){var nn=n[q];if(nn.nodeName==="STYLE"||nn.nodeName==="LINK"){scanSoon();return}}}}).observe(document.head||document.documentElement,{childList:true,subtree:true})}catch(x){}});window.addEventListener("message",function(e){if(e.source!==window.parent)return;var d=e.data;if(d&&d.__alexelPost){e.stopImmediatePropagation();window.dispatchEvent(new MessageEvent("message",{data:d.message,origin:location.origin,source:window}));return}if(d&&d.__alexelTheme){var r=document.documentElement;for(var k in d.vars)r.style.setProperty(k,d.vars[k]);var kind=d.dark?"vscode-dark":"vscode-light";r.style.colorScheme=d.dark?"dark":"light";var apply=function(el){if(!el)return;el.classList.remove("vscode-dark","vscode-light");el.classList.add(kind);if(el===document.body){el.setAttribute("data-vscode-theme-kind",kind);el.setAttribute("data-vscode-theme-name",d.dark?"Dark Modern":"Light Modern");el.setAttribute("data-vscode-theme-id",d.dark?"Default Dark Modern":"Default Light Modern")}};apply(r);if(document.body)apply(document.body);else document.addEventListener("DOMContentLoaded",function(){apply(document.body)});e.stopImmediatePropagation()}},true)})();</script>`;
 
 export interface WebResponse {
   status: number;

@@ -5,7 +5,7 @@
 import { BrowserWindow, dialog, ipcMain, session, WebContentsView, type Session } from "electron";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { Ctx } from "./util";
+import { isAppPackaged, type Ctx } from "./util";
 
 export interface BrowserConsoleEntry {
   level: string;
@@ -90,11 +90,12 @@ export async function answerDialog(e: DialogEvent, kind: string, message: string
   } catch {
     /* about:blank */
   }
-  // Uji otomatis: tanpa dialog (tidak ada yang bisa mengklik), confirm dianggap OK.
-  if (process.env.NOZEL_SMOKE) {
+  // Uji otomatis (hanya di mode dev/test, tidak di app terpaket): tanpa dialog, confirm dianggap OK.
+  if (process.env.NOZEL_SMOKE && !isAppPackaged()) {
     console.log(`SMOKE_DIALOG ${kind}: ${message}`);
     return reply(kind === "confirm" ? true : null);
   }
+  if (!owner.visible || owner.dialogs.size >= 3) return reply(null);
   const text = String(message ?? "").slice(0, 4000);
   const ac = new AbortController();
   owner.dialogs.add(ac);
@@ -179,19 +180,31 @@ function findByWebContentsId(wcId: number | undefined): [number, Entry] | null {
   return null;
 }
 
+function stripTelemetryQuery(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (!u.search) return rawUrl;
+    u.search = "";
+    return u.toString();
+  } catch {
+    return rawUrl.replace(/\?.*$/, "");
+  }
+}
+
 export function recordNetworkFailure(id: number, entryItem: BrowserNetworkEntry) {
   const e = views.get(id);
   if (!e) return;
+  const cleanItem = { ...entryItem, url: stripTelemetryQuery(entryItem.url) };
   e.network ??= [];
-  pushRing(e.network, entryItem);
+  pushRing(e.network, cleanItem);
   e.ctx?.emit("browser-event", {
     id,
     tag: e.tag,
     type: "network-error",
-    url: entryItem.url,
-    status: entryItem.status,
-    error: entryItem.error,
-    method: entryItem.method,
+    url: cleanItem.url,
+    status: cleanItem.status,
+    error: cleanItem.error,
+    method: cleanItem.method,
     errorCount: (e.console?.length ?? 0) + e.network.length,
   });
 }
@@ -305,6 +318,9 @@ export function createBrowser(ctx: Ctx, win: BrowserWindow, url: string, tag: st
   wc.on("will-navigate", (e, u) => {
     if (!allowed(u)) e.preventDefault();
   });
+  wc.on("will-redirect", (e, u) => {
+    if (!allowed(u)) e.preventDefault();
+  });
   wc.setWindowOpenHandler(({ url: u }) => {
     if (allowed(u)) ctx.emit("browser-event", { id, tag, type: "open", url: u });
     return { action: "deny" };
@@ -314,9 +330,12 @@ export function createBrowser(ctx: Ctx, win: BrowserWindow, url: string, tag: st
   return id;
 }
 
-function entry(id: number): Entry {
+function entry(id: number, winId?: number): Entry {
   const e = views.get(id);
   if (!e || e.view.webContents.isDestroyed()) throw new Error("Tab browser sudah ditutup.");
+  if (winId && winId > 0 && e.ctx?.windowId && e.ctx.windowId !== winId) {
+    throw new Error("Akses tab browser lintas jendela ditolak.");
+  }
   return e;
 }
 
@@ -348,9 +367,10 @@ function resolveEntry(id?: string | number | null): { id: number; entry: Entry }
 }
 
 /** Bounds dalam piksel CSS renderer; dikali zoom jendela supaya pas saat aplikasi di-zoom. */
-export function setBounds(id: number, b: { x: number; y: number; width: number; height: number; visible: boolean }) {
+export function setBounds(id: number, b: { x: number; y: number; width: number; height: number; visible: boolean }, winId?: number) {
   const e = views.get(id);
   if (!e || e.view.webContents.isDestroyed()) return;
+  if (winId && winId > 0 && e.ctx?.windowId && e.ctx.windowId !== winId) return;
   const z = e.win.webContents.getZoomFactor();
   const r = { x: Math.round(b.x * z), y: Math.round(b.y * z), width: Math.max(0, Math.round(b.width * z)), height: Math.max(0, Math.round(b.height * z)) };
   e.view.setBounds(r);
@@ -362,17 +382,17 @@ export function setBounds(id: number, b: { x: number; y: number; width: number; 
   }
 }
 
-export function navigate(id: number, url: string) {
+export function navigate(id: number, url: string, winId?: number) {
   const u = normalizeUrl(url);
   if (!allowed(u)) throw new Error("Hanya alamat http(s).");
-  const e = entry(id);
+  const e = entry(id, winId);
   e.lastActiveAt = Date.now();
   void e.view.webContents.loadURL(u).catch(() => {});
   return u;
 }
 
-export function control(id: number, action: "back" | "forward" | "reload" | "hardReload" | "stop" | "devtools" | "zoomIn" | "zoomOut" | "zoomReset") {
-  const wc = entry(id).view.webContents;
+export function control(id: number, action: "back" | "forward" | "reload" | "hardReload" | "stop" | "devtools" | "zoomIn" | "zoomOut" | "zoomReset", winId?: number) {
+  const wc = entry(id, winId).view.webContents;
   if (action === "back") wc.navigationHistory.goBack();
   else if (action === "forward") wc.navigationHistory.goForward();
   else if (action === "reload") wc.reload();
@@ -387,8 +407,8 @@ export function control(id: number, action: "back" | "forward" | "reload" | "har
 }
 
 /** Emulasi perangkat: lebar/tinggi viewport + user agent mobile; null = kembali normal. */
-export function emulate(id: number, device: { width: number; height: number; mobile: boolean; scale?: number } | null) {
-  const wc = entry(id).view.webContents;
+export function emulate(id: number, device: { width: number; height: number; mobile: boolean; scale?: number } | null, winId?: number) {
+  const wc = entry(id, winId).view.webContents;
   if (!device) {
     wc.disableDeviceEmulation();
     wc.setUserAgent(session.fromPartition("persist:browser").getUserAgent());
@@ -399,8 +419,8 @@ export function emulate(id: number, device: { width: number; height: number; mob
   wc.reload();
 }
 
-export async function screenshot(id: number): Promise<string> {
-  const img = await entry(id).view.webContents.capturePage();
+export async function screenshot(id: number, winId?: number): Promise<string> {
+  const img = await entry(id, winId).view.webContents.capturePage();
   return img.toPNG().toString("base64");
 }
 
@@ -415,9 +435,12 @@ function telemetryOf(e: Entry): BrowserTelemetry {
   };
 }
 
-export function browserTelemetry(id?: string | number): BrowserTelemetry {
+export function browserTelemetry(id?: string | number, winId?: number): BrowserTelemetry {
   const hit = resolveEntry(id);
   if (!hit) return { url: "", title: "", console: [], network: [], inspected: null };
+  if (winId && winId > 0 && hit.entry.ctx?.windowId && hit.entry.ctx.windowId !== winId) {
+    return { url: "", title: "", console: [], network: [], inspected: null };
+  }
   return telemetryOf(hit.entry);
 }
 
@@ -607,10 +630,11 @@ export function browserClearTelemetry(id?: string | number): void {
   });
 }
 
-export function destroyBrowser(id: number) {
+export function destroyBrowser(id: number, winId?: number) {
   const e = views.get(id);
-  views.delete(id);
   if (!e) return;
+  if (winId && winId > 0 && e.ctx?.windowId && e.ctx.windowId !== winId) return;
+  views.delete(id);
   for (const ac of e.dialogs) ac.abort();
   e.dialogs.clear();
   try {

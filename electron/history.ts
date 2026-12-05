@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Ctx } from "./util";
+import { isSensitiveFilePath, type Ctx } from "./util";
 
 const MAX_SNAPSHOTS_PER_FILE = 80;
 const MAX_BYTES_PER_FILE = 24 * 1024 * 1024;
@@ -64,7 +64,10 @@ export function snapshotIn(dir: string, file: string, content: string) {
   }
 }
 
-export const snapshot = (ctx: Ctx, file: string, content: string) => snapshotIn(historyDir(ctx, file), file, content);
+export const snapshot = (ctx: Ctx, file: string, content: string) => {
+  if (isSensitiveFilePath(file)) return;
+  snapshotIn(historyDir(ctx, file), file, content);
+};
 
 export function historyList(ctx: Ctx, file: string): Snapshot[] {
   const out: Snapshot[] = [];

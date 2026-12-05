@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { detectManagedServer, managedById, managedInstalled, MANAGED, TOOL_SERVERS, toolById, toolInstalled } from "./managedServers";
-import { childEnv, findExecutable, killTree, spawnable, type Ctx } from "./util";
+import { childEnv, findExecutable, isTrustedWorkspace, killTree, spawnable, type Ctx } from "./util";
 
 export interface ServerDef {
   id: string;
@@ -123,7 +123,13 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   const key = winId > 0 ? `${serverId}::${root}::w${winId}` : `${serverId}::${root}`;
   let initializationOptions: unknown = undefined;
   if (managed) initializationOptions = managed.init?.(managedInstalled(ctx, managed)?.dir ?? "");
-  if (def?.bundled) initializationOptions = { tsserver: { fallbackPath: bundledPath("bundled-typescript/lib/tsserver.js") }, preferences: { includeCompletionsForModuleExports: true, includeCompletionsWithInsertText: true } };
+  if (def?.bundled) {
+    const bundledTs = bundledPath("bundled-typescript/lib/tsserver.js");
+    initializationOptions = {
+      tsserver: isTrustedWorkspace(ctx, root) ? { fallbackPath: bundledTs } : { path: bundledTs },
+      preferences: { includeCompletionsForModuleExports: true, includeCompletionsWithInsertText: true },
+    };
+  }
   const existing = running.get(key);
   if (existing && existing.proc.exitCode === null && !existing.proc.killed) {
     return { key, initializationOptions, settings };

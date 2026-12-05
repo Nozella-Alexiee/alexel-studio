@@ -5,13 +5,44 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 
 let instance: ReturnType<typeof DOMPurify> | null = null;
+let activeImageBase: string | undefined;
+
+export function sanitizeRemoteNode(node: Element, imageBase?: string): void {
+  if (node.tagName === "A") {
+    node.setAttribute("rel", "noopener noreferrer");
+    return;
+  }
+  if (node.tagName === "IMG") {
+    let src = node.getAttribute("src") ?? "";
+    const alt = node.getAttribute("alt");
+    if (imageBase && src && !/^[a-z][\w+.-]*:/i.test(src) && !src.startsWith("//")) {
+      try {
+        src = new URL(src.replace(/^\.?\//, ""), imageBase).href;
+      } catch {
+        src = "";
+      }
+    }
+    if (!/^(https:\/\/|data:image\/)/i.test(src)) {
+      if (alt) {
+        const em = node.ownerDocument.createElement("em");
+        em.textContent = alt;
+        node.replaceWith(em);
+      } else {
+        node.remove();
+      }
+      return;
+    }
+    node.setAttribute("src", src);
+    node.setAttribute("loading", "lazy");
+    node.setAttribute("referrerpolicy", "no-referrer");
+  }
+}
+
 /** DOMPurify dibuat saat pertama dipakai (modul ini ikut diimpor di lingkungan tanpa `window`, mis. uji). */
 const purifier = () => {
   if (!instance) {
     instance = DOMPurify(window);
-    instance.addHook("afterSanitizeAttributes", (node) => {
-      if (node.tagName === "A") node.setAttribute("rel", "noopener noreferrer");
-    });
+    instance.addHook("afterSanitizeAttributes", (node) => sanitizeRemoteNode(node, activeImageBase));
   }
   return instance;
 };
@@ -23,19 +54,10 @@ const purifier = () => {
  */
 export function renderRemoteMarkdown(text: string, imageBase?: string): string {
   const raw = marked.parse(text, { async: false, gfm: true, breaks: false }) as string;
-  const clean = purifier().sanitize(raw, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "iframe"], FORBID_ATTR: ["style"] });
-  return clean.replace(/<img\b[^>]*>/gi, (tag) => {
-    let src = /\ssrc="([^"]*)"/i.exec(tag)?.[1] ?? "";
-    const alt = /\salt="([^"]*)"/i.exec(tag)?.[1];
-    if (imageBase && src && !/^[a-z][\w+.-]*:/i.test(src) && !src.startsWith("//")) {
-      try {
-        src = new URL(src.replace(/^\.?\//, ""), imageBase).href;
-      } catch {
-        src = "";
-      }
-    }
-    if (!/^(https:\/\/|data:image\/)/i.test(src)) return alt ? `<em>${alt}</em>` : "";
-    const rest = tag.replace(/\ssrc="[^"]*"/i, "").replace(/^<img/i, "").replace(/\/?>$/, "");
-    return `<img src="${src}"${rest} loading="lazy" referrerpolicy="no-referrer">`;
-  });
+  activeImageBase = imageBase;
+  try {
+    return purifier().sanitize(raw, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "iframe"], FORBID_ATTR: ["style"] });
+  } finally {
+    activeImageBase = undefined;
+  }
 }

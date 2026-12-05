@@ -252,19 +252,34 @@ export function getByokPublicConfig(ctx: Ctx) {
   };
 }
 
+function urlOriginOf(raw: string): string {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return raw;
+  }
+}
+
 export function resolveByokProfileAndKey(ctx: Ctx, rawCfg?: Record<string, unknown>): { profile: ByokProfile; apiKey: string | null } {
   const stored = loadByokConfig(ctx);
   const reqId = typeof rawCfg?.profileId === "string" && rawCfg.profileId ? rawCfg.profileId : stored.activeProfileId;
   let profile = stored.profiles.find((p) => p.id === reqId) ?? stored.profiles[0];
+  let targetChanged = false;
   if (rawCfg?.profile && typeof rawCfg.profile === "object") {
     const custom = sanitizeByokProfile(rawCfg.profile as Partial<ByokProfile>);
-    if (custom) profile = custom;
+    if (custom) {
+      const orig = stored.profiles.find((p) => p.id === custom.id);
+      if (!orig || urlOriginOf(orig.baseUrl) !== urlOriginOf(custom.baseUrl)) {
+        targetChanged = true;
+      }
+      profile = custom;
+    }
   }
   const overrideModel = typeof rawCfg?.model === "string" && rawCfg.model && rawCfg.model !== "default" ? rawCfg.model : null;
   if (overrideModel) profile = { ...profile, model: overrideModel };
   const apiKey =
     (typeof rawCfg?.apiKey === "string" && rawCfg.apiKey.trim() ? rawCfg.apiKey.trim() : null) ??
-    getSecret(ctx, secretKey(profile.id));
+    (targetChanged ? null : getSecret(ctx, secretKey(profile.id)));
   return { profile, apiKey };
 }
 
@@ -832,6 +847,13 @@ export function isMcpToolReadOnly(mcpTarget: DiscoveredMcpTool): boolean {
 
 const SHELL_CHAIN_RE = /[;&|`\n\r<>]|\$\(/;
 const TWO_TOKEN_RUNNERS = new Set(["npm", "pnpm", "yarn", "npx", "bun", "git", "cargo", "go", "python", "python3", "pip", "uv", "composer", "php", "docker", "kubectl", "dotnet"]);
+const NEVER_ALWAYS_ALLOW_BINS = new Set([
+  "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh",
+  "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe",
+  "node", "python", "python3", "perl", "ruby", "php", "lua",
+  "curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "socat",
+  "awk", "sed", "find", "xargs", "env", "sudo", "su", "doas", "eval", "exec",
+]);
 
 export function computeAlwaysKey(
   toolName: string,
@@ -858,6 +880,8 @@ export function computeAlwaysKey(
       if ((t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t)) && !isInsideWorkspace(cwd, t)) return null;
     }
     const base = path.basename(tokens[0]).toLowerCase();
+    if (NEVER_ALWAYS_ALLOW_BINS.has(base)) return null;
+    if (tokens.slice(1).some((t) => /^-(c|e|exec|-eval)$/i.test(t))) return null;
     const prefix = TWO_TOKEN_RUNNERS.has(base) && tokens[1] && !tokens[1].startsWith("-") ? `${base} ${tokens[1]}` : base;
     return `Bash:${prefix}`;
   }
@@ -953,7 +977,9 @@ export function checkPermissionPolicy(
   if (toolName === "Read" || toolName === "Glob" || toolName === "Grep") return "allow";
   if (mode === "acceptEdits" && (toolName === "Write" || toolName === "Edit")) return "allow";
   if (mode === "auto") {
-    if (toolName === "Bash") return command && isDangerousCommand(command) ? "ask" : "allow";
+    if (toolName === "Bash") {
+      return !command || isDangerousCommand(command) || computeAlwaysKey("Bash", cwd, null, command) === null ? "ask" : "allow";
+    }
     if (opts?.mcpTarget) return isMcpToolReadOnly(opts.mcpTarget) ? "allow" : "ask";
     return "allow";
   }
@@ -2098,7 +2124,7 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
     let errText = "";
     let pushedAssistantInTurn = false;
     try {
-      const rulesCtx = readProjectRulesContext(sess.cwd);
+      const rulesCtx = readProjectRulesContext(sess.cwd, ctx);
       const mcpDiscovery = await listAllMcpTools(ctx, sess.cwd).catch(() => ({ tools: [], errors: [] }));
       const mcpMap = new Map<string, DiscoveredMcpTool>();
       const mcpSchemas: ToolSchema[] = [];
@@ -2391,7 +2417,7 @@ export async function byokOnce(ctx: Ctx, runId: string, cwd: string, prompt: str
   const ctrl = new AbortController();
   onceControllers.set(runId, ctrl);
   try {
-    const rules = cwd && fs.existsSync(cwd) ? readProjectRulesContext(cwd) : "";
+    const rules = cwd && fs.existsSync(cwd) ? readProjectRulesContext(cwd, ctx) : "";
     return await runCompletionOnce(profile, apiKey, prompt, rules ? [rules] : [], { signal: ctrl.signal });
   } catch (e) {
     if (ctrl.signal.aborted) throw new Error("Dibatalkan.", { cause: e });

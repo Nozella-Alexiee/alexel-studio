@@ -3,7 +3,7 @@
 // plus compact instruction FIM on OpenAI-compatible / OpenRouter, Gemini Flash, and Anthropic Haiku.
 // Instant AbortController cancellation per window/requestId, strict timeout, and overlap/fence cleanup.
 
-import type { Ctx } from "../util";
+import { isSensitiveFilePath, type Ctx } from "../util";
 import {
   hasByokKey,
   isOpenAiReasoningModel,
@@ -176,6 +176,7 @@ async function callOllamaFim(
   const res = await fetch(`${rootUrl}/api/generate`, {
     method: "POST",
     headers,
+    redirect: "error",
     body: JSON.stringify({
       model: profile.model,
       prompt: prefix,
@@ -209,6 +210,7 @@ async function callCodestralFim(
   const res = await fetch(`${profile.baseUrl}/fim/completions`, {
     method: "POST",
     headers,
+    redirect: "error",
     body: JSON.stringify({
       model: profile.model,
       prompt: prefix,
@@ -252,6 +254,7 @@ async function callOpenAiFim(
   const res = await fetch(`${profile.baseUrl}/chat/completions`, {
     method: "POST",
     headers,
+    redirect: "error",
     body: JSON.stringify(body),
     signal,
   });
@@ -280,6 +283,7 @@ async function callGeminiFim(
       "x-goog-api-key": apiKey,
       ...(profile.headers ?? {}),
     },
+    redirect: "error",
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
@@ -322,6 +326,7 @@ async function callAnthropicFim(
       "anthropic-version": "2023-06-01",
       ...(profile.headers ?? {}),
     },
+    redirect: "error",
     body: JSON.stringify({
       model: profile.model,
       max_tokens: maxTokens,
@@ -363,6 +368,9 @@ export function fimCancel(requestId?: string): boolean {
 
 export async function fimComplete(ctx: Ctx, req: FimRequest): Promise<FimResponse> {
   const started = Date.now();
+  if (req.filePath && isSensitiveFilePath(req.filePath)) {
+    return { text: "", provider: "openai", model: "", latencyMs: 0 };
+  }
   const resolved = selectFimProfileAndKey(ctx, req);
   if (!resolved) {
     return { text: "", provider: "openai", model: "", latencyMs: 0 };

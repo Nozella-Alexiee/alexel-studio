@@ -24,7 +24,7 @@ export function PdfViewer({ path }: { path: string }) {
   if (!root || !isInside(root, path)) {
     return <Empty title={tl("PDF di luar folder project")} action={<OpenExternally path={path} />}>{tl("Pratinjau PDF hanya untuk berkas di dalam folder project.")}</Empty>;
   }
-  return <iframe className="pdf-frame" title={path} src={previewUrl(path)} />;
+  return <iframe className="pdf-frame" title={path} src={`${previewUrl(path)}?pdf=1`} />;
 }
 
 const ROW = 16;

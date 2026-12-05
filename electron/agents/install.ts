@@ -8,7 +8,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
 import zlib from "node:zlib";
-import { isWithin, type Ctx } from "../util";
+import { isTrustedExtension, isWithin, type Ctx } from "../util";
 
 const API = "https://open-vsx.org/api";
 
@@ -72,7 +72,7 @@ export function installedAgent(ctx: Ctx, agent: string): InstalledAgent | null {
       const names = fs.readdirSync(extDir);
       if (agent === "claude") {
         for (const n of names) {
-          if (/anthropic\.claude-code/i.test(n)) {
+          if (/^anthropic\.claude-code(?:-|$)/i.test(n) && isTrustedExtension(ctx, n)) {
             const cands = [
               path.join(extDir, n, "ext", "resources", "native-binary", `claude${exeName}`),
               path.join(extDir, n, "resources", "native-binary", `claude${exeName}`),
@@ -86,7 +86,7 @@ export function installedAgent(ctx: Ctx, agent: string): InstalledAgent | null {
         }
       } else if (agent === "codex") {
         for (const n of names) {
-          if (/openai\.chatgpt/i.test(n)) {
+          if (/^openai\.chatgpt(?:-|$)/i.test(n) && isTrustedExtension(ctx, n)) {
             const cands = [
               path.join(extDir, n, "ext", "bin", codexDir(target), `codex${exeName}`),
               path.join(extDir, n, "bin", codexDir(target), `codex${exeName}`),
@@ -125,6 +125,7 @@ export function readZipEntries(fd: number, size: number): ZipEntry[] {
   const cdSize = tail.readUInt32LE(eocd + 12);
   const cdOff = tail.readUInt32LE(eocd + 16);
   if (cdOff === 0xffffffff) throw new Error("Paket zip64 belum didukung.");
+  if (cdOff + cdSize > size || cdSize > 32 * 1024 * 1024) throw new Error("Direktori zip tidak valid.");
   const cd = Buffer.alloc(cdSize);
   fs.readSync(fd, cd, 0, cdSize, cdOff);
   const out: ZipEntry[] = [];
@@ -309,6 +310,7 @@ export function extractTar(buf: Buffer, dest: string, keep: (name: string) => bo
     if (h.every((b) => b === 0)) break;
     const str = (a: number, b: number) => h.subarray(a, b).toString("utf8").replace(/\0.*$/s, "");
     const size = parseInt(str(124, 136).trim() || "0", 8);
+    if (!Number.isFinite(size) || size < 0 || p + 512 + size > buf.length) throw new Error("Entri arsip tar tidak valid.");
     const type = String.fromCharCode(h[156] || 48);
     const prefix = str(345, 500);
     let name = longName ?? (prefix ? `${prefix}/${str(0, 100)}` : str(0, 100));

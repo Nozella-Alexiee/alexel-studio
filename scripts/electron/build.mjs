@@ -1,4 +1,5 @@
 // Bundel main process & preload Electron dengan esbuild ke dist-electron/.
+import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { build, context } from "esbuild";
 
@@ -24,7 +25,8 @@ export const entries = [
 ];
 
 export async function buildAll() {
-  await Promise.all(entries.map((e) => build({ ...shared, ...e, minify: true })));
+  for (const e of entries) fs.rmSync(`${e.outfile}.map`, { force: true });
+  await Promise.all(entries.map((e) => build({ ...shared, ...e, sourcemap: false, minify: true })));
 }
 
 export async function watchAll(onRebuild) {

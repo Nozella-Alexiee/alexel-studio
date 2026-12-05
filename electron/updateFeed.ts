@@ -1,6 +1,8 @@
 // Bagian murni dari pembaruan dalam aplikasi: baca feed `latest*.yml` buatan electron-builder dan
 // pilih berkas pemasang yang cocok dengan OS/arsitektur. Terpisah dari updater.ts supaya bisa diuji.
 
+import { verify } from "node:crypto";
+
 export interface FeedFile {
   url: string;
   sha512: string;
@@ -86,3 +88,14 @@ export function pickInstaller(feed: Feed, o: { platform: NodeJS.Platform; arch: 
 
 /** Nama berkas aman dari URL feed (tanpa direktori), atau null. */
 export const safeName = (url: string): string | null => (/^[\w.+-]+$/.test(url) && !url.includes("..") ? url : null);
+
+/** Verifikasi tanda tangan Ed25519 (base64) atas isi mentah feed `latest*.yml`. */
+export function verifyFeedSignature(rawFeed: string, signatureBase64: string, publicKeyPem: string): boolean {
+  try {
+    const sig = Buffer.from(signatureBase64.trim(), "base64");
+    if (sig.length !== 64) return false;
+    return verify(null, Buffer.from(rawFeed, "utf8"), publicKeyPem, sig);
+  } catch {
+    return false;
+  }
+}

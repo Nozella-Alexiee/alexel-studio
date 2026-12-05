@@ -144,7 +144,7 @@ export async function listPorts(): Promise<ListeningPort[]> {
 }
 
 export function killProcess(pid: number, force: boolean, ownPids: number[] = []) {
-  if (pid <= 1 || pid === process.pid || ownPids.includes(pid)) throw new Error("Proses ini tidak boleh dihentikan.");
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid || ownPids.includes(pid)) throw new Error("Proses ini tidak boleh dihentikan.");
   if (isWin) {
     // Program konsol tidak berhenti tanpa /F; hasilnya dilaporkan, bukan dibuang diam-diam.
     return runCapture("taskkill", ["/pid", String(pid), "/T", "/F"], { timeoutMs: 5000 }).then((r) => {

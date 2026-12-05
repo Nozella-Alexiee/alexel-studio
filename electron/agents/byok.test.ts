@@ -38,6 +38,7 @@ const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os
 function makeEnv() {
   const userData = tmp("ud");
   const root = tmp("proj");
+  fs.writeFileSync(path.join(userData, "settings.json"), JSON.stringify({ trustedFolders: [root] }));
   const events: { event: string; payload: unknown }[] = [];
   const baseCtx: Ctx = {
     userData,

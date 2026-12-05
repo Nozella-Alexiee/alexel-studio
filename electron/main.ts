@@ -26,10 +26,10 @@ import { extAsset } from "./extensions";
 import { clearPreview, resolvePreview } from "./preview";
 import { killAllPtys, ptyKillWindow } from "./pty";
 import { migrateOldData } from "./store";
-import { warmPath, type Ctx } from "./util";
+import { setAppPackaged, warmPath, type Ctx } from "./util";
 import { unwatch, unwatchAll } from "./watcher";
 
-const DEV_URL = process.env.VITE_DEV_SERVER_URL;
+const DEV_URL = !app.isPackaged ? process.env.VITE_DEV_SERVER_URL : undefined;
 const APP_ORIGIN = "app://nozel";
 const RENDERER_DIR = path.join(__dirname, "..", "dist");
 
@@ -213,17 +213,31 @@ if (SMOKE && process.env.NOZEL_SMOKE_SHOTS) {
   };
 }
 
-function isTrustedSender(url: string) {
-  return url.startsWith(APP_ORIGIN + "/") || (!!DEV_URL && url.startsWith(DEV_URL));
+function isTrustedSender(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.origin === APP_ORIGIN) return true;
+    if (DEV_URL && !app.isPackaged) return u.origin === new URL(DEV_URL).origin;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 ipcMain.handle("nozel:invoke", async (e, cmd: string, args: Record<string, unknown>) => {
-  if (!e.senderFrame || !isTrustedSender(e.senderFrame.url)) return { ok: false, error: "Pengirim tidak dipercaya." };
+  if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame || !isTrustedSender(e.senderFrame.url)) {
+    return { ok: false, error: "Pengirim tidak dipercaya." };
+  }
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || !byWindow.has(win)) return { ok: false, error: "Jendela tidak dikenal." };
+  if (args != null && (typeof args !== "object" || Array.isArray(args))) {
+    return { ok: false, error: "Argumen IPC tidak valid." };
+  }
   // Hanya command milik objek itu sendiri: nama seperti "constructor"/"toString" tidak boleh lolos ke prototipe.
   const h = typeof cmd === "string" && Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
   if (!h) return { ok: false, error: `Command tidak dikenal: ${cmd}` };
   try {
-    const value = await h(args ?? {}, BrowserWindow.fromWebContents(e.sender));
+    const value = await h(args ?? {}, win);
     return { ok: true, value: value === undefined ? null : CONTENT_CMDS.has(cmd) ? value : toUiPaths(value) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -244,6 +258,7 @@ function serveApp() {
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(RENDERER_DIR, "index.html");
     const res = await net.fetch(pathToFileURL(file).toString());
     const headers = new Headers(res.headers);
+    headers.set("X-Content-Type-Options", "nosniff");
     if (file.endsWith(".html")) headers.set("Content-Security-Policy", CSP);
     return new Response(res.body, { status: res.status, headers });
   });
@@ -277,8 +292,9 @@ function serveApp() {
       headers: {
         "Content-Type": r.mime,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
         "Access-Control-Allow-Origin": "*",
-        ...(r.csp ? { "Content-Security-Policy": "default-src * nozelweb: data: blob: 'unsafe-inline' 'unsafe-eval'" } : {}),
+        ...(r.csp ? { "Content-Security-Policy": "default-src 'self' nozelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; object-src 'none'" } : {}),
       },
     });
   });
@@ -291,15 +307,20 @@ function serveApp() {
     }
     const m = /^w(\d+)$/.exec(u.host);
     const winId = m ? Number(m[1]) : 0;
-    const r = resolvePreview(u.pathname, winId);
+    const r = resolvePreview(u.pathname, winId, { pdfMode: u.searchParams.get("pdf") === "1" });
+    const previewCsp =
+      r.mime === "application/pdf"
+        ? "default-src 'self' blob:; object-src 'self'"
+        : "default-src 'self' data: blob: http://localhost:* http://127.0.0.1:* 'unsafe-inline'; object-src 'none'";
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), {
       status: r.status,
       headers: {
         "Content-Type": r.mime,
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
         // Iframe pratinjau ber-sandbox (origin "null"); script type=module & crossorigin butuh izin CORS.
         "Access-Control-Allow-Origin": "*",
-        "Content-Security-Policy": "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'",
+        "Content-Security-Policy": previewCsp,
       },
     });
   });
@@ -444,14 +465,30 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     if (d.isMainFrame && !d.isSameDocument) stopWindowProcesses(wCtx, false);
   });
   wc.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) void shell.openExternal(url);
+    try {
+      const u = new URL(url);
+      if (u.protocol === "https:" || u.protocol === "http:") void shell.openExternal(url);
+    } catch {
+      /* URL tidak valid */
+    }
     return { action: "deny" };
   });
   wc.on("will-navigate", (e, url) => {
     if (!isTrustedSender(url)) {
       e.preventDefault();
-      if (/^https?:/i.test(url)) void shell.openExternal(url);
+      try {
+        const u = new URL(url);
+        if (u.protocol === "https:" || u.protocol === "http:") void shell.openExternal(url);
+      } catch {
+        /* URL tidak valid */
+      }
     }
+  });
+  wc.on("will-redirect", (e, url) => {
+    if (!isTrustedSender(url)) e.preventDefault();
+  });
+  wc.on("will-attach-webview", (e) => {
+    e.preventDefault();
   });
   // Menu klik kanan bawaan untuk kolom teks, terminal, dan teks terseleksi. Editor & Explorer
   // memakai menu sendiri dari renderer (yang memanggil preventDefault, jadi event ini tidak muncul).
@@ -617,9 +654,15 @@ app.on("activate", () => {
 });
 
 app.whenReady().then(() => {
+  setAppPackaged(app.isPackaged);
   warmPath();
   if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(defaultCtx, app.getPath("appData"));
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "clipboard-sanitized-write"));
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) =>
+    cb(permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || ""))
+  );
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin) =>
+    permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || origin || "")
+  );
   serveApp();
   buildMenu();
   const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && fs.existsSync(a));

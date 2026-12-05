@@ -8,7 +8,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import WebSocket from "ws";
-import { childEnv, findExecutable, isWin, killTree, spawnable, type Ctx } from "./util";
+import { childEnv, findExecutable, isTrustedWorkspace, isWin, killTree, spawnable, type Ctx } from "./util";
 
 interface Server {
   root: string;
@@ -33,13 +33,15 @@ interface Kernel {
 const servers = new Map<string, Server>();
 const kernels = new Map<string, Kernel>();
 
-/** Cari `jupyter`: setelan pengguna, venv project, lalu PATH. */
-export function findJupyter(root: string, configured?: string | null): string | null {
+/** Cari `jupyter`: setelan pengguna, venv project (hanya workspace tepercaya), lalu PATH. */
+export function findJupyter(root: string, configured?: string | null, ctx?: Ctx): string | null {
   if (configured && fs.existsSync(configured)) return configured;
-  const bin = isWin ? path.join("Scripts", "jupyter.exe") : path.join("bin", "jupyter");
-  for (const v of [".venv", "venv", "env", ".env-py"]) {
-    const p = path.join(root, v, bin);
-    if (fs.existsSync(p)) return p;
+  if (!ctx || isTrustedWorkspace(ctx, root)) {
+    const bin = isWin ? path.join("Scripts", "jupyter.exe") : path.join("bin", "jupyter");
+    for (const v of [".venv", "venv", "env", ".env-py"]) {
+      const p = path.join(root, v, bin);
+      if (fs.existsSync(p)) return p;
+    }
   }
   return findExecutable("jupyter");
 }
@@ -59,7 +61,7 @@ function freePort(): Promise<number> {
 /** Server yang sedang dinyalakan per root: panggilan bersamaan (daftar kernel + mulai kernel) memakai satu proses. */
 const starting = new Map<string, Promise<Server>>();
 
-async function startServer(root: string, configured?: string | null): Promise<Server> {
+async function startServer(root: string, configured?: string | null, ctx?: Ctx): Promise<Server> {
   const cur = servers.get(root);
   if (cur && cur.proc.exitCode === null) {
     await cur.ready;
@@ -67,18 +69,19 @@ async function startServer(root: string, configured?: string | null): Promise<Se
   }
   const pending = starting.get(root);
   if (pending) return pending;
-  const p = launchServer(root, configured).finally(() => starting.delete(root));
+  const p = launchServer(root, configured, ctx).finally(() => starting.delete(root));
   starting.set(root, p);
   return p;
 }
 
-async function launchServer(root: string, configured?: string | null): Promise<Server> {
-  const exe = findJupyter(root, configured);
+async function launchServer(root: string, configured?: string | null, ctx?: Ctx): Promise<Server> {
+  const exe = findJupyter(root, configured, ctx);
   if (!exe) throw new Error("JUPYTER_MISSING");
   const port = await freePort();
   const token = randomBytes(24).toString("hex");
   // Windows: jupyter bisa berupa shim .cmd (conda/pipx) yang tidak bisa di-spawn langsung.
-  const sp = spawnable(exe, ["server", "--no-browser", `--port=${port}`, "--ip=127.0.0.1", `--ServerApp.root_dir=${root}`, `--IdentityProvider.token=${token}`, "--ServerApp.disable_check_xsrf=True", "--ServerApp.port_retries=0"]);
+  // Token dikirim lewat env `JUPYTER_TOKEN` agar tidak terlihat di daftar argumen proses OS.
+  const sp = spawnable(exe, ["server", "--no-browser", `--port=${port}`, "--ip=127.0.0.1", `--ServerApp.root_dir=${root}`, "--ServerApp.port_retries=0"]);
   const proc = spawn(sp.cmd, sp.args, { cwd: root, env: childEnv({ JUPYTER_TOKEN: token }), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
   const s: Server = { root, proc, port, token, log: "", ready: Promise.resolve() };
   const onData = (d: Buffer) => (s.log = (s.log + d.toString()).slice(-8000));
@@ -126,8 +129,8 @@ async function api<T>(s: Server, method: string, p: string, body?: unknown): Pro
   return (t ? JSON.parse(t) : null) as T;
 }
 
-export async function kernelSpecs(root: string, configured?: string | null): Promise<{ default: string; specs: { name: string; display: string; language: string }[] }> {
-  const s = await startServer(root, configured);
+export async function kernelSpecs(root: string, configured?: string | null, ctx?: Ctx): Promise<{ default: string; specs: { name: string; display: string; language: string }[] }> {
+  const s = await startServer(root, configured, ctx);
   const r = await api<{ default: string; kernelspecs: Record<string, { name: string; spec: { display_name: string; language: string } }> }>(s, "GET", "/api/kernelspecs");
   return { default: r.default, specs: Object.values(r.kernelspecs).map((k) => ({ name: k.name, display: k.spec.display_name, language: k.spec.language })) };
 }
@@ -138,7 +141,7 @@ function msg(session: string, type: string, content: unknown, channel = "shell")
 
 /** Buat kernel; kembalikan id. Output sel dikirim lewat event. */
 export async function startKernel(ctx: Ctx, root: string, name: string | null, configured?: string | null): Promise<{ id: string; name: string }> {
-  const s = await startServer(root, configured);
+  const s = await startServer(root, configured, ctx);
   const k = await api<{ id: string; name: string }>(s, "POST", "/api/kernels", name ? { name } : {});
   const session = randomUUID();
   const ws = new WebSocket(`ws://127.0.0.1:${s.port}/api/kernels/${k.id}/channels?session_id=${session}`, { headers: { Authorization: `token ${s.token}` } });

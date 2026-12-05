@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { gitEnv, isWithin, resolveRealPath, runCapture, type Captured, type Ctx } from "./util";
+import { gitEnv, isRealPathWithin, isWithin, resolveRealPath, runCapture, type Captured, type Ctx } from "./util";
 
 const SHORT = 15_000;
 const NETWORK = 90_000;
@@ -37,7 +37,16 @@ function orErr(c: Captured, what: string): string {
 }
 
 export async function git(dir: string, args: string[], what: string, timeoutMs = SHORT): Promise<string> {
-  return orErr(await runCapture("git", args, { cwd: dir, env: gitEnv(), timeoutMs }), what);
+  const hookOff = process.platform === "win32" ? "NUL" : "/dev/null";
+  const safeArgs = [
+    "-c", "core.fsmonitor=false",
+    "-c", `core.hooksPath=${hookOff}`,
+    "-c", "diff.external=",
+    "-c", "core.pager=cat",
+    "-c", "protocol.ext.allow=never",
+    ...args,
+  ];
+  return orErr(await runCapture("git", safeArgs, { cwd: dir, env: gitEnv(), timeoutMs }), what);
 }
 
 /** Parse `git status --porcelain=v1 -b -z`. */
@@ -121,7 +130,9 @@ export async function gitDiscard(ctx: Ctx, dir: string, paths: string[], untrack
     const clean = u.replace(/[\\/]+$/, "");
     if (!clean) continue;
     const p = path.resolve(dir, clean);
-    if (isWithin(dir, p) && fs.lstatSync(p, { throwIfNoEntry: false })) await ctx.trash(p);
+    if (isWithin(dir, p, false) && isRealPathWithin(dir, path.dirname(p), true) && fs.lstatSync(p, { throwIfNoEntry: false })) {
+      await ctx.trash(p);
+    }
   }
 }
 
@@ -149,7 +160,8 @@ export async function gitPush(dir: string): Promise<string> {
     const remotes = (await git(dir, ["remote"], "remote")).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const remote = remotes.includes("origin") ? "origin" : remotes[0];
     if (!remote) throw new Error("Repo ini belum punya remote. Tambahkan dulu: git remote add origin <url>");
-    r = await runCapture("git", ["push", "-u", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    if (remote.startsWith("-")) throw new Error("Nama remote tidak valid.");
+    r = await runCapture("git", ["push", "-u", "--", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
   }
   orErr(r, "Push");
   return (r.stdout + r.stderr).trim();
@@ -295,7 +307,7 @@ export const gitIndex = gitShowIndex;
 
 export async function gitDiffFile(dir: string, file: string, staged: boolean) {
   if (!file || /[\\/]$/.test(file)) return "";
-  return git(dir, ["diff", "--no-color", ...(staged ? ["--cached"] : []), "--", file], "git diff");
+  return git(dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(staged ? ["--cached"] : []), "--", file], "git diff");
 }
 
 /** Git Bot: commit HANYA berkas yang baru disimpan, lalu (opsional) push. */
@@ -344,8 +356,8 @@ export async function gitCommitContext(dir: string): Promise<{ staged: boolean; 
         const abs = path.resolve(dir, rel);
         if (!isWithin(dir, abs, false)) continue;
         try {
-          const st = fs.statSync(abs);
-          if (!st.isFile() || st.size === 0 || st.size > 64 * 1024) continue;
+          const st = fs.lstatSync(abs);
+          if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > 64 * 1024) continue;
           const buf = fs.readFileSync(abs);
           if (buf.subarray(0, 4000).includes(0)) continue;
           const text = buf.toString("utf8").slice(0, 4000);
@@ -397,7 +409,8 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
     const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
     if (!branch || branch === "HEAD") throw new Error(`Commit ${short} dibuat, tapi push gagal: HEAD terlepas (detached HEAD).`);
     const remote = remotes.includes("origin") ? "origin" : remotes[0];
-    r = await runCapture("git", ["push", "-u", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    if (remote.startsWith("-")) throw new Error("Nama remote tidak valid.");
+    r = await runCapture("git", ["push", "-u", "--", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
   }
   if (!r.success) throw new Error(`Commit ${short} dibuat, tapi push gagal: ${(r.stderr.trim() || r.stdout.trim())}`);
   return `Commit ${short} dan push berhasil`;

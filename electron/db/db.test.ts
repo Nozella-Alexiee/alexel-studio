@@ -121,7 +121,7 @@ describe("mongo & redis parsing", () => {
 describe("sslVerify Postgres & guard read-only pra-eksekusi", () => {
   it("postgresSslConfig menghormati sslVerify dan sslCa", () => {
     expect(DB.postgresSslConfig({ ssl: false })).toBeUndefined();
-    expect(DB.postgresSslConfig({ ssl: true })).toEqual({ rejectUnauthorized: false });
+    expect(DB.postgresSslConfig({ ssl: true })).toEqual({ rejectUnauthorized: true });
     expect(DB.postgresSslConfig({ ssl: true, sslVerify: false })).toEqual({ rejectUnauthorized: false });
     expect(DB.postgresSslConfig({ ssl: true, sslVerify: true })).toEqual({ rejectUnauthorized: true });
     expect(DB.postgresSslConfig({ ssl: true, sslVerify: true, sslCa: "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----" })).toEqual({

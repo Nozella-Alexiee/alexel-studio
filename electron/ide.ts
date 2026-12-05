@@ -5,7 +5,7 @@
 //
 // Hanya mendengarkan 127.0.0.1, wajib header token acak, token baru tiap aplikasi dijalankan.
 
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -121,8 +121,16 @@ export class IdeServer {
     });
     const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has("mcp") ? "mcp" : false) });
     server.on("upgrade", (req, socket, head) => {
-      const given = req.headers["x-claude-code-ide-authorization"];
-      if (given !== this.token) {
+      if (req.headers.origin) {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const raw = req.headers["x-claude-code-ide-authorization"];
+      const given = typeof raw === "string" ? raw : "";
+      const a = Buffer.from(given, "utf8");
+      const b = Buffer.from(this.token, "utf8");
+      if (!this.token || a.length !== b.length || !timingSafeEqual(a, b)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
         socket.destroy();
         return;
@@ -146,6 +154,11 @@ export class IdeServer {
       fs.mkdirSync(lockDir(), { recursive: true, mode: 0o700 });
       this.lockFile = path.join(lockDir(), `${this.port}.lock`);
       fs.writeFileSync(this.lockFile, JSON.stringify({ pid: process.pid, workspaceFolders: this.folders, ideName: "Alexel Studio", transport: "ws", runningInWindows: process.platform === "win32", authToken: this.token }), { mode: 0o600 });
+      try {
+        fs.chmodSync(this.lockFile, 0o600);
+      } catch {
+        /* abaikan di platform tanpa chmod POSIX */
+      }
     } catch (e) {
       console.warn("Gagal menulis lockfile IDE", e);
     }

@@ -123,7 +123,7 @@ function fullUrl(c: DbConnection, password: string | null): string {
 
 export function postgresSslConfig(c: Pick<DbConnection, "ssl" | "sslVerify" | "sslCa">): { rejectUnauthorized: boolean; ca?: string } | undefined {
   if (!c.ssl) return undefined;
-  const rejectUnauthorized = c.sslVerify === true;
+  const rejectUnauthorized = c.sslVerify !== false;
   let ca: string | undefined;
   if (c.sslCa?.trim()) {
     ca = c.sslCa.trim().startsWith("-----BEGIN ") ? c.sslCa : fs.readFileSync(c.sslCa, "utf8");
@@ -145,7 +145,7 @@ async function makeDriver(ctx: Ctx, c: DbConnection, opts?: { password?: string 
     case "mysql": {
       const { mysqlDriver } = await import("./drivers/mysql");
       const conf = c.url ? { uri: fullUrl(c, pw) } : { host: c.host || "localhost", port: c.port || 3306, user: c.user, password: pw ?? undefined, database: c.database };
-      return mysqlDriver({ ...conf, ...(c.ssl ? { ssl: {} } : {}) }, ro, onError);
+      return mysqlDriver({ ...conf, ...(c.ssl ? { ssl: { rejectUnauthorized: c.sslVerify !== false } } : {}) }, ro, onError);
     }
     case "sqlite": {
       const { sqliteDriver } = await import("./drivers/sqlite");
@@ -199,10 +199,25 @@ async function driverFor(ctx: Ctx, id: string): Promise<Driver> {
 }
 
 /** Uji profil (tersimpan atau belum) tanpa menyimpannya; kembalikan versi server. */
+function urlOriginKey(raw?: string | null): string {
+  if (!raw) return "";
+  try {
+    const u = new URL(raw);
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return raw;
+  }
+}
+
 export async function testConnection(ctx: Ctx, input: Partial<DbConnection> & { password?: string }): Promise<string> {
   const base = input.id ? listConnections(ctx).find((c) => c.id === input.id) : undefined;
   let c = { ...base, ...input, id: input.id ?? "__test__" } as DbConnection;
-  let pw = input.password ?? (base ? getSecret(ctx, secretKey(base.id)) : null);
+  const hostChanged = !!base && (
+    (input.host !== undefined && input.host !== base.host) ||
+    (input.port !== undefined && input.port !== base.port) ||
+    (input.url !== undefined && urlOriginKey(input.url) !== urlOriginKey(base.url))
+  );
+  let pw = input.password ?? (base && !hostChanged ? getSecret(ctx, secretKey(base.id)) : null);
   if (c.url) {
     const s = splitUrlPassword(c.url);
     c = { ...c, url: s.url };
