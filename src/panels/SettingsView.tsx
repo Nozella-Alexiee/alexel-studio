@@ -7,10 +7,10 @@ import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
 import { confirmDialog, isSaver, toastOnError, useStore, type Settings } from "../state/store";
-import { detectAgent, selectAgent } from "../claude/claude";
+import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
 import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
 import { isMac } from "../lib/ipc";
-import { EFFORTS, modelChoices, PERM_MODES } from "../claude/options";
+import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
 import { tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
 
@@ -244,9 +244,55 @@ export default function SettingsView() {
   const claude = useStore((st) => st.claude);
   const agentStatus = useStore((st) => st.agentStatus);
   const models = useStore((st) => st.claudeModels);
+  const modelsByAgent = useAgentSessions((st) => st.modelsByAgent);
+  const activeTabAgent = useAgentSessions((st) => st.tabs.find((t) => t.key === st.activeTabKey)?.agent);
   const activeAgentInfo = agentInfo(s.agent);
   const activeAgentStatus = agentStatus[s.agent] ?? (s.agent === "claude" ? claude : null);
+  const isClaudeAgent = s.agent === "claude";
+  const agentPref = s.agentPrefs[s.agent] ?? {};
+  const rawAgentModels = modelsByAgent[s.agent as ActiveAgentId] ?? (activeTabAgent === s.agent ? models : []);
+  const agentModelChoices = isClaudeAgent
+    ? modelChoices(rawAgentModels)
+    : [{ value: "default", displayName: tl("Bawaan"), description: tl("Model bawaan agen") }, ...rawAgentModels.filter((m) => m.value !== "default")];
+  const savedAgentModel = isClaudeAgent ? s.claudeModel : (agentPref.model ?? "default");
+  const agentModelValue = agentModelChoices.some((m) => m.value === savedAgentModel) ? savedAgentModel : "default";
+  const selectedAgentModelObj = selectedModel(rawAgentModels, agentModelValue);
+  const agentEffortLevels = activeAgentInfo.caps.effort
+    ? effortLevelsFor(s.agent, selectedAgentModelObj, activeAgentStatus?.efforts)
+    : null;
+  const agentEffortOptions = agentEffortLevels
+    ? [EFFORTS[0], ...agentEffortLevels.map((id) => ({ id, label: effortLabel(id) }))]
+    : [EFFORTS[0]];
+  const savedAgentEffort = isClaudeAgent ? s.claudeEffort : (agentPref.effort ?? "auto");
+  const agentEffortValue = agentEffortOptions.some((e) => e.id === savedAgentEffort) ? savedAgentEffort : "auto";
+  const agentModeChoices = isClaudeAgent ? PERM_MODES : activeAgentInfo.caps.modes;
+  const savedAgentMode = isClaudeAgent ? s.claudeMode : (agentPref.mode ?? agentModeChoices[0]?.id ?? "default");
+  const agentModeValue = agentModeChoices.some((m) => m.id === savedAgentMode) ? savedAgentMode : (agentModeChoices[0]?.id ?? "default");
   const set = (p: Partial<Settings>) => A.updateSettings(p);
+  const setAgentModel = (nextModel: string) => {
+    const nextLevels = activeAgentInfo.caps.effort
+      ? effortLevelsFor(s.agent, selectedModel(rawAgentModels, nextModel), activeAgentStatus?.efforts)
+      : null;
+    const resetEffort = savedAgentEffort !== "auto" && (nextLevels === null || !nextLevels.includes(savedAgentEffort));
+    if (isClaudeAgent) {
+      set({ claudeModel: nextModel, ...(resetEffort ? { claudeEffort: "auto" } : {}) });
+    } else {
+      set({
+        agentPrefs: {
+          ...s.agentPrefs,
+          [s.agent]: { ...agentPref, model: nextModel, ...(resetEffort ? { effort: "auto" } : {}) },
+        },
+      });
+    }
+  };
+  const setAgentEffort = (nextEffort: string) => {
+    if (isClaudeAgent) set({ claudeEffort: nextEffort });
+    else set({ agentPrefs: { ...s.agentPrefs, [s.agent]: { ...agentPref, effort: nextEffort } } });
+  };
+  const setAgentMode = (nextMode: string) => {
+    if (isClaudeAgent) set({ claudeMode: nextMode as Settings["claudeMode"] });
+    else set({ agentPrefs: { ...s.agentPrefs, [s.agent]: { ...agentPref, mode: nextMode } } });
+  };
   const [q, setQ] = useState("");
   const [noHits, setNoHits] = useState(false);
   const rootEl = useRef<HTMLDivElement>(null);
@@ -510,27 +556,31 @@ export default function SettingsView() {
           />
         </Row>
         <h3 className="set-sub">{tl("Opsi model & izin (bawaan)")}</h3>
-        <Row label={tl("Mode izin bawaan")} hint={PERM_MODES.find((m) => m.id === s.claudeMode)?.hint}>
-          <Segmented label={tl("Mode izin")} value={s.claudeMode} onChange={(v) => set({ claudeMode: v })} options={PERM_MODES.map((m) => ({ id: m.id, label: m.label }))} />
-        </Row>
+        {agentModeChoices.length > 0 && (
+          <Row label={tl("Mode izin bawaan")} hint={agentModeChoices.find((m) => m.id === agentModeValue)?.hint}>
+            <Segmented label={tl("Mode izin")} value={agentModeValue} onChange={setAgentMode} options={agentModeChoices.map((m) => ({ id: m.id, label: m.label }))} />
+          </Row>
+        )}
         <Row label={tl("Model bawaan")} hint={tl("Bisa diganti per percakapan dari bawah kotak pesan.")}>
-          <select className="input select" value={s.claudeModel} onChange={(e) => set({ claudeModel: e.target.value })} aria-label={tl("Model bawaan")}>
-            {modelChoices(models).map((m) => (
+          <select className="input select" value={agentModelValue} onChange={(e) => setAgentModel(e.target.value)} aria-label={tl("Model bawaan")}>
+            {agentModelChoices.map((m) => (
               <option key={m.value} value={m.value}>
                 {m.displayName}
               </option>
             ))}
           </select>
         </Row>
-        <Row label={tl("Effort bawaan")} hint={tl("Effort lebih tinggi = berpikir lebih lama dan lebih teliti.")}>
-          <select className="input select" value={s.claudeEffort} onChange={(e) => set({ claudeEffort: e.target.value })} aria-label={tl("Effort bawaan")}>
-            {EFFORTS.filter((e) => ["auto", "low", "medium", "high", "xhigh", "max"].includes(e.id)).map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.label}
-              </option>
-            ))}
-          </select>
-        </Row>
+        {agentEffortLevels !== null && (
+          <Row label={tl("Effort bawaan")} hint={tl("Effort lebih tinggi = berpikir lebih lama dan lebih teliti.")}>
+            <select className="input select" value={agentEffortValue} onChange={(e) => setAgentEffort(e.target.value)} aria-label={tl("Effort bawaan")}>
+              {agentEffortOptions.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.label}
+                </option>
+              ))}
+            </select>
+          </Row>
+        )}
       </section>
 
       <LanguageServers />

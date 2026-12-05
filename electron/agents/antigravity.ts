@@ -22,16 +22,93 @@ export function findAgy(): string | null {
 export const AUTH_RE = /not authenticated|authentication (required|expired|failed)|not logged in|log(?:ged)? ?in (required|first)|please (log ?in|sign ?in)|interactive (oauth|login)|no controlling terminal|open the following url|enter the authorization code|verify your account|silent auth failed/i;
 export const isAuthText = (t: string) => AUTH_RE.test(t);
 
+export interface AgyModel {
+  value: string;
+  displayName: string;
+  isDefault?: boolean;
+  supportsEffort: boolean;
+  supportedEffortLevels: string[];
+}
+
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_SUFFIX_RE = /^(.+)-(low|medium|high|xhigh|max)$/i;
+const DISPLAY_EFFORT_RE = /\s*\((Low|Medium|High|XHigh|Max)\)\s*$/i;
+const ESC = String.fromCharCode(27);
+const BEL = String.fromCharCode(7);
+const ANSI_RE = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}]*(?:${BEL}|${ESC}\\\\))`, "g");
+
 /** Run headless terakhir gagal karena belum masuk. Dihapus saat `agy models` berhasil lagi. */
 let authFailed = false;
-let lastModels: { value: string; displayName: string }[] = [];
+let lastModels: AgyModel[] = [];
+const modelEfforts = new Map<string, string[]>();
+let inflightWarm: Promise<AgyModel[]> | null = null;
 
-function parseModels(out: string): { value: string; displayName: string }[] {
-  return out
-    .split("\n")
-    .map((l) => l.split("\t"))
-    .filter((p) => p.length >= 2 && /^[\w.-]+$/.test(p[0].trim()))
-    .map(([id, name]) => ({ value: id.trim(), displayName: name.trim() }));
+function setLastModels(models: AgyModel[]) {
+  lastModels = models;
+  modelEfforts.clear();
+  for (const m of models) {
+    modelEfforts.set(m.value, m.supportsEffort ? [...m.supportedEffortLevels] : []);
+  }
+}
+
+/** Kelompokkan model `agy models` yang berakhiran `-low|-medium|-high|-xhigh|-max` per model dasar. */
+export function groupAgyModels(raw: { id: string; name: string }[]): AgyModel[] {
+  const orderedKeys: string[] = [];
+  const grouped = new Map<string, { displayName: string; supportsEffort: boolean; efforts: Set<string> }>();
+
+  for (const item of raw) {
+    const id = item.id.trim();
+    const name = item.name.trim();
+    if (!id || !name) continue;
+    const match = EFFORT_SUFFIX_RE.exec(id);
+    if (match) {
+      const baseId = match[1];
+      const level = match[2].toLowerCase();
+      const baseDisplay = name.replace(DISPLAY_EFFORT_RE, "").trim() || baseId;
+      let entry = grouped.get(baseId);
+      if (!entry) {
+        entry = { displayName: baseDisplay, supportsEffort: true, efforts: new Set() };
+        grouped.set(baseId, entry);
+        orderedKeys.push(baseId);
+      } else {
+        entry.supportsEffort = true;
+      }
+      entry.efforts.add(level);
+    } else {
+      if (!grouped.has(id)) {
+        grouped.set(id, { displayName: name, supportsEffort: false, efforts: new Set() });
+        orderedKeys.push(id);
+      }
+    }
+  }
+
+  const models: AgyModel[] = orderedKeys.map((key) => {
+    const entry = grouped.get(key)!;
+    const levels = entry.supportsEffort ? EFFORT_ORDER.filter((l) => entry.efforts.has(l)) : [];
+    return {
+      value: key,
+      displayName: entry.displayName,
+      supportsEffort: entry.supportsEffort,
+      supportedEffortLevels: levels,
+    };
+  });
+
+  const def = models.find((m) => m.value === "gemini-4-hydrogen") ?? models.find((m) => m.supportsEffort) ?? models[0];
+  if (def) def.isDefault = true;
+  return models;
+}
+
+export function parseModels(out: string): AgyModel[] {
+  const cleaned = out.replace(ANSI_RE, "");
+  const raw: { id: string; name: string }[] = [];
+  for (const line of cleaned.split(/[\r\n]+/)) {
+    const parts = line.split("\t");
+    if (parts.length < 2) continue;
+    const id = parts[0].trim();
+    const name = parts.slice(1).join("\t").trim();
+    if (id && name && /^[\w.-]+$/.test(id)) raw.push({ id, name });
+  }
+  return groupAgyModels(raw);
 }
 
 /**
@@ -52,7 +129,7 @@ export async function agyStatusFor(p: string | null): Promise<AgentStatus> {
   if (m?.success) {
     const models = parseModels(m.stdout);
     if (models.length) {
-      lastModels = models;
+      setLastModels(models);
       authFailed = false;
       loggedIn = true;
     }
@@ -64,12 +141,17 @@ export async function agyStatusFor(p: string | null): Promise<AgentStatus> {
   return { installed: true, path: p, version, loggedIn, source: "system", error: null };
 }
 
-/** Daftar model dari `agy models` (id<TAB>nama). */
-export async function agyModels(bin: string): Promise<{ value: string; displayName: string }[]> {
-  const r = await runCapture(bin, ["models"], { timeoutMs: 30_000 }).catch(() => null);
+/** Daftar model dari `agy models` (id<TAB>nama), sudah dikelompokkan per model dasar. */
+export async function agyModels(bin?: string | null): Promise<AgyModel[]> {
+  const p = bin ?? findAgy();
+  if (!p) return [];
+  const r = await runCapture(p, ["models"], { timeoutMs: 30_000 }).catch(() => null);
   if (!r?.success) return [];
   const models = parseModels(r.stdout);
-  if (models.length) lastModels = models;
+  if (models.length) {
+    setLastModels(models);
+    authFailed = false;
+  }
   return models;
 }
 
@@ -120,11 +202,45 @@ function sanitize(raw: Record<string, unknown>): Cfg {
   };
 }
 
-export function agyArgs(cfg: Cfg): string[] {
+export function agyArgs(cfg: Cfg, catalog: readonly AgyModel[] = lastModels): string[] {
   const a = ["--input-format", "stream-json", "--output-format", "stream-json"];
   if (cfg.mode !== "strict") a.push("--mode", cfg.mode);
-  if (cfg.model) a.push("--model", cfg.model);
-  if (cfg.effort) a.push("--effort", cfg.effort);
+
+  const findModel = (id: string) => catalog.find((m) => m.value === id);
+  const defaultModelEntry = () => catalog.find((m) => m.isDefault) ?? catalog.find((m) => m.supportsEffort) ?? catalog[0];
+
+  let resolvedModel = cfg.model;
+  let resolvedEffort = cfg.effort;
+
+  if (resolvedModel) {
+    const suffixMatch = EFFORT_SUFFIX_RE.exec(resolvedModel);
+    if (suffixMatch) {
+      const base = suffixMatch[1];
+      const baseEntry = findModel(base);
+      if (resolvedEffort) {
+        if (baseEntry && baseEntry.supportsEffort && baseEntry.supportedEffortLevels.includes(resolvedEffort)) {
+          resolvedModel = base;
+        } else {
+          resolvedEffort = null;
+        }
+      }
+    } else {
+      const entry = findModel(resolvedModel);
+      if ((entry && !entry.supportsEffort) || /orchestrator/i.test(resolvedModel)) {
+        resolvedEffort = null;
+      } else if (resolvedEffort && entry && !entry.supportedEffortLevels.includes(resolvedEffort)) {
+        resolvedEffort = null;
+      }
+    }
+  } else if (resolvedEffort) {
+    const def = defaultModelEntry();
+    if (def && (!def.supportsEffort || !def.supportedEffortLevels.includes(resolvedEffort))) {
+      resolvedEffort = null;
+    }
+  }
+
+  if (resolvedModel) a.push("--model", resolvedModel);
+  if (resolvedEffort) a.push("--effort", resolvedEffort);
   if (cfg.resume) a.push("--conversation", cfg.resume);
   // Mode print tanpa prompt awal: setiap baris stdin satu giliran.
   a.push("--print=");
@@ -247,12 +363,35 @@ export async function agySend(ctx: Ctx, key: string, raw: Record<string, unknown
     if (!cfg.resume && stopped) cfg.resume = stopped;
     s = start(ctx, key, cfg);
     // Daftar model dari status terakhir; hanya menjalankan `agy models` lagi bila belum ada dan belum ada tanda gagal masuk.
-    const emitModels = (models: { value: string; displayName: string }[]) =>
+    const emitModels = (models: AgyModel[]) =>
       emitLine(ctx, key, { type: "control_response", response: { subtype: "success", request_id: `init-${key}`, response: { models, commands: [] } } });
     if (lastModels.length) emitModels(lastModels);
-    else if (!authFailed) void agyModels(findAgy()!).then(emitModels);
+    else if (!authFailed) void agyModels(findAgy()).then((m) => m.length && emitModels(m));
   }
   s.child.stdin?.write(JSON.stringify({ event: "user", message: { content: text } }) + "\n");
+}
+
+/** Muat daftar model Antigravity lebih awal agar pemilih model & effort di panel langsung akurat. */
+export async function agyWarm(ctx: Ctx, key: string, cfg: Record<string, unknown> = {}): Promise<void> {
+  if (!/^[A-Za-z0-9-]{1,80}$/.test(key)) return;
+  const force = cfg?.force === true;
+  if (force || lastModels.length === 0) {
+    const bin = findAgy();
+    if (!bin) return;
+    if (!force && authFailed) return;
+    if (!inflightWarm) {
+      inflightWarm = agyModels(bin).finally(() => {
+        inflightWarm = null;
+      });
+    }
+    await inflightWarm.catch(() => []);
+  }
+  if (lastModels.length > 0) {
+    emitLine(ctx, key, {
+      type: "control_response",
+      response: { subtype: "success", request_id: `init-${key}`, response: { models: lastModels, commands: [] } },
+    });
+  }
 }
 
 export function agyControl(key: string, msg: unknown): boolean {
@@ -362,3 +501,9 @@ export function agyOnceCancel(runId: string): boolean {
   c?.();
   return !!c;
 }
+
+export const _test = {
+  setLastModels,
+  getLastModels: () => lastModels,
+  getModelEfforts: () => modelEfforts,
+};

@@ -90,6 +90,13 @@ const toolText = (tc: any): string => // eslint-disable-line @typescript-eslint/
     .filter(Boolean)
     .join("\n");
 
+interface AcpCatalog {
+  models: { value: string; displayName: string; description: string; isDefault?: boolean }[];
+  modes: { id: string; label: string; hint: string }[];
+  defaultModel: string | null;
+  defaultMode: string | null;
+}
+
 interface Session {
   ctx: Ctx;
   child: ChildProcess;
@@ -98,6 +105,8 @@ interface Session {
   cfg: { cwd: string; model: string | null; mode: string | null; command: string | null };
   ready: Promise<void>;
   sessionId: string | null;
+  defaultModel: string | null;
+  defaultMode: string | null;
   msgId: string | null;
   text: string;
   tools: Set<string>;
@@ -107,11 +116,19 @@ interface Session {
   seq: number;
   busy: boolean;
   aborted?: boolean;
+  silentClose?: boolean;
 }
 
 const sessions = new Map<string, Session>();
+const catalogCache = new Map<string, AcpCatalog>();
 const sending = new Set<string>();
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
+const catalogKey = (agent: Agent, cwd: string, command?: string | null) => `${agent}:${cwd}:${agent === "acp" ? (command ?? "") : ""}`;
+const emitAcpCatalog = (ctx: Ctx, key: string, cat: AcpCatalog) =>
+  emitLine(ctx, key, {
+    type: "control_response",
+    response: { subtype: "success", request_id: `init-${key}`, response: { models: cat.models, modes: cat.modes, commands: [] } },
+  });
 
 function flushText(ctx: Ctx, key: string, s: Session) {
   if (s.msgId && s.text) emitLine(ctx, key, { type: "assistant", message: { id: s.msgId, content: [{ type: "text", text: s.text }] } });
@@ -194,7 +211,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   if (!l) throw new Error(agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : "Gemini belum terpasang.");
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const child = spawn(l.cmd, l.args, { cwd, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
-  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
+  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, defaultModel: null, defaultMode: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
   sessions.set(key, s);
   child.stderr?.on("data", (b: Buffer) => {
@@ -204,24 +221,37 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   child.on("close", (code, signal) => {
     s.busy = false;
     if (sessions.get(key) === s) sessions.delete(key);
-    ctx.emit("agent-done", { run_id: key, code: s.aborted || signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
+    if (!s.silentClose) {
+      ctx.emit("agent-done", { run_id: key, code: s.aborted || signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
+    }
   });
   s.ready = (async () => {
     await s.rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
     const mcpServers = mcpServersForAcp(ctx, cwd);
     const res = await s.rpc.request<any>("session/new", { cwd, mcpServers }, 120_000); // eslint-disable-line @typescript-eslint/no-explicit-any
     s.sessionId = res.sessionId;
-    const models = (res.models?.availableModels ?? []) as { modelId: string; name: string; description?: string }[];
-    const modes = (res.modes?.availableModes ?? []) as { id: string; name: string; description?: string }[];
-    emitLine(ctx, key, {
-      type: "control_response",
-      response: { subtype: "success", request_id: `init-${key}`, response: { models: models.map((m) => ({ value: m.modelId, displayName: m.name, description: m.description ?? "" })), modes: modes.map((m) => ({ id: m.id, label: m.name, hint: m.description ?? "" })), commands: [] } },
-    });
+    const rawModels = (res.models?.availableModels ?? []) as { modelId: string; name: string; description?: string }[];
+    const rawModes = (res.modes?.availableModes ?? []) as { id: string; name: string; description?: string }[];
+    s.defaultModel = res.models?.currentModelId ?? rawModels[0]?.modelId ?? null;
+    s.defaultMode = res.modes?.currentModeId ?? rawModes[0]?.id ?? null;
+    const catalog: AcpCatalog = {
+      models: rawModels.map((m) => ({
+        value: m.modelId,
+        displayName: m.name,
+        description: m.description ?? "",
+        ...(s.defaultModel && m.modelId === s.defaultModel ? { isDefault: true } : {}),
+      })),
+      modes: rawModes.map((m) => ({ id: m.id, label: m.name, hint: m.description ?? "" })),
+      defaultModel: s.defaultModel,
+      defaultMode: s.defaultMode,
+    };
+    catalogCache.set(catalogKey(agent, cwd, cfg.command), catalog);
+    emitAcpCatalog(ctx, key, catalog);
     emitLine(ctx, key, { type: "system", subtype: "init", session_id: s.sessionId, model: res.models?.currentModelId ?? agent });
     const wantModel = s.cfg.model;
     const wantMode = s.cfg.mode;
-    if (wantModel && (!models.length || models.some((m) => m.modelId === wantModel))) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: wantModel }, 30_000).catch(() => {});
-    if (wantMode && (!modes.length || modes.some((m) => m.id === wantMode))) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: wantMode }, 30_000).catch(() => {});
+    if (wantModel && (!rawModels.length || rawModels.some((m) => m.modelId === wantModel))) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: wantModel }, 30_000).catch(() => {});
+    if (wantMode && (!rawModes.length || rawModes.some((m) => m.id === wantMode))) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: wantMode }, 30_000).catch(() => {});
   })();
   s.ready.catch((e) => {
     s.stderr += String(e?.message ?? e);
@@ -268,8 +298,14 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
     }
     if (sessions.get(key) !== s) throw new Error("Sesi ACP sudah ditutup.");
     if (reused) {
-      if (cfg.model && cfg.model !== s.cfg.model) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: cfg.model }, 30_000).catch(() => {});
-      if (cfg.mode && cfg.mode !== s.cfg.mode) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: cfg.mode }, 30_000).catch(() => {});
+      if (cfg.model !== s.cfg.model) {
+        const targetModel = cfg.model ?? s.defaultModel;
+        if (targetModel) await s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: targetModel }, 30_000).catch(() => {});
+      }
+      if (cfg.mode !== s.cfg.mode) {
+        const targetMode = cfg.mode ?? s.defaultMode;
+        if (targetMode) await s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: targetMode }, 30_000).catch(() => {});
+      }
       s.cfg = { ...s.cfg, model: cfg.model, mode: cfg.mode };
     }
     s.busy = true;
@@ -292,6 +328,72 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
       });
   } finally {
     sending.delete(key);
+  }
+}
+
+/** Siapkan katalog model & mode ACP sebelum pesan pertama tanpa memunculkan error jika belum masuk/lambat. */
+export async function acpWarm(ctx: Ctx, agent: Agent, key: string, raw: Record<string, unknown> = {}): Promise<void> {
+  if (!/^[A-Za-z0-9-]{1,80}$/.test(key)) return;
+  const force = raw.force === true;
+  const rawCmd = agent === "acp" && typeof raw.command === "string" ? raw.command.trim() || null : null;
+  const rawCwd = typeof raw.cwd === "string" ? raw.cwd : "";
+  const normCwd = rawCwd && fs.existsSync(rawCwd) ? rawCwd : os.homedir();
+  const cKey = catalogKey(agent, normCwd, rawCmd);
+
+  if (!force) {
+    const cached = catalogCache.get(cKey);
+    if (cached) {
+      emitAcpCatalog(ctx, key, cached);
+      return;
+    }
+  }
+
+  if (!launchFor(ctx, agent, rawCmd ?? undefined)) return;
+  if (agent === "gemini" && !force && !geminiLoggedIn()) return;
+
+  const cfg = {
+    cwd: normCwd,
+    model: typeof raw.model === "string" && raw.model !== "default" ? raw.model : null,
+    mode: typeof raw.mode === "string" && raw.mode !== "default" ? raw.mode : null,
+    command: rawCmd,
+  };
+
+  let s = sessions.get(key);
+  if (s && (s.agent !== agent || s.cfg.cwd !== normCwd || (agent === "acp" && s.cfg.command !== rawCmd))) {
+    if (s.busy) return;
+    s.silentClose = true;
+    acpClose(key);
+    s = undefined;
+  } else if (s && force) {
+    if (s.busy) {
+      const cached = catalogCache.get(cKey);
+      if (cached) emitAcpCatalog(ctx, key, cached);
+      return;
+    }
+    s.silentClose = true;
+    acpClose(key);
+    s = undefined;
+  }
+
+  let startedHere = false;
+  if (!s) {
+    try {
+      s = await start(ctx, key, agent, cfg, rawCmd ?? undefined);
+      startedHere = true;
+    } catch {
+      return;
+    }
+  }
+  try {
+    await s.ready;
+    const cached = catalogCache.get(cKey);
+    if (cached) emitAcpCatalog(ctx, key, cached);
+  } catch {
+    if (startedHere) {
+      s.silentClose = true;
+      if (sessions.get(key) === s) sessions.delete(key);
+      killTree(s.child);
+    }
   }
 }
 
@@ -329,12 +431,14 @@ export function acpControl(key: string, msg: unknown): boolean {
     }
     if (sub === "set_model" && m.request?.model) {
       s.cfg.model = m.request.model === "default" ? null : m.request.model;
-      if (s.sessionId && s.cfg.model) void s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: s.cfg.model }, 30_000).catch(() => {});
+      const targetModel = s.cfg.model ?? s.defaultModel;
+      if (s.sessionId && targetModel) void s.rpc.request("session/set_model", { sessionId: s.sessionId, modelId: targetModel }, 30_000).catch(() => {});
       return true;
     }
     if (sub === "set_permission_mode" && m.request?.mode) {
       s.cfg.mode = m.request.mode === "default" ? null : m.request.mode;
-      if (s.sessionId && s.cfg.mode) void s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: s.cfg.mode }, 30_000).catch(() => {});
+      const targetMode = s.cfg.mode ?? s.defaultMode;
+      if (s.sessionId && targetMode) void s.rpc.request("session/set_mode", { sessionId: s.sessionId, modeId: targetMode }, 30_000).catch(() => {});
       return true;
     }
     return false;
@@ -452,4 +556,4 @@ export function acpOnceCancel(runId: string): boolean {
   return !!c;
 }
 
-export const _test = { sessions };
+export const _test = { sessions, catalogCache };

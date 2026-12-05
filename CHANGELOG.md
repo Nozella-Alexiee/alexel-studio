@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.1.0
+
+Live multi-agent model discovery, model-aware effort validation, and conflict-free CLI arguments across all 6 AI agents.
+
+**Model Discovery & Effort Engine Fixes**
+
+- **Live Auto-Warm for All 6 Agents**: Removed the `claude || byok` restriction across `ClaudePanel`, `claude.ts`, and `electron/agents/index.ts`. **Codex**, **Antigravity (`agy`)**, **Gemini CLI**, and **ACP** now automatically populate their live model lists as soon as you open the panel or switch agents—no longer stuck on `"Default"` until sending a first message. Model catalogs are cached per agent so creating a **New conversation** keeps discovered models intact.
+- **Antigravity (`agy`) Grouped Models & Conflict Guard**: `agy models` effort-suffixed entries (`-low`, `-medium`, `-high`, `-xhigh`) are grouped cleanly under their base model (e.g. `Gemini 4 Hydrogen`, `Claude Opus 5.5`) with only genuinely supported effort levels, non-effort models (`Gemini Pro Orchestrator`) hide the Effort control (`supportsEffort: false`), and `agyArgs` normalizes legacy suffixed IDs and strips incompatible/unsupported `--effort` flags (preventing `conflicts with --effort=high`, `--effort is not supported`, and `has no "max" effort` errors).
+- **Codex Live Paginated Discovery Without Ghost Threads**: Implemented paginated `model/list` (`nextCursor` loop) and lightweight `codexWarm` without calling `thread/start` (no empty ghost threads created in OpenAI/Codex history), resolved `"Default"` to `isDefault` when computing per-model efforts, and validated `effortFor()` against the selected model's actual capabilities.
+- **Refresh Model List, Pagination, Non-Chat Filtering & Settings Sync**:
+  - Added a **Refresh model list** button inside the Composer Model picker calling force-refresh (`force: true`).
+  - Added pagination for Anthropic `/v1/models` and Gemini `/models`, and filtered non-chat OpenAI models (`embedding`, `whisper`, `tts`, `dall-e`, `moderation`, `sora`, etc.) in `byok.ts`; kept `byokStatus().efforts` consistent (`[]`).
+  - Fixed ACP/Gemini resetting back to `"Default"` model/mode, relaxed overly strict `modelChoices` regex so versioned/hyphenated Claude IDs (`claude-sonnet-4-6`) aren't dropped, auto-reconciled incompatible effort to `"Auto"` when changing models or receiving live catalogs (both UI & backend), and synced `SettingsView` default Model & Effort selects to the selected active agent.
+
 ## 2.0.0
 
 Complete AI Agent UX & Visual Identity overhaul across all 4 shells, plus download website refresh.

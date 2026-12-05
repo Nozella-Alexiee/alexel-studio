@@ -14,6 +14,7 @@ import {
   ListChecks,
   ListPlus,
   Pencil,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   ShieldQuestion,
@@ -40,6 +41,7 @@ import {
   editQueuedPrompt,
   enqueuePrompt,
   newConversation,
+  refreshAgentModels,
   removeQueuedPrompt,
   sendToClaude,
   setClaudeEffort,
@@ -53,7 +55,7 @@ import {
   useAgentSessions,
   type ComposerImage,
 } from "./claude";
-import { CLAUDE_DEFAULT_EFFORTS, claudeEffortLevels, effortLabel, EFFORTS, modelChoices, selectedModel } from "./options";
+import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, selectedModel } from "./options";
 import { tl } from "../i18n";
 
 type Img = ComposerImage;
@@ -101,6 +103,7 @@ function Picker<T extends string>({
   choices,
   onPick,
   onOpen,
+  headerAction,
   className = "",
   title,
 }: {
@@ -110,6 +113,7 @@ function Picker<T extends string>({
   choices: Choice<T>[];
   onPick: (v: T) => void;
   onOpen?: () => void;
+  headerAction?: React.ReactNode;
   className?: string;
   title: string;
 }) {
@@ -148,7 +152,10 @@ function Picker<T extends string>({
       </button>
       {open && (
         <div className="cz-pop" role="listbox" aria-label={label}>
-          <div className="cz-pop-title">{label}</div>
+          <div className="cz-pop-title" style={headerAction ? { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } : undefined}>
+            <span>{label}</span>
+            {headerAction}
+          </div>
           {choices.map((c) => (
             <button
               key={c.id}
@@ -235,7 +242,9 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const { model, effort, mode } = useMemo(() => agentChoice(agent, activeTabKey), [agent, choice, tabChoiceKey, activeTabKey]);
   const models = useStore((s) => s.claudeModels);
+  const modelsRefreshing = useAgentSessions((s) => s.modelsRefreshing);
   const claudeInfo = useStore((s) => s.claude);
+  const agentInfoStatus = useStore((s) => s.agentStatus[agent] ?? (agent === "claude" ? s.claude : undefined));
   const allowDangerous = useStore((s) => s.settings.allowDangerousModes);
   const ultracodeOn = useStore((s) => s.settings.claudeUltracode);
   const fastOn = useStore((s) => s.settings.claudeFast);
@@ -296,13 +305,11 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     ? model
     : "default";
   const modelObj = selectedModel(models, modelValue);
-  // Claude: hanya effort yang didukung model terpilih (dan CLI); model tanpa pengaturan effort = kontrol tersembunyi.
-  // Agen lain: daftar dari modelnya bila ada, kalau tidak low…max (nilai khusus Codex tidak ikut ditawarkan sembarangan).
-  const claudeLevels = agent === "claude" ? claudeEffortLevels(modelObj, claudeInfo?.efforts) : null;
-  const showEffort = caps.effort && (agent !== "claude" || claudeLevels !== null);
-  const effortIds = agent === "claude" ? claudeLevels ?? CLAUDE_DEFAULT_EFFORTS : modelObj?.supportedEffortLevels ?? ["low", "medium", "high", "xhigh", "max"];
-  const effortChoices = [EFFORTS[0], ...effortIds.map((id) => ({ id, label: effortLabel(id) }))];
-  const showUltracode = agent === "claude" && ultracodeAvail && claudeLevels !== null;
+  // Semua agen: daftar effort mengikuti kemampuan model aktif (atau CLI); null = sembunyikan kontrol Effort.
+  const effortLevels = effortLevelsFor(agent, modelObj, agentInfoStatus?.efforts);
+  const showEffort = caps.effort && effortLevels !== null;
+  const effortChoices = effortLevels ? [EFFORTS[0], ...effortLevels.map((id) => ({ id, label: effortLabel(id) }))] : [EFFORTS[0]];
+  const showUltracode = agent === "claude" && ultracodeAvail && effortLevels !== null;
 
   // ---- saran ----
   const refreshSuggest = (value: string, caret: number) => {
@@ -350,7 +357,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
               : c.name === "resume"
                 ? caps.history
                 : c.name === "effort"
-                  ? caps.effort
+                  ? showEffort
                   : c.name === "mode"
                     ? caps.modes.length > 0
                     : c.name === "model"
@@ -682,6 +689,22 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
                 label: m.displayName,
                 hint: m.description,
               }))}
+              headerAction={
+                <button
+                  type="button"
+                  className="cz-icon-btn"
+                  style={{ width: 20, height: 20 }}
+                  disabled={modelsRefreshing || !!running}
+                  title={tl("Segarkan daftar model")}
+                  aria-label={tl("Segarkan daftar model")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void refreshAgentModels();
+                  }}
+                >
+                  <RefreshCw size={11} className={modelsRefreshing ? "spin" : undefined} aria-hidden />
+                </button>
+              }
               onOpen={() => setSuggest(null)}
               onPick={(v) => void setClaudeModel(v)}
             />
@@ -689,7 +712,11 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
             <Picker
               className="pick-effort"
               label="Effort"
-              title={tl("Effort: seberapa lama agen berpikir. Berlaku mulai pesan berikutnya.")}
+              title={
+                modelObj?.defaultEffort
+                  ? `${tl("Effort: seberapa lama agen berpikir. Berlaku mulai pesan berikutnya.")} (${tl("Bawaan model")}: ${effortLabel(modelObj.defaultEffort)})`
+                  : tl("Effort: seberapa lama agen berpikir. Berlaku mulai pesan berikutnya.")
+              }
               icon={<Brain size={12} aria-hidden />}
               value={
                 effortChoices.some((e) => e.id === effort) ? effort : "auto"
@@ -697,7 +724,12 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
               choices={effortChoices.map((e) => ({
                 id: e.id,
                 label: effortLabel(e.id),
-                hint: e.id === "auto" ? tl("Bawaan model") : undefined,
+                hint:
+                  e.id === "auto"
+                    ? modelObj?.defaultEffort
+                      ? `${tl("Bawaan model")} (${effortLabel(modelObj.defaultEffort)})`
+                      : tl("Bawaan model")
+                    : undefined,
               }))}
               onOpen={() => setSuggest(null)}
               onPick={(v) => void setClaudeEffort(v)}

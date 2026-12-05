@@ -193,6 +193,10 @@ export interface ClaudeModel {
   value: string;
   displayName: string;
   description?: string;
+  /** true = model bawaan server/CLI ketika pengguna memilih "Bawaan" ("default"). */
+  isDefault?: boolean;
+  /** Effort bawaan dari server/CLI untuk model ini (mis. "medium"). */
+  defaultEffort?: string;
   /** false = model tidak punya pengaturan effort (kontrol disembunyikan). */
   supportsEffort?: boolean;
   supportedEffortLevels?: string[];

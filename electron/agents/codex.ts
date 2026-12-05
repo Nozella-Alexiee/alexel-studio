@@ -73,15 +73,97 @@ interface Session {
   stderr: string;
 }
 
+export interface CodexModel {
+  value: string;
+  displayName: string;
+  description: string;
+  isDefault: boolean;
+  defaultEffort?: string;
+  supportsEffort: boolean;
+  supportedEffortLevels: string[];
+}
+
+interface RpcLike {
+  request(method: string, params?: unknown, timeoutMs?: number): Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
 const sessions = new Map<string, Session>();
+let cachedModels: CodexModel[] = [];
+const cachedEfforts = new Map<string, string[]>();
+let cachedDefaultModel: string | null = null;
+let inflightWarm: Promise<CodexModel[]> | null = null;
+
 const validId = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9-]{1,80}$/.test(s);
 const validModel = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(s) && s !== "default";
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra", "minimal", "none", "persistent"];
 
-/** Effort yang boleh dikirim untuk model ini: harus ada di daftar model (bila daftarnya sudah diketahui). */
-export function effortFor(effort: string | null, allowed: string[] | undefined): string | undefined {
-  if (!effort) return undefined;
-  if (allowed && allowed.length && !allowed.includes(effort)) return undefined;
+function updateModelCache(models: CodexModel[]) {
+  if (!models.length) return;
+  cachedModels = models;
+  cachedEfforts.clear();
+  for (const m of models) cachedEfforts.set(m.value, [...m.supportedEffortLevels]);
+  cachedDefaultModel = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? null;
+}
+
+/** Ambil seluruh katalog model Codex lewat paginasi `model/list` (maks 10 halaman). */
+export async function fetchModelList(rpc: RpcLike): Promise<CodexModel[]> {
+  const seen = new Set<string>();
+  const models: CodexModel[] = [];
+  let cursor: string | undefined;
+
+  for (let page = 0; page < 10; page++) {
+    const params = cursor ? { limit: 100, cursor } : { limit: 100 };
+    const res = (await rpc
+      .request("model/list", params, 30_000)
+      .catch(() => ({ data: [], nextCursor: null }))) as { data?: any[]; nextCursor?: string | null }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    for (const m of res?.data ?? []) {
+      if (!m || m.hidden || typeof m.id !== "string" || !m.id || seen.has(m.id)) continue;
+      seen.add(m.id);
+      const efforts = (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [])
+        .map((e: unknown) => (typeof e === "string" ? e : (e as { reasoningEffort?: string })?.reasoningEffort))
+        .filter((e: unknown): e is string => typeof e === "string" && e.length > 0);
+      models.push({
+        value: m.id,
+        displayName: m.displayName || m.id,
+        description: m.description || "",
+        isDefault: !!m.isDefault,
+        defaultEffort: typeof m.defaultReasoningEffort === "string" && m.defaultReasoningEffort ? m.defaultReasoningEffort : undefined,
+        supportsEffort: efforts.length > 0,
+        supportedEffortLevels: efforts,
+      });
+    }
+    const next = typeof res?.nextCursor === "string" && res.nextCursor ? res.nextCursor : undefined;
+    if (!next || next === cursor) break;
+    cursor = next;
+  }
+
+  updateModelCache(models);
+  return models;
+}
+
+/**
+ * Effort yang boleh dikirim untuk model ini:
+ * cek `s.efforts.get(model)` -> `cachedEfforts.get(model)` -> effort model bawaan.
+ * Jika daftar yang diketahui kosong atau tidak mengandung `effort`, kembalikan `null`.
+ */
+export function effortFor(
+  s: { efforts?: Map<string, string[]>; defaultModel?: string | null } | null | undefined,
+  model: string | null | undefined,
+  effort: string | null | undefined
+): string | null {
+  if (!effort) return null;
+  const target = model || s?.defaultModel || cachedDefaultModel || "";
+  let allowed: string[] | undefined;
+  if (target) {
+    allowed = s?.efforts?.get(target) ?? cachedEfforts.get(target);
+  }
+  if (allowed === undefined) {
+    const def = s?.defaultModel ?? cachedDefaultModel;
+    if (def) allowed = s?.efforts?.get(def) ?? cachedEfforts.get(def);
+  }
+  if (allowed !== undefined) {
+    if (allowed.length === 0 || !allowed.includes(effort)) return null;
+  }
   return effort;
 }
 
@@ -96,6 +178,15 @@ function sanitize(raw: Record<string, unknown>): Cfg {
 }
 
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
+const emitCodexModels = (ctx: Ctx, key: string, models: CodexModel[]) =>
+  emitLine(ctx, key, {
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: `init-${key}`,
+      response: { models, commands: [] },
+    },
+  });
 
 const TOOL_NAME: Record<string, string> = { commandExecution: "Bash", fileChange: "ApplyPatch", mcpToolCall: "MCP", webSearch: "WebSearch", imageView: "Read" };
 
@@ -266,21 +357,11 @@ async function start(ctx: Ctx, key: string, cfg: Cfg): Promise<Session> {
   s.ready = (async () => {
     await s.rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "1.2.0" }, capabilities: null }, 30_000);
     s.rpc.notify("initialized");
-    const list = await s.rpc.request<{ data?: any[] }>("model/list", {}, 30_000).catch(() => ({ data: [] })); // eslint-disable-line @typescript-eslint/no-explicit-any
-    const models = (list.data ?? []).filter((m) => !m.hidden);
-    s.defaultModel = models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? null;
-    for (const m of models) s.efforts.set(m.id, (m.supportedReasoningEfforts ?? []).map((e: { reasoningEffort: string }) => e.reasoningEffort));
-    emitLine(ctx, key, {
-      type: "control_response",
-      response: {
-        subtype: "success",
-        request_id: `init-${key}`,
-        response: {
-          models: models.map((m) => ({ value: m.id, displayName: m.displayName ?? m.id, description: m.description ?? "", supportedEffortLevels: (m.supportedReasoningEfforts ?? []).map((e: { reasoningEffort: string }) => e.reasoningEffort) })),
-          commands: [],
-        },
-      },
-    });
+    const models = await fetchModelList(s.rpc);
+    s.defaultModel = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? cachedDefaultModel ?? null;
+    s.efforts.clear();
+    for (const m of models) s.efforts.set(m.value, [...m.supportedEffortLevels]);
+    emitCodexModels(ctx, key, models);
     const pol = codexPolicy(cfg.mode);
     // Model dari config.toml pengguna bisa tidak didukung akunnya; pakai model bawaan katalog.
     const model = cfg.model ?? s.defaultModel ?? undefined;
@@ -330,15 +411,57 @@ export async function codexSend(ctx: Ctx, key: string, raw: Record<string, unkno
   s.started = Date.now();
   s.items.clear();
   const pol = codexPolicy(s.cfg.mode);
+  const resolvedModel = s.cfg.model ?? s.defaultModel ?? cachedDefaultModel ?? undefined;
+  const resolvedEffort = effortFor(s, resolvedModel ?? null, s.cfg.effort) ?? undefined;
   const res = await s.rpc.request<any>("turn/start", { // eslint-disable-line @typescript-eslint/no-explicit-any
     threadId: s.threadId,
     input,
-    model: s.cfg.model ?? s.defaultModel ?? undefined,
-    effort: effortFor(s.cfg.effort, s.efforts.get(s.cfg.model ?? s.defaultModel ?? "")),
+    model: resolvedModel,
+    effort: resolvedEffort,
     approvalPolicy: pol.approvalPolicy,
     sandboxPolicy: sandboxPolicy(pol.sandbox, s.cfg.cwd),
   }, 60_000);
   s.turnId = res?.turn?.id ?? s.turnId;
+}
+
+/**
+ * Muat daftar model Codex sebelum pesan pertama tanpa memanggil `thread/start`
+ * sehingga riwayat thread OpenAI/Codex pengguna tidak pernah tercemar thread kosong.
+ */
+export async function codexWarm(ctx: Ctx, key: string, cfg: Record<string, unknown> = {}): Promise<void> {
+  if (!validId(key)) return;
+  const force = cfg?.force === true;
+  if (!force && cachedModels.length > 0) {
+    emitCodexModels(ctx, key, cachedModels);
+    return;
+  }
+
+  const runFetch = async (): Promise<CodexModel[]> => {
+    const existing = sessions.get(key);
+    if (existing) {
+      await existing.ready.catch(() => {});
+      if (sessions.get(key) === existing) {
+        const models = await fetchModelList(existing.rpc);
+        if (models.length) {
+          existing.defaultModel = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? existing.defaultModel;
+          existing.efforts.clear();
+          for (const m of models) existing.efforts.set(m.value, [...m.supportedEffortLevels]);
+          return models;
+        }
+      }
+    }
+    return withServer(ctx, (rpc) => fetchModelList(rpc));
+  };
+
+  if (!inflightWarm) {
+    inflightWarm = runFetch()
+      .catch(() => cachedModels)
+      .finally(() => {
+        inflightWarm = null;
+      });
+  }
+  const models = await inflightWarm;
+  if (models.length > 0) emitCodexModels(ctx, key, models);
 }
 
 export function codexControl(key: string, msg: unknown): boolean {
@@ -438,9 +561,8 @@ export async function codexOnce(ctx: Ctx, runId: string, cwd: string, prompt: st
       onceRuns.set(runId, () => fail?.(new Error("Dibatalkan.")));
       const timer = setTimeout(() => fail?.(new Error("Codex tidak menjawab dalam 3 menit.")), 180_000);
       try {
-        const list = await rpc.request<{ data?: any[] }>("model/list", {}, 30_000).catch(() => ({ data: [] })); // eslint-disable-line @typescript-eslint/no-explicit-any
-        const models = (list.data ?? []).filter((m) => !m.hidden);
-        const model = models.find((m) => m.isDefault)?.id ?? models[0]?.id ?? undefined;
+        const models = await fetchModelList(rpc);
+        const model = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? undefined;
         const t = await rpc.request<any>("thread/start", { cwd: dir, model, approvalPolicy: "on-request", sandbox: "read-only" }, 60_000); // eslint-disable-line @typescript-eslint/no-explicit-any
         await rpc.request("turn/start", { threadId: t.thread?.id, input: [{ type: "text", text: prompt, text_elements: [] }], model, effort: "low", approvalPolicy: "on-request", sandboxPolicy: sandboxPolicy("read-only", dir) }, 60_000);
         return await finished;
@@ -492,3 +614,14 @@ export async function codexSessionLoad(ctx: Ctx, _cwd: string, id: string): Prom
     return out.slice(-600);
   });
 }
+
+export const _test = {
+  resetCache() {
+    cachedModels = [];
+    cachedEfforts.clear();
+    cachedDefaultModel = null;
+    inflightWarm = null;
+  },
+  getCachedModels: () => cachedModels,
+  getCachedEfforts: () => cachedEfforts,
+};

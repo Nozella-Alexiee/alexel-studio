@@ -37,19 +37,38 @@ export const EFFORTS: { id: string; label: string }[] = [
 /** Effort yang ditawarkan Claude bila CLI tidak menyebut daftar per model (sama dengan ekstensi resmi). */
 export const CLAUDE_DEFAULT_EFFORTS = ["low", "medium", "high"];
 
-/** Model yang sedang dipilih (nilai "default" → entri bawaan dari CLI). */
+/** Model yang sedang dipilih (nilai "default" → entri bawaan / isDefault / pertama dari CLI). */
 export function selectedModel(models: ClaudeModel[], value: string): ClaudeModel | undefined {
-  return models.find((m) => m.value === value) ?? models.find((m) => m.value === "default");
+  if (!models.length) return undefined;
+  if (value && value !== "default") {
+    const exact = models.find((m) => m.value === value);
+    if (exact) return exact;
+  }
+  return models.find((m) => m.value === "default") ?? models.find((m) => m.isDefault) ?? models[0];
 }
 
 /**
- * Effort yang boleh dipilih untuk model ini; null = model tidak punya pengaturan effort (kontrol disembunyikan).
+ * Effort yang boleh dipilih untuk model Claude ini; null = model tidak punya pengaturan effort (kontrol disembunyikan).
  * Tidak pernah memuat nilai di luar yang didukung model, jadi tidak ada pilihan yang diam-diam dibuang CLI.
  */
 export function claudeEffortLevels(m: ClaudeModel | undefined, cliEfforts?: string[]): string[] | null {
   if (m?.supportsEffort === false) return null;
   const levels = m?.supportedEffortLevels ?? CLAUDE_DEFAULT_EFFORTS;
-  return cliEfforts?.length ? levels.filter((l) => cliEfforts.includes(l)) : levels;
+  const filtered = cliEfforts?.length ? levels.filter((l) => cliEfforts.includes(l)) : levels;
+  return filtered.length ? filtered : null;
+}
+
+/**
+ * Daftar tingkat effort yang valid untuk agen & model terpilih; null = sembunyikan kontrol Effort.
+ * Tidak pernah mengembalikan daftar hardcoded untuk agen non-Claude sebelum kemampuan model diterima.
+ */
+export function effortLevelsFor(agent: string, model: ClaudeModel | undefined, agentEfforts?: string[]): string[] | null {
+  if (model?.supportsEffort === false) return null;
+  if (agent === "claude") return claudeEffortLevels(model, agentEfforts);
+  if (Array.isArray(model?.supportedEffortLevels)) {
+    return model.supportedEffortLevels.length ? model.supportedEffortLevels : null;
+  }
+  return agentEfforts?.length ? agentEfforts : null;
 }
 
 /** Mode izin Claude yang tersedia: dibatasi pilihan CLI, kemampuan model (auto), dan izin mode berbahaya. */
@@ -64,10 +83,17 @@ export function claudeModesAvailable(info: ClaudeInfo | null | undefined, m: Cla
   return out;
 }
 
-/** Hanya alias (bukan id bertanggal) yang ditawarkan di pemilih; "default" selalu di depan. */
+/** Daftar pilihan model Claude (alias & id berversi); "default" ("Bawaan") selalu di paling atas. */
 export function modelChoices(fromCli: ClaudeModel[]): ClaudeModel[] {
-  const list = fromCli.length ? fromCli.filter((m) => m.value === "default" || /^[a-z]+(\[1m\])?$/.test(m.value)) : FALLBACK_MODELS;
-  return list.map((m) => (m.value === "default" ? { ...m, displayName: tl("Bawaan"), description: m.description } : m));
+  if (!fromCli.length) return FALLBACK_MODELS;
+  const valid = fromCli.filter((m) => m.value === "default" || /^[A-Za-z0-9._[\]-]{1,80}$/.test(m.value));
+  if (!valid.length) return FALLBACK_MODELS;
+  const def = valid.find((m) => m.value === "default");
+  const rest = valid.filter((m) => m.value !== "default");
+  const top: ClaudeModel = def
+    ? { ...def, displayName: tl("Bawaan"), description: def.description }
+    : { value: "default", displayName: tl("Bawaan"), description: tl("Model bawaan akunmu") };
+  return [top, ...rest];
 }
 
 export const modeLabel = (id: string) => PERM_MODES.find((m) => m.id === id)?.label ?? id;

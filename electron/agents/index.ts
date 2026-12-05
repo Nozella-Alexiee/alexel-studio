@@ -4,8 +4,8 @@
 // panel di renderer cukup memahami satu format (teks, alat, kartu izin, hasil).
 
 import * as claude from "../claude";
-import { agyClose, agyControl, agyOnce, agyOnceCancel, agySend, agyStatus, killAllAgy } from "./antigravity";
-import { acpClose, acpControl, acpLogin, acpOnce, acpOnceCancel, acpSend, acpStatus, killAllAcp } from "./acp";
+import { agyClose, agyControl, agyOnce, agyOnceCancel, agySend, agyStatus, agyWarm, killAllAgy } from "./antigravity";
+import { acpClose, acpControl, acpLogin, acpOnce, acpOnceCancel, acpSend, acpStatus, acpWarm, killAllAcp } from "./acp";
 import {
   byokClose,
   byokCompact,
@@ -34,7 +34,7 @@ import {
   type WorkspaceDiagnostic,
 } from "./byok";
 import { fimCancel, fimComplete, type FimRequest, type FimResponse } from "./fim";
-import { codexClose, codexControl, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, killAllCodex } from "./codex";
+import { codexClose, codexControl, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, codexWarm, killAllCodex } from "./codex";
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
   callMcpTool,
@@ -182,12 +182,18 @@ function withCheckpoints(ctx: Ctx): Ctx {
   return w;
 }
 
-/** Siapkan proses/daftar model agen sebelum pesan pertama (Claude CLI & BYOK). */
+/** Siapkan proses/daftar model agen sebelum pesan pertama (semua 6 agen). */
 export function agentWarm(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>) {
-  if (id === "byok") return byokWarm(withCheckpoints(ctx), key, cfg ?? {});
-  if (id !== "claude") return;
-  useExtClaude(ctx);
-  claude.claudeSessionWarm(withCheckpoints(ctx), key, cfg ?? {});
+  const w = withCheckpoints(ctx);
+  const c = cfg ?? {};
+  if (id === "byok") return byokWarm(w, key, c);
+  if (id === "codex") return codexWarm(w, key, c);
+  if (id === "antigravity") return agyWarm(w, key, c);
+  if (id === "gemini" || id === "acp") return acpWarm(w, id, key, c);
+  if (id === "claude") {
+    useExtClaude(ctx);
+    return claude.claudeSessionWarm(w, key, c);
+  }
 }
 
 export async function agentSend(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>, content: unknown) {

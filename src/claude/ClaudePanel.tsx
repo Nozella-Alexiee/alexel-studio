@@ -813,10 +813,10 @@ export default function ClaudePanel() {
     if (!info) void detectAgent(agent);
   }, [info, agent]);
   const chatKey = useStore((s) => s.chatKey);
-  const agentReadyForWarm = (agent === "claude" || agent === "byok") && !!info?.installed && info.loggedIn !== false;
+  const agentReadyForWarm = !!info?.installed && info.loggedIn !== false;
   useEffect(() => {
     if (agentReadyForWarm) void warmClaude();
-  }, [agentReadyForWarm, chatKey]);
+  }, [agentReadyForWarm, chatKey, agent]);
 
   const needsSetup = !info || !info.installed || info.loggedIn === false;
   useEffect(() => {

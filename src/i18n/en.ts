@@ -1916,4 +1916,5 @@ export const EN: Record<string, string> = {
   "Opsi model & izin (bawaan)": "Model & permission options (default)",
   "Nozi & Agen AI ikut bereaksi": "Nozi & AI Agents react live",
   "Nozi senang saat simpan, run, dan commit berhasil, dan ikut panik saat ada error. Ikon agen AI di kanan bawah mengikuti agen yang aktif.": "Nozi celebrates on save, run, and commit, and panics on errors. The AI agent icon at the bottom right reflects your active agent.",
+  "Segarkan daftar model": "Refresh model list",
 };

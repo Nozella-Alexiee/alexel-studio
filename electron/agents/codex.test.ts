@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { changeDiff, codexPolicy, itemInput, parseError, sandboxPolicy } from "./codex";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { _test, changeDiff, codexPolicy, effortFor, fetchModelList, itemInput, parseError, sandboxPolicy } from "./codex";
+
+afterEach(() => {
+  _test.resetCache();
+});
 
 describe("Codex app-server", () => {
   it("mode panel → kebijakan Codex", () => {
@@ -36,12 +40,107 @@ describe("Codex app-server", () => {
   });
 });
 
-import { effortFor } from "./codex";
-describe("effort Codex per model", () => {
-  it("hanya mengirim effort yang didukung model", () => {
-    expect(effortFor("ultra", ["low", "medium", "high", "xhigh", "max", "ultra"])).toBe("ultra");
-    expect(effortFor("ultra", ["low", "medium", "high", "max"])).toBeUndefined();
-    expect(effortFor(null, ["low"])).toBeUndefined();
-    expect(effortFor("high", undefined)).toBe("high"); // daftar belum diketahui: kirim apa adanya
+describe("Codex model/list paginasi & effort per model", () => {
+  it("mengambil model lintas halaman, memfilter hidden, memetakan isDefault & supportsEffort", async () => {
+    const request = vi.fn(async (_method: string, params?: { cursor?: string }) => {
+      if (!params?.cursor) {
+        return {
+          data: [
+            {
+              id: "gpt-5.3-codex",
+              displayName: "GPT-5.3 Codex",
+              description: "Default coding model",
+              isDefault: true,
+              defaultReasoningEffort: "medium",
+              supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }, { reasoningEffort: "high" }],
+            },
+            { id: "hidden-internal", displayName: "Hidden", hidden: true },
+          ],
+          nextCursor: "cur-2",
+        };
+      }
+      return {
+        data: [
+          {
+            id: "gpt-4.1-mini",
+            description: "No reasoning effort",
+            supportedReasoningEfforts: [],
+          },
+        ],
+        nextCursor: null,
+      };
+    });
+
+    const models = await fetchModelList({ request });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenNthCalledWith(1, "model/list", { limit: 100 }, 30_000);
+    expect(request).toHaveBeenNthCalledWith(2, "model/list", { limit: 100, cursor: "cur-2" }, 30_000);
+    expect(models).toEqual([
+      {
+        value: "gpt-5.3-codex",
+        displayName: "GPT-5.3 Codex",
+        description: "Default coding model",
+        isDefault: true,
+        defaultEffort: "medium",
+        supportsEffort: true,
+        supportedEffortLevels: ["low", "medium", "high"],
+      },
+      {
+        value: "gpt-4.1-mini",
+        displayName: "gpt-4.1-mini",
+        description: "No reasoning effort",
+        isDefault: false,
+        defaultEffort: undefined,
+        supportsEffort: false,
+        supportedEffortLevels: [],
+      },
+    ]);
+    expect(_test.getCachedModels()).toEqual(models);
+    expect(_test.getCachedEfforts().get("gpt-5.3-codex")).toEqual(["low", "medium", "high"]);
+    expect(_test.getCachedEfforts().get("gpt-4.1-mini")).toEqual([]);
+  });
+
+  it("hanya mengirim effort yang didukung model (s.efforts -> cachedEfforts -> default)", async () => {
+    // Daftar belum diketahui sama sekali -> kirim apa adanya
+    expect(effortFor(null, "gpt-5", "high")).toBe("high");
+    expect(effortFor(null, "gpt-5", null)).toBeNull();
+
+    // Populate cache via fetchModelList
+    await fetchModelList({
+      request: async () => ({
+        data: [
+          {
+            id: "gpt-5-codex",
+            isDefault: true,
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }, { reasoningEffort: "high" }],
+          },
+          {
+            id: "gpt-no-effort",
+            supportedReasoningEfforts: [],
+          },
+        ],
+      }),
+    });
+
+    // Cek dari session.efforts langsung
+    const sess = {
+      defaultModel: "gpt-5-codex",
+      efforts: new Map<string, string[]>([
+        ["gpt-5-codex", ["low", "medium", "high", "ultra"]],
+        ["gpt-empty", []],
+      ]),
+    };
+    expect(effortFor(sess, "gpt-5-codex", "ultra")).toBe("ultra");
+    expect(effortFor(sess, "gpt-5-codex", "max")).toBeNull();
+    expect(effortFor(sess, "gpt-empty", "low")).toBeNull();
+
+    // Fallback ke cachedEfforts
+    expect(effortFor(null, "gpt-5-codex", "high")).toBe("high");
+    expect(effortFor(null, "gpt-5-codex", "max")).toBeNull();
+    expect(effortFor(null, "gpt-no-effort", "low")).toBeNull();
+
+    // Fallback ke model default ketika model null
+    expect(effortFor(null, null, "medium")).toBe("medium");
+    expect(effortFor(null, null, "xhigh")).toBeNull();
   });
 });

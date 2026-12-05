@@ -11,7 +11,7 @@ import { basename, join, relative, uiPath } from "../lib/paths";
 import type { ClaudeContent, ClaudeModel, ClaudePermMode } from "../lib/types";
 import { activeTab, ask, confirmDialog, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type ChatUsage, type Problem } from "../state/store";
 import { byokCompact, byokGetConfig, worktreeCreate, worktreeDiff, worktreeRemove, type ActiveAgentId, type WorktreeInfo } from "./agentIpc";
-import { claudeEffortLevels, claudeModesAvailable, selectedModel } from "./options";
+import { claudeModesAvailable, effortLevelsFor, selectedModel } from "./options";
 
 export type { ActiveAgentId, WorktreeInfo };
 
@@ -99,6 +99,21 @@ function globalChoiceFor(agent: ActiveAgentId): { model: string; effort: string;
   return { model: p.model ?? "default", effort: p.effort ?? "auto", mode: p.mode ?? agentMeta(agent).caps.modes[0]?.id ?? "default" };
 }
 
+let sessionsReady = false;
+
+function cachedModelsFor(agent: ActiveAgentId): ClaudeModel[] {
+  return sessionsReady ? (useAgentSessions.getState().modelsByAgent[agent] ?? []) : [];
+}
+
+function cachedModesFor(agent: ActiveAgentId): { id: string; label: string; hint: string }[] {
+  return sessionsReady ? (useAgentSessions.getState().modesByAgent[agent] ?? []) : [];
+}
+
+function agentInfoEfforts(agent: ActiveAgentId): string[] | undefined {
+  const s = getState();
+  return agent === "claude" ? (s.claude?.efforts ?? s.agentStatus.claude?.efforts) : s.agentStatus[agent]?.efforts;
+}
+
 function makeTab(opts: { key?: string; title?: string; agent?: ActiveAgentId; worktree?: WorktreeInfo | null; byokProfileId?: string | null; mode?: string; model?: string; effort?: string } = {}): AgentSessionTab {
   const key = opts.key || newChatKey();
   const agent = opts.agent ?? (getState().settings.agent as ActiveAgentId);
@@ -121,12 +136,12 @@ function makeTab(opts: { key?: string; title?: string; agent?: ActiveAgentId; wo
     chatHistoryOpen: false,
     chatTouched: {},
     chatUsage: null,
-    claudeModels: [],
+    claudeModels: cachedModelsFor(agent),
     claudeUltracodeAvailable: false,
     claudeFastInfo: null,
     claudeActiveModel: null,
     claudeCommands: [],
-    agentModes: [],
+    agentModes: cachedModesFor(agent),
     pendingNote: null,
     unread: false,
     hasPendingPerm: false,
@@ -141,6 +156,9 @@ interface AgentSessionsStore {
   byokProfileName: string | null;
   byokProvider: string | null;
   byokBaseUrl: string | null;
+  modelsByAgent: Partial<Record<ActiveAgentId, ClaudeModel[]>>;
+  modesByAgent: Partial<Record<ActiveAgentId, { id: string; label: string; hint: string }[]>>;
+  modelsRefreshing: boolean;
 }
 
 const initialKey = getState().chatKey;
@@ -151,7 +169,11 @@ export const useAgentSessions = create<AgentSessionsStore>(() => ({
   byokProfileName: null,
   byokProvider: null,
   byokBaseUrl: null,
+  modelsByAgent: {},
+  modesByAgent: {},
+  modelsRefreshing: false,
 }));
+sessionsReady = true;
 
 let syncingStore = false;
 let lastObservedRoot = getState().root;
@@ -248,13 +270,18 @@ useStore.subscribe((s) => {
   if (s.settings.agent !== lastObservedAgent) {
     lastObservedAgent = s.settings.agent;
     const cur = activeSessionTab();
-    if (cur && cur.agent !== s.settings.agent) {
+    const nextAgent = s.settings.agent as ActiveAgentId;
+    if (cur && cur.agent !== nextAgent) {
+      const def = globalChoiceFor(nextAgent);
       patchTab(cur.key, {
-        agent: s.settings.agent as ActiveAgentId,
-        claudeModels: [],
+        agent: nextAgent,
+        mode: def.mode,
+        model: def.model,
+        effort: def.effort,
+        claudeModels: cachedModelsFor(nextAgent),
         claudeCommands: [],
         claudeActiveModel: null,
-        agentModes: [],
+        agentModes: cachedModesFor(nextAgent),
         chatSession: null,
       });
     }
@@ -290,7 +317,7 @@ export function switchAgentTab(key: string) {
   }));
   syncMainStoreFromTab({ ...tab, unread: false });
   if (!getState().agentStatus[tab.agent]) void detectAgent(tab.agent);
-  if (tab.agent === "claude" || tab.agent === "byok") void warmClaude();
+  void warmClaude();
 }
 
 export function createAgentTab(opts: { agent?: ActiveAgentId; title?: string; worktree?: WorktreeInfo | null; byokProfileId?: string | null } = {}): string {
@@ -303,7 +330,7 @@ export function createAgentTab(opts: { agent?: ActiveAgentId; title?: string; wo
   });
   useAgentSessions.setState((st) => ({ tabs: [...st.tabs, tab], activeTabKey: tab.key }));
   syncMainStoreFromTab(tab);
-  if (tab.agent === "claude" || tab.agent === "byok") void warmClaude();
+  void warmClaude();
   return tab.key;
 }
 
@@ -578,10 +605,58 @@ function onControlResponse(key: string, r: Wire) {
   if (!tab) return;
   if (r.request_id === `init-${key}`) {
     const res = r.response ?? {};
-    const models = Array.isArray(res.models) ? res.models.filter((m: Wire) => typeof m?.value === "string" && typeof m?.displayName === "string") : [];
+    const models: ClaudeModel[] = Array.isArray(res.models) ? res.models.filter((m: Wire) => typeof m?.value === "string" && typeof m?.displayName === "string") : [];
     const commands = Array.isArray(res.commands) ? res.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
     const modes = Array.isArray(res.modes) ? res.modes.filter((m: Wire) => typeof m?.id === "string").map((m: Wire) => ({ id: m.id, label: String(m.label ?? m.id), hint: String(m.hint ?? "") })) : [];
-    patchTab(key, { claudeModels: models, claudeCommands: commands, agentModes: modes });
+
+    clearRefreshTimer();
+    useAgentSessions.setState((st) => ({
+      modelsRefreshing: false,
+      modelsByAgent: models.length ? { ...st.modelsByAgent, [tab.agent]: models } : st.modelsByAgent,
+      modesByAgent: modes.length ? { ...st.modesByAgent, [tab.agent]: modes } : st.modesByAgent,
+    }));
+
+    const curChoice = agentChoice(tab.agent, key);
+    let nextModel = curChoice.model;
+    let nextEffort = curChoice.effort;
+    let modelChanged = false;
+    let effortChanged = false;
+
+    if (models.length && nextModel && nextModel !== "default" && !models.some((m) => m.value === nextModel)) {
+      const suffixMatch = /^(.+)-(low|medium|high|xhigh|max|minimal|none)$/i.exec(nextModel);
+      const baseModel = suffixMatch ? models.find((m) => m.value === suffixMatch[1]) : undefined;
+      if (baseModel && suffixMatch) {
+        const suffixEffort = suffixMatch[2].toLowerCase();
+        nextModel = baseModel.value;
+        modelChanged = true;
+        const baseLevels = effortLevelsFor(tab.agent, baseModel, agentInfoEfforts(tab.agent));
+        nextEffort = baseLevels && baseLevels.includes(suffixEffort) ? suffixEffort : "auto";
+        effortChanged = nextEffort !== curChoice.effort;
+      } else {
+        nextModel = "default";
+        modelChanged = true;
+      }
+    }
+
+    const effectiveModels = models.length ? models : tab.claudeModels;
+    const resolvedModel = selectedModel(effectiveModels, nextModel);
+    const levels = effortLevelsFor(tab.agent, resolvedModel, agentInfoEfforts(tab.agent));
+    if (nextEffort && nextEffort !== "auto" && (levels === null || !levels.includes(nextEffort))) {
+      nextEffort = "auto";
+      effortChanged = true;
+    }
+
+    patchTab(key, {
+      claudeModels: models.length ? models : tab.claudeModels,
+      claudeCommands: commands,
+      agentModes: modes.length ? modes : tab.agentModes,
+      ...(modelChanged ? { model: nextModel } : {}),
+      ...(effortChanged ? { effort: nextEffort } : {}),
+    });
+
+    if (modelChanged) void savePref("model", nextModel, tab.agent);
+    if (effortChanged) void savePref("effort", nextEffort, tab.agent);
+
     const c = conv(key);
     c.costBase += c.lastCost;
     c.lastCost = 0;
@@ -886,8 +961,8 @@ export async function selectAgent(agent: ActiveAgentId) {
   await detectAgent(agent);
   if (agent === "byok") {
     await refreshByokMeta();
-    await warmClaude();
   }
+  await warmClaude();
 }
 
 /** Segarkan metadata, status login/key, dan daftar model BYOK (termasuk saat tab aktif sudah memakai BYOK). */
@@ -901,6 +976,7 @@ export async function refreshByokSession(opts: { profileId?: string; resetModel?
       const { updateSettings } = await import("../app/actions");
       updateSettings({ agentPrefs: { ...prefs, byok: { ...prefs.byok, model: "default" } } });
     }
+    useAgentSessions.setState((st) => ({ modelsByAgent: { ...st.modelsByAgent, byok: [] } }));
   }
   if (tab?.agent === "byok") {
     patchTab(tab.key, {
@@ -1024,8 +1100,10 @@ export function effectiveClaudeChoice(tabKey?: string) {
   const s = getState();
   const tab = tabKey ? findTab(tabKey) : activeSessionTab();
   const c = agentChoice("claude", tab?.key);
-  const m = selectedModel(tab?.claudeModels ?? s.claudeModels, c.model);
-  const levels = claudeEffortLevels(m, s.claude?.efforts);
+  const models = tab?.claudeModels.length ? tab.claudeModels : s.claudeModels;
+  const modelValid = c.model === "default" || !models.length || models.some((m) => m.value === c.model);
+  const m = selectedModel(models, modelValid ? c.model : "default");
+  const levels = effortLevelsFor("claude", m, agentInfoEfforts("claude"));
   const effort = c.effort !== "auto" && levels && levels.includes(c.effort) ? c.effort : null;
   const allowed = claudeModesAvailable(s.claude, m, s.settings.allowDangerousModes).map((x) => x.id as string);
   const mode = allowed.includes(c.mode) ? c.mode : "default";
@@ -1041,13 +1119,21 @@ const cfgNow = (key?: string) => {
   const claude = agent === "claude" ? effectiveClaudeChoice(tab?.key) : null;
   const cwd = tab?.worktree?.path || s.root || "";
   const extraRoots = tab?.worktree ? [] : s.extraRoots;
-  const byokModelValid = agent !== "byok" || c.model === "default" || !tab?.claudeModels.length || tab.claudeModels.some((m) => m.value === c.model);
-  const effectiveModel = c.model === "default" || !byokModelValid ? null : c.model;
+  const models = tab?.claudeModels.length ? tab.claudeModels : cachedModelsFor(agent);
+  const modelValid = c.model === "default" || !models.length || models.some((m) => m.value === c.model);
+  const effectiveModel = c.model === "default" || !modelValid ? null : c.model;
+  const resolvedModel = selectedModel(models, effectiveModel ?? "default");
+  const levels = effortLevelsFor(agent, resolvedModel, agentInfoEfforts(agent));
+  const effectiveEffort = claude
+    ? claude.effort
+    : c.effort !== "auto" && levels !== null && levels.includes(c.effort)
+      ? c.effort
+      : null;
   return {
     cwd,
     extraRoots,
     model: effectiveModel,
-    effort: claude ? claude.effort : c.effort === "auto" ? null : c.effort,
+    effort: effectiveEffort,
     mode: claude ? claude.mode : c.mode,
     resume: tab?.chatSession ?? null,
     command: agent === "acp" ? s.settings.acpCommand : undefined,
@@ -1057,21 +1143,54 @@ const cfgNow = (key?: string) => {
 };
 
 const warmed = new Set<string>();
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Siapkan proses/daftar model agen sebelum pesan pertama (Claude CLI & BYOK). */
-export async function warmClaude() {
-  const tab = activeSessionTab();
+function clearRefreshTimer() {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+/** Siapkan proses/daftar model agen sebelum pesan pertama untuk semua agen terpasang. */
+export async function warmClaude(opts: { tabKey?: string; force?: boolean } = {}) {
+  const tab = opts.tabKey ? findTab(opts.tabKey) : activeSessionTab();
+  if (!tab) return;
   const key = tab.key;
   const agent = tab.agent;
-  if ((agent !== "claude" && agent !== "byok") || warmed.has(key) || tab.chatRunning) return;
-  const st = agent === "claude" ? getState().claude : getState().agentStatus.byok;
-  if (agent === "claude" && (!st?.installed || st.loggedIn === false)) return;
+  if ((!opts.force && warmed.has(key)) || tab.chatRunning) return;
+  const st = getState().agentStatus[agent] ?? (agent === "claude" ? getState().claude : null);
+  if (!opts.force && (!st?.installed || st.loggedIn === false)) return;
   warmed.add(key);
   ensureListeners();
   try {
-    await api.agentWarm(agent, key, cfgNow(key));
+    await api.agentWarm(agent, key, { ...cfgNow(key), ...(opts.force ? { force: true } : {}) });
   } catch {
     warmed.delete(key);
+  }
+}
+
+/** Segarkan daftar model secara langsung dari CLI/server agen aktif. */
+export async function refreshAgentModels(tabKey?: string): Promise<void> {
+  const tab = tabKey ? findTab(tabKey) : activeSessionTab();
+  if (!tab || tab.chatRunning) return;
+  const key = tab.key;
+  warmed.delete(key);
+  clearRefreshTimer();
+  useAgentSessions.setState({ modelsRefreshing: true });
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    useAgentSessions.setState({ modelsRefreshing: false });
+  }, 12_000);
+  ensureListeners();
+  try {
+    warmed.add(key);
+    await api.agentWarm(tab.agent, key, { ...cfgNow(key), force: true });
+  } catch (e) {
+    warmed.delete(key);
+    clearRefreshTimer();
+    useAgentSessions.setState({ modelsRefreshing: false });
+    toast(errMsg(e), "error");
   }
 }
 
@@ -1363,9 +1482,16 @@ export async function setClaudeMode(mode: string) {
 
 export async function setClaudeModel(model: string) {
   const tab = activeSessionTab();
-  patchTab(tab.key, { model });
+  const curEffort = agentChoice(tab.agent, tab.key).effort;
+  const levels = effortLevelsFor(tab.agent, selectedModel(tab.claudeModels, model), agentInfoEfforts(tab.agent));
+  const resetEffort = !!curEffort && curEffort !== "auto" && (levels === null || !levels.includes(curEffort));
+  patchTab(tab.key, { model, ...(resetEffort ? { effort: "auto" } : {}) });
   await savePref("model", model, tab.agent);
+  if (resetEffort) await savePref("effort", "auto", tab.agent);
   await api.agentControl(tab.agent, tab.key, { type: "control_request", request: { subtype: "set_model", model } }).catch(() => false);
+  if (resetEffort && tab.agent === "claude") {
+    await api.agentControl("claude", tab.key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { effortLevel: null } } }).catch(() => false);
+  }
 }
 
 export async function setClaudeEffort(effort: string) {

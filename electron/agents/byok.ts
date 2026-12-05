@@ -288,11 +288,17 @@ export async function byokStatus(ctx: Ctx, cfg?: Record<string, unknown>): Promi
     loggedIn: true,
     plan: profile.name,
     permissionModes: ["default", "acceptEdits", "plan", "auto"],
-    efforts: ["low", "medium", "high"],
+    efforts: [],
     source: "system",
     error: null,
   };
 }
+
+const NON_CHAT_OPENAI_MODEL_RE = /^(text-embedding|embedding|whisper|tts-|dall-e|omni-moderation|moderation|babbage|davinci|gpt-image|sora)/i;
+const isOpenAiChatModel = (id: string) => {
+  const base = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+  return !NON_CHAT_OPENAI_MODEL_RE.test(id) && !NON_CHAT_OPENAI_MODEL_RE.test(base);
+};
 
 export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>): Promise<{ value: string; displayName: string; description?: string }[]> {
   const { profile, apiKey } = resolveByokProfileAndKey(ctx, rawCfg);
@@ -310,8 +316,11 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
       const r = await fetch(`${profile.baseUrl}/models`, { headers, signal: AbortSignal.timeout(10_000) });
       if (r.ok) {
         const j = (await r.json()) as { data?: { id?: string }[]; models?: { name?: string; model?: string }[] };
-        for (const m of j.data ?? []) if (m.id) add(m.id);
-        for (const m of j.models ?? []) if (m.model || m.name) add(m.model || m.name!);
+        for (const m of j.data ?? []) if (m.id && isOpenAiChatModel(m.id)) add(m.id);
+        for (const m of j.models ?? []) {
+          const mid = m.model || m.name;
+          if (mid && isOpenAiChatModel(mid)) add(mid);
+        }
       } else if (/11434/.test(profile.baseUrl)) {
         const rootUrl = profile.baseUrl.replace(/\/v1$/, "");
         const tags = await fetch(`${rootUrl}/api/tags`, { signal: AbortSignal.timeout(8_000) });
@@ -322,26 +331,40 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
       }
     } else if (profile.provider === "anthropic" && apiKey) {
       const base = profile.baseUrl.replace(/\/v1$/, "");
-      const r = await fetch(`${base}/v1/models`, {
-        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", ...(profile.headers ?? {}) },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (r.ok) {
-        const j = (await r.json()) as { data?: { id?: string; display_name?: string }[] };
-        for (const m of j.data ?? []) if (m.id) add(m.id, m.display_name || m.id, "Anthropic");
+      let afterId: string | undefined;
+      for (let page = 0; page < 5; page++) {
+        const qs = new URLSearchParams({ limit: "100" });
+        if (afterId) qs.set("after_id", afterId);
+        const r = await fetch(`${base}/v1/models?${qs.toString()}`, {
+          headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", ...(profile.headers ?? {}) },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!r.ok) break;
+        const j = (await r.json()) as { data?: { id?: string; display_name?: string }[]; has_more?: boolean; last_id?: string };
+        const items = j.data ?? [];
+        for (const m of items) if (m.id) add(m.id, m.display_name || m.id, "Anthropic");
+        const nextCursor = j.last_id || items[items.length - 1]?.id;
+        if (!j.has_more || !nextCursor || nextCursor === afterId) break;
+        afterId = nextCursor;
       }
     } else if (profile.provider === "gemini" && apiKey) {
-      const r = await fetch(`${profile.baseUrl}/models`, {
-        headers: { "x-goog-api-key": apiKey, ...(profile.headers ?? {}) },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (r.ok) {
-        const j = (await r.json()) as { models?: { name?: string; displayName?: string; supportedGenerationMethods?: string[] }[] };
+      let pageToken: string | undefined;
+      for (let page = 0; page < 5; page++) {
+        const qs = new URLSearchParams({ pageSize: "100" });
+        if (pageToken) qs.set("pageToken", pageToken);
+        const r = await fetch(`${profile.baseUrl}/models?${qs.toString()}`, {
+          headers: { "x-goog-api-key": apiKey, ...(profile.headers ?? {}) },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!r.ok) break;
+        const j = (await r.json()) as { models?: { name?: string; displayName?: string; supportedGenerationMethods?: string[] }[]; nextPageToken?: string };
         for (const m of j.models ?? []) {
           if (m.supportedGenerationMethods && !m.supportedGenerationMethods.includes("generateContent")) continue;
           const id = (m.name ?? "").replace(/^models\//, "");
           if (id) add(id, m.displayName || id, "Gemini");
         }
+        if (!j.nextPageToken || j.nextPageToken === pageToken) break;
+        pageToken = j.nextPageToken;
       }
     }
   } catch {
@@ -1903,13 +1926,20 @@ export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unk
         },
       },
     });
-  emitModels(localModels);
+  const force = rawCfg?.force === true;
+  if (!force) emitModels(localModels);
   emitLine(ctx, key, { type: "system", subtype: "init", session_id: sessions.get(key)?.id ?? key, model: profile.model });
-  void listByokModels(ctx, rawCfg)
+  const pending = listByokModels(ctx, rawCfg)
     .then((models) => {
-      if (models.length && warmSeq.get(key) === token) emitModels(models);
+      if (warmSeq.get(key) === token) {
+        if (models.length) emitModels(models);
+        else if (force) emitModels(localModels);
+      }
     })
-    .catch(() => {});
+    .catch(() => {
+      if (force && warmSeq.get(key) === token) emitModels(localModels);
+    });
+  if (force) await pending;
 }
 
 export async function byokCompact(

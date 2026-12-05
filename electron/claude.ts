@@ -199,6 +199,7 @@ interface Live {
   child: ChildProcess;
   cfg: SessionCfg;
   seq: number;
+  bin: string;
 }
 /** Satu proses CLI per percakapan, tetap hidup di antara giliran (stdin stream-json). */
 const sessions = new Map<string, Live>();
@@ -207,7 +208,15 @@ const MAX_CONTENT_BYTES = 24 * 1024 * 1024;
 const validId = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9-]{1,80}$/.test(s);
 const validModel = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9._[\]-]{1,80}$/.test(s) && s !== "default";
 
-export function sanitizeCfg(raw: Partial<SessionCfg> | undefined): SessionCfg {
+function isAllowedEffort(val: unknown, bin?: string | null): val is string {
+  if (typeof val !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(val)) return false;
+  if (EFFORTS.includes(val)) return true;
+  const cli = bin ?? findClaude();
+  const cached = cli ? helpCache.get(cli) : undefined;
+  return !!cached?.efforts.includes(val);
+}
+
+export function sanitizeCfg(raw: Partial<SessionCfg> | undefined, bin?: string | null): SessionCfg {
   const r = raw ?? {};
   const allowDangerous = r.allowDangerous === true;
   let mode: PermMode = PERM_MODES.includes(r.mode as PermMode) ? (r.mode as PermMode) : "default";
@@ -216,7 +225,7 @@ export function sanitizeCfg(raw: Partial<SessionCfg> | undefined): SessionCfg {
   return {
     cwd: typeof r.cwd === "string" ? r.cwd : "",
     model: validModel(r.model) ? r.model : null,
-    effort: typeof r.effort === "string" && EFFORTS.includes(r.effort) ? r.effort : null,
+    effort: isAllowedEffort(r.effort, bin) ? r.effort : null,
     mode,
     resume: validId(r.resume) ? r.resume : null,
     ultracode: r.ultracode === true,
@@ -272,7 +281,7 @@ function startSession(ctx: Ctx, key: string, cfg: SessionCfg): Live {
   if (!cli) throw new Error("Claude Code CLI belum terpasang.");
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const child = spawnCli(cli, sessionArgs(cfg), cwd);
-  const live: Live = { child, cfg, seq: 0 };
+  const live: Live = { child, cfg, seq: 0, bin: cli };
   sessions.set(key, live);
   let stderr = "";
   child.stderr?.on("data", (b: Buffer) => {
@@ -346,10 +355,23 @@ export function claudeSessionSend(ctx: Ctx, key: string, rawCfg: Partial<Session
  * Mulai proses CLI tanpa mengirim pesan: initialize membalas daftar model, kemampuan (Ultracode, auto) dan
  * slash command, jadi pemilih di panel langsung akurat sebelum pesan pertama. Tidak memanggil API apa pun.
  */
-export function claudeSessionWarm(ctx: Ctx, key: string, rawCfg: Partial<SessionCfg>) {
+export function claudeSessionWarm(ctx: Ctx, key: string, rawCfg: Partial<SessionCfg> & { force?: boolean }) {
   if (!validId(key)) throw new Error("Sesi tidak valid.");
-  if (sessions.has(key)) return;
-  startSession(ctx, key, sanitizeCfg(rawCfg));
+  const force = rawCfg?.force === true;
+  const cli = findClaude();
+  if (force && cli) {
+    helpCache.delete(cli);
+    void cliChoices(cli).catch(() => {});
+  }
+  const live = sessions.get(key);
+  if (live) {
+    if (force) {
+      writeLine(live, { type: "control_request", request_id: `init-${key}`, request: { subtype: "initialize" } });
+      writeLine(live, { type: "control_request", request_id: `settings-${key}`, request: { subtype: "get_settings" } });
+    }
+    return;
+  }
+  startSession(ctx, key, sanitizeCfg(rawCfg, cli));
 }
 
 /**
@@ -373,7 +395,7 @@ export function claudeSessionControl(key: string, msg: unknown): boolean {
       const s = m.request?.settings ?? {};
       const clean: Record<string, unknown> = {};
       if ("ultracode" in s) clean.ultracode = s.ultracode === true ? true : null;
-      if ("effortLevel" in s) clean.effortLevel = typeof s.effortLevel === "string" && EFFORTS.includes(s.effortLevel) ? s.effortLevel : null;
+      if ("effortLevel" in s) clean.effortLevel = isAllowedEffort(s.effortLevel, live.bin) ? s.effortLevel : null;
       if ("fastMode" in s) clean.fastMode = s.fastMode === true ? true : null;
       if ("alwaysThinkingEnabled" in s) clean.alwaysThinkingEnabled = typeof s.alwaysThinkingEnabled === "boolean" ? s.alwaysThinkingEnabled : null;
       if (!Object.keys(clean).length) throw new Error("Pengaturan tidak didukung.");

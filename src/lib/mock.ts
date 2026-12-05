@@ -1,7 +1,7 @@
 // Backend tiruan untuk mode pratinjau browser (npm run dev tanpa Electron).
 // Hanya dimuat saat import.meta.env.DEV dan bukan di dalam aplikasi desktop.
 
-import type { FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
+import type { ClaudeModel, FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
 
 const demoPending = new Map<string, () => void>();
 const ROOT = "/Users/demo/nozel-project";
@@ -750,7 +750,152 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     claude_detect: () => ({ installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0 (Claude Code) — pratinjau", error: null, loggedIn: true, plan: "pro" }),
     claude_inline: ({ prompt: p }) => `// Perubahan AI (pratinjau): ${String(p || "").slice(0, 60)}`,
     claude_cancel: () => undefined,
-    agent_warm: () => undefined,
+    agent_warm: ({ agent, key }) => {
+      const send = (o: unknown) => emit("agent-event", { run_id: key, line: JSON.stringify(o) });
+      const modelsByMockAgent: Record<string, ClaudeModel[]> = {
+        codex: [
+          {
+            value: "gpt-5.6-luna",
+            displayName: "GPT-5.6 Luna",
+            description: "Model bawaan Codex",
+            isDefault: true,
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+          },
+          {
+            value: "o4-mini",
+            displayName: "o4-mini",
+            description: "Cepat dan ringkas untuk tugas harian",
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high"],
+          },
+        ],
+        antigravity: [
+          {
+            value: "gemini-4-hydrogen",
+            displayName: "Gemini 4 Hydrogen",
+            description: "Model bawaan Antigravity",
+            isDefault: true,
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high", "xhigh"],
+          },
+          {
+            value: "gemini-4-neon",
+            displayName: "Gemini 4 Neon",
+            description: "Cepat untuk iterasi harian",
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high", "xhigh"],
+          },
+          {
+            value: "claude-opus-5-5",
+            displayName: "Claude Opus 5.5",
+            description: "Untuk penalaran kode kompleks",
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high"],
+          },
+          {
+            value: "gemini-pro-orchestrator",
+            displayName: "Gemini Pro Orchestrator",
+            description: "Orkestrator multi-langkah (tanpa opsi effort)",
+            supportsEffort: false,
+            supportedEffortLevels: [],
+          },
+        ],
+        claude: [
+          {
+            value: "default",
+            displayName: "Default (recommended)",
+            description: "Opus 5.5",
+            isDefault: true,
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+            supportsAutoMode: true,
+          },
+          {
+            value: "sonnet",
+            displayName: "Sonnet",
+            description: "Efisien untuk tugas rutin",
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high", "max"],
+            supportsAutoMode: true,
+          },
+          {
+            value: "opus",
+            displayName: "Opus",
+            description: "Untuk tugas sehari-hari yang rumit",
+            defaultEffort: "high",
+            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+            supportsAutoMode: true,
+          },
+          {
+            value: "haiku",
+            displayName: "Haiku",
+            description: "Paling cepat untuk jawaban singkat",
+            supportsEffort: false,
+          },
+          {
+            value: "claude-sonnet-4-6",
+            displayName: "Claude Sonnet 4.6",
+            description: "Model Sonnet berversi eksplisit",
+            defaultEffort: "medium",
+            supportedEffortLevels: ["low", "medium", "high", "max"],
+            supportsAutoMode: true,
+          },
+        ],
+        gemini: [
+          {
+            value: "gemini-2.5-pro",
+            displayName: "Gemini 2.5 Pro",
+            description: "Model bawaan Gemini CLI",
+            isDefault: true,
+            supportsEffort: false,
+          },
+          {
+            value: "gemini-2.5-flash",
+            displayName: "Gemini 2.5 Flash",
+            description: "Respons cepat untuk tugas ringan",
+            supportsEffort: false,
+          },
+        ],
+        byok: [
+          {
+            value: "qwen2.5-coder:7b",
+            displayName: "qwen2.5-coder:7b",
+            description: "Ollama lokal",
+            isDefault: true,
+            supportsEffort: false,
+          },
+          {
+            value: "llama3.2:latest",
+            displayName: "llama3.2:latest",
+            description: "Ollama lokal",
+            supportsEffort: false,
+          },
+        ],
+      };
+      const models = modelsByMockAgent[String(agent ?? "claude")] ?? [];
+      if (!models.length) return undefined;
+      setTimeout(() => {
+        send({
+          type: "control_response",
+          response: {
+            subtype: "success",
+            request_id: `init-${String(key)}`,
+            response: {
+              models,
+              commands:
+                agent === "claude"
+                  ? [
+                      { name: "compact", description: "Ringkas percakapan" },
+                      { name: "review", description: "Tinjau perubahan" },
+                    ]
+                  : [],
+            },
+          },
+        });
+      }, 30);
+      return undefined;
+    },
     agent_once: ({ prompt: p }) => {
       const s = String(p ?? "");
       if (/commit message/i.test(s)) return "feat(editor): percepat jeda debounce autosave menjadi 1500ms";
@@ -846,6 +991,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     agent_close: () => undefined,
     agent_status: ({ agent }) => {
       if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" };
+      if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: true, plan: "plus", source: "system" };
+      if (agent === "antigravity") return { installed: true, path: "/opt/homebrew/bin/agy", version: "2.0.0", loggedIn: true, plan: "pro", source: "system" };
+      if (agent === "gemini") return { installed: true, path: "/opt/homebrew/bin/gemini", version: "0.3.0", loggedIn: true, source: "system" };
       if (agent === "byok") {
         const active = byokState.profiles.find((p) => p.id === byokState.activeProfileId) ?? byokState.profiles[0];
         return { installed: true, path: active.baseUrl, version: active.model, loggedIn: !active.requiresKey || active.hasKey, plan: active.name, source: "byok" };
