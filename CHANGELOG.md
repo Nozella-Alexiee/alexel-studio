@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0
+
+Complete AI Agent UX & Visual Identity overhaul across all 4 shells, plus download website refresh.
+
+**AI Agent Experience Overhaul**
+
+- **Unified Single `AI` Panel & Extension Tab Deduplication**: Consolidated the right panel into one clean `AI` tab across `StudioShell`, `AuroraShell`, `ZenShell`, and `ControlShell`. Open VSX extensions that already have native drivers (`anthropic.claude-code`, `openai.chatgpt`) are automatically hidden from the top tab bar to eliminate duplicate `CLAUDE | CLAUDE CODE | CODEX` tabs, while remaining accessible via **Native Extension UI** in the AI panel tools menu. Also fixed empty right-panel tab strips and `AuroraShell` activitybar duplication.
+- **Per-Agent Vector `AgentIcon` System & Dynamic Accent Theming**: Retired the generic pixel-art crab mascot (`CrabMascot`/`Kepi`) across all 19 UI locations and introduced crisp brand SVG icons with dynamic `--agent-accent` theming for **Claude Code**, **Codex**, **Gemini CLI**, **Antigravity**, **ACP**, and automatic **BYOK sub-providers** (**Ollama**, **LM Studio**, **OpenRouter**, **OpenAI**, **Anthropic**, **Google Gemini**, Custom).
+- **Visual Portal `AgentPicker` & Rich Empty/Setup State**: Replaced the flat text agent menu with a viewport-clamped visual portal popover showing per-agent icons, live readiness status (`Ready` / `Sign in required` / `Not installed`), fixed duplicate BYOK entry, and quick footer links. Setup and unauthenticated states now include one-click quick-switch chips to already-ready agents and BYOK/Ollama.
+- **Multi-Agent Interactive CLI, Neutral Settings & StatusBar Fix**: Generalized interactive terminal launch (`openAgentInteractive`) to support Claude Code, Codex, Gemini CLI, and Antigravity; neutralized hardcoded `Claude Code` headings/labels in Settings and Command Palette; and fixed StatusBar readiness checks for non-Claude agents.
+
+**Download Website (`site/index.html`)**
+
+- Preserved the original light Nozi theme while updating release content to **v2.0.0**, syncing hero agent pills (`Antigravity`, `BYOK / Ollama`), adding the Fedora/RHEL **`.rpm`** download link, standardizing OS detection badges, adding unsigned build **macOS Gatekeeper (`xattr -cr`) & Windows SmartScreen** instructions, and fixing `og:image` to an absolute URL.
+
 ## 1.5.0
 
 Major stability sweep (30+ UI/UX, CSS, editor, and Electron backend bug fixes) plus 6 flagship productivity & AI workflow features.

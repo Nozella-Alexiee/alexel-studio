@@ -2,9 +2,8 @@
 // (berkas terbuka, ringkasan simbol, tree), satu kolom fokus, omnibar di bawah.
 
 import { Boxes, Bug, ChevronDown, Database, FlaskConical, ListTree, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
-import { Kepi } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useState, type ReactNode } from "react";
-import { agentInfo } from "../agents/registry";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile } from "../app/run";
@@ -22,8 +21,7 @@ import { activeTab, isFileTab, setLayout, useStore, type SideView } from "../sta
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
 import { prettyKeys } from "../lib/keys";
 import { tl } from "../i18n";
-import { ContainerIcon, ExtContainerTabs, useSidebarContainers } from "../panels/ExtContainerTabs";
-import { useHasExtViews } from "../exthost/views";
+import { ContainerIcon, ExtContainerTabs, useHasVisibleRightExtContainers, useSidebarContainers } from "../panels/ExtContainerTabs";
 import { useTests } from "../exthost/tests";
 
 function Section({ title, children, defaultOpen = true, action }: { title: string; children: ReactNode; defaultOpen?: boolean; action?: ReactNode }) {
@@ -72,13 +70,12 @@ function OpenFiles() {
 
 export default function ZenShell() {
   const l = useFitLayout(0);
-  const hasViews = useHasExtViews();
+  const hasVisibleRightViews = useHasVisibleRightExtContainers(false);
   const sideContainers = useSidebarContainers();
   const hasTests = useTests((s) => s.controllers.length > 0);
   const tab = useStore((s) => activeTab(s));
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
-  const agent = useStore((s) => s.settings.agent);
   const split = useStore((s) => s.groups.length > 1);
   const penguin = usePenguinVariant();
   const rel = tab && isFileTab(tab.kind) ? relative(root ?? "", tab.id) : tab?.name;
@@ -134,9 +131,9 @@ export default function ZenShell() {
             <TerminalSquare size={14} /> <span>Terminal</span>
           </button>
           <button className={`tbtn ${l.right ? "is-on" : ""}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`}>
-            <Kepi size={16} /> <span>{tl("Agen AI")}</span>
+            <ActiveAgentIcon size={16} /> <span>{tl("Agen AI")}</span>
           </button>
-          {hasViews && (
+          {hasVisibleRightViews && (
             <IconButton label={tl("Tampilan ekstensi")} active={l.right && l.rightView === "extviews"} onClick={() => A.toggleRight("extviews")}>
               <Layers size={15} />
             </IconButton>
@@ -220,12 +217,12 @@ export default function ZenShell() {
           <>
             <SideResizer side="right" />
             <aside className="right-panel zen-chat" aria-label={tl("Agen AI")}>
-              {(hasViews || l.rightView !== "claude") && (
+              {(hasVisibleRightViews || l.rightView !== "claude") && (
                 <div className="ctl-right-tabs" role="tablist">
                   <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                    {agentInfo(agent).short.toUpperCase()}
+                    <ActiveAgentIcon size={13} /> <span>AI</span>
                   </button>
-                  <ExtContainerTabs all />
+                  <ExtContainerTabs />
                   {l.rightView === "git" && (
                     <button role="tab" aria-selected={true} className="is-on" onClick={() => setLayout({ rightView: "git" })}>
                       GIT
@@ -233,7 +230,7 @@ export default function ZenShell() {
                   )}
                 </div>
               )}
-              <RightContent allExt />
+              <RightContent />
             </aside>
           </>
         )}

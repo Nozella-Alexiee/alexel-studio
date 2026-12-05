@@ -2,7 +2,7 @@
 // palette di title bar, agen Claude di kanan, dock terminal melayang.
 
 import { Boxes, Database, Files, FlaskConical, ListTodo, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
-import { Kepi } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile } from "../app/run";
@@ -15,17 +15,19 @@ import { BottomPanel } from "../panels/BottomPanel";
 import { setLayout, useStore, type SideView } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
 import { tl } from "../i18n";
-import { useExtContainers, useHasExtViews } from "../exthost/views";
 import { useTests } from "../exthost/tests";
-import { ContainerIcon, useActiveContainer, useSidebarContainers } from "../panels/ExtContainerTabs";
+import { ContainerIcon, useActiveContainer, useSidebarContainers, useVisibleExtContainers } from "../panels/ExtContainerTabs";
 
 export default function AuroraShell() {
   const l = useFitLayout(0);
-  const hasViews = useHasExtViews();
-  const containers = useExtContainers();
+  const visibleRightContainers = useVisibleExtContainers(false);
   const sideContainers = useSidebarContainers();
   const hasTests = useTests((s) => s.controllers.length > 0);
-  const activeContainer = useActiveContainer(true);
+  const activeContainer = useActiveContainer(false);
+  const rightContainers =
+    l.rightView === "extviews" && activeContainer && !visibleRightContainers.some((c) => c.id === activeContainer.id)
+      ? [...visibleRightContainers, activeContainer]
+      : visibleRightContainers;
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
   const split = useStore((s) => s.groups.length > 1);
@@ -77,7 +79,7 @@ export default function AuroraShell() {
             <Settings size={15} />
           </IconButton>
           <IconButton label={tl("Panel agen AI")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight("claude")}>
-            <Kepi size={18} />
+            <ActiveAgentIcon size={18} />
           </IconButton>
         </div>
       </header>
@@ -139,13 +141,13 @@ export default function AuroraShell() {
                   value={l.rightView === "extviews" ? `ext:${activeContainer?.id ?? ""}` : l.rightView}
                   onChange={(v) => (v.startsWith("ext:") ? setLayout({ rightView: "extviews", extContainer: v.slice(4) }) : setLayout({ rightView: v as typeof l.rightView }))}
                   options={[
-                    { id: "claude", label: <><Kepi size={14} /> {tl("Agen AI")}</> },
+                    { id: "claude", label: <><ActiveAgentIcon size={14} /> <span>AI</span></> },
                     { id: "git", label: <><GitBranch size={12} /> Git</> },
-                    ...(hasViews ? containers.map((c) => ({ id: `ext:${c.id}`, label: <><Layers size={12} /> {c.title}</> })) : []),
+                    ...rightContainers.map((c) => ({ id: `ext:${c.id}`, label: <><Layers size={12} /> {c.title}</> })),
                   ]}
                 />
               </div>
-              <RightContent allExt />
+              <RightContent />
             </aside>
           </>
         )}

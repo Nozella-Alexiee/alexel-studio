@@ -2542,13 +2542,42 @@ button.crumb:hover {
   text-underline-offset: 2px;
 }
 
-.claude-kepi {
+/* ---------- Agent brand icons ---------- */
+.agent-icon {
   display: inline-flex;
-  border-radius: 8px;
-  padding: 1px;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 1;
+  color: var(--ai-color, var(--accent));
 }
-.claude-kepi:hover {
-  background: var(--surface-hover);
+.agent-icon svg {
+  display: block;
+}
+.agent-icon-badge {
+  border-radius: 8px;
+  background: rgba(var(--ai-rgb, 139, 92, 246), 0.14);
+  border: 1px solid rgba(var(--ai-rgb, 139, 92, 246), 0.28);
+}
+.agent-icon.mood-thinking {
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+@keyframes agent-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+}
+.ctl-right-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
 }
 
 /* ---------- Claude inline (⌘K) ---------- */
@@ -3759,16 +3788,6 @@ select.input.select {
 }
 .agent-card.is-current {
   box-shadow: inset 2px 0 0 var(--accent);
-}
-.agent-logo {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-size: 17px;
-  flex: none;
 }
 .agent-state {
   margin-top: 3px;

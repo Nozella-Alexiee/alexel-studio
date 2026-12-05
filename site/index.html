@@ -7,7 +7,7 @@
 <meta name="description" content="Free, open source code editor with AI agents you approve, plus a built-in database client, HTTP client, Docker panel, notebooks, browser tab, and Remote SSH.">
 <meta property="og:title" content="Alexel Studio">
 <meta property="og:description" content="AI agents you approve, plus database, API, Docker, notebooks, and a browser — in one light editor.">
-<meta property="og:image" content="img/designs/antartika.jpg">
+<meta property="og:image" content="https://alexel-stdio.netlify.app/img/designs/antartika.jpg">
 <link rel="icon" href="img/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -295,7 +295,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
 <section class="hero">
   <div class="wrap grid">
     <div>
-      <span class="sticker"><i></i><span data-en="v1.5.0 · free &amp; open source" data-id="v1.5.0 · gratis &amp; open source">v1.5.0 · free &amp; open source</span></span>
+      <span class="sticker"><i></i><span data-en="v2.0.0 · free &amp; open source" data-id="v2.0.0 · gratis &amp; open source">v2.0.0 · free &amp; open source</span></span>
       <h1 id="h1"></h1>
       <p class="lead" data-en="Your AI agent of choice, a database client, an API client, Docker, notebooks, and a browser — in one lightweight editor. You stay in control: every change an agent proposes waits for your approval." data-id="Agen AI pilihan Anda, klien database, klien API, Docker, notebook, dan browser — dalam satu editor yang ringan. Kendali tetap di tangan Anda: setiap perubahan dari agen menunggu persetujuan Anda."></p>
       <div class="cta-row">
@@ -402,7 +402,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   <div class="wrap">
     <span class="kicker" data-en="Real screenshots" data-id="Tangkapan layar asli"></span>
     <h2 data-en="Straight from the app." data-id="Langsung dari aplikasinya."></h2>
-    <p class="sub" data-en="Captured from Alexel Studio 0.9 connected to a real PostgreSQL database, HTTP server, and Python kernel." data-id="Diambil dari Alexel Studio 0.9 yang terhubung ke database PostgreSQL, server HTTP, dan kernel Python sungguhan."></p>
+    <p class="sub" data-en="Captured from Alexel Studio connected to a real PostgreSQL database, HTTP server, and Python kernel." data-id="Diambil dari Alexel Studio yang terhubung ke database PostgreSQL, server HTTP, dan kernel Python sungguhan."></p>
     <div class="chips" id="shotTabs" role="group" aria-label="Screenshots"></div>
     <div class="card shot-frame"><img id="shotImg" src="img/db.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="shotTitle"></b><span id="shotDesc"></span></div></div>
   </div>
@@ -439,17 +439,18 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
         <h3>macOS</h3><p data-en="macOS 12 or newer" data-id="macOS 12 atau lebih baru"></p>
         <div class="files"><a class="file" data-file="Alexel-Studio-mac-arm64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Apple Silicon<span class="x">.dmg</span></a><a class="file" data-file="Alexel-Studio-mac-x64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Intel<span class="x">.dmg</span></a></div>
       </div>
-      <div class="card os" data-os="win"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Yours" data-id="Punyamu"></span>
+      <div class="card os" data-os="win"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda"></span>
         <h3>Windows</h3><p data-en="Windows 10 or 11" data-id="Windows 10 atau 11"></p>
         <div class="files"><a class="file" data-file="Alexel-Studio-win-x64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · x64<span class="x">.exe</span></a><a class="file" data-file="Alexel-Studio-win-arm64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · ARM64<span class="x">.exe</span></a></div>
       </div>
-      <div class="card os" data-os="linux"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Yours" data-id="Punyamu"></span>
-        <h3>Linux</h3><p data-en="x64 · deb or AppImage" data-id="x64 · deb atau AppImage"></p>
-        <div class="files"><a class="file" data-file="Alexel-Studio-linux-amd64.deb"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Debian, Ubuntu<span class="x">.deb</span></a><a class="file" data-file="Alexel-Studio-linux-x86_64.AppImage"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Any distribution" data-id="Semua distribusi"></span><span class="x">.AppImage</span></a></div>
+      <div class="card os" data-os="linux"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda"></span>
+        <h3>Linux</h3><p data-en="x64 · deb, AppImage, or rpm" data-id="x64 · deb, AppImage, atau rpm"></p>
+        <div class="files"><a class="file" data-file="Alexel-Studio-linux-amd64.deb"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Debian, Ubuntu<span class="x">.deb</span></a><a class="file" data-file="Alexel-Studio-linux-x86_64.AppImage"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Any distribution" data-id="Semua distribusi"></span><span class="x">.AppImage</span></a><a class="file" data-file="Alexel-Studio-linux-x86_64.rpm"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Fedora, RHEL<span class="x">.rpm</span></a></div>
         <div class="copy"><code>sudo apt install ./Alexel-Studio-linux-amd64.deb</code><button type="button" id="copyDeb" data-en="Copy" data-id="Salin"></button></div>
       </div>
     </div>
     <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-256 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-256."></span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" data-en="All releases →" data-id="Semua rilis →"></a></p>
+    <p class="dl-note"><span data-en="macOS: if Gatekeeper blocks the app, run" data-id="macOS: jika Gatekeeper memblokir aplikasi, jalankan"></span> <code>xattr -cr "/Applications/Alexel Studio.app"</code> <span data-en="or right-click → Open. Windows: SmartScreen → More info → Run anyway." data-id="atau klik kanan → Open. Windows: SmartScreen → More info → Run anyway."></span></p>
   </div>
 </section>
 
@@ -561,7 +562,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi. Pick an AI agent, then review the change it proposes.", "Halo, saya Nozi. Pilih agen AI, lalu tinjau perubahan yang diusulkan.", 5200); }, 700);
 
   /* agen & diff */
-  const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Gemini CLI", "#4f8cf7"], ["Cline", "#6cc4ff"], ["Roo Code", "#b07cf5"], ["Continue", "#f0b020"]];
+  const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Gemini CLI", "#4285f4"], ["Antigravity", "#3b82f6"], ["BYOK / Ollama", "#8b5cf6"], ["Cline", "#6cc4ff"]];
   let agent = 0;
   const hat = $("#hat"), agentsEl = $("#agents"), diff = $("#diff");
   AGENTS.forEach(([name, color], i) => {
@@ -739,6 +740,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
   /* perbandingan jujur */
   const AHEAD = [
+    ["Unified AI panel: one AI tab, visual agent switcher with per-agent icons and dynamic accents (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK).", "Panel AI terpadu: satu tab AI, pemilih agen visual dengan ikon dan warna aksen dinamis per agen (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK)."],
     ["AI Ghost-Text Tab Autocomplete (local Ollama FIM &amp; BYOK/Cloud), Terminal AI (Cmd+K shell generator &amp; Fix Error with AI), and Visual Browser-to-Agent Loop (@browser screenshots, console/network errors, and Inspect Element).", "AI Ghost-Text Tab Autocomplete (FIM lokal Ollama &amp; BYOK/Cloud), Terminal AI (generator shell Cmd+K &amp; Perbaiki Error dengan AI), serta Visual Browser-to-Agent Loop (@browser screenshot, error console/network, dan Inspect Element)."],
     ["AI agents (Claude Code, Codex, Gemini CLI, Antigravity, BYOK Pro Engine with /compact, Prompt Caching, GetDiagnostics, TodoWrite &amp; parallel Task sub-agents) with multi-tab Prompt Queue, Git Worktree diff isolation, Interactive MCP Playground, and per-change review.", "Agen AI (Claude Code, Codex, Gemini CLI, Antigravity, BYOK Pro Engine dengan /compact, Prompt Caching, GetDiagnostics, TodoWrite &amp; sub-agen Task paralel) lengkap dengan antrean prompt multi-tab, isolasi diff Git Worktree, Interactive MCP Playground, dan peninjauan per perubahan."],
     ["Multi-window workspaces, floating 3-way Git merge conflict navigation bar with Resolve All with AI, Ripgrep project search, and responsive shells across 8 designs.", "Dukungan multi-jendela, bilah navigasi konflik merge Git 3-arah mengambang dengan Selesaikan Semua dengan AI, pencarian proyek Ripgrep, dan tampilan responsif di 8 desain."],

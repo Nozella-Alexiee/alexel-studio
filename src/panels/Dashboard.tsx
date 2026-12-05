@@ -1,5 +1,5 @@
 import { Command, FilePlus2, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, TerminalSquare, Clock, HardDrive, Files } from "lucide-react";
-import { CrabMascot } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useState } from "react";
 import { openPalette } from "../app/commands";
 import * as A from "../app/actions";
@@ -116,7 +116,7 @@ export function Welcome() {
             <h2 className="welcome-h">{tl("Panduan")}</h2>
             <div className="walk">
               <button className="walk-card" onClick={() => setLayout({ right: true, rightView: "claude" })}>
-                <CrabMascot size={26} />
+                <ActiveAgentIcon size={24} badge />
                 <span>
                   <strong>{tl("Kerja bareng agen AI")}</strong>
                   <span className="hint">{tl("Pakai Claude Code, Codex, Gemini, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
@@ -207,7 +207,7 @@ export default function Dashboard() {
             <Search size={14} /> Cari
           </button>
           <button className="btn btn-claude" onClick={() => setLayout({ right: true, rightView: "claude" })}>
-            <CrabMascot size={16} /> Tanya agen AI
+            <ActiveAgentIcon size={16} /> Tanya agen AI
           </button>
         </div>
       </header>

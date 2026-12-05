@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   BookText,
+  Check,
   ChevronDown,
   Download,
   GitBranch,
@@ -19,16 +20,16 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { openClaudeInteractive } from "../app/run";
-import { AGENTS } from "../agents/registry";
-import { CrabMascot, flashKepi, Kepi } from "../components/CrabMascot";
-import { openMenu } from "../components/Overlays";
+import { openAgentInteractive } from "../app/run";
+import { agentAccent, agentAccentRgb, agentInfo, AGENTS, resolveByokBrand, type ByokBrand } from "../agents/registry";
+import { AgentIcon } from "../components/AgentIcon";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { timeAgo } from "../lib/format";
 import { api, errMsg, openExternal } from "../lib/ipc";
 import type { ClaudeSessionInfo } from "../lib/types";
-import { promptDialog, setState, useStore } from "../state/store";
+import { ContainerIcon, useHiddenNativeExtContainers } from "../panels/ExtContainerTabs";
+import { getState, promptDialog, setLayout, setState, useStore } from "../state/store";
 import type { ActiveAgentId } from "./agentIpc";
 import "./agentPanels.css";
 import { ByokSettings } from "./ByokSettings";
@@ -126,15 +127,82 @@ function SessionHistory({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Setup({ agent, onOpenByok }: { agent: ActiveAgentId; onOpenByok: () => void }) {
+function accentForeground(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return "#ffffff";
+  const n = parseInt(m[1], 16);
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.52 ? "#111318" : "#ffffff";
+}
+
+function Setup({
+  agent,
+  byokBrand,
+  onOpenByok,
+}: {
+  agent: ActiveAgentId;
+  byokBrand: ByokBrand;
+  onOpenByok: () => void;
+}) {
   const info = useStore((s) => s.agentStatus[agent]);
+  const allStatus = useStore((s) => s.agentStatus);
   const byokName = useAgentSessions((s) => s.byokProfileName);
-  const a = agentMeta(agent, byokName);
+  const a = agentMeta(agent, byokName, byokBrand);
+
+  useEffect(() => {
+    const st = getState().agentStatus;
+    for (const item of AGENTS) {
+      if (item.id !== agent && st[item.id] === undefined) void detectAgent(item.id);
+    }
+  }, [agent]);
+
   if (!info) return <p className="hint pad-x">{tl("Memeriksa {name}…", { name: a.name })}</p>;
+
+  const readyOthers = AGENTS.filter((x) => x.id !== agent && allStatus[x.id]?.installed && allStatus[x.id]?.loggedIn !== false);
+  const altList = [...readyOthers];
+  if (agent !== "byok" && !altList.some((x) => x.id === "byok")) {
+    altList.push(agentInfo("byok"));
+  }
+  if (altList.length < 3) {
+    for (const x of AGENTS) {
+      if (x.id === agent || x.id === "acp" || altList.some((y) => y.id === x.id)) continue;
+      altList.push(x);
+      if (altList.length >= 3) break;
+    }
+  }
+
+  const altSwitcher = altList.length > 0 && (
+    <div className="ag-alt-agents">
+      <span className="ag-alt-label">{tl("Atau beralih ke agen lain")}</span>
+      <div className="ag-alt-list">
+        {altList.map((x) => {
+          const st = allStatus[x.id];
+          const isReady = !!st?.installed && st.loggedIn !== false;
+          const label = x.id === "byok" && byokName ? byokName : x.short;
+          return (
+            <button
+              key={x.id}
+              type="button"
+              className={`ag-alt-chip ${isReady ? "is-ready" : ""}`}
+              title={`${x.name}${isReady ? ` · ${tl("Siap")}` : ""}`}
+              onClick={() => void selectAgent(x.id)}
+            >
+              <AgentIcon agent={x.id} byokBrand={x.id === "byok" ? byokBrand : undefined} size={14} />
+              <span>{label}</span>
+              {isReady && <span className="ag-alt-dot" aria-hidden />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   if (agent === "byok") {
     return (
       <div className="claude-setup">
-        <CrabMascot mood="melambai" size={54} />
+        <AgentIcon agent={agent} byokBrand={byokBrand} size={52} badge className="ag-hero-icon" />
         <h3>{tl("Atur {name}", { name: a.name })}</h3>
         <p>{info.error || tl("Masukkan API key atau pilih model lokal (Ollama / LM Studio) di pengaturan BYOK.")}</p>
         <div className="perm-actions">
@@ -145,13 +213,14 @@ function Setup({ agent, onOpenByok }: { agent: ActiveAgentId; onOpenByok: () => 
             <RefreshCw size={13} /> {tl("Periksa ulang")}
           </button>
         </div>
+        {altSwitcher}
       </div>
     );
   }
   if (!info.installed)
     return (
       <div className="claude-setup">
-        <CrabMascot mood="mikir" size={54} />
+        <AgentIcon agent={agent} byokBrand={byokBrand} size={52} badge className="ag-hero-icon" />
         <h3>{tl("Pasang {name}", { name: a.name })}</h3>
         <p>{a.description}</p>
         {agent === "acp" ? (
@@ -181,11 +250,12 @@ function Setup({ agent, onOpenByok }: { agent: ActiveAgentId; onOpenByok: () => 
           <RefreshCw size={13} /> {tl("Periksa ulang")}
         </button>
         {info.error && <p className="hint small">{info.error}</p>}
+        {altSwitcher}
       </div>
     );
   return (
     <div className="claude-setup">
-      <CrabMascot mood="melambai" size={54} />
+      <AgentIcon agent={agent} byokBrand={byokBrand} size={52} badge className="ag-hero-icon" />
       <h3>{tl("Masuk ke {name}", { name: a.name })}</h3>
       <p>{tl("Masuk sekali dengan akun {vendor} kamu. Setelah itu panel ini langsung bisa dipakai.", { vendor: a.vendor })}</p>
       {agent === "antigravity" && <p className="hint small">{tl("Akan membuka terminal: pilih \"Continue with Google\", selesaikan di browser, lalu tekan Ctrl+D dua kali.")}</p>}
@@ -197,40 +267,198 @@ function Setup({ agent, onOpenByok }: { agent: ActiveAgentId; onOpenByok: () => 
           <RefreshCw size={13} /> {tl("Periksa ulang")}
         </button>
       </div>
+      {altSwitcher}
     </div>
   );
 }
 
-/** Pemilih agen di header panel (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK / Local LLM). */
-function AgentPicker({ agent, running }: { agent: ActiveAgentId; running: boolean }) {
+/** Pemilih agen visual berbasis portal di header panel (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK / Local LLM). */
+function AgentPicker({
+  agent,
+  byokBrand,
+  running,
+  compact,
+  onOpenByok,
+  onPickChat,
+}: {
+  agent: ActiveAgentId;
+  byokBrand: ByokBrand;
+  running: boolean;
+  compact: boolean;
+  onOpenByok: () => void;
+  onPickChat: () => void;
+}) {
   const status = useStore((s) => s.agentStatus);
   const byokName = useAgentSessions((s) => s.byokProfileName);
-  const byokMeta = agentMeta("byok", byokName);
+  const meta = agentMeta(agent, byokName, byokBrand);
+  const [open, setOpen] = useState(false);
+  const [popPos, setPopPos] = useState<{ left: number; top: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const st = getState().agentStatus;
+    for (const a of AGENTS) {
+      if (st[a.id] === undefined) void detectAgent(a.id);
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopPos(null);
+      return;
+    }
+    const update = () => {
+      const br = btnRef.current?.getBoundingClientRect();
+      if (!br) return;
+      const pw = popRef.current?.getBoundingClientRect().width ?? 292;
+      const ph = popRef.current?.getBoundingClientRect().height ?? 340;
+      const left = Math.max(8, Math.min(br.left, window.innerWidth - pw - 8));
+      const below = br.bottom + 6;
+      const top = below + ph <= window.innerHeight - 8 ? below : Math.max(8, br.top - ph - 6);
+      setPopPos({ left, top });
+    };
+    update();
+    const raf = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(raf);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (btnRef.current?.contains(t) || popRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const activeAccent = agentAccent(agent, byokBrand);
+  const activeAccentRgb = agentAccentRgb(agent, byokBrand);
+
   return (
-    <button
-      className="agent-pick"
-      disabled={running}
-      title={running ? tl("Tunggu jawaban selesai untuk ganti agen") : tl("Ganti agen AI")}
-      aria-haspopup="menu"
-      onClick={(e) =>
-        openMenu(e, [
-          ...AGENTS.map((a) => ({
-            label: `${a.id === agent ? "✓ " : ""}${a.name}`,
-            keys: status[a.id]?.installed ? a.vendor : status[a.id] ? tl("belum dipasang") : a.vendor,
-            run: () => void selectAgent(a.id),
-          })),
-          { separator: true, label: "" },
-          {
-            label: `${agent === "byok" ? "✓ " : ""}${byokMeta.name}`,
-            keys: byokMeta.vendor,
-            run: () => void selectAgent("byok"),
-          },
-        ])
-      }
-    >
-      <span className="claude-title">{agentMeta(agent, byokName).short}</span>
-      <ChevronDown size={12} aria-hidden />
-    </button>
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={`agent-pick ${open ? "is-open" : ""}`}
+        disabled={running}
+        title={running ? tl("Tunggu jawaban selesai untuk ganti agen") : tl("Ganti agen AI")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <AgentIcon agent={agent} byokBrand={byokBrand} size={20} badge mood={running ? "thinking" : "idle"} />
+        <span className="claude-title">{compact ? meta.short : meta.name}</span>
+        <ChevronDown size={12} className="agent-pick-caret" aria-hidden />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="ag-picker-pop"
+            role="menu"
+            aria-label={tl("Pilih agen AI")}
+            style={{
+              position: "fixed",
+              left: popPos?.left ?? 8,
+              top: popPos?.top ?? 8,
+              zIndex: 130,
+              visibility: popPos ? "visible" : "hidden",
+              ["--agent-accent" as string]: activeAccent,
+              ["--agent-accent-rgb" as string]: activeAccentRgb,
+            }}
+          >
+            <div className="ag-picker-head">{tl("Pilih agen AI")}</div>
+            <div className="ag-picker-list">
+              {AGENTS.map((a) => {
+                const st = status[a.id];
+                const isSelected = a.id === agent;
+                const rowBrand = a.id === "byok" ? byokBrand : undefined;
+                const rowAccent = agentAccent(a.id, rowBrand);
+                const rowRgb = agentAccentRgb(a.id, rowBrand);
+                const title = a.id === "byok" && byokName ? `BYOK · ${byokName}` : a.name;
+                const stateKind = !st ? "checking" : !st.installed ? "missing" : st.loggedIn === false ? "login" : "ready";
+                const stateLabel =
+                  stateKind === "checking"
+                    ? "…"
+                    : stateKind === "ready"
+                      ? tl("Siap pakai")
+                      : stateKind === "login"
+                        ? tl("Perlu masuk")
+                        : tl("Belum dipasang");
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    className={`ag-picker-row ${isSelected ? "is-active" : ""}`}
+                    style={{
+                      ["--row-accent" as string]: rowAccent,
+                      ["--row-rgb" as string]: rowRgb,
+                    }}
+                    onClick={() => {
+                      setOpen(false);
+                      onPickChat();
+                      void selectAgent(a.id);
+                    }}
+                  >
+                    <AgentIcon agent={a.id} byokBrand={rowBrand} size={22} badge />
+                    <span className="ag-picker-info">
+                      <span className="ag-picker-name">{title}</span>
+                      <span className="ag-picker-vendor">{a.vendor}</span>
+                    </span>
+                    <span className={`ag-picker-status is-${stateKind}`}>
+                      <span className="ag-picker-dot" aria-hidden />
+                      <span>{stateLabel}</span>
+                    </span>
+                    <span className="ag-picker-check" aria-hidden>
+                      {isSelected && <Check size={13} />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="ag-picker-foot">
+              <button
+                type="button"
+                role="menuitem"
+                className="ag-picker-foot-btn"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenByok();
+                }}
+              >
+                <KeyRound size={12} aria-hidden />
+                <span>{tl("Atur BYOK")}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="ag-picker-foot-btn"
+                onClick={() => {
+                  setOpen(false);
+                  void import("../app/actions").then((m) => m.toggleSidebar("ext"));
+                }}
+              >
+                <Puzzle size={12} aria-hidden />
+                <span>{tl("Ekstensi Agen")}</span>
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
 
@@ -331,15 +559,24 @@ function ToolsOverflowMenu({
   view,
   setView,
   agent,
+  agentShort,
+  hasCli,
   showHistory,
   compactLabel,
+  accent,
+  accentRgb,
 }: {
   view: SubView;
   setView: (next: SubView) => void;
   agent: ActiveAgentId;
+  agentShort: string;
+  hasCli: boolean;
   showHistory: boolean;
   compactLabel: boolean;
+  accent: string;
+  accentRgb: string;
 }) {
+  const hiddenNativeExts = useHiddenNativeExtContainers();
   const [open, setOpen] = useState(false);
   const [popPos, setPopPos] = useState<{ left: number; top: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -411,88 +648,114 @@ function ToolsOverflowMenu({
               bottom: "auto",
               zIndex: 120,
               visibility: popPos ? "visible" : "hidden",
+              ["--agent-accent" as string]: accent,
+              ["--agent-accent-rgb" as string]: accentRgb,
+              ["--claude" as string]: accent,
             }}
           >
-          <div className="cz-pop-title">{tl("Alat & Konfigurasi")}</div>
-          <button
-            type="button"
-            role="menuitem"
-            className={`cz-pop-item ${view === "mcp" ? "is-on" : ""}`}
-            onClick={() => {
-              setView(view === "mcp" ? "chat" : "mcp");
-              setOpen(false);
-            }}
-          >
-            <Server size={13} aria-hidden />
-            <span className="cz-pop-text">
-              <strong>{tl("MCP Servers")}</strong>
-              <span>{tl("Kelola server & uji tool MCP")}</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={`cz-pop-item ${view === "byok" ? "is-on" : ""}`}
-            onClick={() => {
-              setView(view === "byok" ? "chat" : "byok");
-              setOpen(false);
-            }}
-          >
-            <KeyRound size={13} aria-hidden />
-            <span className="cz-pop-text">
-              <strong>{tl("BYOK / Local LLM")}</strong>
-              <span>{tl("API key & model lokal Ollama/LM Studio")}</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={`cz-pop-item ${view === "rules" ? "is-on" : ""}`}
-            onClick={() => {
-              setView(view === "rules" ? "chat" : "rules");
-              setOpen(false);
-            }}
-          >
-            <BookText size={13} aria-hidden />
-            <span className="cz-pop-text">
-              <strong>{tl("Project Rules")}</strong>
-              <span>CLAUDE.md, AGENTS.md & .alexel/rules</span>
-            </span>
-          </button>
-          {showHistory && (
+            <div className="cz-pop-title">{tl("Alat & Konfigurasi")}</div>
             <button
               type="button"
               role="menuitem"
-              className={`cz-pop-item ${view === "history" ? "is-on" : ""}`}
+              className={`cz-pop-item ${view === "mcp" ? "is-on" : ""}`}
               onClick={() => {
-                setView(view === "history" ? "chat" : "history");
+                setView(view === "mcp" ? "chat" : "mcp");
                 setOpen(false);
               }}
             >
-              <History size={13} aria-hidden />
+              <Server size={13} aria-hidden />
               <span className="cz-pop-text">
-                <strong>{tl("Riwayat percakapan")}</strong>
-                <span>{tl("Lanjutkan sesi sebelumnya")}</span>
+                <strong>{tl("MCP Servers")}</strong>
+                <span>{tl("Kelola server & uji tool MCP")}</span>
               </span>
             </button>
-          )}
-          {agent === "claude" && (
             <button
               type="button"
               role="menuitem"
-              className="cz-pop-item"
+              className={`cz-pop-item ${view === "byok" ? "is-on" : ""}`}
               onClick={() => {
+                setView(view === "byok" ? "chat" : "byok");
                 setOpen(false);
-                void openClaudeInteractive();
               }}
             >
-              <TerminalSquare size={13} aria-hidden />
+              <KeyRound size={13} aria-hidden />
               <span className="cz-pop-text">
-                <strong>{tl("Buka Claude Code di terminal")}</strong>
+                <strong>{tl("BYOK / Local LLM")}</strong>
+                <span>{tl("API key & model lokal Ollama/LM Studio")}</span>
               </span>
             </button>
-          )}
-        </div>,
+            <button
+              type="button"
+              role="menuitem"
+              className={`cz-pop-item ${view === "rules" ? "is-on" : ""}`}
+              onClick={() => {
+                setView(view === "rules" ? "chat" : "rules");
+                setOpen(false);
+              }}
+            >
+              <BookText size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>{tl("Project Rules")}</strong>
+                <span>CLAUDE.md, AGENTS.md & .alexel/rules</span>
+              </span>
+            </button>
+            {showHistory && (
+              <button
+                type="button"
+                role="menuitem"
+                className={`cz-pop-item ${view === "history" ? "is-on" : ""}`}
+                onClick={() => {
+                  setView(view === "history" ? "chat" : "history");
+                  setOpen(false);
+                }}
+              >
+                <History size={13} aria-hidden />
+                <span className="cz-pop-text">
+                  <strong>{tl("Riwayat percakapan")}</strong>
+                  <span>{tl("Lanjutkan sesi sebelumnya")}</span>
+                </span>
+              </button>
+            )}
+            {hasCli && (
+              <button
+                type="button"
+                role="menuitem"
+                className="cz-pop-item"
+                onClick={() => {
+                  setOpen(false);
+                  void openAgentInteractive(agent);
+                }}
+              >
+                <TerminalSquare size={13} aria-hidden />
+                <span className="cz-pop-text">
+                  <strong>{tl("Buka {name} di terminal", { name: agentShort })}</strong>
+                </span>
+              </button>
+            )}
+            {hiddenNativeExts.length > 0 && (
+              <>
+                <div className="ag-pop-divider" role="separator" />
+                <div className="cz-pop-title">{tl("UI Ekstensi Asli")}</div>
+                {hiddenNativeExts.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="menuitem"
+                    className="cz-pop-item"
+                    onClick={() => {
+                      setOpen(false);
+                      setLayout({ right: true, rightView: "extviews", extContainer: c.id });
+                    }}
+                  >
+                    <ContainerIcon c={c} size={13} />
+                    <span className="cz-pop-text">
+                      <strong>{c.title}</strong>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>,
           document.body
         )}
     </div>
@@ -506,7 +769,14 @@ export default function ClaudePanel() {
   const activeTabKey = useAgentSessions((s) => s.activeTabKey);
   const activeTabSession = useAgentSessions((s) => s.tabs.find((t) => t.key === s.activeTabKey));
   const byokName = useAgentSessions((s) => s.byokProfileName);
+  const byokProvider = useAgentSessions((s) => s.byokProvider);
+  const byokBaseUrl = useAgentSessions((s) => s.byokBaseUrl);
+  const hiddenNativeExts = useHiddenNativeExtContainers();
   const agent: ActiveAgentId = activeTabSession?.agent ?? (storeAgent as ActiveAgentId);
+  const byokBrand = resolveByokBrand(byokProvider, byokName, byokBaseUrl);
+  const accent = agentAccent(agent, byokBrand);
+  const accentRgb = agentAccentRgb(agent, byokBrand);
+  const accentFg = accentForeground(accent);
   const info = useStore((s) => s.agentStatus[agent]);
   const hasText = useStore((s) => {
     const g = s.groups[s.focusedGroup];
@@ -556,7 +826,8 @@ export default function ClaudePanel() {
     return () => window.removeEventListener("focus", onFocus);
   }, [needsSetup, agent]);
 
-  const meta = agentMeta(agent, byokName);
+  const meta = agentMeta(agent, byokName, byokBrand);
+  const hasCli = Boolean(agentInfo(agent).cliCmd);
   useEffect(() => {
     if (!meta.caps.history && showHistory) setState({ chatHistoryOpen: false });
   }, [meta.caps.history, showHistory]);
@@ -581,12 +852,26 @@ export default function ClaudePanel() {
   const ultraNarrow = panelWidth < 330;
 
   return (
-    <section ref={panelRef} className="claude-panel" aria-label={`${tl("Agen AI")}: ${meta.name}`}>
+    <section
+      ref={panelRef}
+      className="claude-panel"
+      aria-label={`${tl("Agen AI")}: ${meta.name}`}
+      style={{
+        ["--agent-accent" as string]: accent,
+        ["--agent-accent-rgb" as string]: accentRgb,
+        ["--claude" as string]: accent,
+        ["--claude-fg" as string]: accentFg,
+      }}
+    >
       <header className="claude-head ag-head-responsive">
-        <button className="claude-kepi" onClick={() => flashKepi("melambai", 2400)} aria-label={tl("Sapa Kepi")} title={tl("Kepi, teman agen AI")}>
-          <Kepi size={22} />
-        </button>
-        <AgentPicker agent={agent} running={!!running} />
+        <AgentPicker
+          agent={agent}
+          byokBrand={byokBrand}
+          running={!!running}
+          compact={ultraNarrow}
+          onOpenByok={() => setView("byok")}
+          onPickChat={() => setView("chat")}
+        />
         {!ultraNarrow && (
           <span className={`claude-status ${ready ? "ok" : "bad"}`} title={info?.version ?? info?.error ?? ""}>
             {!info ? tl("memeriksa…") : !info.installed ? tl("belum terpasang") : info.loggedIn === false ? tl("belum masuk") : info.plan ? info.plan.toUpperCase() : tl("siap")}
@@ -598,8 +883,12 @@ export default function ClaudePanel() {
             view={view}
             setView={setView}
             agent={agent}
+            agentShort={meta.short}
+            hasCli={hasCli}
             showHistory={meta.caps.history}
             compactLabel={panelWidth < 390}
+            accent={accent}
+            accentRgb={accentRgb}
           />
         ) : (
           <>
@@ -617,11 +906,20 @@ export default function ClaudePanel() {
                 <History size={14} />
               </IconButton>
             )}
-            {agent === "claude" && (
-              <IconButton label={tl("Buka Claude Code di terminal")} onClick={() => void openClaudeInteractive()}>
+            {hasCli && (
+              <IconButton label={tl("Buka {name} di terminal", { name: meta.short })} onClick={() => void openAgentInteractive(agent)}>
                 <TerminalSquare size={14} />
               </IconButton>
             )}
+            {hiddenNativeExts.map((c) => (
+              <IconButton
+                key={c.id}
+                label={`${tl("UI Ekstensi Asli")}: ${c.title}`}
+                onClick={() => setLayout({ right: true, rightView: "extviews", extContainer: c.id })}
+              >
+                <ContainerIcon c={c} size={14} />
+              </IconButton>
+            ))}
           </>
         )}
         <IconButton
@@ -649,7 +947,7 @@ export default function ClaudePanel() {
         <>
           {curTab?.worktree && <WorktreeBar key={curTab.key} tabKey={curTab.key} worktree={curTab.worktree} running={!!running} />}
           {!ready ? (
-            <Setup agent={agent} onOpenByok={() => setView("byok")} />
+            <Setup agent={agent} byokBrand={byokBrand} onOpenByok={() => setView("byok")} />
           ) : (
             <div
               className="claude-list selectable"
@@ -662,7 +960,8 @@ export default function ClaudePanel() {
             >
               {chat.length === 0 ? (
                 <div className="claude-empty">
-                  <CrabMascot mood="melambai" size={54} />
+                  <AgentIcon agent={agent} byokBrand={byokBrand} size={48} badge className="ag-hero-icon" />
+                  <h4 className="ag-empty-title">{meta.name}</h4>
                   <p>{tl("Tanya apa saja tentang project ini, minta {name} mengubah kode, atau menjalankan perintah. Kamu yang menyetujui setiap perubahan.", { name: meta.short })}</p>
                   {curTab?.worktree && curCwd && (
                     <p className="hint small mono">{tl("Worktree terisolasi aktif di {branch}", { branch: curTab.worktree.branch })}</p>
@@ -674,13 +973,20 @@ export default function ClaudePanel() {
                       </button>
                     ))}
                   </div>
+                  <div className="ag-empty-tips" aria-hidden>
+                    <span>@file</span>
+                    <span className="ag-tip-sep">·</span>
+                    <span>@browser</span>
+                    <span className="ag-tip-sep">·</span>
+                    <span>⌘K</span>
+                  </div>
                 </div>
               ) : (
                 chat.map((m) => <Message key={m.id} m={m} tabKey={curTab?.key} />)
               )}
               {running && !lastIsStreaming && (
                 <div className="chat-typing">
-                  <CrabMascot mood="mikir" size={20} /> {tl("{name} sedang bekerja…", { name: meta.short })}
+                  <AgentIcon agent={agent} byokBrand={byokBrand} size={18} mood="thinking" /> {tl("{name} sedang bekerja…", { name: meta.short })}
                 </div>
               )}
             </div>

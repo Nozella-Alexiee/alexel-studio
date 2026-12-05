@@ -1,7 +1,7 @@
 // Isi panel bawah: Masalah, Port & proses, Papan TODO.
 
 import { AlertCircle, AlertTriangle, ExternalLink, Globe, Info, RefreshCw, Square, Trash2, Unplug, Wand2, Zap } from "lucide-react";
-import { CrabMascot } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useMemo, useState } from "react";
 import * as A from "../app/actions";
 import { FileIcon } from "../components/FileIcon";
@@ -58,7 +58,7 @@ export function ProblemsPanel() {
                 </span>
               </button>
               <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => import("../claude/claude").then((m) => m.explainProblem(path, p)))} title={tl("Minta agen AI menjelaskan dan memperbaiki")}>
-                <CrabMascot size={14} /> {tl("Jelaskan")}
+                <ActiveAgentIcon size={14} /> {tl("Jelaskan")}
               </button>
               <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => import("../editor/fixWithAi").then((m) => m.fixProblem(path, p)))} title={tl("Perbaiki dengan AI")}>
                 <Wand2 size={13} /> {tl("Perbaiki")}

@@ -1,5 +1,6 @@
 // Jalankan berkas aktif atau target Smart Run di terminal PTY.
 
+import { agentInfo, type AgentId } from "../agents/registry";
 import * as docs from "../editor/documents";
 import { api, errMsg, isWindows } from "../lib/ipc";
 import { basename } from "../lib/paths";
@@ -63,11 +64,34 @@ export function shellExe(path: string): string {
   return isWindows ? `& '${path.replace(/'/g, "''")}'` : `'${path.replace(/'/g, "'\\''")}'`;
 }
 
+export async function openAgentInteractive(agentId?: AgentId): Promise<void> {
+  const id: AgentId = agentId ?? (getState().settings.agent as AgentId);
+  const meta = agentInfo(id);
+  let info: { installed?: boolean; path?: string | null } | null =
+    getState().agentStatus[id] ?? (id === "claude" ? getState().claude : null);
+  if (!info) {
+    const cfg = id === "acp" ? { command: getState().settings.acpCommand } : undefined;
+    const fetched = await api.agentStatus(id, cfg).catch(() => null);
+    if (fetched) {
+      info = fetched;
+      setState((s) => ({ agentStatus: { ...s.agentStatus, [id]: fetched } }));
+    }
+  }
+  if (info?.installed && info.path) {
+    const { newTerminal } = await import("../terminal/terminals");
+    await newTerminal({ kind: "claude", title: meta.short, command: shellExe(info.path) });
+    return;
+  }
+  if (meta.cliCmd && info?.installed) {
+    const { newTerminal } = await import("../terminal/terminals");
+    await newTerminal({ kind: "claude", title: meta.short, command: meta.cliCmd });
+    return;
+  }
+  toast(tl("{name} belum terpasang atau tidak memiliki CLI interaktif. Buka panel Agen AI untuk memasangnya.", { name: meta.name }), "error");
+}
+
 export async function openClaudeInteractive() {
-  const info = getState().claude ?? (await api.claudeDetect().catch(() => null));
-  if (!info?.installed || !info.path) return toast(tl("Claude Code belum terpasang. Buka panel Claude untuk memasangnya."), "error");
-  const { newTerminal } = await import("../terminal/terminals");
-  await newTerminal({ kind: "claude", title: "Claude", command: shellExe(info.path) });
+  return openAgentInteractive("claude");
 }
 
 /** Jalankan satu perintah di tab terminal baru (folder project, atau folder rumah). */

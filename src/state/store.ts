@@ -2,7 +2,6 @@
 // itu ada di editor/documents.ts sebagai EditorState CodeMirror — supaya
 // mengetik tidak memicu render ulang seluruh aplikasi.
 
-import type { KepiMood } from "../components/CrabMascot";
 import type { PenguinMood } from "../components/PenguinMascot";
 import { create } from "zustand";
 import type { DesignId } from "../design/designs";
@@ -410,7 +409,6 @@ interface State {
   historyFor: string | null;
   compare: CompareRequest | null;
   penguinFlash: { mood: PenguinMood; until: number } | null;
-  kepiFlash: { mood: KepiMood; until: number } | null;
   /** Claude inline (⌘K) sedang menulis perubahan. */
   inlineClaudeBusy: boolean;
   penguinTip: number;
@@ -471,7 +469,6 @@ export const useStore = create<State>(() => ({
   historyFor: null,
   compare: null,
   penguinFlash: null,
-  kepiFlash: null,
   inlineClaudeBusy: false,
   penguinTip: 0,
 }));

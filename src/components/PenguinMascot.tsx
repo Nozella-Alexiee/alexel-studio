@@ -3,7 +3,7 @@
 
 import { memo, useEffect, useState } from "react";
 import { designById } from "../design/designs";
-import { Kepi } from "./CrabMascot";
+import { ActiveAgentIcon } from "./AgentIcon";
 import { getState, setState, toast, useStore } from "../state/store";
 import { prettyKeys, fileManagerName } from "../lib/keys";
 import { tl } from "../i18n";
@@ -355,7 +355,7 @@ export function NoziProcesses() {
         </li>
       ))}
       <li key="claude">
-        <Kepi size={20} />
+        <ActiveAgentIcon size={18} />
         <span>{claudeBusy ? tl("Agen AI · bekerja") : tl("Agen AI · siap")}</span>
       </li>
     </ul>

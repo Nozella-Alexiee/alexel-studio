@@ -13,6 +13,8 @@ export interface AgentMode {
   hint: string;
 }
 
+export type ByokBrand = "ollama" | "lmstudio" | "openrouter" | "openai" | "anthropic" | "gemini" | "custom";
+
 export interface AgentInfo {
   id: AgentId;
   /** Nama tampilan, mis. "Claude Code". */
@@ -20,6 +22,12 @@ export interface AgentInfo {
   /** Nama pendek untuk status bar & tombol. */
   short: string;
   vendor: string;
+  /** Warna aksen utama brand agen (hex). */
+  accent: string;
+  /** Nilai RGB untuk rgba(var(--agent-accent-rgb), alpha). */
+  accentRgb: string;
+  /** Nama biner CLI interaktif (jika tersedia untuk dibuka di terminal). */
+  cliCmd?: string;
   /** Ekstensi Open VSX asal biner agen (bila ada). */
   openVsx?: { namespace: string; name: string };
   description: string;
@@ -65,6 +73,9 @@ export const AGENTS: AgentInfo[] = [
     name: "Claude Code",
     short: "Claude",
     vendor: "Anthropic",
+    accent: "#d97757",
+    accentRgb: "217, 119, 87",
+    cliCmd: "claude",
     openVsx: { namespace: "anthropic", name: "claude-code" },
     description: tl("Agen coding dari Anthropic. Masuk dengan akun Claude Pro atau Max."),
     caps: { models: true, effort: true, modes: CLAUDE_MODES, history: true, images: true },
@@ -74,6 +85,9 @@ export const AGENTS: AgentInfo[] = [
     name: "Codex",
     short: "Codex",
     vendor: "OpenAI",
+    accent: "#10a37f",
+    accentRgb: "16, 163, 127",
+    cliCmd: "codex",
     openVsx: { namespace: "openai", name: "chatgpt" },
     description: tl("Agen coding dari OpenAI. Masuk dengan akun ChatGPT atau API key OpenAI."),
     caps: { models: true, effort: true, modes: CODEX_MODES, history: true, images: true },
@@ -83,6 +97,9 @@ export const AGENTS: AgentInfo[] = [
     name: "Gemini",
     short: "Gemini",
     vendor: "Google",
+    accent: "#4285f4",
+    accentRgb: "66, 133, 244",
+    cliCmd: "gemini",
     description: tl("Agen coding dari Google (Gemini CLI). Masuk dengan akun Google atau API key Gemini."),
     caps: { models: true, effort: false, modes: [], history: false, images: true },
   },
@@ -91,6 +108,9 @@ export const AGENTS: AgentInfo[] = [
     name: "Antigravity",
     short: "Antigravity",
     vendor: "Google",
+    accent: "#3b82f6",
+    accentRgb: "59, 130, 246",
+    cliCmd: "agy",
     description: tl("Agen dari Google Antigravity (CLI agy). Bisa memakai model Gemini, Claude, dan GPT-OSS."),
     caps: { models: true, effort: true, modes: ANTIGRAVITY_MODES, history: false, images: false },
   },
@@ -99,6 +119,8 @@ export const AGENTS: AgentInfo[] = [
     name: tl("Agen ACP"),
     short: "ACP",
     vendor: "Agent Client Protocol",
+    accent: "#94a3b8",
+    accentRgb: "148, 163, 184",
     description: tl("Agen lain yang mendukung Agent Client Protocol. Atur perintahnya di Pengaturan."),
     caps: { models: true, effort: false, modes: [], history: false, images: false },
   },
@@ -107,9 +129,50 @@ export const AGENTS: AgentInfo[] = [
     name: tl("BYOK / Local LLM"),
     short: "BYOK",
     vendor: "OpenAI / Anthropic / Gemini / Ollama",
+    accent: "#8b5cf6",
+    accentRgb: "139, 92, 246",
     description: tl("Gunakan API key sendiri (OpenRouter, DeepSeek, OpenAI, Anthropic, Gemini) atau model lokal (Ollama / LM Studio)."),
     caps: { models: true, effort: false, modes: CLAUDE_MODES, history: true, images: true },
   },
 ];
 
+const BYOK_BRAND_COLORS: Record<ByokBrand, { hex: string; rgb: string }> = {
+  ollama: { hex: "#e4e4e7", rgb: "228, 228, 231" },
+  lmstudio: { hex: "#6366f1", rgb: "99, 102, 241" },
+  openrouter: { hex: "#a855f7", rgb: "168, 85, 247" },
+  openai: { hex: "#10a37f", rgb: "16, 163, 127" },
+  anthropic: { hex: "#d97757", rgb: "217, 119, 87" },
+  gemini: { hex: "#4285f4", rgb: "66, 133, 244" },
+  custom: { hex: "#8b5cf6", rgb: "139, 92, 246" },
+};
+
 export const agentInfo = (id: string): AgentInfo => AGENTS.find((a) => a.id === id) ?? AGENTS[0];
+
+/** Apakah ID ekstensi Open VSX (mis. `anthropic.claude-code`) sudah memiliki driver native di panel AI. */
+export function isNativeBackedExtension(extId?: string | null): boolean {
+  if (!extId) return false;
+  const norm = extId.trim().toLowerCase();
+  return AGENTS.some((a) => a.openVsx && `${a.openVsx.namespace}.${a.openVsx.name}`.toLowerCase() === norm);
+}
+
+/** Deteksi sub-brand provider BYOK dari tipe provider, nama profil, atau baseUrl. */
+export function resolveByokBrand(provider?: string | null, profileName?: string | null, baseUrl?: string | null): ByokBrand {
+  const hay = `${provider ?? ""} ${profileName ?? ""} ${baseUrl ?? ""}`.toLowerCase();
+  if (hay.includes("ollama") || hay.includes("11434")) return "ollama";
+  if (hay.includes("lm studio") || hay.includes("lmstudio") || hay.includes("1234")) return "lmstudio";
+  if (hay.includes("openrouter")) return "openrouter";
+  if (hay.includes("anthropic") || hay.includes("claude")) return "anthropic";
+  if (hay.includes("gemini") || hay.includes("generativelanguage.googleapis")) return "gemini";
+  if (hay.includes("openai") || hay.includes("api.openai.com")) return "openai";
+  return "custom";
+}
+
+export function agentAccent(id: string, byokBrand?: ByokBrand): string {
+  if (id === "byok" && byokBrand) return BYOK_BRAND_COLORS[byokBrand].hex;
+  return agentInfo(id).accent;
+}
+
+export function agentAccentRgb(id: string, byokBrand?: ByokBrand): string {
+  if (id === "byok" && byokBrand) return BYOK_BRAND_COLORS[byokBrand].rgb;
+  return agentInfo(id).accentRgb;
+}

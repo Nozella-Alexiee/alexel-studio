@@ -3,7 +3,7 @@
 // yang bisa berjalan paralel di latar belakang.
 
 import { create } from "zustand";
-import { agentInfo, type AgentInfo, type AgentMode } from "../agents/registry";
+import { agentAccent, agentAccentRgb, agentInfo, type AgentInfo, type AgentMode, type ByokBrand } from "../agents/registry";
 import * as docs from "../editor/documents";
 import { tl } from "../i18n";
 import { api, errMsg, on } from "../lib/ipc";
@@ -25,13 +25,17 @@ export const BYOK_MODES: AgentMode[] = [
   { id: "auto", label: tl("Otomatis"), hint: tl("Edit dan perintah workspace aman berjalan otomatis.") },
 ];
 
-export function agentMeta(id: string, byokProfileName?: string | null): AgentInfo | (Omit<AgentInfo, "id"> & { id: "byok" }) {
+export function agentMeta(id: string, byokProfileName?: string | null, byokBrand?: ByokBrand): AgentInfo {
   if (id === "byok") {
+    const base = agentInfo("byok");
     return {
+      ...base,
       id: "byok",
       name: byokProfileName ? `BYOK · ${byokProfileName}` : "BYOK / Local LLM",
       short: byokProfileName || "BYOK",
       vendor: "API / Local",
+      accent: agentAccent("byok", byokBrand),
+      accentRgb: agentAccentRgb("byok", byokBrand),
       description: tl("Gunakan Ollama, LM Studio, OpenAI, Anthropic, atau Gemini dengan API key sendiri."),
       caps: { models: true, effort: false, modes: BYOK_MODES, history: true, images: true },
     };
@@ -135,6 +139,8 @@ interface AgentSessionsStore {
   activeTabKey: string;
   byokProfileId: string | null;
   byokProfileName: string | null;
+  byokProvider: string | null;
+  byokBaseUrl: string | null;
 }
 
 const initialKey = getState().chatKey;
@@ -143,6 +149,8 @@ export const useAgentSessions = create<AgentSessionsStore>(() => ({
   activeTabKey: initialKey,
   byokProfileId: null,
   byokProfileName: null,
+  byokProvider: null,
+  byokBaseUrl: null,
 }));
 
 let syncingStore = false;
@@ -265,6 +273,8 @@ export async function refreshByokMeta() {
     useAgentSessions.setState({
       byokProfileId: prof?.id ?? null,
       byokProfileName: prof?.name ?? null,
+      byokProvider: prof?.provider ?? null,
+      byokBaseUrl: prof?.baseUrl || null,
     });
   } catch {
     /* abaikan bila backend belum siap */
@@ -610,7 +620,6 @@ function onControlRequest(key: string, ev: Wire) {
     perm: { requestId: ev.request_id, toolName: req.tool_name, input: req.input ?? {}, suggestions: req.permission_suggestions, state: "pending" },
   });
   if (c.turn) c.turn.lastBubble = null;
-  void import("../components/CrabMascot").then((m) => m.flashKepi("melambai", 2500));
 }
 
 function onStream(key: string, t: Turn, e: Wire) {
@@ -747,14 +756,12 @@ function onResult(key: string, c: Conv, ev: Wire) {
     if (needLogin) void detectAgent(tab.agent);
     pushTo(key, { role: "error", text: text + hint, meta });
     void import("../components/PenguinMascot").then((m) => m.flashPenguin("error", 6000));
-    void import("../components/CrabMascot").then((m) => m.flashKepi("error", 5000));
     return;
   }
   const bubble = t?.lastBubble ?? [...tabChat(key)].reverse().find((m) => m.role === "assistant")?.id;
   if (bubble && findMsgIn(key, bubble)?.role === "assistant") updateIn(key, bubble, { meta });
   else if (ev.result) pushTo(key, { role: "assistant", text: ev.result, meta });
   void import("../components/PenguinMascot").then((m) => m.flashPenguin("sukses", 4000));
-  void import("../components/CrabMascot").then((m) => m.flashKepi("sukses", 3500));
   scheduleQueueDrain(key);
 }
 

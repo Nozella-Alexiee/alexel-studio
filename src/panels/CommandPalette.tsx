@@ -2,7 +2,7 @@
 // "@" simbol · "!" Smart Run · "?" tanya Claude.
 
 import { CornerDownLeft, Hash, Play, SquareFunction, Terminal } from "lucide-react";
-import { CrabMascot } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { keysOf, prettyKeys, runCommandSafely, visibleCommands } from "../app/commands";
 import * as A from "../app/actions";
@@ -137,7 +137,7 @@ export function CommandPalette() {
     }
     if (prefix === "?") {
       if (!query) return [];
-      return [{ key: "ask", icon: <CrabMascot size={15} />, label: `${tl("Tanya agen AI")}: ${query}`, detail: tl("dengan berkas aktif sebagai konteks"), run: () => void import("../claude/claude").then((m) => m.sendToClaude(query, { includeFile: s.settings.claudeIncludeFile })) }];
+      return [{ key: "ask", icon: <ActiveAgentIcon size={15} />, label: `${tl("Tanya agen AI")}: ${query}`, detail: tl("dengan berkas aktif sebagai konteks"), run: () => void import("../claude/claude").then((m) => m.sendToClaude(query, { includeFile: s.settings.claudeIncludeFile })) }];
     }
     // Berkas: tab terbuka dulu (urutan terbaru, tanpa tab virtual nozel:*), lalu seluruh project.
     const openIds = s.groups

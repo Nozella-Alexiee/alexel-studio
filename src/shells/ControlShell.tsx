@@ -2,9 +2,8 @@
 // rail ikon, sidebar, split editor, panel bawah ter-dock, panel Git/Claude di kanan.
 
 import { Boxes, Bug, ChevronDown, Database, Send, Server, Columns2, Files, FlaskConical, Layers, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, Settings, Square, Network, TerminalSquare } from "lucide-react";
-import { Kepi } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useState, type ReactNode } from "react";
-import { agentInfo } from "../agents/registry";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile, runTarget } from "../app/run";
@@ -18,8 +17,7 @@ import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openPr
 import { prettyKeys } from "../lib/keys";
 import { basename } from "../lib/paths";
 import { tl } from "../i18n";
-import { ContainerIcon, ExtContainerTabs, useSidebarContainers } from "../panels/ExtContainerTabs";
-import { useExtContainers } from "../exthost/views";
+import { ContainerIcon, ExtContainerTabs, useHasVisibleRightExtContainers, useSidebarContainers } from "../panels/ExtContainerTabs";
 import { useTests } from "../exthost/tests";
 
 function RunConfig() {
@@ -64,12 +62,11 @@ export default function ControlShell() {
   const l = useFitLayout(46);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
-  const agent = useStore((s) => s.settings.agent);
   const split = useStore((s) => s.groups.length > 1);
   const problems = useStore((s) => Object.values(s.problems).reduce((a, x) => a + x.filter((p) => p.severity === "error").length, 0));
 
   const sideContainers = useSidebarContainers();
-  const hasRightViews = useExtContainers().some((c) => c.location !== "activitybar");
+  const hasVisibleRightViews = useHasVisibleRightExtContainers(false);
   const hasTests = useTests((s) => s.controllers.length > 0);
   const rail: [string, ReactNode, string, () => void, boolean, number?][] = [
     ["files", <Files size={19} />, `Explorer (${prettyKeys("Mod+Shift+E")})`, () => A.toggleSidebar("files"), l.sidebar && l.sideView === "files"],
@@ -84,9 +81,9 @@ export default function ControlShell() {
     ["ext", <Puzzle size={19} />, "Ekstensi", () => A.toggleSidebar("ext"), l.sidebar && l.sideView === "ext"],
     ...(hasTests ? ([["tests", <FlaskConical size={19} />, "Tests", () => A.toggleSidebar("tests"), l.sidebar && l.sideView === "tests"]] as typeof rail) : []),
     ...sideContainers.map((c) => [`ext:${c.id}`, <ContainerIcon c={c} size={19} />, c.title, () => A.toggleSidebar(`ext:${c.id}`), l.sidebar && l.sideView === `ext:${c.id}`] as (typeof rail)[number]),
-    ...(hasRightViews ? ([["exviews", <Layers size={19} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof rail) : []),
+    ...(hasVisibleRightViews ? ([["exviews", <Layers size={19} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof rail) : []),
     ["ports", <Network size={19} />, "Port & proses", () => A.togglePanel("ports"), l.panel && l.panelTab === "ports"],
-    ["claude", <Kepi size={21} />, `${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`, () => A.toggleRight("claude"), l.right && l.rightView === "claude"],
+    ["claude", <ActiveAgentIcon size={21} />, `${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`, () => A.toggleRight("claude"), l.right && l.rightView === "claude"],
   ];
 
   return (
@@ -169,7 +166,7 @@ export default function ControlShell() {
                   GIT
                 </button>
                 <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                  {agentInfo(agent).short.toUpperCase()}
+                  <ActiveAgentIcon size={13} /> <span>AI</span>
                 </button>
                 <ExtContainerTabs />
               </div>

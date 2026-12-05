@@ -10,7 +10,7 @@ import { getState, setState, activeTab, setLayout, toast } from "../state/store"
 import * as A from "./actions";
 import * as E from "./editorCommands";
 import { isDebugging } from "../debug/state";
-import { openClaudeInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
+import { openAgentInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
 import { tl } from "../i18n";
 
 export interface Command {
@@ -166,7 +166,7 @@ export const COMMANDS: Command[] = [
   { id: "runTarget", label: tl("Smart Run: pilih target…"), group: "Run", run: () => openPalette("!"), when: hasRoot },
   { id: "stopRun", label: tl("Hentikan semua yang berjalan"), group: "Run", run: () => import("../terminal/terminals").then(async (T) => { for (const t of getState().terminals) if (t.kind === "run" && t.status === "running") await T.stopTerminal(t.key); }), when: () => getState().terminals.some((t) => t.kind === "run" && t.status === "running") },
 
-  { id: "atMention", label: tl("Kirim berkas/seleksi ke Claude Code di terminal (@)"), group: tl("Agen AI"), keys: "Mod+Alt+K", run: () => import("../ide/ide").then((m) => m.sendAtMention()), when: hasText },
+  { id: "atMention", label: tl("Kirim berkas/seleksi ke Agen AI di terminal (@)"), group: tl("Agen AI"), keys: "Mod+Alt+K", run: () => import("../ide/ide").then((m) => m.sendAtMention()), when: hasText },
   { id: "claude", label: tl("Panel Agen AI"), group: tl("Agen AI"), keys: "Mod+Alt+B", run: () => A.toggleRight("claude") },
   { id: "askClaude", label: tl("Agen AI: buka & fokus"), group: tl("Agen AI"), keys: isMac ? "Mod+Escape" : "Ctrl+Alt+I", run: focusClaude }, // Ctrl+Esc membuka menu Start di Windows
   { id: "askClaude2", label: tl("Tanya agen AI"), group: tl("Agen AI"), keys: "Mod+L", run: focusClaude, hidden: true },
@@ -174,7 +174,7 @@ export const COMMANDS: Command[] = [
   { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => void claude().then((m) => m.cycleClaudeMode()) },
   { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+.", run: () => import("../editor/fixWithAi").then((m) => m.fixAtCursor()), when: hasText },
   { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => void claude().then((m) => m.explainSelection()), when: hasText },
-  { id: "claudeTerm", label: tl("Agen AI di terminal"), group: tl("Agen AI"), run: openClaudeInteractive },
+  { id: "claudeTerm", label: tl("Agen AI di terminal"), group: tl("Agen AI"), run: () => openAgentInteractive() },
   { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => void claude().then((m) => m.newConversation()) },
 
   { id: "settings", label: tl("Pengaturan"), group: tl("Umum"), keys: "Mod+,", run: () => A.openSettings() },

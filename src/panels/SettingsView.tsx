@@ -7,8 +7,8 @@ import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
 import { confirmDialog, isSaver, toastOnError, useStore, type Settings } from "../state/store";
-import { detectClaude, selectAgent } from "../claude/claude";
-import { AGENTS, type AgentId } from "../agents/registry";
+import { detectAgent, selectAgent } from "../claude/claude";
+import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
 import { isMac } from "../lib/ipc";
 import { EFFORTS, modelChoices, PERM_MODES } from "../claude/options";
 import { tl } from "../i18n";
@@ -242,7 +242,10 @@ export default function SettingsView() {
   const power = useStore((st) => st.power);
   const saver = useStore((st) => isSaver(st));
   const claude = useStore((st) => st.claude);
+  const agentStatus = useStore((st) => st.agentStatus);
   const models = useStore((st) => st.claudeModels);
+  const activeAgentInfo = agentInfo(s.agent);
+  const activeAgentStatus = agentStatus[s.agent] ?? (s.agent === "claude" ? claude : null);
   const set = (p: Partial<Settings>) => A.updateSettings(p);
   const [q, setQ] = useState("");
   const [noHits, setNoHits] = useState(false);
@@ -341,7 +344,7 @@ export default function SettingsView() {
         <Row label={tl("Lebar tab")}>
           <Segmented label={tl("Lebar tab")} value={String(s.tabSize)} onChange={(v) => set({ tabSize: Number(v) })} options={[{ id: "2", label: "2" }, { id: "4", label: "4" }, { id: "8", label: "8" }]} />
         </Row>
-        <Row label={tl("Integrasi editor untuk agen")} hint={tl("Claude Code yang kamu jalankan di terminal Alexel Studio bisa melihat seleksi, berkas terbuka, dan masalah di editor, serta menampilkan diff untuk kamu setujui. Hanya lewat 127.0.0.1 dengan token acak. Panel Agen AI sudah mengirim konteks sendiri.")}>
+        <Row label={tl("Integrasi editor untuk agen")} hint={tl("Agen AI (Claude Code, Codex, dll.) yang kamu jalankan di terminal Alexel Studio bisa melihat seleksi, berkas terbuka, dan masalah di editor, serta menampilkan diff untuk kamu setujui. Hanya lewat 127.0.0.1 dengan token acak. Panel Agen AI sudah mengirim konteks sendiri.")}>
           <Toggle label={tl("Integrasi editor untuk agen")} value={s.ideIntegration} onChange={(v) => set({ ideIntegration: v })} />
         </Row>
         <Row label={tl("Rapikan saat menyimpan")} hint={tl("Prettier untuk JS/TS, JSON, CSS, HTML, Markdown, dan YAML. Aturan di .prettierrc dipakai.")}>
@@ -468,33 +471,22 @@ export default function SettingsView() {
         <Row label={tl("Perintah agen ACP")} hint={tl("Untuk agen lain yang mendukung Agent Client Protocol, mis. my-agent --acp. Dijalankan di folder project.")}>
           <input className="input" value={s.acpCommand} placeholder={tl("perintah --acp")} onChange={(e) => set({ acpCommand: e.target.value })} aria-label={tl("Perintah agen ACP")} />
         </Row>
-        <h3 className="set-sub">Claude Code</h3>
-        <Row label="Status" hint={claude?.path ?? undefined}>
-          <span className={claude?.installed ? "tone-success-fg" : "tone-danger-fg"}>{claude ? (claude.installed ? claude.version : claude.error) : tl("belum diperiksa")}</span>
-          <button className="btn btn-sm" onClick={() => void detectClaude()}>
+        <Row label={tl("Status {name}", { name: activeAgentInfo.name })} hint={activeAgentStatus?.path ?? undefined}>
+          <span className={activeAgentStatus?.installed ? "tone-success-fg" : "tone-danger-fg"}>
+            {activeAgentStatus ? (activeAgentStatus.installed ? activeAgentStatus.version || tl("Terpasang") : activeAgentStatus.error || tl("Belum terpasang")) : tl("belum diperiksa")}
+          </span>
+          <button className="btn btn-sm" onClick={() => void detectAgent(s.agent)}>
             {tl("Periksa ulang")}
           </button>
         </Row>
-        <Row label={tl("Mode izin bawaan")} hint={PERM_MODES.find((m) => m.id === s.claudeMode)?.hint}>
-          <Segmented label={tl("Mode izin")} value={s.claudeMode} onChange={(v) => set({ claudeMode: v })} options={PERM_MODES.map((m) => ({ id: m.id, label: m.label }))} />
+        <Row label={tl("Tampilkan isi sebelum dikirim")} hint={tl("Setiap pesan, kamu melihat dulu persis teks dan berkas yang akan dikirim ke agen.")}>
+          <Toggle label={tl("Konfirmasi kirim")} value={s.claudeConfirm} onChange={(v) => set({ claudeConfirm: v })} />
         </Row>
-        <Row label={tl("Model bawaan")} hint={tl("Bisa diganti per percakapan dari bawah kotak pesan.")}>
-          <select className="input select" value={s.claudeModel} onChange={(e) => set({ claudeModel: e.target.value })} aria-label={tl("Model Claude")}>
-            {modelChoices(models).map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.displayName}
-              </option>
-            ))}
-          </select>
+        <Row label={tl("Tinjau perubahan agen di editor")} hint={tl("Setelah agen mengubah berkas yang terbuka, bagian yang berubah ditandai di editor. Terima atau tolak per bagian.")}>
+          <Toggle label={tl("Tinjau perubahan agen")} value={s.agentReview} onChange={(v) => set({ agentReview: v })} />
         </Row>
-        <Row label={tl("Effort bawaan")} hint={tl("Effort lebih tinggi = berpikir lebih lama dan lebih teliti.")}>
-          <select className="input select" value={s.claudeEffort} onChange={(e) => set({ claudeEffort: e.target.value })} aria-label={tl("Effort Claude")}>
-            {EFFORTS.filter((e) => ["auto", "low", "medium", "high", "xhigh", "max"].includes(e.id)).map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.label}
-              </option>
-            ))}
-          </select>
+        <Row label={tl("Sertakan berkas aktif secara bawaan")}>
+          <Toggle label={tl("Sertakan berkas aktif")} value={s.claudeIncludeFile} onChange={(v) => set({ claudeIncludeFile: v })} />
         </Row>
         <Row label={tl("Izinkan mode berbahaya")} hint={tl("Menampilkan \"Lewati semua izin\" di pemilih mode: semua edit dan perintah jalan tanpa bertanya. Hanya untuk sandbox tanpa data penting. Tidak pernah jadi mode awal.")}>
           <Toggle
@@ -506,9 +498,9 @@ export default function SettingsView() {
             }}
           />
         </Row>
-        <Row label={tl("Model untuk Claude inline")} hint={tl("Cepat memakai Sonnet dengan effort rendah (±15 detik). Bawaan mengikuti model Claude Code kamu, bisa beberapa menit.")}>
+        <Row label={tl("Model untuk AI inline")} hint={tl("Cepat memakai model ringan dengan effort rendah (±15 detik). Bawaan mengikuti model agen aktif, bisa beberapa menit.")}>
           <Segmented
-            label={tl("Model Claude inline")}
+            label={tl("Model AI inline")}
             value={s.claudeInlineModel}
             onChange={(v) => set({ claudeInlineModel: v })}
             options={[
@@ -517,14 +509,27 @@ export default function SettingsView() {
             ]}
           />
         </Row>
-        <Row label={tl("Tampilkan isi sebelum dikirim")} hint={tl("Setiap pesan, kamu melihat dulu persis teks dan berkas yang akan dikirim ke agen.")}>
-          <Toggle label={tl("Konfirmasi kirim")} value={s.claudeConfirm} onChange={(v) => set({ claudeConfirm: v })} />
+        <h3 className="set-sub">{tl("Opsi model & izin (bawaan)")}</h3>
+        <Row label={tl("Mode izin bawaan")} hint={PERM_MODES.find((m) => m.id === s.claudeMode)?.hint}>
+          <Segmented label={tl("Mode izin")} value={s.claudeMode} onChange={(v) => set({ claudeMode: v })} options={PERM_MODES.map((m) => ({ id: m.id, label: m.label }))} />
         </Row>
-        <Row label={tl("Tinjau perubahan agen di editor")} hint={tl("Setelah agen mengubah berkas yang terbuka, bagian yang berubah ditandai di editor. Terima atau tolak per bagian.")}>
-          <Toggle label={tl("Tinjau perubahan agen")} value={s.agentReview} onChange={(v) => set({ agentReview: v })} />
+        <Row label={tl("Model bawaan")} hint={tl("Bisa diganti per percakapan dari bawah kotak pesan.")}>
+          <select className="input select" value={s.claudeModel} onChange={(e) => set({ claudeModel: e.target.value })} aria-label={tl("Model bawaan")}>
+            {modelChoices(models).map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.displayName}
+              </option>
+            ))}
+          </select>
         </Row>
-        <Row label={tl("Sertakan berkas aktif secara bawaan")}>
-          <Toggle label={tl("Sertakan berkas aktif")} value={s.claudeIncludeFile} onChange={(v) => set({ claudeIncludeFile: v })} />
+        <Row label={tl("Effort bawaan")} hint={tl("Effort lebih tinggi = berpikir lebih lama dan lebih teliti.")}>
+          <select className="input select" value={s.claudeEffort} onChange={(e) => set({ claudeEffort: e.target.value })} aria-label={tl("Effort bawaan")}>
+            {EFFORTS.filter((e) => ["auto", "low", "medium", "high", "xhigh", "max"].includes(e.id)).map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.label}
+              </option>
+            ))}
+          </select>
         </Row>
       </section>
 

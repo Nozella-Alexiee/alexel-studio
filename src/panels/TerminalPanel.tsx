@@ -1,5 +1,5 @@
 import { Columns2, Loader2, Play, Plus, RotateCw, Sparkles, Square, Trash2, X, TerminalSquare } from "lucide-react";
-import { CrabMascot } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useRef, useState } from "react";
 import { openShell } from "../app/run";
 import { Empty, IconButton } from "../components/ui";
@@ -179,7 +179,7 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
           <div className="term-tabs-scroll">
             {terminals.map((t) => (
               <div key={t.key} role="tab" aria-selected={t.key === sess?.key} tabIndex={0} className={`term-tab ${t.key === sess?.key || t.key === right?.key ? "is-active" : ""} st-${t.status}`} onClick={() => setState({ activeTerminal: t.key })} onKeyDown={(e) => e.key === "Enter" && setState({ activeTerminal: t.key })}>
-                {t.kind === "run" ? <Play size={11} aria-hidden /> : t.kind === "claude" ? <CrabMascot size={13} /> : <TerminalSquare size={11} aria-hidden />}
+                {t.kind === "run" ? <Play size={11} aria-hidden /> : t.kind === "claude" ? <ActiveAgentIcon size={13} /> : <TerminalSquare size={11} aria-hidden />}
                 <span className="term-title">{t.title}</span>
                 {t.status === "exited" && t.kind !== "shell" && <span className={`term-code ${t.exitCode === 0 ? "ok" : "bad"}`}>{t.exitCode ?? "?"}</span>}
                 <button
@@ -217,7 +217,7 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
                 </IconButton>
               )}
               <IconButton label={tl("Minta agen AI menjelaskan output ini")} onClick={() => void import("../claude/claude").then((m) => m.explainTerminal(sess.key))}>
-                <CrabMascot size={15} />
+                <ActiveAgentIcon size={15} />
               </IconButton>
               <IconButton label={tl("Bersihkan")} onClick={() => T.clearTerminal(sess.key)}>
                 <Trash2 size={13} />

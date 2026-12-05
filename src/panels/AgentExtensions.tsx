@@ -5,19 +5,10 @@ import { CheckCircle2, Download, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
 import { detectAgent, selectAgent } from "../claude/claude";
-import { CrabMascot } from "../components/CrabMascot";
+import { ActiveAgentIcon, AgentIcon } from "../components/AgentIcon";
 import { api, errMsg, isWindows, on, openExternal } from "../lib/ipc";
 import { confirmDialog, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
-
-const LOGO: Record<AgentId, { mark: string; bg: string }> = {
-  claude: { mark: "✳", bg: "#d97757" },
-  codex: { mark: "◎", bg: "#10a37f" },
-  gemini: { mark: "✦", bg: "#4285f4" },
-  antigravity: { mark: "▲", bg: "#1a73e8" },
-  acp: { mark: "⇄", bg: "#6e7681" },
-  byok: { mark: "⚡", bg: "#8b5cf6" },
-};
 
 /** Paket agen yang bisa dipasang dari Open VSX (cocok dengan hasil pencarian ekstensi). */
 export function agentForPackage(namespace: string, name: string): AgentId | null {
@@ -73,9 +64,7 @@ function AgentCard({ id }: { id: AgentId }) {
   const installable = !!a.openVsx || id === "gemini";
   return (
     <div className={`agent-card ${current ? "is-current" : ""}`}>
-      <span className="agent-logo" style={{ background: LOGO[id].bg }} aria-hidden>
-        {LOGO[id].mark}
-      </span>
+      <AgentIcon agent={id} badge size={32} />
       <div className="ext-main">
         <div className="ext-name">
           <span>{a.name}</span> <span className="hint">· {a.vendor}</span>
@@ -145,7 +134,7 @@ export function AgentExtensions() {
     <section className="agent-ext">
       <div className="git-section-head">
         <span>
-          <CrabMascot size={14} /> {tl("Agen AI")}
+          <ActiveAgentIcon size={14} /> {tl("Agen AI")}
         </span>
       </div>
       {AGENTS.map((a) => (

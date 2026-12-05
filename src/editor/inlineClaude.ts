@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { agentOnceCall, agentOnceCancelCall } from "../claude/agentIpc";
 import { activeSessionTab, agentMeta, agentNow, effectiveCwd, ensureConsent, useAgentSessions } from "../claude/claude";
-import { CrabMascot, flashKepi } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { errMsg } from "../lib/ipc";
 import { lineHunks } from "../lib/diff";
 import { relative } from "../lib/paths";
@@ -82,11 +82,11 @@ class PanelWidget extends WidgetType {
     const box = document.createElement("div");
     box.className = `cm-ai-panel is-${this.st.phase}`;
     wrap.appendChild(box);
-    const kepi = document.createElement("span");
-    kepi.className = "cm-ai-kepi";
-    this.root = createRoot(kepi);
-    this.root.render(createElement(CrabMascot, { mood: this.st.phase === "busy" ? "mikir" : "siap", size: 22 }));
-    box.appendChild(kepi);
+    const iconHost = document.createElement("span");
+    iconHost.className = "cm-ai-kepi";
+    this.root = createRoot(iconHost);
+    this.root.render(createElement(ActiveAgentIcon, { size: 20, badge: true }));
+    box.appendChild(iconHost);
     if (this.st.phase === "prompt") {
       const input = document.createElement("input");
       input.className = "cm-ai-input";
@@ -269,12 +269,10 @@ async function runInline(view: EditorView, prompt: string) {
       view.dispatch({ effects: setInline.of(null) });
     } else {
       view.dispatch({ effects: setInline.of({ ...cur, phase: "diff", hunks, runId: null }) });
-      flashKepi("sukses", 2200);
     }
   } catch (e) {
     if (get(view)?.runId === runId) {
       toast(`${meta.short}: ${errMsg(e)}`, "error");
-      flashKepi("error", 4000);
       view.dispatch({ effects: setInline.of(null) });
     }
   } finally {
@@ -304,7 +302,6 @@ function finish(view: EditorView, total: number) {
   view.dispatch({ effects: setInline.of(null) });
   view.focus();
   if (total) {
-    flashKepi("sukses", 3000);
     void import("../components/PenguinMascot").then((m) => m.flashPenguin("jempol", 2600));
     toast(tl("{n} perubahan dari AI diterapkan. {keys} untuk membatalkan.", { n: total, keys: prettyKeys("Mod+Z") }), "success");
   }

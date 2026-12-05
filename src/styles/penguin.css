@@ -110,7 +110,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .penguin *,
-  .crab * {
+  .agent-icon.mood-thinking {
     animation: none !important;
   }
 }
@@ -451,103 +451,4 @@
 }
 .design-card .thumb {
   position: relative;
-}
-
-/* ---------- Kepi, kepiting teman Claude ---------- */
-.crab {
-  overflow: visible;
-  flex: none;
-}
-.crab .crab-body {
-  transform-box: view-box;
-}
-.crab-siap .crab-body {
-  animation: kepi-bob 2.4s ease-in-out infinite;
-}
-.crab .crab-lid {
-  transform-box: fill-box;
-  transform-origin: top;
-  transform: scaleY(0);
-  animation: kepi-blink 3.6s steps(1) infinite;
-}
-.crab-mikir .crab-jaw-l {
-  transform-origin: 9px 26px;
-  animation: kepi-snip-l 0.7s ease-in-out infinite;
-}
-.crab-mikir .crab-jaw-r {
-  transform-origin: 55px 26px;
-  animation: kepi-snip-r 0.7s ease-in-out 0.35s infinite;
-}
-.crab .crab-dots rect {
-  animation: nozi-dot 1s ease-in-out infinite;
-}
-.crab .crab-dots rect:nth-child(2) {
-  animation-delay: 0.2s;
-}
-.crab .crab-dots rect:nth-child(3) {
-  animation-delay: 0.4s;
-}
-.crab-sukses .crab-body {
-  animation: kepi-hop 0.9s ease-out 3;
-}
-.crab .crab-spark {
-  animation: nozi-dot 1.2s ease-in-out infinite;
-}
-.crab-error .crab-body {
-  animation: kepi-shake 0.45s ease-in-out 3;
-}
-.crab-melambai .crab-claw-r {
-  transform-origin: 53px 34px;
-  animation: kepi-wave 0.55s ease-in-out 4;
-}
-@keyframes kepi-bob {
-  50% {
-    transform: translateY(-1px);
-  }
-}
-@keyframes kepi-blink {
-  0%,
-  92% {
-    transform: scaleY(0);
-  }
-  94% {
-    transform: scaleY(1);
-  }
-  97% {
-    transform: scaleY(0);
-  }
-}
-@keyframes kepi-snip-l {
-  50% {
-    transform: rotate(-22deg);
-  }
-}
-@keyframes kepi-snip-r {
-  50% {
-    transform: rotate(22deg);
-  }
-}
-@keyframes kepi-hop {
-  30% {
-    transform: translateY(-8px);
-  }
-  55% {
-    transform: translateY(0);
-  }
-  70% {
-    transform: translateY(-4px);
-  }
-}
-@keyframes kepi-shake {
-  25% {
-    transform: translateX(-3px);
-  }
-  75% {
-    transform: translateX(3px);
-  }
-}
-@keyframes kepi-wave {
-  50% {
-    transform: rotate(-28deg);
-  }
 }

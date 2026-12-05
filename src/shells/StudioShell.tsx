@@ -3,10 +3,9 @@
 
 import { Boxes, Database, FlaskConical, Send, Server, Layers, ListTodo, ListTree, Bug, Files, GitBranch, PanelBottom, PanelLeft, PanelRight, Puzzle, Search, Settings } from "lucide-react";
 import type { ReactNode } from "react";
-import { agentInfo } from "../agents/registry";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
-import { Kepi } from "../components/CrabMascot";
+import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useDebug } from "../debug/state";
 import { MenuBar, MenuHamburger } from "../components/MenuBar";
 import { openMenu } from "../components/Overlays";
@@ -18,21 +17,17 @@ import { BottomPanel } from "../panels/BottomPanel";
 import { setLayout, useStore } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, useFitLayout } from "./common";
 import { tl } from "../i18n";
-import { ContainerIcon, ExtContainerTabs, useSidebarContainers } from "../panels/ExtContainerTabs";
-import { useExtContainers } from "../exthost/views";
-import { useHasExtViews } from "../exthost/views";
+import { ContainerIcon, ExtContainerTabs, useHasVisibleRightExtContainers, useSidebarContainers } from "../panels/ExtContainerTabs";
 import { useTests } from "../exthost/tests";
 
 export default function StudioShell() {
   const l = useFitLayout(48);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
-  const agent = useStore((s) => s.settings.agent);
   const debugging = useDebug((s) => s.status === "running" || s.status === "paused" || s.status === "starting");
 
-  const hasViews = useHasExtViews();
   const sideContainers = useSidebarContainers();
-  const hasRightViews = useExtContainers().some((c) => c.location !== "activitybar");
+  const hasVisibleRightViews = useHasVisibleRightExtContainers(false);
   const hasTests = useTests((s) => s.controllers.length > 0);
   const items: [string, ReactNode, string, () => void, boolean, number?][] = [
     ["files", <Files size={22} strokeWidth={1.6} />, `Explorer (${prettyKeys("Mod+Shift+E")})`, () => A.toggleSidebar("files"), l.sidebar && l.sideView === "files"],
@@ -48,7 +43,7 @@ export default function StudioShell() {
     ["ext", <Puzzle size={22} strokeWidth={1.6} />, `Ekstensi (${prettyKeys("Mod+Shift+X")})`, () => A.toggleSidebar("ext"), l.sidebar && l.sideView === "ext"],
     ...(hasTests ? ([["tests", <FlaskConical size={22} strokeWidth={1.6} />, "Tests", () => A.toggleSidebar("tests"), l.sidebar && l.sideView === "tests"]] as typeof items) : []),
     ...sideContainers.map((c) => [`ext:${c.id}`, <ContainerIcon c={c} size={22} />, c.title, () => A.toggleSidebar(`ext:${c.id}`), l.sidebar && l.sideView === `ext:${c.id}`] as (typeof items)[number]),
-    ...(hasRightViews ? ([["exviews", <Layers size={22} strokeWidth={1.6} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof items) : []),
+    ...(hasVisibleRightViews ? ([["exviews", <Layers size={22} strokeWidth={1.6} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof items) : []),
   ];
 
   return (
@@ -85,7 +80,7 @@ export default function StudioShell() {
             </button>
           ))}
           <button className={l.right && l.rightView === "claude" ? "is-on" : ""} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys(isMac ? "Mod+Escape" : "Ctrl+Alt+I")})`} aria-label={tl("Agen AI")} aria-pressed={l.right}>
-            <Kepi size={22} />
+            <ActiveAgentIcon size={22} />
           </button>
           <span className="spacer" />
           <button
@@ -134,10 +129,10 @@ export default function StudioShell() {
           <>
             <SideResizer side="right" />
             <aside className="right-panel st-right" aria-label={tl("Sidebar kanan")}>
-              {(hasViews || l.rightView !== "claude") && (
+              {(hasVisibleRightViews || l.rightView !== "claude") && (
                 <div className="ctl-right-tabs" role="tablist">
                   <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                    {agentInfo(agent).short.toUpperCase()}
+                    <ActiveAgentIcon size={13} /> <span>AI</span>
                   </button>
                   <ExtContainerTabs />
                   {l.rightView === "git" && (

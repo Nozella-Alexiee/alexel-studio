@@ -1,5 +1,5 @@
 import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, Sparkles } from "lucide-react";
-import { Kepi } from "../components/CrabMascot";
+import { ActiveAgentIcon, useActiveAgentIdentity } from "../components/AgentIcon";
 import { DebugToolbar } from "../components/DebugToolbar";
 import { agentInfo } from "../agents/registry";
 import { useAgentSessions } from "../claude/claude";
@@ -277,16 +277,18 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
   const saver = useSaver();
   const running = useStore((s) => s.terminals.filter((t) => t.kind !== "shell" && t.status === "running").length);
   const claude = useStore((s) => s.claude);
-  const agent = useStore((s) => s.settings.agent);
+  const agentStatus = useStore((s) => s.agentStatus);
+  const { agent: activeAgent } = useActiveAgentIdentity();
   const byokProfileName = useAgentSessions((s) => s.byokProfileName);
   const ghostComplete = useStore((s) => (s.settings as Settings & { ghostComplete?: boolean }).ghostComplete ?? true);
   const showRes = useStore((s) => s.settings.showResources);
   const fp = useFootprint(showRes);
   const doc = tab?.kind === "text" ? docs.getDoc(tab.id) : null;
   const zen = variant === "zen";
-  const info = agentInfo(agent);
-  const agentShort = agent === "byok" && byokProfileName ? byokProfileName : info.short;
-  const agentFull = agent === "byok" && byokProfileName ? `BYOK (${byokProfileName})` : info.name;
+  const info = agentInfo(activeAgent);
+  const agentShort = activeAgent === "byok" && byokProfileName ? byokProfileName : info.short;
+  const agentFull = activeAgent === "byok" && byokProfileName ? `BYOK (${byokProfileName})` : info.name;
+  const activeInstalled = !!(agentStatus[activeAgent]?.installed ?? (activeAgent === "claude" ? claude?.installed : false));
 
   return (
     <footer className={`statusbar sb-${variant}`} role="contentinfo">
@@ -391,8 +393,8 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
         </button>
       )}
       {!zen && (
-        <button className={`status-item sb-claude ${agent !== "claude" || claude?.installed ? "" : "is-off"}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")}: ${agentFull}`}>
-          <Kepi size={14} /> {agentShort}
+        <button className={`status-item sb-claude ${activeInstalled ? "" : "is-off"}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")}: ${agentFull}`}>
+          <ActiveAgentIcon size={14} /> {agentShort}
         </button>
       )}
       {variant !== "studio" && <DesignButton compact={zen} />}
