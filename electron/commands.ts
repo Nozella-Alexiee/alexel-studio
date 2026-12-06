@@ -18,6 +18,7 @@ import * as BR from "./browser";
 import * as JP from "./jupyter";
 import * as RM from "./remote";
 import * as RS from "./remoteServer";
+import * as LS from "./liveShare";
 import { detect as dbDetect, detectFull as dbDetectFull } from "./db/detect";
 import * as dap from "./dap";
 import { checkUpdate, repoSlug } from "./update";
@@ -488,6 +489,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     remote_server_kill: (a) => RS.remoteChannelKill(String(a.sessionId ?? ""), String(a.channelId ?? "")),
     remote_server_watch: (a) => RS.remoteWatchStart(String(a.sessionId ?? ""), String(a.dir ?? "")),
     remote_server_unwatch: (a) => RS.remoteWatchStop(String(a.sessionId ?? ""), String(a.watchId ?? "")),
+    // Real-Time Multiplayer Collaboration (CRDT Live Share)
+    liveshare_host_start: (a, w) => LS.startLiveShareHost(ctxOf(w), a.opts ?? undefined),
+    liveshare_host_status: () => LS.getLiveShareHostStatus(),
+    liveshare_host_stop: () => LS.stopLiveShareHost(),
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root), a.jupyter ?? null, ctxOf(w)),

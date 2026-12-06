@@ -414,6 +414,7 @@ interface State {
   dialog: DialogRequest | null;
   snapshotOpen: boolean;
   securityCenterOpen: boolean;
+  liveShareOpen: boolean;
   historyFor: string | null;
   compare: CompareRequest | null;
   penguinFlash: { mood: PenguinMood; until: number } | null;
@@ -477,6 +478,7 @@ export const useStore = create<State>(() => ({
   dialog: null,
   snapshotOpen: false,
   securityCenterOpen: false,
+  liveShareOpen: false,
   historyFor: null,
   compare: null,
   penguinFlash: null,

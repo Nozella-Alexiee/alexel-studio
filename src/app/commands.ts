@@ -304,6 +304,7 @@ export const COMMANDS: Command[] = [
     },
   },
   { id: "securityCenter", label: tl("Pusat Keamanan & Kepercayaan"), group: tl("Umum"), run: () => A.openSecurityCenter() },
+  { id: "liveShare", label: tl("Live Share: mulai / gabung sesi kolaborasi"), group: tl("Umum"), run: () => setState({ liveShareOpen: true }) },
   { id: "cycleDesign", label: tl("Ganti ke desain berikutnya"), group: tl("Desain"), keys: isMac ? "Ctrl+Mod+T" : undefined, run: A.cycleDesign }, // Ctrl+Alt+T membuka terminal di GNOME
   ...DESIGNS.map((d) => ({ id: `design:${d.id}`, label: `Desain: ${d.name}`, group: tl("Desain"), run: () => A.setDesign(d.id) })),
   { id: "resetLayout", label: tl("Kembalikan tata letak desain ini"), group: tl("Desain"), run: A.resetLayout },

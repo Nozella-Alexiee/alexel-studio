@@ -490,6 +490,12 @@ export const api = {
   remoteServerKill: (sessionId: string, channelId: string) => call<{ ok: boolean }>("remote_server_kill", { sessionId, channelId }),
   remoteServerWatch: (sessionId: string, dir: string) => call<{ watchId: string; root: string; backend: string }>("remote_server_watch", { sessionId, dir }),
   remoteServerUnwatch: (sessionId: string, watchId: string) => call<{ ok: boolean }>("remote_server_unwatch", { sessionId, watchId }),
+  // Real-Time Multiplayer Collaboration (CRDT Live Share)
+  liveShareHostStart: (opts?: { host?: string; port?: number; iceServers?: { urls: string | string[]; username?: string; credential?: string }[] }) =>
+    call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] }>("liveshare_host_start", { opts: opts ?? null }),
+  liveShareHostStatus: () =>
+    call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] } | null>("liveshare_host_status"),
+  liveShareHostStop: () => call<boolean>("liveshare_host_stop"),
   // Notebook (Jupyter)
   jupyterSpecs: (root: string, jupyter?: string | null) => call<{ default: string; specs: { name: string; display: string; language: string }[] }>("jupyter_specs", { root, jupyter }),
   jupyterStart: (root: string, name: string | null, jupyter?: string | null) => call<{ id: string; name: string }>("jupyter_start", { root, name, jupyter }),

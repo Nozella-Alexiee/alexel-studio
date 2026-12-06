@@ -14,6 +14,7 @@ import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./brows
 import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
 import { remoteForwardCleanupAll } from "./remote";
 import { stopAllRemoteServers } from "./remoteServer";
+import { stopLiveShareHost } from "./liveShare";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -638,6 +639,7 @@ function stopAllProcesses() {
   stopIde();
   remoteForwardCleanupAll();
   stopAllRemoteServers();
+  void stopLiveShareHost().catch(() => {});
   void closeAllDb();
   stopAllJupyter();
   destroyAllBrowsers(); // WebContentsView tab browser tidak ikut hancur saat jendela ditutup

@@ -25,6 +25,7 @@ const CommitViewHost = lazy(() => import("./panels/CommitView").then((m) => ({ d
 const CompareModal = lazy(() => import("./panels/compare").then((m) => ({ default: m.CompareModal })));
 const SnapshotDialog = lazy(() => import("./panels/SnapshotDialog").then((m) => ({ default: m.SnapshotDialog })));
 const SecurityCenter = lazy(() => import("./panels/SecurityCenter").then((m) => ({ default: m.SecurityCenter })));
+const LiveShareModal = lazy(() => import("./panels/LiveShareModal"));
 const IdeDiffHost = lazy(() => import("./panels/IdeDiff").then((m) => ({ default: m.IdeDiffHost })));
 
 let booted = false;
@@ -196,6 +197,7 @@ export default function App() {
   const compare = useStore((s) => !!s.compare);
   const snapshot = useStore((s) => s.snapshotOpen);
   const securityCenter = useStore((s) => s.securityCenterOpen);
+  const liveShareOpen = useStore((s) => s.liveShareOpen);
   const ideDiff = useStore((s) => !!s.ideDiff);
   const shell = designById(design).shell;
   const Shell = shell === "studio" ? StudioShell : shell === "zen" ? ZenShell : shell === "control" ? ControlShell : AuroraShell;
@@ -236,6 +238,7 @@ export default function App() {
         <CommitViewHost />
         {snapshot && <SnapshotDialog />}
         {securityCenter && <SecurityCenter />}
+        {liveShareOpen && <LiveShareModal />}
       </Suspense>
     </>
   );
