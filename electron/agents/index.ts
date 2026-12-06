@@ -4,12 +4,13 @@
 // panel di renderer cukup memahami satu format (teks, alat, kartu izin, hasil).
 
 import * as claude from "../claude";
-import { agyClose, agyControl, agyOnce, agyOnceCancel, agySend, agyStatus, agyWarm, killAllAgy } from "./antigravity";
-import { acpClose, acpControl, acpLogin, acpOnce, acpOnceCancel, acpSend, acpStatus, acpWarm, killAllAcp } from "./acp";
+import { agyClose, agyControl, agyLogout, agyOnce, agyOnceCancel, agySend, agyStatus, agyWarm, killAllAgy } from "./antigravity";
+import { acpClose, acpControl, acpLogin, acpLogout, acpOnce, acpOnceCancel, acpSend, acpStatus, acpWarm, killAllAcp } from "./acp";
 import {
   byokClose,
   byokCompact,
   byokControl,
+  byokLogout,
   byokOnce,
   byokOnceCancel,
   byokSend,
@@ -34,7 +35,7 @@ import {
   type WorkspaceDiagnostic,
 } from "./byok";
 import { fimCancel, fimComplete, type FimRequest, type FimResponse } from "./fim";
-import { codexClose, codexControl, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, codexWarm, killAllCodex } from "./codex";
+import { codexClose, codexControl, codexLogout, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, codexWarm, killAllCodex } from "./codex";
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
   callMcpTool,
@@ -50,10 +51,46 @@ import {
   saveProjectRule,
 } from "./mcp";
 import { cleanupWorktreeOnTabClose, createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
+import {
+  queueClearCompleted,
+  queueEnqueue,
+  queueList,
+  queueNotify,
+  queueRemove,
+  queueSetPaused,
+  queueUpdate,
+  type AgentQueueTask,
+} from "./queue";
+import {
+  cancelArenaRun,
+  cleanupArenaRun,
+  getArenaDiff,
+  listArenaRuns,
+  pickArenaWinner,
+  startArenaRun,
+  type ArenaDiffResult,
+} from "./arena";
+import {
+  deleteProjectMemory,
+  listProjectMemory,
+  readProjectMemoryContext,
+  saveProjectMemory,
+  type MemoryCategory,
+  type ProjectMemoryEntry,
+  type SaveProjectMemoryInput,
+} from "./memory";
+import {
+  deleteCustomSkillOrCommand,
+  listSkillsAndCommands,
+  saveCustomSkillOrCommand,
+  type CustomSkillEntry,
+  type SaveCustomSkillInput,
+} from "./skills";
 import { beginTurn, endTurn, observe } from "../checkpoints";
+import { recordSecurityAudit } from "../security";
 import type { Ctx } from "../util";
 
-export type AgentId = "claude" | "codex" | "gemini" | "antigravity" | "acp" | "byok";
+export type AgentId = "claude" | "codex" | "antigravity" | "acp" | "byok";
 
 export interface AgentStatus {
   installed: boolean;
@@ -115,15 +152,13 @@ drivers.codex = {
   killAll: () => killAllCodex(),
 };
 
-for (const id of ["gemini", "acp"] as const) {
-  drivers[id] = {
-    status: (ctx, cfg) => acpStatus(ctx, id, cfg?.command as string | undefined),
-    send: (ctx, key, cfg, content) => acpSend(ctx, id, key, cfg, content),
-    control: (_ctx, key, msg) => acpControl(key, msg),
-    close: (key) => acpClose(key),
-    killAll: () => killAllAcp(),
-  };
-}
+drivers.acp = {
+  status: (ctx, cfg) => acpStatus(ctx, "acp", cfg?.command as string | undefined),
+  send: (ctx, key, cfg, content) => acpSend(ctx, "acp", key, cfg, content),
+  control: (_ctx, key, msg) => acpControl(key, msg),
+  close: (key) => acpClose(key),
+  killAll: () => killAllAcp(),
+};
 
 drivers.antigravity = {
   status: () => agyStatus(),
@@ -189,7 +224,7 @@ export function agentWarm(ctx: Ctx, id: unknown, key: string, cfg: Record<string
   if (id === "byok") return byokWarm(w, key, c);
   if (id === "codex") return codexWarm(w, key, c);
   if (id === "antigravity") return agyWarm(w, key, c);
-  if (id === "gemini" || id === "acp") return acpWarm(w, id, key, c);
+  if (id === "acp") return acpWarm(w, "acp", key, c);
   if (id === "claude") {
     useExtClaude(ctx);
     return claude.claudeSessionWarm(w, key, c);
@@ -224,7 +259,7 @@ export async function agentOnce(ctx: Ctx, id: unknown, runId: string, cwd: strin
   if (!/^[A-Za-z0-9-]{1,80}$/.test(runId)) throw new Error("Permintaan tidak valid.");
   if (id === "codex") return codexOnce(ctx, runId, cwd, prompt);
   if (id === "byok") return byokOnce(ctx, runId, cwd, prompt, cfg);
-  if (id === "gemini" || id === "acp") return acpOnce(ctx, id, runId, cwd, prompt, typeof cfg?.command === "string" ? cfg.command : undefined);
+  if (id === "acp") return acpOnce(ctx, "acp", runId, cwd, prompt, typeof cfg?.command === "string" ? cfg.command : undefined);
   if (id === "antigravity") return agyOnce(runId, cwd, prompt);
   useExtClaude(ctx);
   try {
@@ -249,9 +284,35 @@ export const agentInstall = (ctx: Ctx, id: unknown) => (NPM_PACKAGES[String(id)]
 export const agentUninstall = (ctx: Ctx, id: unknown) => (NPM_PACKAGES[String(id)] ? removeNpmAgent(ctx, String(id)) : removeAgentPackage(ctx, String(id)));
 /** Masuk ke agen ACP (Gemini) lewat metode autentikasinya sendiri. */
 export const agentLogin = (ctx: Ctx, id: unknown, cfg?: Record<string, unknown>) => {
-  if (id !== "gemini" && id !== "acp") throw new Error("Masuk untuk agen ini dilakukan lewat terminal.");
-  return acpLogin(ctx, id, cfg?.command as string | undefined);
+  if (id !== "acp") throw new Error("Masuk untuk agen ini dilakukan lewat terminal.");
+  return acpLogin(ctx, "acp", cfg?.command as string | undefined);
 };
+
+export interface AgentLogoutResult {
+  ok: boolean;
+  message: string;
+  fallbackTerminal?: string;
+}
+
+/** Keluar dari akun agen AI (Codex, Claude Code, Antigravity, ACP, BYOK). */
+export async function agentLogout(ctx: Ctx, id: unknown, cfg?: Record<string, unknown>): Promise<AgentLogoutResult> {
+  const agent = String(id ?? "");
+  let res: AgentLogoutResult;
+  if (agent === "codex") res = await codexLogout(ctx);
+  else if (agent === "claude") res = await claude.claudeLogout();
+  else if (agent === "antigravity") res = await agyLogout();
+  else if (agent === "acp") res = await acpLogout("acp", typeof cfg?.command === "string" ? cfg.command : undefined);
+  else if (agent === "byok") res = await byokLogout(ctx, cfg);
+  else throw new Error("Agen ini tidak mendukung logout.");
+  recordSecurityAudit(ctx, {
+    category: "agent",
+    action: "agent.logout",
+    target: agent,
+    decision: res.ok ? "allowed" : "denied",
+    detail: res.message,
+  });
+  return res;
+}
 export const agentInstalled = (ctx: Ctx, id: unknown) => installedAgent(ctx, String(id));
 
 // Ekspor bersih helper MCP, BYOK, FIM, Diagnostics, Browser Bridge, Worktree, dan Project Rules untuk integrasi commands.ts.
@@ -284,5 +345,25 @@ export {
   mergeAgentWorktree,
   removeAgentWorktree,
   cleanupWorktreeOnTabClose,
+  listSkillsAndCommands,
+  saveCustomSkillOrCommand,
+  deleteCustomSkillOrCommand,
+  listProjectMemory,
+  saveProjectMemory,
+  deleteProjectMemory,
+  readProjectMemoryContext,
+  startArenaRun,
+  getArenaDiff,
+  cancelArenaRun,
+  pickArenaWinner,
+  cleanupArenaRun,
+  listArenaRuns,
+  queueList,
+  queueEnqueue,
+  queueUpdate,
+  queueRemove,
+  queueSetPaused,
+  queueClearCompleted,
+  queueNotify,
 };
-export type { BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, FimRequest, FimResponse, TodoItem, WorkspaceDiagnostic };
+export type { AgentQueueTask, ArenaDiffResult, BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, CustomSkillEntry, FimRequest, FimResponse, MemoryCategory, ProjectMemoryEntry, SaveCustomSkillInput, SaveProjectMemoryInput, TodoItem, WorkspaceDiagnostic };

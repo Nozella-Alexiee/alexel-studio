@@ -30,6 +30,23 @@ export async function codexStatus(ctx: Ctx): Promise<AgentStatus> {
   return { installed: true, path: f.path, version: v.stdout.trim(), loggedIn, plan, source: f.source, error: null };
 }
 
+export async function codexLogout(ctx: Ctx): Promise<{ ok: boolean; message: string }> {
+  killAllCodex();
+  const f = findCodex(ctx);
+  if (!f) return { ok: false, message: "Codex CLI belum terpasang." };
+  const r = await runCapture(f.path, ["logout"], { timeoutMs: 15_000 }).catch((e) => ({
+    success: false,
+    stdout: "",
+    stderr: (e as Error).message,
+    timedOut: false,
+  }));
+  const out = `${r.stdout}\n${r.stderr}`.trim();
+  if (r.success || /logged out|not logged in|removed/i.test(out)) {
+    return { ok: true, message: out || "Berhasil keluar dari akun Codex." };
+  }
+  return { ok: false, message: out || "Gagal keluar dari akun Codex." };
+}
+
 // ---------------- Mode izin ----------------
 
 /** Mode panel → kebijakan persetujuan & sandbox Codex. */

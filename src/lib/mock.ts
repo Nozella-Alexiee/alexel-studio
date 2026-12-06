@@ -557,6 +557,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       }
       return out;
     },
+    codebase_search: () => [],
+    codebase_index_stats: () => ({ indexed: true, files: files.size, symbols: 0, updatedAt: Date.now() }),
+    codebase_reindex: () => ({ files: files.size, symbols: 0, updatedAt: Date.now() }),
     project_overview: ({ root } = {}) => {
       adoptRoot(root);
       const by = new Map<string, { files: number; bytes: number }>();
@@ -996,7 +999,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" };
       if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: true, plan: "plus", source: "system" };
       if (agent === "antigravity") return { installed: true, path: "/opt/homebrew/bin/agy", version: "2.0.0", loggedIn: true, plan: "pro", source: "system" };
-      if (agent === "gemini") return { installed: true, path: "/opt/homebrew/bin/gemini", version: "0.3.0", loggedIn: true, source: "system" };
       if (agent === "byok") {
         const active = byokState.profiles.find((p) => p.id === byokState.activeProfileId) ?? byokState.profiles[0];
         return { installed: true, path: active.baseUrl, version: active.model, loggedIn: !active.requiresKey || active.hasKey, plan: active.name, source: "byok" };
@@ -1005,6 +1007,46 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
     agent_installed: () => null,
     agent_login: () => "Mode pratinjau browser.",
+    agent_logout: ({ agent }) => ({ ok: true, message: `Keluar dari ${String(agent ?? "agen")} (mode pratinjau).` }),
+    agent_skills_list: () => ({ items: [], projectTrusted: true }),
+    agent_skill_save: ({ input }) => ({
+      id: `project:${String((input as { kind?: string })?.kind ?? "command")}:${String((input as { name?: string })?.name ?? "custom")}`,
+      name: String((input as { name?: string })?.name ?? "custom"),
+      kind: ((input as { kind?: "skill" | "command" })?.kind ?? "command"),
+      scope: ((input as { scope?: "global" | "project" })?.scope ?? "project"),
+      description: String((input as { description?: string })?.description ?? ""),
+      body: String((input as { body?: string })?.body ?? ""),
+      filePath: "",
+      trusted: true,
+    }),
+    agent_skill_delete: () => true,
+    agent_memory_list: () => ({ entries: [], trusted: true }),
+    agent_memory_save: ({ input }) => ({
+      id: "demo-mem",
+      category: ((input as { category?: "architecture" | "convention" | "preference" | "decision" })?.category ?? "decision"),
+      title: String((input as { title?: string })?.title ?? ""),
+      content: String((input as { content?: string })?.content ?? ""),
+      enabled: (input as { enabled?: boolean })?.enabled !== false,
+      updatedAt: Date.now(),
+    }),
+    agent_memory_delete: () => true,
+    agent_memory_context: () => "",
+    arena_start: ({ agents: list }) => ({
+      runId: "demo-arena",
+      contenders: ((list as string[]) ?? ["claude", "codex"]).map((a) => ({ agent: a, branch: `alexel/arena-${a}`, worktreePath: `/tmp/arena-${a}` })),
+    }),
+    arena_cancel: () => true,
+    arena_diff: ({ agent }) => ({ agent: String(agent ?? "claude"), branch: `alexel/arena-${String(agent ?? "claude")}`, dirty: [], committed: [], stat: "", patch: "", hasChanges: false }),
+    arena_pick_winner: () => ({ ok: true, conflicts: false, output: "Merged (preview)", cleanedLosers: [] }),
+    arena_cleanup: () => true,
+    arena_list: () => [],
+    agent_queue_list: () => ({ paused: false, tasks: [] }),
+    agent_queue_enqueue: ({ item }) => ({ id: (item as { id?: string })?.id ?? "q-demo" }),
+    agent_queue_update: () => null,
+    agent_queue_remove: () => true,
+    agent_queue_pause: ({ paused }) => ({ paused: !!paused }),
+    agent_queue_clear: () => ({ paused: false, tasks: [] }),
+    agent_queue_notify: () => false,
     agent_install: () => ({ version: "1.0.0", target: "preview", binary: "demo" }),
     agent_uninstall: () => undefined,
     agent_sessions: () => [

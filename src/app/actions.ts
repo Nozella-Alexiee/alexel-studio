@@ -379,6 +379,14 @@ export function openExtension(namespace: string, name: string, displayName?: str
   addTabToGroup(id, ensureGroup(group));
 }
 
+export function openAgentArena(group = getState().focusedGroup) {
+  const id = "nozel:arena";
+  if (!getState().tabs[id]) {
+    setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: tl("Agent Arena"), kind: "arena", dirty: false, lang: "", preview: "code" } } }));
+  }
+  addTabToGroup(id, ensureGroup(group));
+}
+
 export const WELCOME_TAB = "nozel:welcome";
 
 /** Halaman Selamat datang sebagai tab (seperti Help → Welcome di VS Code). */

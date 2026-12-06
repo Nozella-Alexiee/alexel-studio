@@ -64,6 +64,8 @@ export interface Settings {
   agentPrefs: Record<string, { model?: string; effort?: string; mode?: string }>;
   /** Perintah untuk "Agen ACP" kustom, mis. "my-agent --acp". */
   acpCommand: string;
+  /** Toggle auto-inject Project Memory per workspace root (bawaan: aktif bila workspace dipercaya). */
+  memoryAutoInject?: Record<string, boolean>;
   /** Shortcut buatan pengguna: id perintah → kombinasi ("" = dilepas). */
   keybindings: Record<string, string>;
   /** Tampilkan RAM & CPU aplikasi di status bar. */
@@ -134,6 +136,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agent: "claude",
   agentPrefs: {},
   acpCommand: "",
+  memoryAutoInject: {},
   keybindings: {},
   showResources: false,
   updateCheck: true,
@@ -183,7 +186,7 @@ export const DEFAULT_LAYOUTS: Record<DesignId, Layout> = {
   kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
 };
 
-export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser";
+export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser" | "arena";
 /** Tab yang mewakili berkas di disk (bukan halaman khusus). */
 export const isFileTab = (k: TabKind) => k === "text" || k === "image" || k === "pdf" || k === "binary";
 

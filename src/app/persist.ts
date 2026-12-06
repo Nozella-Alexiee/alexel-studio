@@ -116,7 +116,8 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   s.stickyScroll = s.stickyScroll !== false;
   s.ghostComplete = s.ghostComplete !== false;
   if (!["auto", "id", "en"].includes(s.language)) s.language = "auto";
-  if (!["claude", "codex", "gemini", "antigravity", "acp", "byok"].includes(s.agent)) s.agent = "claude";
+  if ((s.agent as string) === "gemini") s.agent = "antigravity";
+  if (!["claude", "codex", "antigravity", "acp", "byok"].includes(s.agent)) s.agent = "claude";
   if (!s.agentPrefs || typeof s.agentPrefs !== "object") s.agentPrefs = {};
   if (typeof s.acpCommand !== "string") s.acpCommand = "";
   const kb: Record<string, string> = {};

@@ -169,6 +169,10 @@ export const api = {
     call<number>("replace_in_files", { paths, query, replacement, ...o }),
   todos: (root: string) => call<TodoItem[]>("scan_todos", { root }),
   overview: (root: string) => call<ProjectOverview>("project_overview", { root }),
+  codebaseSearch: (root: string, query: string, opts?: { limit?: number; maxSnippetChars?: number }) =>
+    call<{ rel: string; path: string; score: number; symbols: { name: string; kind: string; line: number; signature: string }[]; snippet: string }[]>("codebase_search", { root, query, opts: opts ?? null }),
+  codebaseIndexStats: (root: string) => call<{ indexed: boolean; files: number; symbols: number; updatedAt: number | null }>("codebase_index_stats", { root }),
+  codebaseReindex: (root: string) => call<{ files: number; symbols: number; updatedAt: number }>("codebase_reindex", { root }),
 
   // Git
   gitStatus: (projectDir: string) => call<GitStatus>("git_status", { projectDir }),
@@ -245,6 +249,37 @@ export const api = {
   claudeInline: (runId: string, projectDir: string, prompt: string, model: "fast" | "default" = "fast") => call<string>("claude_inline", { runId, projectDir, prompt, model }),
   agentStatus: (agent: string, cfg?: Record<string, unknown>) => call<AgentStatus>("agent_status", { agent, cfg: cfg ?? null }),
   agentLogin: (agent: string, cfg?: Record<string, unknown>) => call<string>("agent_login", { agent, cfg: cfg ?? null }),
+  agentLogout: (agent: string, cfg?: Record<string, unknown>) => call<{ ok: boolean; message: string; fallbackTerminal?: string }>("agent_logout", { agent, cfg: cfg ?? null }),
+  agentSkillsList: (root?: string | null) =>
+    call<{ items: { id: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description: string; argumentHint?: string; body: string; filePath: string; trusted: boolean }[]; projectTrusted: boolean }>("agent_skills_list", { root: root ?? null }),
+  agentSkillSave: (root: string | null | undefined, input: { id?: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description?: string; argumentHint?: string; body: string }) =>
+    call<{ id: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description: string; argumentHint?: string; body: string; filePath: string; trusted: boolean }>("agent_skill_save", { root: root ?? null, input }),
+  agentSkillDelete: (root: string | null | undefined, id: string) => call<boolean>("agent_skill_delete", { root: root ?? null, id }),
+  agentMemoryList: (root?: string | null) =>
+    call<{ entries: { id: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled: boolean; updatedAt: number }[]; trusted: boolean }>("agent_memory_list", { root: root ?? null }),
+  agentMemorySave: (root: string, input: { id?: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled?: boolean }) =>
+    call<{ id: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled: boolean; updatedAt: number }>("agent_memory_save", { root, input }),
+  agentMemoryDelete: (root: string, id: string) => call<boolean>("agent_memory_delete", { root, id }),
+  agentMemoryContext: (root?: string | null, opts?: { maxChars?: number }) => call<string>("agent_memory_context", { root: root ?? null, opts: opts ?? null }),
+  arenaStart: (opts: { repoDir: string; prompt: string; agents: string[]; mode?: string; modelOverrides?: Record<string, string> }) =>
+    call<{ runId: string; contenders: { agent: string; branch: string; worktreePath: string }[] }>("arena_start", opts),
+  arenaCancel: (runId: string) => call<boolean>("arena_cancel", { runId }),
+  arenaDiff: (runId: string, agent: string) =>
+    call<{ agent: string; branch: string; dirty: string[]; committed: string[]; stat: string; patch: string; hasChanges: boolean }>("arena_diff", { runId, agent }),
+  arenaPickWinner: (runId: string, winnerAgentId: string) =>
+    call<{ ok: boolean; conflicts: boolean; output: string; cleanedLosers: string[] }>("arena_pick_winner", { runId, winnerAgentId }),
+  arenaCleanup: (runId: string) => call<boolean>("arena_cleanup", { runId }),
+  arenaList: () => call<{ id: string; repoDir: string; prompt: string; createdAt: number; winner: string | null; contenders: { agent: string; status: string; output: string; error?: string; branch: string; worktreePath: string }[] }[]>("arena_list"),
+  agentQueueList: (workspace: string) =>
+    call<{ paused: boolean; tasks: { id: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean; status: string; createdAt: number }[] }>("agent_queue_list", { workspace }),
+  agentQueueEnqueue: (item: { id?: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean }) =>
+    call<{ id: string }>("agent_queue_enqueue", { item }),
+  agentQueueUpdate: (workspace: string, id: string, patch: Record<string, unknown>) =>
+    call<unknown>("agent_queue_update", { workspace, id, patch }),
+  agentQueueRemove: (workspace: string, id: string) => call<boolean>("agent_queue_remove", { workspace, id }),
+  agentQueuePause: (workspace: string, paused: boolean) => call<{ paused: boolean }>("agent_queue_pause", { workspace, paused }),
+  agentQueueClear: (workspace: string) => call<unknown>("agent_queue_clear", { workspace }),
+  agentQueueNotify: (title: string, body: string) => call<boolean>("agent_queue_notify", { title, body }),
   agentInstall: (agent: string) => call<{ version: string; target: string; binary: string }>("agent_install", { agent }),
   agentUninstall: (agent: string) => call<void>("agent_uninstall", { agent }),
   agentInstalled: (agent: string) => call<{ version: string; target: string } | null>("agent_installed", { agent }),

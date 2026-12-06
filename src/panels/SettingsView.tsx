@@ -8,7 +8,7 @@ import { Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
 import { confirmDialog, isSaver, toastOnError, useStore, type Settings } from "../state/store";
 import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
-import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
+import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
 import { isMac } from "../lib/ipc";
 import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
 import { tl } from "../i18n";
@@ -507,7 +507,7 @@ export default function SettingsView() {
         <h2 id="set-agents">{tl("Agen AI")}</h2>
         <Row label={tl("Agen bawaan")} hint={tl("Agen yang dipakai panel Agen AI. Pasang agen lain dari panel Ekstensi → Agen AI.")}>
           <select className="input select" value={s.agent} onChange={(e) => void selectAgent(e.target.value as AgentId)} aria-label={tl("Agen AI")}>
-            {AGENTS.map((a) => (
+            {visibleAgents(s.acpCommand, s.agent).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
               </option>

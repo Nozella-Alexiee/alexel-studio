@@ -67,6 +67,11 @@ export async function acpStatus(ctx: Ctx, agent: Agent, command?: string): Promi
   return { installed: true, path: l.display, version: v.stdout.trim().split("\n").pop() ?? null, loggedIn: geminiLoggedIn(), source: l.source, error: null };
 }
 
+export async function acpLogout(_agent: Agent, _command?: string): Promise<{ ok: boolean; message: string }> {
+  killAllAcp();
+  return { ok: true, message: "Sesi ACP ditutup. Keluar akun dikelola oleh CLI agen terkait." };
+}
+
 // ---------------- Terjemahan event ----------------
 
 const KIND_TOOL: Record<string, string> = { edit: "ApplyPatch", delete: "ApplyPatch", move: "ApplyPatch", execute: "Bash", read: "Read", search: "Grep", fetch: "WebFetch", think: "Task" };

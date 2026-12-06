@@ -9,12 +9,14 @@ import { isInside, join, normalizePath, relative } from "../lib/paths";
 import { getState } from "../state/store";
 
 export interface ContextMention {
-  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser";
+  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser" | "codebase" | "memory";
   label: string;
   hint: string;
 }
 
 export const MENTIONS: ContextMention[] = [
+  { id: "codebase", label: "@codebase", hint: tl("Cari berkas & simbol paling relevan di workspace secara lokal (BM25)") },
+  { id: "memory", label: "@memory", hint: tl("Memori proyek persisten (.alexel/memory/)") },
   { id: "problems", label: "@problems", hint: tl("Error & peringatan di panel Masalah") },
   { id: "terminal", label: "@terminal", hint: tl("Output terakhir terminal aktif") },
   { id: "git-diff", label: "@git-diff", hint: tl("Perubahan yang belum di-commit") },
@@ -25,7 +27,7 @@ export const MENTIONS: ContextMention[] = [
 ];
 
 const BUILTIN_IDS = new Set<string>(MENTIONS.map((m) => m.id));
-const MENTION_RE = /(^|\s)@(problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
+const MENTION_RE = /(^|\s)@(codebase|memory|problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
 const PATH_MENTION_RE = /(^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g;
 
 /** Mention konteks bawaan di pesan, urut & tanpa duplikat. */
@@ -242,6 +244,29 @@ export async function resolveMentions(prompt: string, opts?: { cwd?: string }): 
           ...(images.length ? { images } : {}),
         });
       }
+    } else if (id === "codebase") {
+      const q = prompt.replace(/@codebase\b/g, "").trim();
+      const hits = root ? await api.codebaseSearch(root, q, { limit: 8, maxSnippetChars: 1400 }).catch(() => []) : [];
+      if (!hits.length) {
+        out.push({ label: tl("Indeks Codebase (@codebase)"), body: tl("(tidak ditemukan berkas relevan)") });
+      } else {
+        let total = 0;
+        const blocks: string[] = [];
+        for (const h of hits) {
+          if (total >= 24_000) break;
+          const syms = h.symbols.length ? `Symbols: ${h.symbols.map((s) => `${s.name}:${s.line}`).join(", ")}\n` : "";
+          const blk = `### ${h.rel} (score ${h.score})\n${syms}\`\`\`\n${h.snippet}\n\`\`\``;
+          total += blk.length;
+          blocks.push(blk);
+        }
+        out.push({ label: tl("Indeks Codebase (@codebase)"), body: blocks.join("\n\n") });
+      }
+    } else if (id === "memory") {
+      const mem = root ? await api.agentMemoryContext(root, { maxChars: 6000 }).catch(() => "") : "";
+      out.push({
+        label: tl("Memori Proyek (@memory)"),
+        body: mem || tl("(belum ada memori proyek atau workspace belum dipercaya)"),
+      });
     } else {
       const tabs = Object.values(s.tabs).filter((t) => t.kind === "text");
       out.push({ label: tl("Berkas yang sedang terbuka (@open-editors)"), body: tabs.map((t) => `- ${relative(root, t.id)}${t.dirty ? ` ${tl("(belum disimpan)")}` : ""}`).join("\n") || tl("(tidak ada)") });

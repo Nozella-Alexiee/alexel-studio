@@ -5,7 +5,7 @@
 import type { ClaudePermMode } from "../lib/types";
 import { tl } from "../i18n";
 
-export type AgentId = "claude" | "codex" | "gemini" | "antigravity" | "acp" | "byok";
+export type AgentId = "claude" | "codex" | "antigravity" | "acp" | "byok";
 
 export interface AgentMode {
   id: string;
@@ -93,17 +93,6 @@ export const AGENTS: AgentInfo[] = [
     caps: { models: true, effort: true, modes: CODEX_MODES, history: true, images: true },
   },
   {
-    id: "gemini",
-    name: "Gemini",
-    short: "Gemini",
-    vendor: "Google",
-    accent: "#4285f4",
-    accentRgb: "66, 133, 244",
-    cliCmd: "gemini",
-    description: tl("Agen coding dari Google (Gemini CLI). Masuk dengan akun Google atau API key Gemini."),
-    caps: { models: true, effort: false, modes: [], history: false, images: true },
-  },
-  {
     id: "antigravity",
     name: "Antigravity",
     short: "Antigravity",
@@ -146,7 +135,38 @@ const BYOK_BRAND_COLORS: Record<ByokBrand, { hex: string; rgb: string }> = {
   custom: { hex: "#8b5cf6", rgb: "139, 92, 246" },
 };
 
+export const PRIMARY_AGENT_IDS: AgentId[] = ["claude", "codex", "antigravity", "byok"];
+
+export interface AcpPreset {
+  id: string;
+  label: string;
+  command: string;
+  hint: string;
+}
+
+export const ACP_PRESETS: AcpPreset[] = [
+  {
+    id: "custom",
+    label: tl("ACP Kustom"),
+    command: "",
+    hint: tl("Perintah CLI agen apa pun yang mendukung Agent Client Protocol."),
+  },
+];
+
 export const agentInfo = (id: string): AgentInfo => AGENTS.find((a) => a.id === id) ?? AGENTS[0];
+
+/** Daftar agen utama di switcher panel AI. */
+export const PRIMARY_AGENTS: AgentInfo[] = AGENTS.filter((a) => PRIMARY_AGENT_IDS.includes(a.id));
+
+/** Daftar agen yang ditampilkan di tab switcher panel AI sesuai konfigurasi pengguna. */
+export function visibleAgents(acpCommand?: string | null, current?: AgentId): AgentInfo[] {
+  const showAcp = Boolean(acpCommand?.trim()) || current === "acp";
+  return AGENTS.filter((a) => {
+    if (PRIMARY_AGENT_IDS.includes(a.id)) return true;
+    if (a.id === "acp" && showAcp) return true;
+    return false;
+  });
+}
 
 /** Apakah ID ekstensi Open VSX (mis. `anthropic.claude-code`) sudah memiliki driver native di panel AI. */
 export function isNativeBackedExtension(extId?: string | null): boolean {

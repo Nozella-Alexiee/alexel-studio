@@ -20,6 +20,7 @@ import { detect as dbDetect, detectFull as dbDetectFull } from "./db/detect";
 import * as dap from "./dap";
 import { checkUpdate, repoSlug } from "./update";
 import { updateApply, updateCheck, updatePrepare } from "./updater";
+import * as CI from "./codebaseIndex";
 import * as claude from "./claude";
 import * as X from "./extensions";
 import * as F from "./fsOps";
@@ -108,6 +109,9 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     replace_in_files: (a, w) => S.replaceInFiles(ctxOf(w), a.paths, a.query, a.replacement, a as never),
     scan_todos: (a) => S.scanTodos(a.root),
     project_overview: (a) => S.projectOverview(a.root),
+    codebase_search: (a) => CI.searchCodebase(String(a.root ?? ""), String(a.query ?? ""), a.opts ?? undefined),
+    codebase_index_stats: (a) => CI.getCodebaseIndexStats(String(a.root ?? "")),
+    codebase_reindex: (a) => CI.indexWorkspace(String(a.root ?? ""), { force: true }),
 
     // Git
     git_status: (a) => G.gitStatus(a.projectDir),
@@ -157,11 +161,32 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
     detect_run_targets: (a) => runner.detectTargets(a.projectDir),
 
-    // Agen AI (Claude, Codex, Gemini/ACP, Antigravity, BYOK)
+    // Agen AI (Claude, Codex, Antigravity, ACP, BYOK)
     claude_detect: () => claude.claudeDetect(),
     claude_inline: (a) => claude.claudeOnce(String(a.runId), String(a.projectDir ?? ""), String(a.prompt ?? ""), a.model === "default" ? "default" : "fast"),
     agent_status: (a, w) => agents.agentStatus(ctxOf(w), a.agent, a.cfg ?? undefined),
     agent_login: (a, w) => agents.agentLogin(ctxOf(w), a.agent, a.cfg ?? undefined),
+    agent_logout: (a, w) => agents.agentLogout(ctxOf(w), a.agent, a.cfg ?? undefined),
+    agent_skills_list: (a, w) => agents.listSkillsAndCommands(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    agent_skill_save: (a, w) => agents.saveCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, a.input as agents.SaveCustomSkillInput),
+    agent_skill_delete: (a, w) => agents.deleteCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, String(a.id ?? "")),
+    agent_memory_list: (a, w) => agents.listProjectMemory(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    agent_memory_save: (a, w) => agents.saveProjectMemory(ctxOf(w), String(a.root ?? ""), a.input as agents.SaveProjectMemoryInput),
+    agent_memory_delete: (a, w) => agents.deleteProjectMemory(ctxOf(w), String(a.root ?? ""), String(a.id ?? "")),
+    agent_memory_context: (a, w) => agents.readProjectMemoryContext(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts ?? undefined),
+    arena_start: (a, w) => agents.startArenaRun(ctxOf(w), a as never),
+    arena_cancel: (a) => agents.cancelArenaRun(String(a.runId ?? "")),
+    arena_diff: (a) => agents.getArenaDiff(String(a.runId ?? ""), String(a.agent ?? "claude") as agents.AgentId),
+    arena_pick_winner: (a, w) => agents.pickArenaWinner(ctxOf(w), String(a.runId ?? ""), String(a.winnerAgentId ?? "claude") as agents.AgentId),
+    arena_cleanup: (a) => agents.cleanupArenaRun(String(a.runId ?? "")),
+    arena_list: () => agents.listArenaRuns(),
+    agent_queue_list: (a, w) => agents.queueList(ctxOf(w), String(a.workspace ?? "")),
+    agent_queue_enqueue: (a, w) => agents.queueEnqueue(ctxOf(w), a.item as never),
+    agent_queue_update: (a, w) => agents.queueUpdate(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? ""), a.patch as never),
+    agent_queue_remove: (a, w) => agents.queueRemove(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? "")),
+    agent_queue_pause: (a, w) => agents.queueSetPaused(ctxOf(w), String(a.workspace ?? ""), !!a.paused),
+    agent_queue_clear: (a, w) => agents.queueClearCompleted(ctxOf(w), String(a.workspace ?? "")),
+    agent_queue_notify: (a) => agents.queueNotify(String(a.title ?? ""), String(a.body ?? "")),
     agent_install: (a, w) => agents.agentInstall(ctxOf(w), a.agent),
     agent_uninstall: (a, w) => agents.agentUninstall(ctxOf(w), a.agent),
     agent_installed: (a, w) => agents.agentInstalled(ctxOf(w), a.agent),

@@ -162,6 +162,7 @@ interface AgentSessionsStore {
   modelsByAgent: Partial<Record<ActiveAgentId, ClaudeModel[]>>;
   modesByAgent: Partial<Record<ActiveAgentId, { id: string; label: string; hint: string }[]>>;
   modelsRefreshing: boolean;
+  queuePaused: boolean;
 }
 
 const initialKey = getState()?.chatKey ?? "c0";
@@ -175,6 +176,7 @@ export const useAgentSessions = create<AgentSessionsStore>(() => ({
   modelsByAgent: {},
   modesByAgent: {},
   modelsRefreshing: false,
+  queuePaused: false,
 }));
 sessionsReady = true;
 
@@ -381,14 +383,71 @@ export function insertIntoComposer(snippet: string) {
 export function enqueuePrompt(key: string, item: Omit<QueuedPrompt, "id">): string {
   const id = `q${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   patchTab(key, (t) => ({ queue: [...t.queue, { ...item, id }] }));
+  const ws = effectiveCwd(key);
+  const tab = findTab(key);
+  if (ws) {
+    void api
+      .agentQueueEnqueue({
+        id,
+        workspace: ws,
+        tabKey: key,
+        agent: tab?.agent ?? getState().settings.agent,
+        prompt: item.text,
+        includeFile: item.includeFile,
+        includeSelection: item.includeSelection,
+      })
+      .catch(() => {});
+  }
   return id;
 }
 
 export function removeQueuedPrompt(key: string, id: string): QueuedPrompt | null {
   const tab = findTab(key);
   const hit = tab?.queue.find((q) => q.id === id) ?? null;
-  if (hit) patchTab(key, (t) => ({ queue: t.queue.filter((q) => q.id !== id) }));
+  if (hit) {
+    patchTab(key, (t) => ({ queue: t.queue.filter((q) => q.id !== id) }));
+    const ws = effectiveCwd(key);
+    if (ws) void api.agentQueueRemove(ws, id).catch(() => {});
+  }
   return hit;
+}
+
+export function toggleQueuePause(key?: string) {
+  const next = !useAgentSessions.getState().queuePaused;
+  useAgentSessions.setState({ queuePaused: next });
+  const ws = effectiveCwd(key ?? activeSessionTab().key);
+  if (ws) void api.agentQueuePause(ws, next).catch(() => {});
+  if (!next) scheduleQueueDrain(key ?? activeSessionTab().key);
+}
+
+export function clearQueuedPrompts(key: string) {
+  patchTab(key, { queue: [] });
+  const ws = effectiveCwd(key);
+  if (ws) void api.agentQueueClear(ws).catch(() => {});
+}
+
+export async function hydrateWorkspaceQueue(workspace: string) {
+  if (!workspace) return;
+  try {
+    const res = await api.agentQueueList(workspace);
+    useAgentSessions.setState({ queuePaused: !!res.paused });
+    const pending = res.tasks.filter((t) => t.status === "queued" || t.status === "paused");
+    if (!pending.length) return;
+    const active = activeSessionTab();
+    const existingIds = new Set(active.queue.map((q) => q.id));
+    const restored: QueuedPrompt[] = pending
+      .filter((t) => !existingIds.has(t.id))
+      .map((t) => ({
+        id: t.id,
+        text: t.prompt,
+        includeFile: !!t.includeFile,
+        includeSelection: !!t.includeSelection,
+        images: [],
+      }));
+    if (restored.length) patchTab(active.key, (t) => ({ queue: [...t.queue, ...restored] }));
+  } catch {
+    /* abaikan */
+  }
 }
 
 export function editQueuedPrompt(key: string, id: string) {
@@ -845,15 +904,25 @@ function onResult(key: string, c: Conv, ev: Wire) {
 
 function scheduleQueueDrain(key: string) {
   setTimeout(() => {
+    if (useAgentSessions.getState().queuePaused) return;
     const tab = findTab(key);
     if (!tab || tab.chatRunning || !tab.queue.length) return;
     const [next, ...rest] = tab.queue;
     patchTab(key, { queue: rest });
+    const ws = effectiveCwd(key);
+    if (ws) void api.agentQueueUpdate(ws, next.id, { status: "running", startedAt: Date.now() }).catch(() => {});
     void sendToClaude(next.text, {
       tabKey: key,
       includeFile: next.includeFile,
       includeSelection: next.includeSelection,
       images: next.images.map(({ media_type, data }) => ({ media_type, data })),
+    }).then((ok) => {
+      if (ws) void api.agentQueueUpdate(ws, next.id, { status: ok ? "done" : "failed", finishedAt: Date.now() }).catch(() => {});
+      void api.agentQueueNotify(
+        ok ? tl("Tugas antrean selesai") : tl("Tugas antrean gagal"),
+        next.text.slice(0, 120)
+      ).catch(() => {});
+      if (!ok) toast(tl("Tugas antrean gagal dijalankan."), "error");
     });
   }, 60);
 }
@@ -996,14 +1065,14 @@ export function installCommand(): string {
   return p === "win32" ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash";
 }
 
-const LOGIN_ARGS: Record<ActiveAgentId, string> = { claude: "auth login", codex: "login", gemini: "", antigravity: "", acp: "", byok: "" };
+const LOGIN_ARGS: Record<ActiveAgentId, string> = { claude: "auth login", codex: "login", antigravity: "", acp: "", byok: "" };
 
 export async function loginClaude() {
   const agent = agentNow();
-  if (agent === "gemini" || agent === "acp") {
+  if (agent === "acp") {
     toast(tl("Browser akan terbuka untuk masuk. Selesaikan di sana lalu kembali ke sini."), "info");
     try {
-      const how = await api.agentLogin(agent, agent === "acp" ? { command: getState().settings.acpCommand } : undefined);
+      const how = await api.agentLogin(agent, { command: getState().settings.acpCommand });
       toast(tl("Berhasil masuk ({how}).", { how }), "success");
     } catch (e) {
       toast(errMsg(e), "error");
@@ -1032,6 +1101,54 @@ export async function loginClaude() {
 
 export async function installClaude() {
   await runInTerminal(installCommand(), tl("Pasang Claude Code"));
+}
+
+/** Keluar dari akun agen AI (Codex, Claude Code, Antigravity, BYOK, atau ACP). */
+export async function logoutAgent(targetAgent?: ActiveAgentId): Promise<boolean> {
+  const agent = targetAgent ?? agentNow();
+  const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
+  const ok = await confirmDialog(
+    tl("Keluar dari {name}?", { name: meta.name }),
+    agent === "byok"
+      ? tl("API key untuk profil {name} akan dihapus dari OS Keychain.", { name: meta.name })
+      : tl("Sesi aktif {name} akan dihentikan dan akun akan dikeluarkan.", { name: meta.name }),
+    tl("Keluar"),
+    true
+  );
+  if (!ok) return false;
+
+  const tabsForAgent = useAgentSessions.getState().tabs.filter((t) => t.agent === agent);
+  for (const t of tabsForAgent) {
+    if (t.chatRunning) {
+      try {
+        await api.agentClose(agent, t.key);
+      } catch {
+        /* abaikan */
+      }
+    }
+  }
+
+  try {
+    const cfg: Record<string, unknown> = agent === "acp" ? { command: getState().settings.acpCommand } : {};
+    const res = await api.agentLogout(agent, cfg);
+    useAgentSessions.setState((st) => ({
+      tabs: st.tabs.map((t) =>
+        t.agent === agent ? { ...t, chatRunning: false, chatSession: null, claudeModels: [] } : t
+      ),
+    }));
+    await detectAgent(agent);
+    if (agent === "byok") await refreshByokMeta();
+    if (!res.ok && res.fallbackTerminal) {
+      toast(res.message, "info");
+      await runInTerminal(shellExe(res.fallbackTerminal), tl("Keluar dari {name}", { name: meta.short }));
+      return false;
+    }
+    toast(res.message || tl("Berhasil keluar dari {name}.", { name: meta.name }), res.ok ? "success" : "error");
+    return res.ok;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
 }
 
 // ---------------- Kirim ----------------
@@ -1268,7 +1385,7 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
   }
   if (!(await ensureConsent())) return false;
   const slashName = /^\/([A-Za-z][\w:-]*)(?:\s|$)/.exec(prompt.trim())?.[1];
-  const cliSlash = (agent === "claude" || agent === "gemini" || agent === "acp") && !!slashName && (slashName === "compact" || tab.claudeCommands.some((c) => c.name === slashName));
+  const cliSlash = (agent === "claude" || agent === "acp") && !!slashName && (slashName === "compact" || tab.claudeCommands.some((c) => c.name === slashName));
   const cwd = effectiveCwd(key);
   if (!cliSlash) {
     const { resolveMentions } = await import("./mentions");
@@ -1282,6 +1399,12 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
       };
     }
     if (tab.pendingNote) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Catatan dari editor"), body: tab.pendingNote }] };
+    const autoMemEnabled = cwd && getState().settings.memoryAutoInject?.[cwd] !== false;
+    const hasMemoryMention = /(^|\s)@memory(?=$|[\s.,;:!?)])/.test(prompt);
+    if (autoMemEnabled && !hasMemoryMention) {
+      const memCtx = await api.agentMemoryContext(cwd, { maxChars: 6000 }).catch(() => "");
+      if (memCtx) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Memori Proyek"), body: memCtx }] };
+    }
   }
   const { payload, summary } = cliSlash ? { payload: prompt.trim(), summary: "" } : buildPayload(prompt, o);
   if (getState().settings.claudeConfirm) {

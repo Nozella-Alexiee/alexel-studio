@@ -1,0 +1,237 @@
+import { Check, GitMerge, Play, Square, Swords, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { agentInfo, PRIMARY_AGENTS, type AgentId } from "../agents/registry";
+import { AgentIcon } from "../components/AgentIcon";
+import { tl } from "../i18n";
+import { api, errMsg, on } from "../lib/ipc";
+import { confirmDialog, toast, useStore } from "../state/store";
+
+interface ContenderState {
+  agent: AgentId;
+  branch: string;
+  status: "running" | "done" | "error" | "cancelled";
+  output: string;
+  error?: string;
+}
+
+export default function AgentArena() {
+  const root = useStore((s) => s.root);
+  const [selected, setSelected] = useState<AgentId[]>(["claude", "codex"]);
+  const [prompt, setPrompt] = useState("");
+  const [runId, setRunId] = useState<string | null>(null);
+  const [contenders, setContenders] = useState<Record<string, ContenderState>>({});
+  const [diffView, setDiffView] = useState<{ agent: AgentId; patch: string; stat: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const u1 = on<{ runId: string; agent: AgentId; output: string; status: ContenderState["status"] }>("arena-event", (p) => {
+      if (p.runId !== runId) return;
+      setContenders((cur) => ({
+        ...cur,
+        [p.agent]: {
+          ...(cur[p.agent] ?? { agent: p.agent, branch: "", status: p.status, output: "" }),
+          output: p.output,
+          status: p.status,
+        },
+      }));
+    });
+    const u2 = on<{ runId: string; agent: AgentId; status: ContenderState["status"]; error?: string | null }>("arena-done", (p) => {
+      if (p.runId !== runId) return;
+      setContenders((cur) => ({
+        ...cur,
+        [p.agent]: {
+          ...(cur[p.agent] ?? { agent: p.agent, branch: "", status: p.status, output: "" }),
+          status: p.status,
+          ...(p.error ? { error: p.error } : {}),
+        },
+      }));
+    });
+    return () => {
+      void u1.then((fn) => fn());
+      void u2.then((fn) => fn());
+    };
+  }, [runId]);
+
+  const toggleAgent = (id: AgentId) => {
+    setSelected((cur) => {
+      if (cur.includes(id)) return cur.length > 2 ? cur.filter((x) => x !== id) : cur;
+      if (cur.length >= 3) return [...cur.slice(1), id];
+      return [...cur, id];
+    });
+  };
+
+  const start = async () => {
+    if (!root) return toast(tl("Buka folder Git terlebih dahulu."), "info");
+    if (!prompt.trim()) return toast(tl("Masukkan prompt untuk Agent Arena."), "info");
+    setBusy(true);
+    setDiffView(null);
+    try {
+      const res = await api.arenaStart({ repoDir: root, prompt: prompt.trim(), agents: selected });
+      const init: Record<string, ContenderState> = {};
+      for (const c of res.contenders) {
+        init[c.agent] = { agent: c.agent as AgentId, branch: c.branch, status: "running", output: "" };
+      }
+      setRunId(res.runId);
+      setContenders(init);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadDiff = async (agent: AgentId) => {
+    if (!runId) return;
+    try {
+      const d = await api.arenaDiff(runId, agent);
+      setDiffView({ agent, patch: d.patch || tl("(tidak ada perubahan berkas)"), stat: d.stat });
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const mergeWinner = async (agent: AgentId) => {
+    if (!runId) return;
+    const ok = await confirmDialog(
+      tl("Gabungkan hasil {name}?", { name: agentInfo(agent).name }),
+      tl("Branch pemenang akan di-merge ke branch utama, dan worktree agen lain akan dibersihkan otomatis."),
+      tl("Merge Pemenang")
+    );
+    if (!ok) return;
+    try {
+      const r = await api.arenaPickWinner(runId, agent);
+      if (r.conflicts) {
+        toast(tl("Merge memiliki konflik. Selesaikan konflik di Git Panel."), "info");
+      } else {
+        toast(tl("Berhasil merge {name} dan membersihkan worktree lain.", { name: agentInfo(agent).name }), "success");
+        setRunId(null);
+        setContenders({});
+        setDiffView(null);
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const discardAll = async () => {
+    if (!runId) return;
+    try {
+      await api.arenaCleanup(runId);
+      setRunId(null);
+      setContenders({});
+      setDiffView(null);
+      toast(tl("Semua worktree Arena dibersihkan."), "info");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const list = Object.values(contenders);
+
+  return (
+    <div style={{ padding: 16, height: "100%", overflow: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <Swords size={18} aria-hidden />
+        <h2 style={{ margin: 0, fontSize: 16 }}>{tl("Parallel Agent Arena")}</h2>
+        <span className="hint" style={{ fontSize: 12 }}>
+          {tl("Bandingkan 2–3 agen secara paralel di Git Worktree terisolasi")}
+        </span>
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        {PRIMARY_AGENTS.map((a) => {
+          const on = selected.includes(a.id);
+          return (
+            <button
+              key={a.id}
+              type="button"
+              className={`chip ${on ? "is-on" : ""}`}
+              disabled={!!runId}
+              onClick={() => toggleAgent(a.id)}
+            >
+              <AgentIcon agent={a.id} size={13} />
+              <span>{a.short}</span>
+              {on && <Check size={11} />}
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ display: "flex", gap: 8 }}>
+        <textarea
+          className="input"
+          rows={2}
+          style={{ flex: 1 }}
+          aria-label={tl("Prompt Agent Arena")}
+          placeholder={tl("Tulis prompt tugas yang akan dikerjakan paralel oleh agen terpilih…")}
+          value={prompt}
+          disabled={!!runId}
+          onChange={(e) => setPrompt(e.target.value)}
+        />
+        {!runId ? (
+          <button type="button" className="btn btn-claude" disabled={busy} onClick={() => void start()}>
+            <Play size={14} aria-hidden /> {tl("Mulai Arena")}
+          </button>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <button type="button" className="btn btn-sm" onClick={() => void api.arenaCancel(runId)}>
+              <Square size={12} aria-hidden /> {tl("Hentikan")}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => void discardAll()}>
+              <Trash2 size={12} aria-hidden /> {tl("Buang Semua")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {list.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: `repeat(${list.length}, minmax(0, 1fr))`, gap: 12, flex: 1, minHeight: 240 }}>
+          {list.map((c) => {
+            const info = agentInfo(c.agent);
+            return (
+              <div
+                key={c.agent}
+                style={{
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                  padding: 10,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  background: "var(--bg-elev)",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <AgentIcon agent={c.agent} size={15} badge />
+                  <strong>{info.name}</strong>
+                  <span className="hint" style={{ fontSize: 11 }}>{c.status}</span>
+                  <span className="spacer" />
+                  <button type="button" className="btn btn-xs" onClick={() => void loadDiff(c.agent)}>
+                    {tl("Lihat Diff")}
+                  </button>
+                  <button type="button" className="btn btn-xs btn-claude" onClick={() => void mergeWinner(c.agent)}>
+                    <GitMerge size={11} aria-hidden /> {tl("Pilih Pemenang")}
+                  </button>
+                </div>
+                {c.error && <div className="tone-danger-fg" style={{ fontSize: 12 }}>{c.error}</div>}
+                <pre style={{ flex: 1, margin: 0, overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap" }}>
+                  {c.output || tl("Menunggu output agen…")}
+                </pre>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {diffView && (
+        <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+            <strong>Diff: {agentInfo(diffView.agent).name}</strong>
+            {diffView.stat && <span className="hint" style={{ fontSize: 11 }}>{diffView.stat}</span>}
+          </div>
+          <pre style={{ margin: 0, maxHeight: 260, overflow: "auto", fontSize: 11 }}>{diffView.patch}</pre>
+        </div>
+      )}
+    </div>
+  );
+}

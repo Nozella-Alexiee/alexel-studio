@@ -141,6 +141,26 @@ export async function agyStatusFor(p: string | null): Promise<AgentStatus> {
   return { installed: true, path: p, version, loggedIn, source: "system", error: null };
 }
 
+export async function agyLogout(): Promise<{ ok: boolean; message: string; fallbackTerminal?: string }> {
+  killAllAgy();
+  authFailed = true;
+  setLastModels([]);
+  const p = findAgy();
+  if (!p) return { ok: false, message: "Antigravity CLI (agy) belum terpasang." };
+  for (const args of [["auth", "logout"], ["logout"]]) {
+    const r = await runCapture(p, args, { timeoutMs: 15_000 }).catch(() => null);
+    const out = `${r?.stdout ?? ""}\n${r?.stderr ?? ""}`.trim();
+    if (r?.success || /logged out|signed out|not logged in/i.test(out)) {
+      return { ok: true, message: out || "Berhasil keluar dari akun Antigravity." };
+    }
+  }
+  return {
+    ok: false,
+    fallbackTerminal: p,
+    message: "CLI agy tidak mendukung logout otomatis. Jalankan perintah logout di terminal.",
+  };
+}
+
 /** Daftar model dari `agy models` (id<TAB>nama), sudah dikelompokkan per model dasar. */
 export async function agyModels(bin?: string | null): Promise<AgyModel[]> {
   const p = bin ?? findAgy();
