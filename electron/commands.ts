@@ -230,6 +230,26 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     arena_pick_winner: (a, w) => agents.pickArenaWinner(ctxOf(w), String(a.runId ?? ""), String(a.winnerAgentId ?? "claude") as agents.AgentId),
     arena_cleanup: (a) => agents.cleanupArenaRun(String(a.runId ?? "")),
     arena_list: () => agents.listArenaRuns(),
+    arena_test_gate: (a, w) =>
+      agents.runArenaTestGate(
+        ctxOf(w),
+        String(a.runId ?? ""),
+        String(a.agent ?? "claude") as agents.AgentId,
+        typeof a.framework === "string" ? (a.framework as never) : undefined
+      ),
+    orchestrator_start: (a, w) => agents.startOrchestratorRun(ctxOf(w), a as never),
+    orchestrator_list: () => agents.listOrchestratorRuns(),
+    orchestrator_diff: (a) => agents.getOrchestratorDiff(String(a.runId ?? "")),
+    orchestrator_retest: (a, w) =>
+      agents.retestOrchestratorRun(ctxOf(w), String(a.runId ?? ""), {
+        framework: typeof a.framework === "string" ? (a.framework as never) : undefined,
+      }),
+    orchestrator_merge: (a, w) =>
+      agents.mergeOrchestratorRun(ctxOf(w), String(a.runId ?? ""), {
+        forceBypassTestGate: !!a.forceBypassTestGate,
+      }),
+    orchestrator_cancel: (a) => agents.cancelOrchestratorRun(String(a.runId ?? "")),
+    orchestrator_cleanup: (a) => agents.cleanupOrchestratorRun(String(a.runId ?? "")),
     agent_queue_list: (a, w) => agents.queueList(ctxOf(w), String(a.workspace ?? "")),
     agent_queue_enqueue: (a, w) => agents.queueEnqueue(ctxOf(w), a.item as never),
     agent_queue_update: (a, w) => agents.queueUpdate(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? ""), a.patch as never),
@@ -310,7 +330,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
     mcp_save_project: (a, w) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
     mcp_probe: (a) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null),
-    mcp_tools: (a, w) => agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_tools: (a, w) => agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: a.includeBuiltin !== false }),
     mcp_call_tool: (a, w) =>
       agents.callMcpTool(
         ctxOf(w),
@@ -319,6 +339,19 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {}) as Record<string, unknown>,
         typeof a.cwd === "string" ? a.cwd : null
       ),
+    mcp_resources: (a, w) => agents.listAllMcpResources(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_read_resource: (a, w) =>
+      agents.readMcpResource(ctxOf(w), String(a.serverId ?? ""), String(a.uri ?? ""), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_prompts: (a, w) => agents.listAllMcpPrompts(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_get_prompt: (a, w) =>
+      agents.getMcpPrompt(
+        ctxOf(w),
+        String(a.serverId ?? ""),
+        String(a.name ?? ""),
+        (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : undefined) as Record<string, string> | undefined,
+        typeof a.cwd === "string" ? a.cwd : null
+      ),
+    mcp_builtin_status: () => agents.getBuiltinMcpStatus(),
     rules_list: (a) => agents.listProjectRules(typeof a.root === "string" ? a.root : null),
     rules_save: (a) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? "")),
     rules_context: (a) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null),

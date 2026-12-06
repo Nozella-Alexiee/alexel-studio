@@ -593,6 +593,12 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     }),
     codebase_embed_test: () => ({ ok: true, provider: "none", model: "", latencyMs: 1 }),
     codebase_embed_sync: () => ({ embedded: 0, skipped: 0, total: files.size, provider: "none", model: "" }),
+    orchestrator_list: () => [],
+    mcp_resources: () => ({ resources: [], errors: [] }),
+    mcp_read_resource: () => [],
+    mcp_prompts: () => ({ prompts: [], errors: [] }),
+    mcp_get_prompt: () => ({ messages: [] }),
+    mcp_builtin_status: () => ({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
     project_overview: ({ root } = {}) => {
       adoptRoot(root);
       const by = new Map<string, { files: number; bytes: number }>();

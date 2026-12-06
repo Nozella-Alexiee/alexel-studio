@@ -366,6 +366,19 @@ export const api = {
     call<{ ok: boolean; conflicts: boolean; output: string; cleanedLosers: string[] }>("arena_pick_winner", { runId, winnerAgentId }),
   arenaCleanup: (runId: string) => call<boolean>("arena_cleanup", { runId }),
   arenaList: () => call<{ id: string; repoDir: string; prompt: string; createdAt: number; winner: string | null; contenders: { agent: string; status: string; output: string; error?: string; branch: string; worktreePath: string }[] }[]>("arena_list"),
+  arenaTestGate: (runId: string, agent: string, framework?: string) =>
+    call<TestGateReport>("arena_test_gate", { runId, agent, ...(framework ? { framework } : {}) }),
+  orchestratorStart: (opts: { repoDir: string; prompt: string; agent: string; label?: string; mode?: string; model?: string; requireTestGate?: boolean; testFramework?: string }) =>
+    call<OrchestratorRunView>("orchestrator_start", opts),
+  orchestratorList: () => call<OrchestratorRunView[]>("orchestrator_list"),
+  orchestratorDiff: (runId: string) =>
+    call<{ branch: string; dirty: string[]; committed: string[]; stat: string; patch: string; hasChanges: boolean }>("orchestrator_diff", { runId }),
+  orchestratorRetest: (runId: string, framework?: string) =>
+    call<OrchestratorRunView>("orchestrator_retest", { runId, ...(framework ? { framework } : {}) }),
+  orchestratorMerge: (runId: string, forceBypassTestGate = false) =>
+    call<{ ok: boolean; conflicts: boolean; output: string }>("orchestrator_merge", { runId, forceBypassTestGate }),
+  orchestratorCancel: (runId: string) => call<boolean>("orchestrator_cancel", { runId }),
+  orchestratorCleanup: (runId: string) => call<boolean>("orchestrator_cleanup", { runId }),
   agentQueueList: (workspace: string) =>
     call<{ paused: boolean; tasks: { id: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean; status: string; createdAt: number }[] }>("agent_queue_list", { workspace }),
   agentQueueEnqueue: (item: { id?: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean }) =>
@@ -415,6 +428,20 @@ export const api = {
   mcpTools: (cwd?: string | null) => call<{ tools: { serverId: string; serverName: string; tool: { name: string; description?: string; inputSchema?: Record<string, unknown> } }[]; errors: { serverId: string; error: string }[] }>("mcp_tools", { cwd: cwd ?? null }),
   mcpCallTool: (serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null) =>
     call<{ content: { type: string; text?: string }[]; isError?: boolean }>("mcp_call_tool", { serverId, toolName, args, cwd: cwd ?? null }),
+  mcpResources: (cwd?: string | null) =>
+    call<{ resources: { serverId: string; serverName: string; resource: { uri: string; name: string; description?: string; mimeType?: string } }[]; errors: { serverId: string; error: string }[] }>("mcp_resources", { cwd: cwd ?? null }),
+  mcpReadResource: (serverId: string, uri: string, cwd?: string | null) =>
+    call<{ uri: string; mimeType?: string; text?: string; blob?: string }[]>("mcp_read_resource", { serverId, uri, cwd: cwd ?? null }),
+  mcpPrompts: (cwd?: string | null) =>
+    call<{ prompts: { serverId: string; serverName: string; prompt: { name: string; description?: string; arguments?: { name: string; description?: string; required?: boolean }[] } }[]; errors: { serverId: string; error: string }[] }>("mcp_prompts", { cwd: cwd ?? null }),
+  mcpGetPrompt: (serverId: string, name: string, args?: Record<string, string>, cwd?: string | null) =>
+    call<{ description?: string; messages: { role: "user" | "assistant"; content: { type: string; text?: string } }[] }>("mcp_get_prompt", {
+      serverId,
+      name,
+      args: args ?? null,
+      cwd: cwd ?? null,
+    }),
+  mcpBuiltinStatus: () => call<{ running: boolean; url: string | null; tools: number; resources: number; prompts: number }>("mcp_builtin_status"),
   rulesList: (root?: string | null) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }[]>("rules_list", { root: root ?? null }),
   rulesSave: (root: string, relPath: string, content: string) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }>("rules_save", { root, relPath, content }),
   rulesContext: (root?: string | null) => call<string>("rules_context", { root: root ?? null }),
@@ -673,4 +700,35 @@ export interface CallHierarchyResult {
   definitions: WorkspaceSymbolHit[];
   incoming: CallHierarchyItem[];
   outgoing: CallHierarchyItem[];
+}
+
+export interface TestGateReport {
+  status: "passed" | "failed" | "skipped";
+  framework: string | null;
+  passed: number;
+  failed: number;
+  skipped: number;
+  durationMs: number;
+  summary: string;
+  failedCases: { name: string; file?: string; line?: number; status: string; error?: string; stack?: string }[];
+  ranAt: number;
+}
+
+export interface OrchestratorRunView {
+  id: string;
+  repoDir: string;
+  prompt: string;
+  agent: string;
+  sessionKey: string;
+  branch: string;
+  baseBranch: string;
+  worktreePath: string;
+  status: "queued" | "running" | "testing" | "ready_to_merge" | "test_failed" | "merged" | "error" | "cancelled";
+  output: string;
+  error?: string;
+  requireTestGate: boolean;
+  testFramework?: string;
+  testGate: TestGateReport | null;
+  createdAt: number;
+  finishedAt?: number;
 }

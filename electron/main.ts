@@ -18,6 +18,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { agentClose, killAllAgents } from "./agents";
 import { closeWindowMcp, killAllMcp } from "./agents/mcp";
+import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import { killAllDap, killWindowDap } from "./dap";
 import { killAllLsp, killWindowLsp } from "./lsp";
 import { buildCommands } from "./commands";
@@ -629,6 +630,7 @@ function stopAllProcesses() {
   killAllPtys();
   killAllAgents();
   killAllMcp();
+  void stopBuiltinMcpHttpServer().catch(() => {});
   killAllDap();
   killAllLsp();
   stopExtHost();

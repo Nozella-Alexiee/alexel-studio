@@ -293,9 +293,9 @@ function buildCommand(
 export async function runBuiltInTests(
   ctx: Ctx,
   root: string,
-  opts?: { framework?: TestFramework; filePath?: string; testName?: string }
+  opts?: { framework?: TestFramework; filePath?: string; testName?: string; trustedParent?: string }
 ): Promise<TestRunResult> {
-  if (!root || !isTrustedWorkspace(ctx, root)) {
+  if (!root || (!isTrustedWorkspace(ctx, root) && !(opts?.trustedParent && isTrustedWorkspace(ctx, opts.trustedParent)))) {
     throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk menjalankan test.");
   }
   const detected = detectTestFrameworks(root);

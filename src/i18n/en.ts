@@ -2218,4 +2218,8 @@ export const EN: Record<string, string> = {
   "Embedding siap: {model} ({dims} dimensi, {ms}ms)": "Embeddings ready: {model} ({dims} dims, {ms}ms)",
   "Gagal uji embedding: {error}": "Embedding test failed: {error}",
   "Embedding selesai: {embedded} baru, {skipped} dilewati ({total} berkas)": "Embeddings complete: {embedded} new, {skipped} skipped ({total} files)",
+  "Test-Gate lulus: {summary}": "Test-Gate passed: {summary}",
+  "Test-Gate gagal: {summary}": "Test-Gate failed: {summary}",
+  "Menguji…": "Testing…",
+  "Uji Test-Gate": "Run Test-Gate",
 };

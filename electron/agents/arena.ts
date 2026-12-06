@@ -7,6 +7,8 @@ import { git, validRef } from "../git";
 import { gitEnv, isTrustedWorkspace, runCapture, type Ctx } from "../util";
 import { agentClose, agentSend, type AgentId } from "./index";
 import { createAgentWorktree, diffAgentWorktree, mergeAgentWorktree, removeAgentWorktree, type WorktreeInfo } from "./worktree";
+import { runWorktreeTestGate, type TestGateReport } from "./orchestrator";
+import type { TestFramework } from "../testRunner";
 
 export interface ArenaContender {
   agent: AgentId;
@@ -306,6 +308,19 @@ export async function cleanupArenaRun(runId: string): Promise<boolean> {
   }
   runs.delete(runId);
   return true;
+}
+
+/** Run automated Test-Gate verification inside a specific Arena contender's isolated worktree. */
+export async function runArenaTestGate(
+  ctx: Ctx,
+  runId: string,
+  agentId: AgentId,
+  framework?: TestFramework
+): Promise<TestGateReport> {
+  const run = runs.get(runId);
+  const c = run?.contenders[agentId];
+  if (!run || !c) throw new Error("Sesi Agent Arena tidak ditemukan.");
+  return runWorktreeTestGate(ctx, run.repoDir, c.worktree.path, { framework });
 }
 
 /** Khusus unit test: registrasikan run buatan untuk menguji lifecycle diff/merge/cleanup worktree. */

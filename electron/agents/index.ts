@@ -39,18 +39,35 @@ import { codexClose, codexControl, codexLogout, codexOnce, codexOnceCancel, code
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
   callMcpTool,
+  getMcpPrompt,
   installMcpFromGallery,
   killAllMcp,
+  listAllMcpPrompts,
+  listAllMcpResources,
   listAllMcpTools,
   listProjectRules,
   loadMcpServers,
   mcpServersForAcp,
   probeMcpServer,
+  readMcpResource,
   readProjectRulesContext,
   saveGlobalMcpServers,
   saveProjectMcpServers,
   saveProjectRule,
 } from "./mcp";
+import { getBuiltinMcpStatus, startBuiltinMcpHttpServer, stopBuiltinMcpHttpServer } from "./builtinMcp";
+import {
+  cancelOrchestratorRun,
+  cleanupOrchestratorRun,
+  getOrchestratorDiff,
+  listOrchestratorRuns,
+  mergeOrchestratorRun,
+  retestOrchestratorRun,
+  runWorktreeTestGate,
+  startOrchestratorRun,
+  type OrchestratorRunView,
+  type TestGateReport,
+} from "./orchestrator";
 import { cleanupWorktreeOnTabClose, createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
 import {
   queueClearCompleted,
@@ -68,6 +85,7 @@ import {
   getArenaDiff,
   listArenaRuns,
   pickArenaWinner,
+  runArenaTestGate,
   startArenaRun,
   type ArenaDiffResult,
 } from "./arena";
@@ -337,6 +355,13 @@ export {
   probeMcpServer,
   listAllMcpTools,
   callMcpTool,
+  listAllMcpResources,
+  readMcpResource,
+  listAllMcpPrompts,
+  getMcpPrompt,
+  getBuiltinMcpStatus,
+  startBuiltinMcpHttpServer,
+  stopBuiltinMcpHttpServer,
   installMcpFromGallery,
   mcpServersForAcp,
   listProjectRules,
@@ -361,6 +386,15 @@ export {
   pickArenaWinner,
   cleanupArenaRun,
   listArenaRuns,
+  runArenaTestGate,
+  startOrchestratorRun,
+  listOrchestratorRuns,
+  getOrchestratorDiff,
+  retestOrchestratorRun,
+  mergeOrchestratorRun,
+  cancelOrchestratorRun,
+  cleanupOrchestratorRun,
+  runWorktreeTestGate,
   queueList,
   queueEnqueue,
   queueUpdate,
@@ -371,4 +405,4 @@ export {
   previewSkillPack,
   installSkillPack,
 };
-export type { AgentQueueTask, ArenaDiffResult, BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, CustomSkillEntry, FimRequest, FimResponse, MemoryCategory, ProjectMemoryEntry, SaveCustomSkillInput, SaveProjectMemoryInput, SkillPackPreview, TodoItem, WorkspaceDiagnostic };
+export type { AgentQueueTask, ArenaDiffResult, BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, CustomSkillEntry, FimRequest, FimResponse, MemoryCategory, OrchestratorRunView, ProjectMemoryEntry, SaveCustomSkillInput, SaveProjectMemoryInput, SkillPackPreview, TestGateReport, TodoItem, WorkspaceDiagnostic };

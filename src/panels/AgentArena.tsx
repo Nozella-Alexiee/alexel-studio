@@ -1,11 +1,11 @@
-import { Check, GitMerge, Play, Square, Swords, Trash2, X } from "lucide-react";
+import { Check, FlaskConical, GitMerge, Play, Square, Swords, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { agentInfo, PRIMARY_AGENTS, type AgentId } from "../agents/registry";
 import { AgentIcon } from "../components/AgentIcon";
 import { CodeDiffView, parseUnifiedDiff, type DiffFile } from "../components/CodeDiffView";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
-import { api, errMsg, on } from "../lib/ipc";
+import { api, errMsg, on, type TestGateReport } from "../lib/ipc";
 import { modKey } from "../lib/keys";
 import { confirmDialog, toast, useStore } from "../state/store";
 
@@ -15,6 +15,8 @@ interface ContenderState {
   status: "running" | "done" | "error" | "cancelled";
   output: string;
   error?: string;
+  testing?: boolean;
+  testGate?: TestGateReport | null;
 }
 
 export default function AgentArena() {
@@ -120,6 +122,26 @@ export default function AgentArena() {
       const files = parseUnifiedDiff(patch);
       setDiffView({ agent, patch: patch || tl("(tidak ada perubahan berkas)"), stat: d.stat, files, activeFile: 0 });
     } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const runTestGate = async (agent: AgentId) => {
+    if (!runId) return;
+    setContenders((cur) => ({ ...cur, [agent]: { ...cur[agent], testing: true } }));
+    try {
+      const report = await api.arenaTestGate(runId, agent);
+      setContenders((cur) => ({ ...cur, [agent]: { ...cur[agent], testing: false, testGate: report } }));
+      toast(
+        report.status === "passed"
+          ? tl("Test-Gate lulus: {summary}", { summary: report.summary })
+          : report.status === "skipped"
+            ? report.summary
+            : tl("Test-Gate gagal: {summary}", { summary: report.summary }),
+        report.status === "failed" ? "error" : "success"
+      );
+    } catch (e) {
+      setContenders((cur) => ({ ...cur, [agent]: { ...cur[agent], testing: false } }));
       toast(errMsg(e), "error");
     }
   };
@@ -248,6 +270,9 @@ export default function AgentArena() {
                   <strong>{info.name}</strong>
                   <span className="hint" style={{ fontSize: 11 }}>{c.status}</span>
                   <span className="spacer" />
+                  <button type="button" className="btn btn-xs" disabled={c.testing} onClick={() => void runTestGate(c.agent)}>
+                    <FlaskConical size={11} aria-hidden /> {c.testing ? tl("Menguji…") : tl("Uji Test-Gate")}
+                  </button>
                   <button type="button" className="btn btn-xs" onClick={() => void loadDiff(c.agent)}>
                     {tl("Lihat Diff")}
                   </button>
@@ -260,6 +285,11 @@ export default function AgentArena() {
                     <GitMerge size={11} aria-hidden /> {tl("Pilih Pemenang")}
                   </button>
                 </div>
+                {c.testGate && (
+                  <div className={c.testGate.status === "failed" ? "tone-danger-fg" : "tone-success-fg"} style={{ fontSize: 11.5 }}>
+                    Test-Gate ({c.testGate.status}): {c.testGate.summary}
+                  </div>
+                )}
                 {c.error && <div className="tone-danger-fg" style={{ fontSize: 12 }}>{c.error}</div>}
                 <pre style={{ flex: 1, margin: 0, overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap" }}>
                   {c.output || tl("Menunggu output agen…")}
