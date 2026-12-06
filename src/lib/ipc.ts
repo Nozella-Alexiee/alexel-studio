@@ -273,6 +273,8 @@ export const api = {
   ghPrDiff: (dir: string, num: number | string) => call<string>("gh_pr_diff", { dir, num }),
   ghPrCreate: (dir: string, input: { title: string; body?: string; base?: string; head?: string; draft?: boolean }) =>
     call<{ url: string; number?: number }>("gh_pr_create", { dir, input }),
+  ghPrComment: (dir: string, num: number | string, body: string) =>
+    call<{ ok: boolean; url?: string }>("gh_pr_comment", { dir, num, body }),
   ghIssueList: (dir: string, state?: string) =>
     call<{ number: number; title: string; state: string; author: string; url: string; labels: string[]; updatedAt: string; body?: string }[]>("gh_issue_list", { dir, state: state ?? "open" }),
   ghIssueView: (dir: string, num: number | string) =>

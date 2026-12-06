@@ -5,92 +5,23 @@
 import { create } from "zustand";
 import * as A from "../app/actions";
 import { runInTerminal, shellExe } from "../app/run";
-import { agentAccent, agentAccentRgb, agentInfo, type AgentInfo, type AgentMode, type ByokBrand } from "../agents/registry";
 import * as docs from "../editor/documents";
 import { tl } from "../i18n";
 import { api, errMsg, on } from "../lib/ipc";
 import { basename, join, relative, uiPath } from "../lib/paths";
 import type { ClaudeContent, ClaudeModel, ClaudePermMode } from "../lib/types";
-import { activeTab, ask, confirmDialog, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type ChatUsage, type Problem } from "../state/store";
+import { activeTab, ask, confirmDialog, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type Problem } from "../state/store";
 import { byokCompact, byokGetConfig, worktreeCreate, worktreeDiff, worktreeRemove, type ActiveAgentId, type WorktreeInfo } from "./agentIpc";
 import { claudeModesAvailable, effortLevelsFor, selectedModel } from "./options";
+import { agentMeta, BYOK_MODES, type AgentSessionTab, type ComposerImage, type QueuedPrompt } from "./types";
 
-export type { ActiveAgentId, WorktreeInfo };
+export { agentMeta, BYOK_MODES };
+export type { ActiveAgentId, AgentSessionTab, ComposerImage, QueuedPrompt, WorktreeInfo };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- batas protokol eksternal, divalidasi di tempat
 type Wire = any;
 
-export const BYOK_MODES: AgentMode[] = [
-  { id: "default", label: tl("Tanya dulu"), hint: tl("Agen meminta izin di panel sebelum mengedit berkas atau menjalankan perintah.") },
-  { id: "acceptEdits", label: tl("Edit otomatis"), hint: tl("Edit berkas langsung diterapkan. Perintah shell tetap ditanyakan dulu.") },
-  { id: "plan", label: tl("Rencana"), hint: tl("Agen hanya membaca dan menyusun rencana, tanpa mengubah apa pun.") },
-  { id: "auto", label: tl("Otomatis"), hint: tl("Edit dan perintah workspace aman berjalan otomatis.") },
-];
-
-export function agentMeta(id: string, byokProfileName?: string | null, byokBrand?: ByokBrand): AgentInfo {
-  if (id === "byok") {
-    const base = agentInfo("byok");
-    return {
-      ...base,
-      id: "byok",
-      name: byokProfileName ? `BYOK · ${byokProfileName}` : "BYOK / Local LLM",
-      short: byokProfileName || "BYOK",
-      vendor: "API / Local",
-      accent: agentAccent("byok", byokBrand),
-      accentRgb: agentAccentRgb("byok", byokBrand),
-      description: tl("Gunakan Ollama, LM Studio, OpenAI, Anthropic, atau Gemini dengan API key sendiri."),
-      caps: { models: true, effort: false, modes: BYOK_MODES, history: true, images: true },
-    };
-  }
-  return agentInfo(id);
-}
-
 // ---------------- Multi-Tab Session Store ----------------
-
-export interface ComposerImage {
-  media_type: string;
-  data: string;
-  url: string;
-  name: string;
-}
-
-export interface QueuedPrompt {
-  id: string;
-  text: string;
-  includeFile: boolean;
-  includeSelection: boolean;
-  images: ComposerImage[];
-}
-
-export interface AgentSessionTab {
-  key: string;
-  title: string;
-  agent: ActiveAgentId;
-  byokProfileId?: string | null;
-  worktree: WorktreeInfo | null;
-  mode?: string;
-  model?: string;
-  effort?: string;
-  draftText: string;
-  draftImages: ComposerImage[];
-  queue: QueuedPrompt[];
-  chat: ChatMessage[];
-  chatRunning: boolean;
-  chatSession: string | null;
-  chatHistoryOpen: boolean;
-  chatTouched: Record<string, { path: string; created: boolean }[]>;
-  chatUsage: ChatUsage | null;
-  claudeModels: ClaudeModel[];
-  claudeUltracodeAvailable: boolean;
-  claudeFastInfo: { state: string; reason?: string } | null;
-  claudeActiveModel: string | null;
-  claudeCommands: { name: string; description: string }[];
-  agentModes: { id: string; label: string; hint: string }[];
-  pendingNote: string | null;
-  unread: boolean;
-  hasPendingPerm: boolean;
-  createdAt: number;
-}
 
 let tabCounter = 1;
 

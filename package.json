@@ -156,7 +156,11 @@
       "icon": "build/icon.icns",
       "darkModeSupport": true,
       "identity": null,
-      "hardenedRuntime": false,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": false,
       "artifactName": "Alexel-Studio-mac-${arch}.${ext}"
     },
     "dmg": {

@@ -2,6 +2,7 @@ import { Check, GitMerge, Play, Square, Swords, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { agentInfo, PRIMARY_AGENTS, type AgentId } from "../agents/registry";
 import { AgentIcon } from "../components/AgentIcon";
+import { CodeDiffView, parseUnifiedDiff, type DiffFile } from "../components/CodeDiffView";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg, on } from "../lib/ipc";
@@ -25,7 +26,7 @@ export default function AgentArena() {
   const pendingStartRef = useRef(false);
   const bufferedEventsRef = useRef<{ type: "event" | "done"; payload: any }[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const [contenders, setContenders] = useState<Record<string, ContenderState>>({});
-  const [diffView, setDiffView] = useState<{ agent: AgentId; patch: string; stat: string } | null>(null);
+  const [diffView, setDiffView] = useState<{ agent: AgentId; patch: string; stat: string; files: DiffFile[]; activeFile: number } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const applyArenaEvent = (p: { runId: string; agent: AgentId; output: string; status: ContenderState["status"] }) => {
@@ -115,7 +116,9 @@ export default function AgentArena() {
     if (!runId) return;
     try {
       const d = await api.arenaDiff(runId, agent);
-      setDiffView({ agent, patch: d.patch || tl("(tidak ada perubahan berkas)"), stat: d.stat });
+      const patch = d.patch || "";
+      const files = parseUnifiedDiff(patch);
+      setDiffView({ agent, patch: patch || tl("(tidak ada perubahan berkas)"), stat: d.stat, files, activeFile: 0 });
     } catch (e) {
       toast(errMsg(e), "error");
     }
@@ -268,8 +271,8 @@ export default function AgentArena() {
       )}
 
       {diffView && (
-        <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+        <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <strong>Diff: {agentInfo(diffView.agent).name}</strong>
             {diffView.stat && <span className="hint" style={{ fontSize: 11 }}>{diffView.stat}</span>}
             <span className="spacer" />
@@ -277,7 +280,29 @@ export default function AgentArena() {
               <X size={13} />
             </IconButton>
           </div>
-          <pre style={{ margin: 0, maxHeight: 260, overflow: "auto", fontSize: 11 }}>{diffView.patch}</pre>
+          {diffView.files.length > 1 && (
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              {diffView.files.map((f, idx) => (
+                <button
+                  key={f.path}
+                  type="button"
+                  className={`chip ${idx === diffView.activeFile ? "is-on" : ""}`}
+                  onClick={() => setDiffView((cur) => (cur ? { ...cur, activeFile: idx } : null))}
+                >
+                  {f.path} (+{f.additions}/-{f.deletions})
+                </button>
+              ))}
+            </div>
+          )}
+          {diffView.files.length > 0 ? (
+            <CodeDiffView
+              filePath={diffView.files[diffView.activeFile]?.path ?? "diff.patch"}
+              patch={diffView.files[diffView.activeFile]?.patch ?? diffView.patch}
+              maxHeight={320}
+            />
+          ) : (
+            <pre style={{ margin: 0, maxHeight: 260, overflow: "auto", fontSize: 11 }}>{diffView.patch}</pre>
+          )}
         </div>
       )}
     </div>

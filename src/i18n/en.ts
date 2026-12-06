@@ -2170,4 +2170,11 @@ export const EN: Record<string, string> = {
   "Analisis & query database SQLite lokal.": "Analyze & query local SQLite databases.",
   "Pencarian web langsung dari agen AI menggunakan Brave Search API.": "Live web search for AI agents powered by Brave Search API.",
   "Memori graf pengetahuan lokal lintas percakapan agen.": "Local knowledge graph memory across agent conversations.",
+  "Unified": "Unified",
+  "Side-by-Side": "Side-by-Side",
+  "Komentar PR": "PR Comment",
+  "Tulis komentar review PR…": "Write a PR review comment…",
+  "Kirim komentar PR": "Post PR Comment",
+  "Komentar PR berhasil dikirim.": "PR comment posted.",
+  "owner/repo atau /path/to/pack": "owner/repo or /path/to/pack",
 };

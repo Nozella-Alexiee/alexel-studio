@@ -185,6 +185,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     gh_pr_view: (a, w) => GH.ghPrView(ctxOf(w), String(a.dir ?? ""), a.num),
     gh_pr_diff: (a, w) => GH.ghPrDiff(ctxOf(w), String(a.dir ?? ""), a.num),
     gh_pr_create: (a, w) => GH.ghPrCreate(ctxOf(w), String(a.dir ?? ""), a.input as never),
+    gh_pr_comment: (a, w) => GH.ghPrComment(ctxOf(w), String(a.dir ?? ""), a.num as number | string, String(a.body ?? "")),
     gh_issue_list: (a, w) => GH.ghIssueList(ctxOf(w), String(a.dir ?? ""), typeof a.state === "string" ? a.state : undefined),
     gh_issue_view: (a, w) => GH.ghIssueView(ctxOf(w), String(a.dir ?? ""), a.num),
     sync_export: (a, w) => SYNC.syncExportBundle(ctxOf(w), typeof a.passphrase === "string" ? a.passphrase : undefined),

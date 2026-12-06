@@ -938,6 +938,9 @@ export default function ClaudePanel() {
         <span className="spacer" />
         {collapseTools ? (
           <>
+            <IconButton label={tl("Agent Arena")} onClick={() => A.openAgentArena()}>
+              <Swords size={13} />
+            </IconButton>
             {info?.installed && info.loggedIn !== false && (
               <IconButton label={tl("Keluar akun ({name})", { name: meta.short })} onClick={() => void logoutAgent(agent)}>
                 <LogOut size={13} />

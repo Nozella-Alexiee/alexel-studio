@@ -717,7 +717,7 @@ function McpGalleryAndSkillPacks({ cwd, onInstalled }: { cwd: string | null | un
         <input
           className="input"
           aria-label={tl("Sumber Skill Pack (owner/repo atau folder lokal)")}
-          placeholder="owner/repo atau /path/to/pack"
+          placeholder={tl("owner/repo atau /path/to/pack")}
           value={packSource}
           onChange={(e) => setPackSource(e.target.value)}
         />

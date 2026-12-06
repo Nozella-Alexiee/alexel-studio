@@ -636,7 +636,28 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       if (i >= 0) stashes.splice(i, 1);
     },
     git_branches: () => ({ current: "main", local: ["main", "fitur/tema"] }),
-    git_diff_branch: () => ({ baseRef: "main", headRef: "HEAD", files: [] }),
+    git_diff_branch: ({ baseRef = "main" }: { baseRef?: string } = {}) => ({
+      baseRef,
+      headRef: "HEAD",
+      files: [
+        {
+          path: "src/index.tsx",
+          additions: 2,
+          deletions: 1,
+          patch: [
+            "diff --git a/src/index.tsx b/src/index.tsx",
+            "--- a/src/index.tsx",
+            "+++ b/src/index.tsx",
+            "@@ -1,4 +1,5 @@",
+            ' import { App } from "./App";',
+            "-export const version = \"2.5.0\";",
+            "+export const version = \"3.0.0\";",
+            "+export const engine = \"codemirror-merge\";",
+            " export default App;",
+          ].join("\n"),
+        },
+      ],
+    }),
     git_log_filtered: () => commits,
     git_rebase_plan: () => [],
     git_interactive_rebase: () => ({ ok: true, conflicts: false, output: "Rebase selesai (pratinjau)." }),
@@ -1069,6 +1090,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     gh_pr_view: () => ({ number: 1, title: "Demo PR", state: "open", author: "demo", headRefName: "feat", baseRefName: "main", url: "", updatedAt: new Date().toISOString() }),
     gh_pr_diff: () => "",
     gh_pr_create: () => ({ url: "https://github.com/demo/repo/pull/1", number: 1 }),
+    gh_pr_comment: () => ({ ok: true, url: "https://github.com/demo/repo/pull/1#issuecomment-1" }),
     gh_issue_list: () => [],
     gh_issue_view: () => ({ number: 1, title: "Demo Issue", state: "open", author: "demo", url: "", labels: [], updatedAt: new Date().toISOString() }),
     sync_export: () => JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), settings: {}, profiles: null, skills: [], commands: [] }),

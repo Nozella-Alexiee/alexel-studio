@@ -600,3 +600,23 @@ export async function ghIssueView(ctx: Ctx, dir: string, num: number | string): 
   };
   return { ...i, author: i.author?.login ?? "", labels: (i.labels ?? []).map((l) => l.name) };
 }
+
+export async function ghPrComment(ctx: Ctx, dir: string, num: number | string, body: string): Promise<{ ok: boolean; url?: string }> {
+  const n = validatePrOrIssueNumber(num);
+  const text = body.trim();
+  if (!text) throw new Error("Komentar PR tidak boleh kosong.");
+  const token = getSecret(ctx, GITHUB_SECRET_KEY);
+  const slug = await repoSlugFromDir(dir);
+  if (token && slug) {
+    const res = await fetchGitHubApi<{ html_url?: string }>(token, `/repos/${slug}/issues/${n}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body: text }),
+    });
+    return { ok: true, url: res.html_url };
+  }
+  const ghBin = findExecutable("gh");
+  if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI untuk mengirim komentar PR.");
+  const r = await runCapture(ghBin, ["pr", "comment", n, "--body", text], { cwd: dir, timeoutMs: 20_000 });
+  if (!r.success) throw new Error(r.stderr.trim() || "Gagal mengirim komentar PR.");
+  return { ok: true, url: r.stdout.trim() || undefined };
+}

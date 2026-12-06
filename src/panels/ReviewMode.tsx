@@ -1,35 +1,10 @@
-import { ArrowDown, ArrowLeft, ArrowUp, CheckSquare, FileDiff, Sparkles, Square } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CheckSquare, FileDiff, Send, Sparkles, Square } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { setTabDraft, useAgentSessions } from "../claude/claude";
+import { CodeDiffView, parseUnifiedDiff, type DiffFile } from "../components/CodeDiffView";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
 import { setLayout, setState, toast, useStore } from "../state/store";
-
-export interface DiffFile {
-  path: string;
-  additions: number;
-  deletions: number;
-  patch: string;
-}
-
-export function parseUnifiedDiff(diffText: string): DiffFile[] {
-  const chunks = diffText.split(/^diff --git /m).filter((c) => c.trim());
-  const out: DiffFile[] = [];
-  for (const chunk of chunks) {
-    const firstLine = chunk.split(/\r?\n/, 1)[0] ?? "";
-    const m = /b\/(.+)$/.exec(firstLine);
-    const plusM = /^\+\+\+ (?:b\/)?(.+)$/m.exec(chunk);
-    const rawPath = (plusM?.[1] && plusM[1] !== "/dev/null" ? plusM[1] : m?.[1]) ?? "unknown";
-    let additions = 0;
-    let deletions = 0;
-    for (const line of chunk.split(/\r?\n/)) {
-      if (line.startsWith("+") && !line.startsWith("+++")) additions++;
-      else if (line.startsWith("-") && !line.startsWith("---")) deletions++;
-    }
-    out.push({ path: rawPath.trim(), additions, deletions, patch: `diff --git ${chunk}` });
-  }
-  return out;
-}
 
 export default function ReviewMode() {
   const root = useStore((s) => s.root);
@@ -40,6 +15,8 @@ export default function ReviewMode() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
 
   const loadDiff = useCallback(async () => {
     if (prReview) {
@@ -74,6 +51,16 @@ export default function ReviewMode() {
     void loadDiff();
   }, [loadDiff]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      if (e.key === "j" && files.length) setActiveIdx((i) => Math.min(files.length - 1, i + 1));
+      else if (e.key === "k" && files.length) setActiveIdx((i) => Math.max(0, i - 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [files.length]);
+
   const active = files[activeIdx] ?? null;
   const doneCount = files.filter((f) => reviewed[f.path]).length;
   const effectiveBase = prReview ? `PR #${prReview.number}` : baseRef || "main";
@@ -89,6 +76,21 @@ export default function ReviewMode() {
       }),
     });
     setLayout({ right: true, rightView: "claude" });
+  };
+
+  const submitPrComment = async () => {
+    if (!prReview || !root || !commentText.trim()) return;
+    setCommentBusy(true);
+    try {
+      const body = active ? `**\`${active.path}\`**\n\n${commentText.trim()}` : commentText.trim();
+      await api.ghPrComment(root, prReview.number, body);
+      setCommentText("");
+      toast(tl("Komentar PR berhasil dikirim."), "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setCommentBusy(false);
+    }
   };
 
   return (
@@ -173,7 +175,33 @@ export default function ReviewMode() {
                     <Sparkles size={11} aria-hidden /> {tl("Tinjau dengan AI")}
                   </button>
                 </div>
-                <pre className="review-patch-pre">{active.patch || tl("(berkas biner atau kosong)")}</pre>
+                <CodeDiffView filePath={active.path} patch={active.patch} />
+                {prReview && root && (
+                  <div className="review-pr-comment">
+                    <input
+                      className="input"
+                      aria-label={tl("Komentar PR")}
+                      placeholder={tl("Tulis komentar review PR…")}
+                      value={commentText}
+                      disabled={commentBusy}
+                      onChange={(e) => setCommentText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          void submitPrComment();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={commentBusy || !commentText.trim()}
+                      onClick={() => void submitPrComment()}
+                    >
+                      <Send size={12} aria-hidden /> {tl("Kirim komentar PR")}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

@@ -16,6 +16,7 @@ import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
+import "./styles/components/github-review.css";
 import "./styles/shells.css";
 import "./styles/penguin.css";
 
