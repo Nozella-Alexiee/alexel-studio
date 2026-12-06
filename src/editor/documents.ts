@@ -21,9 +21,13 @@ import {
   rectangularSelection,
   type ViewUpdate,
 } from "@codemirror/view";
+import * as A from "../app/actions";
+import { agentOnceCall } from "../claude/agentIpc";
+import { activeSessionTab, agentNow, effectiveCwd, ensureConsent, useAgentSessions } from "../claude/claude";
+import { afterFirstPaint, isFirstPaintDone } from "../lib/idle";
 import { api, errMsg } from "../lib/ipc";
 import { basename, isInside } from "../lib/paths";
-import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, useStore, type Problem, type Settings } from "../state/store";
+import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, toast, useStore, type Problem, type Settings } from "../state/store";
 import { ghostCompleteExtension } from "./ghostComplete";
 import { blameExtension, refreshBlame } from "./blame";
 import { bracketColors } from "./bracketColors";
@@ -33,7 +37,9 @@ import { indentGuides } from "./indentGuides";
 import { stickyScroll } from "./stickyScroll";
 import { hunkMenu } from "./gitHunks";
 import { gitGutter, refreshGitGutter } from "./gitGutter";
+import { testGutter } from "./testGutter";
 import { languageFor } from "./languages";
+import { closeLspDocument, lspFor, setDocOpenChecker } from "./lsp";
 import { inlineClaude } from "./inlineClaude";
 import { mergeConflictExtension } from "./mergeConflict";
 import { detectIndent, minimalChange, stripFences } from "../lib/text";
@@ -179,10 +185,6 @@ function baseExtensions(doc: Doc, group: number): Extension {
     mergeConflictExtension({
       filePath: () => doc.path,
       onResolveWithAi: async ({ block, filePath, documentText }) => {
-        const [{ activeSessionTab, agentNow, effectiveCwd, ensureConsent, useAgentSessions }, { agentOnceCall }] = await Promise.all([
-          import("../claude/claude"),
-          import("../claude/agentIpc"),
-        ]);
         if (!(await ensureConsent())) return null;
         const activeAgent = agentNow();
         const s = getState();
@@ -236,6 +238,15 @@ function baseExtensions(doc: Doc, group: number): Extension {
     lintComp.of(doc.lsp ? [] : lezerLinter(doc, saver)),
     lspComp.of(doc.lsp && group === doc.lspGroup ? doc.lsp : []),
     gitGutter(() => doc.head, (view, line, ev) => (typeof doc.head === "string" ? hunkMenu(view, doc.path, doc.head, line, ev) : false)),
+    testGutter(() => doc.path, (filePath, testName) => {
+      const root = getState().root;
+      if (!root) return;
+      void import("../lib/ipc").then(({ api, errMsg }) =>
+        api.testRun(root, { filePath, testName }).then((res) => {
+          toast(`${testName}: ${res.passed} lulus, ${res.failed} gagal`, res.failed ? "error" : "success");
+        }).catch((e) => toast(errMsg(e), "error"))
+      );
+    }),
     blameComp.of(blameExtension(doc.path)),
     langComp.of(doc.language ?? []),
     reviewComp.of(reviewExts.get(doc.path) ?? []),
@@ -279,10 +290,12 @@ function lezerLinter(doc: Doc, saver: boolean): Extension {
 
 /** Sambungkan dokumen ke language server bila tersedia (async, tidak menahan pembukaan berkas). */
 async function attachLsp(doc: Doc) {
+  if (!isFirstPaintDone()) {
+    await new Promise<void>((resolve) => afterFirstPaint(resolve, 800));
+  }
   // Path ditangkap di awal: kalau berkas di-rename selama menunggu, hasil untuk path lama dibuang.
   const path = doc.path;
   try {
-    const { lspFor, setDocOpenChecker } = await import("./lsp");
     setDocOpenChecker((p) => docs.has(p));
     const r = await lspFor(path, doc.langId);
     if (!r || doc.path !== path || docs.get(path) !== doc) return;
@@ -721,12 +734,10 @@ export async function saveDocument(path: string, opts: { quiet?: boolean; force?
     setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false, missing: false } } } : {}));
     emitDoc({ type: "save", path });
     for (const v of viewsShowing(path)) refreshBlame(v);
-    const { afterSave } = await import("../app/actions");
-    afterSave(path, opts.quiet);
+    A.afterSave(path, opts.quiet);
     if (!opts.quiet) void import("../components/PenguinMascot").then((m) => m.flashPenguin("jempol", 2500));
     return true;
   } catch (e) {
-    const { toast } = await import("../state/store");
     toast(tl("Gagal menyimpan {name}: {error}", { name: basename(path), error: errMsg(e) }), "error");
     return false;
   }
@@ -825,7 +836,7 @@ export function closeDocument(path: string) {
   clearTimeout(previewTimers.get(path));
   clearTimeout(autoSaveTimers.get(path));
   clearProblemsOf(path);
-  void import("./lsp").then((m) => m.closeLspDocument(path));
+  closeLspDocument(path);
 }
 
 /**

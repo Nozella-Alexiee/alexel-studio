@@ -1,5 +1,6 @@
 // Jalankan berkas aktif atau target Smart Run di terminal PTY.
 
+import * as A from "./actions";
 import { agentInfo, type AgentId } from "../agents/registry";
 import * as docs from "../editor/documents";
 import { api, errMsg, isWindows } from "../lib/ipc";
@@ -109,12 +110,10 @@ export async function toggleTerminal() {
   const s = getState();
   const l = s.layouts[s.settings.design];
   if (l.panel && l.panelTab === "terminal") {
-    const A = await import("./actions");
     return A.togglePanel();
   }
   const shell = s.terminals.find((t) => t.kind === "shell" && t.status !== "exited");
   if (!shell) return openShell();
-  const A = await import("./actions");
   A.togglePanel("terminal");
   setState({ activeTerminal: shell.key });
   const { focusTerminal } = await import("../terminal/terminals");

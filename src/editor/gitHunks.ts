@@ -1,6 +1,7 @@
 // Aksi per bagian perubahan dari gutter git: stage bagian ini, kembalikan bagian ini, lihat diff.
 
 import type { EditorView } from "@codemirror/view";
+import * as A from "../app/actions";
 import { openMenu } from "../components/Overlays";
 import { hunkAtLine, hunkPatch } from "../lib/diff";
 import { api, errMsg } from "../lib/ipc";
@@ -28,7 +29,6 @@ export function hunkMenu(view: EditorView, path: string, head: string, line: num
         try {
           await api.gitApplyPatch(repo, hunkPatch(rel!, head, cur, h), true);
           toast(tl("Bagian di-stage"), "success");
-          const A = await import("../app/actions");
           await A.refreshGit();
         } catch (e) {
           toast(errMsg(e), "error");

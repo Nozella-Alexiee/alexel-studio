@@ -2,11 +2,12 @@
 // Server dijalankan per (folder project, bahasa). Pesan JSON-RPC dibingkai Content-Length di sini;
 // renderer hanya menerima/mengirim JSON mentah lewat event `lsp-message` dan command `lsp_send`.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { detectManagedServer, managedById, managedInstalled, MANAGED, TOOL_SERVERS, toolById, toolInstalled } from "./managedServers";
 import { childEnv, findExecutable, isTrustedWorkspace, killTree, spawnable, type Ctx } from "./util";
+import { spawnNodeStdioWorker, type StdioProcessLike } from "./worker";
 
 export interface ServerDef {
   id: string;
@@ -85,7 +86,7 @@ interface Running {
   key: string;
   serverId: string;
   winId: number;
-  proc: ChildProcess;
+  proc: StdioProcessLike;
   buf: Buffer;
 }
 const running = new Map<string, Running>();
@@ -136,45 +137,36 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   }
   if (existing) running.delete(key);
 
-  let cmd: string;
-  let args: string[];
-  let env = childEnv();
+  let proc: StdioProcessLike;
+  const cwd = fs.existsSync(root) ? root : undefined;
   if (managed) {
     const inst = managedInstalled(ctx, managed);
     if (!inst) throw new Error(`${managed.name} belum dipasang.`);
-    cmd = process.execPath;
-    args = [inst.entry, ...managed.args];
-    env = childEnv({ ELECTRON_RUN_AS_NODE: "1" });
+    proc = spawnNodeStdioWorker(inst.entry, managed.args, { cwd, serviceName: `Alexel LSP (${managed.name})` });
   } else if (tool) {
     const inst = toolInstalled(ctx, tool);
     if (inst) {
       if (inst.runtime === "node") {
-        cmd = process.execPath;
-        args = [inst.entry, ...tool.args];
-        env = childEnv({ ELECTRON_RUN_AS_NODE: "1" });
+        proc = spawnNodeStdioWorker(inst.entry, tool.args, { cwd, serviceName: `Alexel LSP (${tool.name})` });
       } else {
-        cmd = inst.entry;
-        args = tool.args;
+        const sp = spawnable(inst.entry, tool.args);
+        proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
       }
     } else {
       const sys = tool.systemBin ? whichBin(tool.systemBin) : null;
       if (!sys) throw new Error(`${tool.name} belum terpasang. Pasang dari Pengaturan atau jalankan: ${tool.manualInstall}`);
-      cmd = sys;
-      args = tool.args;
+      const sp = spawnable(sys, tool.args);
+      proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
     }
   } else if (def!.bundled) {
-    // Jalankan dengan Node bawaan Electron supaya tidak bergantung Node milik pengguna.
-    cmd = process.execPath;
-    args = [bundledPath("typescript-language-server/lib/cli.mjs"), "--stdio"];
-    env = childEnv({ ELECTRON_RUN_AS_NODE: "1" });
+    // Jalankan dengan utilityProcess bawaan Electron supaya tidak bergantung Node milik pengguna.
+    proc = spawnNodeStdioWorker(bundledPath("typescript-language-server/lib/cli.mjs"), ["--stdio"], { cwd, serviceName: "Alexel LSP (TypeScript)" });
   } else {
     const p = def!.bin ? whichBin(def!.bin) : null;
     if (!p) throw new Error(`${def!.name} belum terpasang. Pasang dengan: ${def!.install}`);
-    cmd = p;
-    args = def!.args ?? [];
+    const sp = spawnable(p, def!.args ?? []);
+    proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
   }
-  const sp = spawnable(cmd, args);
-  const proc = spawn(sp.cmd, sp.args, { cwd: fs.existsSync(root) ? root : undefined, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
   proc.stdin?.on("error", () => {}); // server mati di tengah tulis: EPIPE jangan sampai crash main
   const r: Running = { key, serverId, winId, proc, buf: Buffer.alloc(0) };
   running.set(key, r);

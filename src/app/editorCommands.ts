@@ -5,7 +5,10 @@ import { addCursorAbove, addCursorBelow, copyLineDown, copyLineUp, moveLineDown,
 import { findReferences, formatDocument, jumpToDefinition, LSPPlugin, renameSymbol } from "@codemirror/lsp-client";
 import { openSearchPanel, selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import type { Command, EditorView } from "@codemirror/view";
+import * as A from "./actions";
 import * as docs from "../editor/documents";
+import { uriToPath } from "../editor/lsp";
+import * as hostFeatures from "../exthost/features";
 import { call } from "../lib/ipc";
 import { prettierParser, formatWithPrettier, projectPrettierOptions } from "../editor/prettierFormat";
 import { activeTab, getState, promptDialog, setState, toast } from "../state/store";
@@ -76,12 +79,12 @@ export function format() {
   const tab = activeTab();
   if (v && tab?.kind === "text") {
     const path = tab.id;
-    void import("../exthost/features").then(async (f) => {
+    void (async () => {
       // Formatter yang didaftarkan ekstensi dipakai lebih dulu (pemakai memasangnya dengan sengaja).
       // Formatter ekstensi gagal/macet → tetap rapikan dengan bawaan.
-      if (f.hostProviders("formatting", path).length && (await f.hostFormat(path, v, getState().settings.tabSize).catch(() => false))) return;
+      if (hostFeatures.hostProviders("formatting", path).length && (await hostFeatures.hostFormat(path, v, getState().settings.tabSize).catch(() => false))) return;
       formatBuiltin();
-    });
+    })();
     return;
   }
   formatBuiltin();
@@ -129,13 +132,11 @@ const lspOrHost = (what: string, lsp: (v: EditorView) => boolean | void, host: (
   toast(tl("{what} butuh server bahasa untuk berkas ini. Lihat Pengaturan → Server bahasa.", { what: tl(what) }));
 };
 
-export const definition = lspOrHost("Ke definisi", (v) => jumpToDefinition(v), async (path, v) => (await import("../exthost/features")).hostDefinition(path, v));
+export const definition = lspOrHost("Ke definisi", (v) => jumpToDefinition(v), async (path, v) => hostFeatures.hostDefinition(path, v));
 export const references = lspOrHost("Cari referensi", (v) => findReferences(v), async (path, v) => {
-  const list = await (await import("../exthost/features")).hostReferences(path, v);
+  const list = await hostFeatures.hostReferences(path, v);
   if (list === null) return false;
   if (!list.length) return toast(tl("Tidak ada referensi."), "info"), true;
-  const { uriToPath } = await import("../editor/lsp");
-  const A = await import("./actions");
   const root = getState().root ?? "";
   const picked = await new Promise<number[] | null>((resolve) =>
     setState({ quickPick: { items: list.map((l) => ({ label: `${uriToPath(l.uri).replace(root + "/", "")}:${l.range.s.l + 1}`, description: "" })), canPickMany: false, placeHolder: tl("{n} referensi", { n: list.length }), resolve } })
@@ -144,14 +145,13 @@ export const references = lspOrHost("Cari referensi", (v) => findReferences(v), 
   return true;
 });
 export const rename = lspOrHost("Ganti nama simbol", (v) => renameSymbol(v), async (path, v) => {
-  const feats = await import("../exthost/features");
-  if (!feats.hostProviders("rename", path).length) return false;
+  if (!hostFeatures.hostProviders("rename", path).length) return false;
   const word = v.state.wordAt(v.state.selection.main.head);
   const name = await promptDialog(tl("Ganti nama simbol"), { defaultValue: word ? v.state.sliceDoc(word.from, word.to) : "", okLabel: tl("Ganti nama") });
   if (!name) return true;
-  const r = await feats.hostRename(path, v, name);
+  const r = await hostFeatures.hostRename(path, v, name);
   if (r?.error) toast(r.error, "error");
-  for (const f of r?.files ?? []) await docs.applyTextEdits((await import("../editor/lsp")).uriToPath(f.uri), f.edits);
+  for (const f of r?.files ?? []) await docs.applyTextEdits(uriToPath(f.uri), f.edits);
   return true;
 });
 export const lineDown = onEditor(copyLineDown);

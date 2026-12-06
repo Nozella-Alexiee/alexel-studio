@@ -3,6 +3,7 @@
 // (ghost text, Tab untuk menerima). Semuanya hanya bekerja bila ada provider untuk berkas ini.
 
 import { foldService } from "@codemirror/language";
+import * as A from "../app/actions";
 import { Prec, StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { fileUri, uriToPath } from "../editor/lsp";
@@ -298,7 +299,7 @@ const linkClick = EditorView.domEventHandlers({
     if (/^https?:/i.test(link.target)) void openExternal(link.target);
     else if (link.target.startsWith("file:")) {
       const m = /#L?(\d+)(?:,(\d+))?$/.exec(link.target);
-      void import("../app/actions").then((A) => A.openFile(uriToPath(link.target.replace(/#.*$/, "")), m ? { line: Number(m[1]), col: m[2] ? Number(m[2]) : 1 } : {}));
+      void A.openFile(uriToPath(link.target.replace(/#.*$/, "")), m ? { line: Number(m[1]), col: m[2] ? Number(m[2]) : 1 } : {});
     } else if (link.target.startsWith("command:")) {
       const [id, q] = link.target.slice(8).split("?");
       let args: unknown[] = [];

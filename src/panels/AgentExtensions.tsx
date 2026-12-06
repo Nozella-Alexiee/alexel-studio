@@ -3,7 +3,9 @@
 
 import { CheckCircle2, Download, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
+import * as A from "../app/actions";
+import { runInTerminal } from "../app/run";
+import { AGENTS, agentInfo, PRIMARY_AGENTS, type AgentId } from "../agents/registry";
 import { detectAgent, selectAgent } from "../claude/claude";
 import { ActiveAgentIcon, AgentIcon } from "../components/AgentIcon";
 import { api, errMsg, isWindows, on, openExternal } from "../lib/ipc";
@@ -27,7 +29,6 @@ export async function installAgent(agent: AgentId) {
   const info = agentInfo(agent);
   if (agent === "codex" && isWindows) {
     toast(tl("Codex untuk Windows belum ada di Open VSX. Pasang lewat terminal: npm install -g @openai/codex"), "info");
-    const { runInTerminal } = await import("../app/run");
     await runInTerminal("npm install -g @openai/codex", tl("Pasang {name}", { name: "Codex" }));
     return;
   }
@@ -57,11 +58,11 @@ function AgentCard({ id }: { id: AgentId }) {
   }, []);
   useEffect(() => {
     if (!status) void detectAgent(id);
-    if (a.openVsx || id === "gemini") void api.agentInstalled(id).then(setInstalled).catch(() => setInstalled(null));
+    if (a.openVsx) void api.agentInstalled(id).then(setInstalled).catch(() => setInstalled(null));
   }, [id, status, a.openVsx]);
   const prog = progress[id];
   const ready = !!status?.installed;
-  const installable = !!a.openVsx || id === "gemini";
+  const installable = !!a.openVsx;
   return (
     <div className={`agent-card ${current ? "is-current" : ""}`}>
       <AgentIcon agent={id} badge size={32} />
@@ -105,7 +106,7 @@ function AgentCard({ id }: { id: AgentId }) {
             <Download size={12} /> {tl("Pasang")}
           </button>
         ) : (
-          <button className="btn btn-sm" onClick={() => void import("../app/actions").then((m) => m.openSettings(undefined, "agents"))}>
+          <button className="btn btn-sm" onClick={() => A.openSettings(undefined, "agents")}>
             {tl("Atur")}
           </button>
         )}
@@ -137,7 +138,7 @@ export function AgentExtensions() {
           <ActiveAgentIcon size={14} /> {tl("Agen AI")}
         </span>
       </div>
-      {AGENTS.map((a) => (
+      {PRIMARY_AGENTS.map((a) => (
         <AgentCard key={a.id} id={a.id} />
       ))}
     </section>

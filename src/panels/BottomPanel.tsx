@@ -4,9 +4,12 @@ import { togglePanel } from "../app/actions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { IconButton, Spinner } from "../components/ui";
 import { setLayout, useLayout, useStore, type PanelId } from "../state/store";
-import { PortsPanel, ProblemsPanel, TodoPanel } from "./BottomPanels";
 import { tl } from "../i18n";
 import { useDb } from "../db/state";
+
+const PortsPanel = lazy(() => import("./BottomPanels").then((m) => ({ default: m.PortsPanel })));
+const ProblemsPanel = lazy(() => import("./BottomPanels").then((m) => ({ default: m.ProblemsPanel })));
+const TodoPanel = lazy(() => import("./BottomPanels").then((m) => ({ default: m.TodoPanel })));
 
 const TerminalPanel = lazy(() => import("./TerminalPanel"));
 const HistoryPanel = lazy(() => import("./HistoryPanel"));

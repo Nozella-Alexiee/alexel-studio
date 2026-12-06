@@ -14,6 +14,8 @@ import {
   ListChecks,
   ListPlus,
   Pencil,
+  Play,
+  Pause,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -28,6 +30,7 @@ import * as docs from "../editor/documents";
 import { FileIcon } from "../components/FileIcon";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { prettyKeys } from "../lib/keys";
+import { api } from "../lib/ipc";
 import { basename, relative } from "../lib/paths";
 import { projectFiles } from "../lib/projectFiles";
 import { MENTIONS } from "./mentions";
@@ -36,10 +39,12 @@ import {
   agentChoice,
   agentMeta,
   cancelClaude,
+  clearQueuedPrompts,
   compactConversation,
   cycleClaudeMode,
   editQueuedPrompt,
   enqueuePrompt,
+  hydrateWorkspaceQueue,
   newConversation,
   refreshAgentModels,
   removeQueuedPrompt,
@@ -51,6 +56,7 @@ import {
   setClaudeFast,
   setClaudeThinking,
   setTabDraft,
+  toggleQueuePause,
   modesAvailable,
   useAgentSessions,
   type ComposerImage,
@@ -213,6 +219,26 @@ function uniqueFolders(paths: string[]): string[] {
   return [...seen].sort();
 }
 
+type CustomSkill = {
+  id: string;
+  name: string;
+  kind: "skill" | "command";
+  scope: "global" | "project";
+  description: string;
+  argumentHint?: string;
+  body: string;
+  filePath: string;
+};
+
+function expandSkillArgs(body: string, argsRaw: string): string {
+  const trimmed = argsRaw.trim();
+  const parts = trimmed ? trimmed.split(/\s+/) : [];
+  return body
+    .replace(/\{\{\s*args\s*\}\}/gi, trimmed)
+    .replace(/\$ARGUMENTS\b/g, trimmed)
+    .replace(/\$([1-9])\b/g, (_m, idx) => parts[Number(idx) - 1] ?? "")
+    .trim();
+}
 const LOCAL_CMDS = [
   { name: "compact", description: tl("Ringkas konteks percakapan panjang") },
   { name: "model", description: tl("Ganti model") },
@@ -261,6 +287,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const text = activeTabSession?.draftText ?? "";
   const images = activeTabSession?.draftImages ?? [];
   const queue = activeTabSession?.queue ?? [];
+  const queuePaused = useAgentSessions((s) => s.queuePaused);
   const setText = (next: string | ((prev: string) => string)) => {
     const cur = useAgentSessions.getState().tabs.find((t) => t.key === activeTabKey)?.draftText ?? "";
     const val = typeof next === "function" ? next(cur) : next;
@@ -276,16 +303,37 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const [suggest, setSuggest] = useState<Suggest | null>(null);
   const [sel, setSel] = useState(0);
   const [dragOver, setDragOver] = useState(false);
+  const [customSkills, setCustomSkills] = useState<CustomSkill[]>([]);
+  const [skillPreview, setSkillPreview] = useState<{ skill: CustomSkill; expanded: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<string[]>([]);
 
   useEffect(() => {
     setSuggest(null);
+    setSkillPreview(null);
   }, [activeTabKey]);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .agentSkillsList(root)
+      .then((res) => {
+        if (alive) setCustomSkills(res.items ?? []);
+      })
+      .catch(() => {
+        if (alive) setCustomSkills([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [root]);
 
   useEffect(() => setIncludeFile(includeDefault), [includeDefault]);
   useEffect(() => {
-    if (root) void projectFiles(root).then((f) => (files.current = f));
+    if (root) {
+      void projectFiles(root).then((f) => (files.current = f));
+      void hydrateWorkspaceQueue(root);
+    }
   }, [root]);
 
   const selection = useMemo(
@@ -367,6 +415,13 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
         ...cliCommands
           .filter((c) => !LOCAL_CMDS.some((l) => l.name === c.name))
           .map((c) => ({ ...c, local: false })),
+        ...customSkills
+          .filter((s) => !LOCAL_CMDS.some((l) => l.name === s.name))
+          .map((s) => ({
+            name: s.name,
+            description: `[${s.scope}/${s.kind}] ${s.description}${s.argumentHint ? ` (${s.argumentHint})` : ""}`,
+            local: false,
+          })),
       ];
       const items = all
         .filter((c) => c.name.toLowerCase().startsWith(q))
@@ -409,6 +464,16 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     const prompt = text.trim();
     if (!prompt && !images.length) return;
     const withSel = !!selection && useSel;
+    const slashMatch = /^\/([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(prompt);
+    if (slashMatch && !running) {
+      const matchedSkill = customSkills.find((s) => s.name.toLowerCase() === slashMatch[1].toLowerCase());
+      if (matchedSkill) {
+        const expanded = expandSkillArgs(matchedSkill.body, slashMatch[2] ?? "");
+        setSkillPreview({ skill: matchedSkill, expanded });
+        setSuggest(null);
+        return;
+      }
+    }
     if (running) {
       enqueuePrompt(activeTabKey, {
         text: prompt,
@@ -485,11 +550,83 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
         }
       }}
     >
+      {skillPreview && (
+        <div className="cz-queue" role="region" aria-label={tl("Pratinjau skill sebelum kirim")}>
+          <div className="cz-queue-head">
+            <ListChecks size={12} aria-hidden />
+            <span>
+              /{skillPreview.skill.name} ({skillPreview.skill.scope}/{skillPreview.skill.kind})
+            </span>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={() => {
+                setText(skillPreview.expanded);
+                setSkillPreview(null);
+                area.current?.focus();
+              }}
+            >
+              {tl("Edit")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs btn-claude"
+              onClick={() => {
+                const body = skillPreview.expanded;
+                const withSel = !!selection && useSel;
+                setSkillPreview(null);
+                void sendToClaude(body, {
+                  includeFile: includeFile && !withSel,
+                  includeSelection: withSel,
+                  images: images.map(({ media_type, data }) => ({ media_type, data })),
+                }).then((ok) => {
+                  if (ok) {
+                    setText("");
+                    setImages([]);
+                  }
+                });
+              }}
+            >
+              {tl("Kirim")}
+            </button>
+            <button type="button" className="cz-queue-btn" aria-label={tl("Tutup")} onClick={() => setSkillPreview(null)}>
+              <X size={11} />
+            </button>
+          </div>
+          <pre className="hint" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", maxHeight: 120, overflow: "auto" }}>
+            {skillPreview.expanded}
+          </pre>
+        </div>
+      )}
       {queue.length > 0 && (
         <div className="cz-queue" aria-label={tl("Antrean pesan")}>
           <div className="cz-queue-head">
             <ListPlus size={12} aria-hidden />
-            <span>{tl("Antrean ({n}) — dikirim otomatis setelah selesai", { n: queue.length })}</span>
+            <span>
+              {queuePaused
+                ? tl("Antrean dijeda ({n})", { n: queue.length })
+                : tl("Antrean ({n}) — dikirim otomatis setelah selesai", { n: queue.length })}
+            </span>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="cz-queue-btn"
+              title={queuePaused ? tl("Lanjutkan antrean") : tl("Jeda antrean")}
+              aria-label={queuePaused ? tl("Lanjutkan antrean") : tl("Jeda antrean")}
+              onClick={() => toggleQueuePause(activeTabKey)}
+            >
+              {queuePaused ? <Play size={11} /> : <Pause size={11} />}
+            </button>
+            <button
+              type="button"
+              className="cz-queue-btn"
+              title={tl("Bersihkan antrean")}
+              aria-label={tl("Bersihkan antrean")}
+              onClick={() => clearQueuedPrompts(activeTabKey)}
+            >
+              <X size={11} />
+            </button>
           </div>
           <ul className="cz-queue-list">
             {queue.map((q) => (

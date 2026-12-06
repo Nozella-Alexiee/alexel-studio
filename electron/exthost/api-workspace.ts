@@ -4,8 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { HostDocument } from "./document";
 import { globMatch } from "./glob";
-import type { HostCtx, LoadedExt } from "./context";
+import { requireCapability, type HostCtx, type LoadedExt } from "./context";
 import { edits as jEdits } from "./convert";
+import { tasksApi } from "./tasks";
 import { Disposable, EventEmitter, FileSystemError, FileType, Position, Range, RelativePattern, TextEdit, WorkspaceEdit } from "./types";
 import { Uri } from "./uri";
 
@@ -120,22 +121,41 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
 
   const fsApi = {
     stat: (u: Uri) => wrapFs(u, () => toStat(fs.statSync(u.fsPath))),
-    readFile: (u: Uri) => wrapFs(u, () => new Uint8Array(fs.readFileSync(u.fsPath))),
+    readFile: (u: Uri) =>
+      wrapFs(u, () => {
+        requireCapability(hc, ext, "filesystem");
+        return new Uint8Array(fs.readFileSync(u.fsPath));
+      }),
     writeFile: (u: Uri, content: Uint8Array) =>
       wrapFs(u, () => {
+        requireCapability(hc, ext, "filesystem");
         fs.mkdirSync(path.dirname(u.fsPath), { recursive: true });
         fs.writeFileSync(u.fsPath, content);
       }),
-    readDirectory: (u: Uri) => wrapFs(u, () => fs.readdirSync(u.fsPath, { withFileTypes: true }).map((d) => [d.name, d.isDirectory() ? FileType.Directory : d.isSymbolicLink() ? FileType.SymbolicLink : FileType.File] as [string, FileType])),
-    createDirectory: (u: Uri) => wrapFs(u, () => void fs.mkdirSync(u.fsPath, { recursive: true })),
-    delete: (u: Uri, o?: { recursive?: boolean; useTrash?: boolean }) => wrapFs(u, () => fs.rmSync(u.fsPath, { recursive: !!o?.recursive, force: false })),
+    readDirectory: (u: Uri) =>
+      wrapFs(u, () => {
+        requireCapability(hc, ext, "filesystem");
+        return fs.readdirSync(u.fsPath, { withFileTypes: true }).map((d) => [d.name, d.isDirectory() ? FileType.Directory : d.isSymbolicLink() ? FileType.SymbolicLink : FileType.File] as [string, FileType]);
+      }),
+    createDirectory: (u: Uri) =>
+      wrapFs(u, () => {
+        requireCapability(hc, ext, "filesystem");
+        fs.mkdirSync(u.fsPath, { recursive: true });
+      }),
+    delete: (u: Uri, o?: { recursive?: boolean; useTrash?: boolean }) =>
+      wrapFs(u, () => {
+        requireCapability(hc, ext, "filesystem");
+        fs.rmSync(u.fsPath, { recursive: !!o?.recursive, force: false });
+      }),
     rename: (a: Uri, b: Uri, o?: { overwrite?: boolean }) =>
       wrapFs(a, () => {
+        requireCapability(hc, ext, "filesystem");
         if (!o?.overwrite && fs.existsSync(b.fsPath)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
         fs.renameSync(a.fsPath, b.fsPath);
       }),
     copy: (a: Uri, b: Uri, o?: { overwrite?: boolean }) =>
       wrapFs(a, () => {
+        requireCapability(hc, ext, "filesystem");
         if (!o?.overwrite && fs.existsSync(b.fsPath)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
         fs.cpSync(a.fsPath, b.fsPath, { recursive: true });
       }),
@@ -267,8 +287,8 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
     registerFileSystemProvider() {
       return new Disposable(() => {});
     },
-    registerTaskProvider() {
-      return new Disposable(() => {});
+    registerTaskProvider(type: string, provider: Parameters<ReturnType<typeof tasksApi>["registerTaskProvider"]>[1]) {
+      return tasksApi(hc, ext).registerTaskProvider(type, provider);
     },
     updateWorkspaceFolders() {
       return false;

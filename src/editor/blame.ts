@@ -4,6 +4,7 @@
 
 import { Facet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import * as docs from "./documents";
 import { api } from "../lib/ipc";
 import { timeAgo } from "../lib/format";
 import type { BlameInfo } from "../lib/types";
@@ -99,14 +100,12 @@ export function blameExtension(path: string): Extension {
 }
 
 // Fitur dinyalakan/dimatikan dari Pengaturan atau palette: segarkan semua editor yang terbuka.
-let last = getState().settings.gitBlame;
+let last = getState()?.settings?.gitBlame ?? false;
 useStore.subscribe((st) => {
   if (st.settings.gitBlame === last) return;
   last = st.settings.gitBlame;
-  void import("./documents").then((d) => {
-    for (const g of [0, 1]) {
-      const v = d.viewOf(g);
-      if (v) refreshBlame(v);
-    }
-  });
+  for (const g of [0, 1]) {
+    const v = docs.viewOf(g);
+    if (v) refreshBlame(v);
+  }
 });

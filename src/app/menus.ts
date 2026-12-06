@@ -2,6 +2,7 @@
 // Satu definisi untuk menu native macOS (lewat main process) dan menu bar di dalam jendela
 // di Windows/Linux (components/MenuBar.tsx). Setiap item menunjuk ke perintah di COMMANDS.
 
+import * as A from "./actions";
 import { useDebug } from "../debug/state";
 import { DESIGNS } from "../design/designs";
 import { call, isMac, on } from "../lib/ipc";
@@ -181,7 +182,7 @@ export function commandFor(id: string): Command | undefined {
 export function runMenuCommand(id: string) {
   if (id === "noop") return;
   if (id.startsWith("recent:")) {
-    void import("./actions").then((A) => A.openProject(id.slice(7)));
+    void A.openProject(id.slice(7));
     return;
   }
   const c = commandFor(id);

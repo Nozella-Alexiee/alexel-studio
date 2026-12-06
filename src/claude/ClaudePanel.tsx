@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   BookText,
+  Brain,
   Check,
   ChevronDown,
   Download,
@@ -9,19 +10,22 @@ import {
   KeyRound,
   Loader2,
   LogIn,
+  LogOut,
   MessageSquarePlus,
   Plus,
   Puzzle,
   RefreshCw,
   Server,
   SlidersHorizontal,
+  Swords,
   TerminalSquare,
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import * as A from "../app/actions";
 import { openAgentInteractive } from "../app/run";
-import { agentAccent, agentAccentRgb, agentInfo, AGENTS, resolveByokBrand, type ByokBrand } from "../agents/registry";
+import { agentAccent, agentAccentRgb, agentInfo, AGENTS, resolveByokBrand, visibleAgents, type ByokBrand } from "../agents/registry";
 import { AgentIcon } from "../components/AgentIcon";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
@@ -44,6 +48,7 @@ import {
   installClaude,
   installCommand,
   loginClaude,
+  logoutAgent,
   newConversation,
   refreshByokMeta,
   renameAgentTab,
@@ -56,10 +61,11 @@ import {
 } from "./claude";
 import { Composer } from "./Composer";
 import { McpManager } from "./McpManager";
+import { MemoryEditor } from "./MemoryEditor";
 import { RulesEditor } from "./RulesEditor";
 import { WorktreeBar } from "./WorktreeBar";
 
-type SubView = "chat" | "history" | "mcp" | "byok" | "rules";
+type SubView = "chat" | "history" | "mcp" | "byok" | "rules" | "memory";
 
 const QUICK = [
   { label: tl("Jelaskan berkas ini"), prompt: tl("Jelaskan apa yang dilakukan berkas ini secara singkat.") },
@@ -151,22 +157,25 @@ function Setup({
   const byokName = useAgentSessions((s) => s.byokProfileName);
   const a = agentMeta(agent, byokName, byokBrand);
 
+  const acpCommand = useStore((s) => s.settings.acpCommand);
+  const shownAgents = visibleAgents(acpCommand, agent);
+
   useEffect(() => {
     const st = getState().agentStatus;
-    for (const item of AGENTS) {
+    for (const item of shownAgents) {
       if (item.id !== agent && st[item.id] === undefined) void detectAgent(item.id);
     }
-  }, [agent]);
+  }, [agent, shownAgents]);
 
   if (!info) return <p className="hint pad-x">{tl("Memeriksa {name}…", { name: a.name })}</p>;
 
-  const readyOthers = AGENTS.filter((x) => x.id !== agent && allStatus[x.id]?.installed && allStatus[x.id]?.loggedIn !== false);
+  const readyOthers = shownAgents.filter((x) => x.id !== agent && allStatus[x.id]?.installed && allStatus[x.id]?.loggedIn !== false);
   const altList = [...readyOthers];
   if (agent !== "byok" && !altList.some((x) => x.id === "byok")) {
     altList.push(agentInfo("byok"));
   }
   if (altList.length < 3) {
-    for (const x of AGENTS) {
+    for (const x of shownAgents) {
       if (x.id === agent || x.id === "acp" || altList.some((y) => y.id === x.id)) continue;
       altList.push(x);
       if (altList.length >= 3) break;
@@ -233,7 +242,7 @@ function Setup({
             </button>
           </>
         ) : (
-          <button className="btn btn-claude btn-sm" onClick={() => void import("../app/actions").then((m) => m.toggleSidebar("ext"))}>
+          <button className="btn btn-claude btn-sm" onClick={() => A.toggleSidebar("ext")}>
             <Puzzle size={13} /> {tl("Pasang dari Ekstensi")}
           </button>
         )}
@@ -380,7 +389,7 @@ function AgentPicker({
           >
             <div className="ag-picker-head">{tl("Pilih agen AI")}</div>
             <div className="ag-picker-list">
-              {AGENTS.map((a) => {
+              {visibleAgents(useStore.getState().settings.acpCommand, agent).map((a) => {
                 const st = status[a.id];
                 const isSelected = a.id === agent;
                 const rowBrand = a.id === "byok" ? byokBrand : undefined;
@@ -448,7 +457,7 @@ function AgentPicker({
                 className="ag-picker-foot-btn"
                 onClick={() => {
                   setOpen(false);
-                  void import("../app/actions").then((m) => m.toggleSidebar("ext"));
+                  A.toggleSidebar("ext");
                 }}
               >
                 <Puzzle size={12} aria-hidden />
@@ -561,6 +570,7 @@ function ToolsOverflowMenu({
   agent,
   agentShort,
   hasCli,
+  canLogout,
   showHistory,
   compactLabel,
   accent,
@@ -571,6 +581,7 @@ function ToolsOverflowMenu({
   agent: ActiveAgentId;
   agentShort: string;
   hasCli: boolean;
+  canLogout: boolean;
   showHistory: boolean;
   compactLabel: boolean;
   accent: string;
@@ -699,6 +710,36 @@ function ToolsOverflowMenu({
                 <span>CLAUDE.md, AGENTS.md & .alexel/rules</span>
               </span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={`cz-pop-item ${view === "memory" ? "is-on" : ""}`}
+              onClick={() => {
+                setView(view === "memory" ? "chat" : "memory");
+                setOpen(false);
+              }}
+            >
+              <Brain size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>{tl("Project Memory")}</strong>
+                <span>{tl("Memori arsitektur & konvensi (.alexel/memory)")}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="cz-pop-item"
+              onClick={() => {
+                setOpen(false);
+                A.openAgentArena();
+              }}
+            >
+              <Swords size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>{tl("Agent Arena")}</strong>
+                <span>{tl("Bandingkan 2–3 agen di worktree paralel")}</span>
+              </span>
+            </button>
             {showHistory && (
               <button
                 type="button"
@@ -729,6 +770,23 @@ function ToolsOverflowMenu({
                 <TerminalSquare size={13} aria-hidden />
                 <span className="cz-pop-text">
                   <strong>{tl("Buka {name} di terminal", { name: agentShort })}</strong>
+                </span>
+              </button>
+            )}
+            {canLogout && (
+              <button
+                type="button"
+                role="menuitem"
+                className="cz-pop-item"
+                onClick={() => {
+                  setOpen(false);
+                  void logoutAgent(agent);
+                }}
+              >
+                <LogOut size={13} aria-hidden />
+                <span className="cz-pop-text">
+                  <strong>{tl("Keluar akun ({name})", { name: agentShort })}</strong>
+                  <span>{tl("Putuskan sesi & hapus kredensial aktif")}</span>
                 </span>
               </button>
             )}
@@ -879,17 +937,28 @@ export default function ClaudePanel() {
         )}
         <span className="spacer" />
         {collapseTools ? (
-          <ToolsOverflowMenu
-            view={view}
-            setView={setView}
-            agent={agent}
-            agentShort={meta.short}
-            hasCli={hasCli}
-            showHistory={meta.caps.history}
-            compactLabel={panelWidth < 390}
-            accent={accent}
-            accentRgb={accentRgb}
-          />
+          <>
+            <IconButton label={tl("Agent Arena")} onClick={() => A.openAgentArena()}>
+              <Swords size={13} />
+            </IconButton>
+            {info?.installed && info.loggedIn !== false && (
+              <IconButton label={tl("Keluar akun ({name})", { name: meta.short })} onClick={() => void logoutAgent(agent)}>
+                <LogOut size={13} />
+              </IconButton>
+            )}
+            <ToolsOverflowMenu
+              view={view}
+              setView={setView}
+              agent={agent}
+              agentShort={meta.short}
+              hasCli={hasCli}
+              canLogout={!!info?.installed && info.loggedIn !== false}
+              showHistory={meta.caps.history}
+              compactLabel={panelWidth < 390}
+              accent={accent}
+              accentRgb={accentRgb}
+            />
+          </>
         ) : (
           <>
             <IconButton label={tl("MCP Servers")} onClick={() => setView(view === "mcp" ? "chat" : "mcp")} active={view === "mcp"}>
@@ -901,6 +970,12 @@ export default function ClaudePanel() {
             <IconButton label={tl("Project Rules")} onClick={() => setView(view === "rules" ? "chat" : "rules")} active={view === "rules"}>
               <BookText size={14} />
             </IconButton>
+            <IconButton label={tl("Project Memory")} onClick={() => setView(view === "memory" ? "chat" : "memory")} active={view === "memory"}>
+              <Brain size={14} />
+            </IconButton>
+            <IconButton label={tl("Agent Arena")} onClick={() => A.openAgentArena()}>
+              <Swords size={14} />
+            </IconButton>
             {meta.caps.history && (
               <IconButton label={tl("Riwayat percakapan")} onClick={() => setView(view === "history" ? "chat" : "history")} active={view === "history"}>
                 <History size={14} />
@@ -909,6 +984,11 @@ export default function ClaudePanel() {
             {hasCli && (
               <IconButton label={tl("Buka {name} di terminal", { name: meta.short })} onClick={() => void openAgentInteractive(agent)}>
                 <TerminalSquare size={14} />
+              </IconButton>
+            )}
+            {info?.installed && info.loggedIn !== false && (
+              <IconButton label={tl("Keluar akun ({name})", { name: meta.short })} onClick={() => void logoutAgent(agent)}>
+                <LogOut size={14} />
               </IconButton>
             )}
             {hiddenNativeExts.map((c) => (
@@ -941,6 +1021,8 @@ export default function ClaudePanel() {
         <ByokSettings onClose={() => setView("chat")} />
       ) : view === "rules" ? (
         <RulesEditor cwd={curCwd} onClose={() => setView("chat")} />
+      ) : view === "memory" ? (
+        <MemoryEditor onClose={() => setView("chat")} />
       ) : view === "history" ? (
         <SessionHistory onClose={() => setView("chat")} />
       ) : (

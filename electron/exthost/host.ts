@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, runCommand } from "./api";
+import { wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
 import { newEvents, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt } from "./context";
 import * as C from "./convert";
@@ -24,8 +25,17 @@ import { Uri } from "./uri";
 process.env.VSCODE_NLS_CONFIG = JSON.stringify({ locale: "en", availableLanguages: {}, _languagePackSupport: false });
 process.env.VSCODE_PID = String(process.pid);
 
+const parentPort = (process as NodeJS.Process & {
+  parentPort?: {
+    postMessage: (m: unknown) => void;
+    on: (e: string, cb: (ev: { data: unknown }) => void) => void;
+    start?: () => void;
+  };
+}).parentPort;
+
 const send = (m: Msg) => {
-  if (process.send) process.send(m);
+  if (parentPort) parentPort.postMessage(m);
+  else if (process.send) process.send(m);
 };
 const rpc = new Rpc(send);
 
@@ -66,8 +76,10 @@ const extByFile = (file: string | undefined): LoadedExt | null => {
   return best;
 };
 M._load = function (request, parent, isMain) {
-  if (request === "vscode") return buildApi(hc, extByFile(parent?.filename));
-  return origLoad.call(this, request, parent, isMain);
+  const callerExt = extByFile(parent?.filename);
+  if (request === "vscode") return buildApi(hc, callerExt);
+  const loaded = origLoad.call(this, request, parent, isMain);
+  return wrapNodeModuleForExtension(hc, callerExt, request, loaded);
 };
 
 // Ekstensi berformat ESM (`import ... from "vscode"`): hook resolusi/pemuatan sinkron di thread yang sama.
@@ -226,12 +238,15 @@ interface WireChange {
   text: string;
 }
 
-rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown> }) => {
+rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]> }) => {
   hc.root = p.root;
   hc.extraFolders = (p.folders ?? []).filter((f) => f && f !== p.root);
   hc.userData = p.userData;
   hc.settings = p.settings ?? {};
   hc.core = p.core ?? {};
+  if (p.capabilities) {
+    hc.capabilities = new Map(Object.entries(p.capabilities).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+  }
   hc.extensions.clear();
   hc.defaults = new Map(Object.entries(BUILTIN_DEFAULTS));
   for (const e of p.extensions) {
@@ -249,7 +264,25 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
 });
 rpc.requests.set("startup", async () => {
   await activateStartup();
-  return true;
+  return { ok: true };
+});
+rpc.requests.set("capabilities/update", (p: { capabilities: Record<string, string[]> }) => {
+  hc.capabilities = new Map(Object.entries(p.capabilities ?? {}).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+  return { ok: true };
+});
+rpc.requests.set("decorations/provide", async (p: { uri: string }) => {
+  const out: { badge?: string; tooltip?: string; color?: string }[] = [];
+  if (!hc.fileDecorationProviders?.size) return out;
+  const u = Uri.parse(p.uri);
+  for (const { provider } of hc.fileDecorationProviders.values()) {
+    try {
+      const res = await provider.provideFileDecoration?.(u, { isCancellationRequested: false, onCancellationRequested: new T.EventEmitter<void>().event });
+      if (res) out.push({ badge: res.badge, tooltip: res.tooltip, color: res.color?.id });
+    } catch {
+      /* abaikan error provider */
+    }
+  }
+  return out;
 });
 rpc.requests.set("activate", async (p: { id: string }) => {
   await activate(p.id, "ui");
@@ -588,6 +621,11 @@ rpc.requests.set("shutdown", async () => {
   return true;
 });
 
-process.on("message", (m: Msg) => rpc.receive(m));
-process.on("disconnect", () => process.exit(0));
+if (parentPort) {
+  parentPort.on("message", (ev) => rpc.receive(ev.data as Msg));
+  parentPort.start?.();
+} else {
+  process.on("message", (m: Msg) => rpc.receive(m));
+  process.on("disconnect", () => process.exit(0));
+}
 rpc.notify("ready", { pid: process.pid });

@@ -10,7 +10,7 @@ let providerSeq = 0;
 let collectionSeq = 0;
 
 /** Provider yang fiturnya dijembatani ke editor Alexel Studio. Sisanya didaftarkan tetapi tanpa tampilan. */
-export const BRIDGED = new Set(["completion", "hover", "definition", "declaration", "typeDefinition", "implementation", "references", "formatting", "rangeFormatting", "codeAction", "documentSymbol", "rename", "signatureHelp", "codeLens", "documentHighlight", "documentLink", "foldingRange", "inlayHints", "color", "inlineCompletion"]);
+export const BRIDGED = new Set(["completion", "hover", "definition", "declaration", "typeDefinition", "implementation", "references", "formatting", "rangeFormatting", "codeAction", "documentSymbol", "rename", "signatureHelp", "codeLens", "documentHighlight", "documentLink", "foldingRange", "inlayHints", "color", "inlineCompletion", "semanticTokens", "semanticTokensRange"]);
 
 export function languagesApi(hc: HostCtx, ext: LoadedExt | null) {
   const register = (kind: string, selector: DocumentSelector, provider: unknown, extra: Record<string, unknown> = {}) => {
@@ -102,8 +102,10 @@ export function languagesApi(hc: HostCtx, ext: LoadedExt | null) {
     registerLinkedEditingRangeProvider: reg("linkedEditing"),
     registerEvaluatableExpressionProvider: reg("evaluatable"),
     registerInlineValuesProvider: reg("inlineValues"),
-    registerDocumentSemanticTokensProvider: reg("semanticTokens"),
-    registerDocumentRangeSemanticTokensProvider: reg("semanticTokensRange"),
+    registerDocumentSemanticTokensProvider: (selector: DocumentSelector, provider: unknown, legend?: { tokenTypes?: string[]; tokenModifiers?: string[] }) =>
+      register("semanticTokens", selector, provider, { legend: legend ?? null }),
+    registerDocumentRangeSemanticTokensProvider: (selector: DocumentSelector, provider: unknown, legend?: { tokenTypes?: string[]; tokenModifiers?: string[] }) =>
+      register("semanticTokensRange", selector, provider, { legend: legend ?? null }),
     registerInlineCompletionItemProvider: reg("inlineCompletion"),
     registerDocumentDropEditProvider: reg("dropEdit"),
     createDiagnosticCollection,

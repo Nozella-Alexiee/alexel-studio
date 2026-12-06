@@ -16,6 +16,7 @@ import zlib from "node:zlib";
 import { extractTar } from "./agents/install";
 import { frame, parseFrames } from "./lsp";
 import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { forkIpcWorker, type IpcWorkerHandle } from "./worker";
 
 export type AdapterKind = "lldb" | "node" | "python" | "go";
 
@@ -123,6 +124,7 @@ interface DapSession {
   key: string;
   winId: number;
   proc?: ChildProcess;
+  worker?: IpcWorkerHandle;
   conn?: Conn;
   /** Port TCP adapter (js-debug, dlv) untuk sesi anak (startDebugging). */
   port?: number;
@@ -180,22 +182,33 @@ function connectTcp(ctx: Ctx, s: DapSession, port: number, tries = 40): Promise<
   });
 }
 
+function finalizeProcExit(ctx: Ctx, s: DapSession, code: number | null) {
+  if (sessions.get(s.key) === s) sessions.delete(s.key);
+  // Sesi anak yang memakai adapter ini ikut berakhir (hanya milik jendela ini).
+  for (const [k, c] of sessions) if (c.winId === s.winId && c.port && c.port === s.port && !c.proc && !c.worker) {
+    c.conn?.close();
+    sessions.delete(k);
+    ctx.emit("dap-exit", { id: c.id, code, stderr: "" });
+  }
+  ctx.emit("dap-exit", { id: s.id, code, stderr: s.stderr.slice(0, 4000) });
+}
+
 function watchProc(ctx: Ctx, s: DapSession, proc: ChildProcess) {
   s.proc = proc;
   proc.stderr?.on("data", (b: Buffer) => {
     if (s.stderr.length < 8000) s.stderr += b.toString("utf8");
   });
   proc.on("error", (e) => (s.stderr += e.message));
-  proc.on("close", (code) => {
-    if (sessions.get(s.key) === s) sessions.delete(s.key);
-    // Sesi anak yang memakai adapter ini ikut berakhir (hanya milik jendela ini).
-    for (const [k, c] of sessions) if (c.winId === s.winId && c.port && c.port === s.port && !c.proc) {
-      c.conn?.close();
-      sessions.delete(k);
-      ctx.emit("dap-exit", { id: c.id, code, stderr: "" });
-    }
-    ctx.emit("dap-exit", { id: s.id, code, stderr: s.stderr.slice(0, 4000) });
+  proc.on("close", (code) => finalizeProcExit(ctx, s, code));
+}
+
+function watchWorker(ctx: Ctx, s: DapSession, worker: IpcWorkerHandle) {
+  s.worker = worker;
+  worker.stderr?.on("data", (b: Buffer) => {
+    if (s.stderr.length < 8000) s.stderr += b.toString("utf8");
   });
+  worker.onError((e) => (s.stderr += e.message));
+  worker.onExit((code) => finalizeProcExit(ctx, s, code));
 }
 
 export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: string): Promise<{ id: string }> {
@@ -220,25 +233,26 @@ export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: str
     } else {
       const port = await freePort();
       s.port = port;
-      let proc: ChildProcess;
       if (kind === "node") {
         const server = findFile(jsDebugDir(ctx), "dapDebugServer.js");
         if (!server) throw new Error("js-debug belum dipasang.");
-        // Node bawaan Electron menjalankan adapter; program pengguna tetap memakai `node` dari PATH.
-        proc = spawn(process.execPath, [server, String(port), "127.0.0.1"], { cwd: dir, env: { ...childEnv(), ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        // Worker utilityProcess menjalankan adapter; program pengguna tetap memakai `node` dari PATH.
+        const worker = forkIpcWorker(server, [String(port), "127.0.0.1"], { cwd: dir, serviceName: "Alexel Debug Adapter" });
+        watchWorker(ctx, s, worker);
       } else {
         const dlv = findExecutable("dlv");
         if (!dlv) throw new Error("Delve (dlv) tidak ditemukan.");
         const sp = spawnable(dlv, ["dap", "--listen", `127.0.0.1:${port}`]);
-        proc = spawn(sp.cmd, sp.args, { cwd: dir, env: childEnv(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+        const proc = spawn(sp.cmd, sp.args, { cwd: dir, env: childEnv(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+        watchProc(ctx, s, proc);
       }
-      watchProc(ctx, s, proc);
       await connectTcp(ctx, s, port);
     }
     return { id };
   } catch (e) {
     sessions.delete(key);
     if (s.proc) killTree(s.proc);
+    if (s.worker) s.worker.kill();
     throw e;
   }
 }
@@ -278,6 +292,11 @@ export function dapStop(id: string, winId = 0) {
     const t = setTimeout(() => s.proc && killTree(s.proc), 1500);
     s.proc.once("close", () => clearTimeout(t));
   }
+  if (s.worker) {
+    const w = s.worker;
+    const t = setTimeout(() => w.kill(), 1500);
+    w.onceExit(() => clearTimeout(t));
+  }
 }
 
 export function killWindowDap(winId: number) {
@@ -286,6 +305,7 @@ export function killWindowDap(winId: number) {
     sessions.delete(key);
     s.conn?.close();
     if (s.proc) killTree(s.proc);
+    if (s.worker) s.worker.kill();
   }
 }
 
@@ -293,6 +313,7 @@ export function killAllDap() {
   for (const s of sessions.values()) {
     s.conn?.close();
     if (s.proc) killTree(s.proc);
+    if (s.worker) s.worker.kill();
   }
   sessions.clear();
 }

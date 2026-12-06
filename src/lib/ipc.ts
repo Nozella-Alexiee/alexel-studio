@@ -100,6 +100,47 @@ export async function on<T>(event: string, cb: (payload: T) => void): Promise<()
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+export interface SecurityAuditEntry {
+  id: string;
+  ts: number;
+  category: "trust" | "extension" | "mcp" | "agent" | "updater" | "secret";
+  action: string;
+  target: string;
+  decision: "allowed" | "denied" | "revoked" | "info";
+  detail?: string;
+}
+
+export interface SecurityStatus {
+  trustedFolders: string[];
+  trustedExts: string[];
+  currentRoot: string | null;
+  currentRootTrusted: boolean;
+  installedCodeExts: {
+    id: string;
+    name: string;
+    version: string;
+    publisher: string;
+    trusted: boolean;
+    capabilities?: ("filesystem" | "network" | "terminal" | "env")[];
+  }[];
+  mcp: {
+    global: Record<string, unknown>[];
+    project: Record<string, unknown>[];
+    projectTrusted: boolean;
+    projectHasFile: boolean;
+  };
+  updater: {
+    sha512: boolean;
+    ed25519Configured: boolean;
+    pubKeyFingerprint: string | null;
+  };
+  keychain: {
+    persistent: boolean;
+    count: number;
+  };
+  auditLog: SecurityAuditEntry[];
+}
+
 export const api = {
   // Berkas
   listDir: (dirPath: string) => call<FileEntry[]>("list_dir", { dirPath }),
@@ -129,6 +170,34 @@ export const api = {
     call<number>("replace_in_files", { paths, query, replacement, ...o }),
   todos: (root: string) => call<TodoItem[]>("scan_todos", { root }),
   overview: (root: string) => call<ProjectOverview>("project_overview", { root }),
+  codebaseSearch: (root: string, query: string, opts?: { limit?: number; maxSnippetChars?: number }) =>
+    call<
+      {
+        rel: string;
+        path: string;
+        score: number;
+        symbols: { name: string; kind: string; line: number; signature: string }[];
+        snippet: string;
+        mode?: "hybrid" | "bm25";
+      }[]
+    >("codebase_search", { root, query, opts: opts ?? null }),
+  codebaseIndexStats: (root: string) => call<CodebaseIndexStats>("codebase_index_stats", { root }),
+  codebaseReindex: (root: string) => call<{ files: number; symbols: number; calls: number; updatedAt: number }>("codebase_reindex", { root }),
+  codebaseSymbols: (root: string, query: string, limit = 120) => call<WorkspaceSymbolHit[]>("codebase_symbols", { root, query, limit }),
+  codebaseCallHierarchy: (root: string, symbol: string, filePath?: string | null, maxDepth = 1) =>
+    call<CallHierarchyResult>("codebase_call_hierarchy", { root, symbol, filePath: filePath ?? null, maxDepth }),
+  codebaseEmbedConfigGet: () => call<EmbeddingConfigView>("codebase_embed_config_get"),
+  codebaseEmbedConfigSave: (config: { provider: EmbeddingProvider; model?: string; baseUrl?: string; autoEmbed?: boolean; apiKey?: string | null }) =>
+    call<EmbeddingConfigView>("codebase_embed_config_save", { config }),
+  codebaseEmbedTest: (config?: { provider: EmbeddingProvider; model?: string; baseUrl?: string; apiKey?: string | null }) =>
+    call<{ ok: boolean; provider: EmbeddingProvider; model: string; dims?: number; latencyMs: number; error?: string }>("codebase_embed_test", {
+      config: config ?? null,
+    }),
+  codebaseEmbedSync: (root: string, opts?: { maxFiles?: number }) =>
+    call<{ embedded: number; skipped: number; total: number; provider: EmbeddingProvider; model: string; error?: string }>("codebase_embed_sync", {
+      root,
+      opts: opts ?? null,
+    }),
 
   // Git
   gitStatus: (projectDir: string) => call<GitStatus>("git_status", { projectDir }),
@@ -160,6 +229,14 @@ export const api = {
   gitApplyPatch: (projectDir: string, patch: string, cached: boolean, reverse = false) => call<void>("git_apply_patch", { projectDir, patch, cached, reverse }),
   gitBlame: (path: string) => call<BlameInfo | null>("git_blame", { path }),
   gitShowCommit: (projectDir: string, sha: string) => call<{ text: string; truncated: boolean }>("git_show_commit", { projectDir, sha }),
+  gitDiffBranch: (projectDir: string, baseRef: string, headRef = "HEAD") =>
+    call<{ baseRef: string; headRef: string; files: { path: string; additions: number; deletions: number; patch: string }[] }>("git_diff_branch", { projectDir, baseRef, headRef }),
+  gitLogFiltered: (projectDir: string, opts: { limit?: number; all?: boolean; author?: string; branch?: string; filePath?: string; query?: string }) =>
+    call<Commit[]>("git_log_filtered", { projectDir, opts }),
+  gitRebasePlan: (projectDir: string, onto: string) =>
+    call<{ sha: string; short: string; subject: string; author: string }[]>("git_rebase_plan", { projectDir, onto }),
+  gitInteractiveRebase: (projectDir: string, onto: string, entries: { action: "pick" | "reword" | "edit" | "squash" | "fixup" | "drop"; sha: string; subject?: string }[]) =>
+    call<GitOpResult>("git_interactive_rebase", { projectDir, onto, entries }),
   gitBranches: (projectDir: string) => call<Branches>("git_branches", { projectDir }),
   gitCheckout: (projectDir: string, branch: string, create = false, start: string | null = null) => call<void>("git_checkout", { projectDir, branch, create, start }),
   gitInit: (projectDir: string) => call<void>("git_init", { projectDir }),
@@ -169,8 +246,14 @@ export const api = {
   gitAutoCommit: (projectDir: string, path: string, push: boolean) => call<string>("git_auto_commit_file", { projectDir, path, push }),
 
   // Terminal
-  ptySpawn: (cwd: string, cols: number, rows: number, command?: string, env?: Record<string, string>) =>
-    call<number>("pty_spawn", { cwd, cols, rows, command: command ?? null, env: env ?? null }),
+  ptySpawn: (
+    cwd: string,
+    cols: number,
+    rows: number,
+    command?: string,
+    env?: Record<string, string>,
+    target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string }
+  ) => call<number>("pty_spawn", target ? { cwd, cols, rows, command: command ?? null, env: env ?? null, target } : { cwd, cols, rows, command: command ?? null, env: env ?? null }),
   ptyWrite: (id: number, data: string) => call<void>("pty_write", { id, data }),
   ptyResize: (id: number, cols: number, rows: number) => call<void>("pty_resize", { id, cols, rows }),
   ptyKill: (id: number) => call<void>("pty_kill", { id }),
@@ -178,6 +261,63 @@ export const api = {
   // Run
   commandForFile: (filePath: string, projectDir?: string | null) => call<RunTarget>("command_for_file", { filePath, projectDir: projectDir ?? null }),
   runTargets: (projectDir: string) => call<RunTarget[]>("detect_run_targets", { projectDir }),
+  testDetect: (root: string) => call<{ framework: "vitest" | "jest" | "pytest" | "go" | "cargo"; label: string; configPath?: string }[]>("test_detect", { root }),
+  testRun: (root: string, opts?: { framework?: string; filePath?: string; testName?: string }) =>
+    call<{
+      framework: string;
+      passed: number;
+      failed: number;
+      skipped: number;
+      durationMs: number;
+      cases: { name: string; file?: string; line?: number; status: "passed" | "failed" | "skipped"; durationMs?: number; error?: string; stack?: string }[];
+      rawOutput: string;
+      cancelled?: boolean;
+    }>("test_run", { root, opts: opts ?? null }),
+  testCancel: (root: string) => call<boolean>("test_cancel", { root }),
+  testLastFailures: (root: string) =>
+    call<{ framework: string; updatedAt: number; cases: { name: string; file?: string; line?: number; status: string; error?: string; stack?: string }[] } | null>("test_last_failures", { root }),
+  ghStatus: (dir?: string | null) =>
+    call<{
+      authenticated: boolean;
+      method: "gh" | "token" | null;
+      ghInstalled: boolean;
+      user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null;
+      repo: { nameWithOwner: string; url: string; defaultBranch: string } | null;
+    }>("gh_status", { dir: dir ?? null }),
+  ghLoginWeb: (clientId?: string) => call<{ authenticated: boolean; method: "gh" | "token" | null; ghInstalled: boolean; user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null; repo: null }>("gh_login_web", { clientId: clientId ?? null }),
+  ghLoginToken: (token: string) => call<{ authenticated: boolean; method: "gh" | "token" | null; ghInstalled: boolean; user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null; repo: null }>("gh_login_token", { token }),
+  ghLogout: () => call<{ authenticated: boolean; method: null; ghInstalled: boolean; user: null; repo: null }>("gh_logout"),
+  ghReposList: (query?: string) =>
+    call<{ nameWithOwner: string; description: string | null; isPrivate: boolean; url: string; cloneUrl: string; defaultBranch: string; updatedAt: string }[]>("gh_repos_list", { query: query ?? null }),
+  ghCloneRepo: (repoOrUrl: string, parentDir: string) => call<{ path: string }>("gh_clone_repo", { repoOrUrl, parentDir }),
+  ghPrList: (dir: string, state?: string) =>
+    call<{ number: number; title: string; state: string; author: string; headRefName: string; baseRefName: string; url: string; isDraft?: boolean; updatedAt: string; body?: string }[]>("gh_pr_list", { dir, state: state ?? "open" }),
+  ghPrView: (dir: string, num: number | string) =>
+    call<{ number: number; title: string; state: string; author: string; headRefName: string; baseRefName: string; url: string; isDraft?: boolean; updatedAt: string; body?: string }>("gh_pr_view", { dir, num }),
+  ghPrDiff: (dir: string, num: number | string) => call<string>("gh_pr_diff", { dir, num }),
+  ghPrCreate: (dir: string, input: { title: string; body?: string; base?: string; head?: string; draft?: boolean }) =>
+    call<{ url: string; number?: number }>("gh_pr_create", { dir, input }),
+  ghPrComment: (dir: string, num: number | string, body: string) =>
+    call<{ ok: boolean; url?: string }>("gh_pr_comment", { dir, num, body }),
+  ghIssueList: (dir: string, state?: string) =>
+    call<{ number: number; title: string; state: string; author: string; url: string; labels: string[]; updatedAt: string; body?: string }[]>("gh_issue_list", { dir, state: state ?? "open" }),
+  ghIssueView: (dir: string, num: number | string) =>
+    call<{ number: number; title: string; state: string; author: string; url: string; labels: string[]; updatedAt: string; body?: string }>("gh_issue_view", { dir, num }),
+  syncExport: (passphrase?: string) => call<string>("sync_export", { passphrase: passphrase ?? null }),
+  syncImport: (payloadText: string, passphrase?: string) =>
+    call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_import", { payloadText, passphrase: passphrase ?? null }),
+  syncPushGist: (gistId?: string, passphrase?: string) => call<{ gistId: string; url: string }>("sync_push_gist", { gistId: gistId ?? null, passphrase: passphrase ?? null }),
+  syncPullGist: (gistId: string, passphrase?: string) =>
+    call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_pull_gist", { gistId, passphrase: passphrase ?? null }),
+  syncPushGit: (repoUrl: string, passphrase?: string) => call<{ ok: boolean }>("sync_push_git", { repoUrl, passphrase: passphrase ?? null }),
+  syncPullGit: (repoUrl: string, passphrase?: string) =>
+    call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_pull_git", { repoUrl, passphrase: passphrase ?? null }),
+  wslListDistros: () => call<string[]>("wsl_list_distros"),
+  devcontainerDetect: (root: string) =>
+    call<{ found: boolean; configPath: string | null; config: Record<string, unknown> | null; runningContainerId: string | null }>("devcontainer_detect", { root }),
+  devcontainerStart: (root: string) =>
+    call<{ containerId: string; name: string; workspaceFolder: string }>("devcontainer_start", { root }),
+  devcontainerStop: (containerId: string) => call<boolean>("devcontainer_stop", { containerId }),
 
   settingsPath: () => call<string>("settings_path"),
   pathKinds: (paths: string[]) => call<("file" | "dir" | null)[]>("path_kinds", { paths }),
@@ -205,6 +345,56 @@ export const api = {
   claudeInline: (runId: string, projectDir: string, prompt: string, model: "fast" | "default" = "fast") => call<string>("claude_inline", { runId, projectDir, prompt, model }),
   agentStatus: (agent: string, cfg?: Record<string, unknown>) => call<AgentStatus>("agent_status", { agent, cfg: cfg ?? null }),
   agentLogin: (agent: string, cfg?: Record<string, unknown>) => call<string>("agent_login", { agent, cfg: cfg ?? null }),
+  agentLogout: (agent: string, cfg?: Record<string, unknown>) => call<{ ok: boolean; message: string; fallbackTerminal?: string }>("agent_logout", { agent, cfg: cfg ?? null }),
+  agentSkillsList: (root?: string | null) =>
+    call<{ items: { id: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description: string; argumentHint?: string; body: string; filePath: string; trusted: boolean }[]; projectTrusted: boolean }>("agent_skills_list", { root: root ?? null }),
+  agentSkillSave: (root: string | null | undefined, input: { id?: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description?: string; argumentHint?: string; body: string }) =>
+    call<{ id: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description: string; argumentHint?: string; body: string; filePath: string; trusted: boolean }>("agent_skill_save", { root: root ?? null, input }),
+  agentSkillDelete: (root: string | null | undefined, id: string) => call<boolean>("agent_skill_delete", { root: root ?? null, id }),
+  agentMemoryList: (root?: string | null) =>
+    call<{ entries: { id: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled: boolean; updatedAt: number }[]; trusted: boolean }>("agent_memory_list", { root: root ?? null }),
+  agentMemorySave: (root: string, input: { id?: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled?: boolean }) =>
+    call<{ id: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled: boolean; updatedAt: number }>("agent_memory_save", { root, input }),
+  agentMemoryDelete: (root: string, id: string) => call<boolean>("agent_memory_delete", { root, id }),
+  agentMemoryContext: (root?: string | null, opts?: { maxChars?: number }) => call<string>("agent_memory_context", { root: root ?? null, opts: opts ?? null }),
+  arenaStart: (opts: { repoDir: string; prompt: string; agents: string[]; mode?: string; modelOverrides?: Record<string, string> }) =>
+    call<{ runId: string; contenders: { agent: string; branch: string; worktreePath: string }[] }>("arena_start", opts),
+  arenaCancel: (runId: string) => call<boolean>("arena_cancel", { runId }),
+  arenaDiff: (runId: string, agent: string) =>
+    call<{ agent: string; branch: string; dirty: string[]; committed: string[]; stat: string; patch: string; hasChanges: boolean }>("arena_diff", { runId, agent }),
+  arenaPickWinner: (runId: string, winnerAgentId: string) =>
+    call<{ ok: boolean; conflicts: boolean; output: string; cleanedLosers: string[] }>("arena_pick_winner", { runId, winnerAgentId }),
+  arenaCleanup: (runId: string) => call<boolean>("arena_cleanup", { runId }),
+  arenaList: () => call<{ id: string; repoDir: string; prompt: string; createdAt: number; winner: string | null; contenders: { agent: string; status: string; output: string; error?: string; branch: string; worktreePath: string }[] }[]>("arena_list"),
+  arenaTestGate: (runId: string, agent: string, framework?: string) =>
+    call<TestGateReport>("arena_test_gate", { runId, agent, ...(framework ? { framework } : {}) }),
+  orchestratorStart: (opts: { repoDir: string; prompt: string; agent: string; label?: string; mode?: string; model?: string; requireTestGate?: boolean; testFramework?: string }) =>
+    call<OrchestratorRunView>("orchestrator_start", opts),
+  orchestratorList: () => call<OrchestratorRunView[]>("orchestrator_list"),
+  orchestratorDiff: (runId: string) =>
+    call<{ branch: string; dirty: string[]; committed: string[]; stat: string; patch: string; hasChanges: boolean }>("orchestrator_diff", { runId }),
+  orchestratorRetest: (runId: string, framework?: string) =>
+    call<OrchestratorRunView>("orchestrator_retest", { runId, ...(framework ? { framework } : {}) }),
+  orchestratorMerge: (runId: string, forceBypassTestGate = false) =>
+    call<{ ok: boolean; conflicts: boolean; output: string }>("orchestrator_merge", { runId, forceBypassTestGate }),
+  orchestratorCancel: (runId: string) => call<boolean>("orchestrator_cancel", { runId }),
+  orchestratorCleanup: (runId: string) => call<boolean>("orchestrator_cleanup", { runId }),
+  agentQueueList: (workspace: string) =>
+    call<{ paused: boolean; tasks: { id: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean; status: string; createdAt: number }[] }>("agent_queue_list", { workspace }),
+  agentQueueEnqueue: (item: { id?: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean }) =>
+    call<{ id: string }>("agent_queue_enqueue", { item }),
+  agentQueueUpdate: (workspace: string, id: string, patch: Record<string, unknown>) =>
+    call<unknown>("agent_queue_update", { workspace, id, patch }),
+  agentQueueRemove: (workspace: string, id: string) => call<boolean>("agent_queue_remove", { workspace, id }),
+  agentQueuePause: (workspace: string, paused: boolean) => call<{ paused: boolean }>("agent_queue_pause", { workspace, paused }),
+  agentQueueClear: (workspace: string) => call<unknown>("agent_queue_clear", { workspace }),
+  agentQueueNotify: (title: string, body: string) => call<boolean>("agent_queue_notify", { title, body }),
+  skillPackPreview: (source: string) =>
+    call<{ source: string; files: { rel: string; sha256: string; bytes: number }[]; warnings: string[] }>("skill_pack_preview", { source }),
+  skillPackInstall: (source: string, opts: { scope: "global" | "project"; root?: string | null; packName?: string }) =>
+    call<{ installed: number; targetDir: string; files: { rel: string; sha256: string; bytes: number }[] }>("skill_pack_install", { source, opts }),
+  mcpGalleryInstall: (root: string | null | undefined, opts: { id: string; name: string; transport: "stdio" | "http"; scope: "global" | "project"; command?: string; args?: string[]; url?: string; env?: Record<string, string>; secretEnv?: Record<string, string> }) =>
+    call<unknown[]>("mcp_gallery_install", { root: root ?? null, opts }),
   agentInstall: (agent: string) => call<{ version: string; target: string; binary: string }>("agent_install", { agent }),
   agentUninstall: (agent: string) => call<void>("agent_uninstall", { agent }),
   agentInstalled: (agent: string) => call<{ version: string; target: string } | null>("agent_installed", { agent }),
@@ -238,6 +428,20 @@ export const api = {
   mcpTools: (cwd?: string | null) => call<{ tools: { serverId: string; serverName: string; tool: { name: string; description?: string; inputSchema?: Record<string, unknown> } }[]; errors: { serverId: string; error: string }[] }>("mcp_tools", { cwd: cwd ?? null }),
   mcpCallTool: (serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null) =>
     call<{ content: { type: string; text?: string }[]; isError?: boolean }>("mcp_call_tool", { serverId, toolName, args, cwd: cwd ?? null }),
+  mcpResources: (cwd?: string | null) =>
+    call<{ resources: { serverId: string; serverName: string; resource: { uri: string; name: string; description?: string; mimeType?: string } }[]; errors: { serverId: string; error: string }[] }>("mcp_resources", { cwd: cwd ?? null }),
+  mcpReadResource: (serverId: string, uri: string, cwd?: string | null) =>
+    call<{ uri: string; mimeType?: string; text?: string; blob?: string }[]>("mcp_read_resource", { serverId, uri, cwd: cwd ?? null }),
+  mcpPrompts: (cwd?: string | null) =>
+    call<{ prompts: { serverId: string; serverName: string; prompt: { name: string; description?: string; arguments?: { name: string; description?: string; required?: boolean }[] } }[]; errors: { serverId: string; error: string }[] }>("mcp_prompts", { cwd: cwd ?? null }),
+  mcpGetPrompt: (serverId: string, name: string, args?: Record<string, string>, cwd?: string | null) =>
+    call<{ description?: string; messages: { role: "user" | "assistant"; content: { type: string; text?: string } }[] }>("mcp_get_prompt", {
+      serverId,
+      name,
+      args: args ?? null,
+      cwd: cwd ?? null,
+    }),
+  mcpBuiltinStatus: () => call<{ running: boolean; url: string | null; tools: number; resources: number; prompts: number }>("mcp_builtin_status"),
   rulesList: (root?: string | null) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }[]>("rules_list", { root: root ?? null }),
   rulesSave: (root: string, relPath: string, content: string) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }>("rules_save", { root, relPath, content }),
   rulesContext: (root?: string | null) => call<string>("rules_context", { root: root ?? null }),
@@ -266,6 +470,32 @@ export const api = {
   remoteForwardAdd: (opts: { hostId: string; localPort: number; remoteHost?: string; remotePort: number }) =>
     call<{ id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number; status: "active" | "error"; error?: string }>("remote_forward_add", opts),
   remoteForwardRemove: (id: string) => call<{ ok: boolean; removed: boolean }>("remote_forward_remove", { id }),
+  remoteSearch: (target: string, remoteRoot: string, query: string, opts?: { caseSensitive?: boolean; regex?: boolean; maxResults?: number }) =>
+    call<SearchResult>("remote_search", { target, remoteRoot, query, opts: opts ?? null }),
+  remoteGitStatus: (target: string, remoteRoot: string) => call<GitStatus>("remote_git_status", { target, remoteRoot }),
+  remoteGitDiff: (target: string, remoteRoot: string, relPath?: string, staged = false) =>
+    call<string>("remote_git_diff", { target, remoteRoot, relPath: relPath ?? null, staged }),
+  remoteGitBranches: (target: string, remoteRoot: string) => call<Branches>("remote_git_branches", { target, remoteRoot }),
+  // Remote Server v4 (multiplexed daemon over SSH / WSL / Devcontainer)
+  remoteServerConnect: (target: { kind: "ssh"; target: string } | { kind: "wsl"; distro: string } | { kind: "docker"; containerId: string }) =>
+    call<{ sessionId: string; info: { version: string; pid: number; platform: string; arch: string; nodeVersion: string; hostname: string; capabilities: string[] } }>("remote_server_connect", { target }),
+  remoteServerList: () =>
+    call<{ sessionId: string; target: Record<string, unknown>; info: { version: string; pid: number; platform: string; arch: string; hostname: string; capabilities: string[] }; connectedAt: number }[]>("remote_server_list"),
+  remoteServerDisconnect: (sessionId: string) => call<boolean>("remote_server_disconnect", { sessionId }),
+  remoteServerRpc: <T = unknown>(sessionId: string, method: string, params?: Record<string, unknown>) =>
+    call<T>("remote_server_rpc", { sessionId, method, params: params ?? null }),
+  remoteServerSpawn: (sessionId: string, opts: { kind: "lsp" | "dap" | "exthost" | "agent"; command: string; args?: string[]; cwd?: string; env?: Record<string, string> }) =>
+    call<{ channelId: string; kind: string; pid: number | null }>("remote_server_spawn", { sessionId, opts }),
+  remoteServerWrite: (sessionId: string, channelId: string, data: string) => call<{ ok: boolean }>("remote_server_write", { sessionId, channelId, data }),
+  remoteServerKill: (sessionId: string, channelId: string) => call<{ ok: boolean }>("remote_server_kill", { sessionId, channelId }),
+  remoteServerWatch: (sessionId: string, dir: string) => call<{ watchId: string; root: string; backend: string }>("remote_server_watch", { sessionId, dir }),
+  remoteServerUnwatch: (sessionId: string, watchId: string) => call<{ ok: boolean }>("remote_server_unwatch", { sessionId, watchId }),
+  // Real-Time Multiplayer Collaboration (CRDT Live Share)
+  liveShareHostStart: (opts?: { host?: string; port?: number; iceServers?: { urls: string | string[]; username?: string; credential?: string }[] }) =>
+    call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] }>("liveshare_host_start", { opts: opts ?? null }),
+  liveShareHostStatus: () =>
+    call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] } | null>("liveshare_host_status"),
+  liveShareHostStop: () => call<boolean>("liveshare_host_stop"),
   // Notebook (Jupyter)
   jupyterSpecs: (root: string, jupyter?: string | null) => call<{ default: string; specs: { name: string; display: string; language: string }[] }>("jupyter_specs", { root, jupyter }),
   jupyterStart: (root: string, name: string | null, jupyter?: string | null) => call<{ id: string; name: string }>("jupyter_start", { root, name, jupyter }),
@@ -330,6 +560,13 @@ export const api = {
   power: () => call<PowerStatus>("power_status"),
   ports: () => call<ListeningPort[]>("list_ports"),
   kill: (pid: number, force = false) => call<void>("kill_process", { pid, force }),
+  // Security & Trust Center
+  securityStatus: (root?: string | null) => call<SecurityStatus>("security_status", { root: root ?? null }),
+  securityAuditRecord: (entry: { category: SecurityAuditEntry["category"]; action: string; target: string; decision: SecurityAuditEntry["decision"]; detail?: string }) =>
+    call<SecurityAuditEntry>("security_audit_record", entry),
+  securityAuditClear: () => call<void>("security_audit_clear"),
+  exthostUpdateCapabilities: (extId: string, capabilities: Record<string, string[]>, cap: string, granted: boolean) =>
+    call<{ ok: boolean }>("exthost_update_capabilities", { extId, capabilities, cap, granted }),
 
   // Penyimpanan
   storeLoad: (key: string) => call<string | null>("store_load", { key }),
@@ -425,4 +662,93 @@ export interface DockerImage {
   tag: string;
   size: string;
   created: string;
+}
+
+export type EmbeddingProvider = "none" | "ollama" | "onnx" | "openai" | "voyage" | "gemini";
+
+export interface EmbeddingConfigView {
+  provider: EmbeddingProvider;
+  model: string;
+  baseUrl: string;
+  autoEmbed: boolean;
+  hasKey: boolean;
+  hasKeyByProvider: Record<EmbeddingProvider, boolean>;
+  persistentSecrets: boolean;
+}
+
+export interface CodebaseIndexStats {
+  indexed: boolean;
+  files: number;
+  symbols: number;
+  calls: number;
+  embeddings: number;
+  provider: EmbeddingProvider;
+  model: string;
+  updatedAt: number | null;
+  backend: "sqlite-fts5";
+  workerIsolated?: boolean;
+  workerPid?: number;
+}
+
+export interface WorkspaceSymbolHit {
+  name: string;
+  kind: string;
+  rel: string;
+  path: string;
+  line: number;
+  endLine: number;
+  col: number;
+  signature: string;
+  container?: string;
+  exported?: boolean;
+}
+
+export interface CallHierarchyItem {
+  name: string;
+  kind: string;
+  rel: string;
+  path: string;
+  line: number;
+  callSiteLine: number;
+  signature: string;
+  container?: string;
+  children?: CallHierarchyItem[];
+}
+
+export interface CallHierarchyResult {
+  symbol: string;
+  definitions: WorkspaceSymbolHit[];
+  incoming: CallHierarchyItem[];
+  outgoing: CallHierarchyItem[];
+}
+
+export interface TestGateReport {
+  status: "passed" | "failed" | "skipped";
+  framework: string | null;
+  passed: number;
+  failed: number;
+  skipped: number;
+  durationMs: number;
+  summary: string;
+  failedCases: { name: string; file?: string; line?: number; status: string; error?: string; stack?: string }[];
+  ranAt: number;
+}
+
+export interface OrchestratorRunView {
+  id: string;
+  repoDir: string;
+  prompt: string;
+  agent: string;
+  sessionKey: string;
+  branch: string;
+  baseBranch: string;
+  worktreePath: string;
+  status: "queued" | "running" | "testing" | "ready_to_merge" | "test_failed" | "merged" | "error" | "cancelled";
+  output: string;
+  error?: string;
+  requireTestGate: boolean;
+  testFramework?: string;
+  testGate: TestGateReport | null;
+  createdAt: number;
+  finishedAt?: number;
 }

@@ -71,3 +71,9 @@ export function getSecret(ctx: Ctx, key: string): string | null {
 export const hasSecret = (ctx: Ctx, key: string) => getSecret(ctx, key) !== null;
 /** Rahasia disimpan permanen (terenkripsi OS) atau hanya selama sesi. */
 export const secretsPersistent = () => encrypted();
+/** Ringkasan jumlah kunci rahasia yang tersimpan (tanpa membuka nilainya). */
+export function secretSummary(ctx: Ctx): { persistent: boolean; count: number } {
+  const persistent = encrypted();
+  const count = persistent ? Object.keys(readAll(ctx)).length : memory.size;
+  return { persistent, count };
+}

@@ -45,6 +45,8 @@ export interface ExtHostState {
   progress: Record<number, { title?: string; message?: string; percent?: number; location: number }>;
   contexts: Record<string, unknown>;
   languageConfigs: Record<string, unknown>;
+  fileDecorationsVersion: number;
+  fileDecorations: Record<string, { badge?: string; tooltip?: string; color?: string }>;
 }
 
 const initial: ExtHostState = {
@@ -61,6 +63,8 @@ const initial: ExtHostState = {
   progress: {},
   contexts: {},
   languageConfigs: {},
+  fileDecorationsVersion: 0,
+  fileDecorations: {},
 };
 
 export const useExtHost = create<ExtHostState>(() => initial);

@@ -9,6 +9,7 @@ import { NoziHero, moodLine, usePenguinMood, usePenguinVariant } from "../compon
 import { Kbd, Spinner } from "../components/ui";
 import { DESIGNS } from "../design/designs";
 import { api, isDemo } from "../lib/ipc";
+import { afterFirstPaint } from "../lib/idle";
 import { basename, dirname, shortenHome } from "../lib/paths";
 import { formatBytes, timeAgo } from "../lib/format";
 import type { FoundProject, ProjectOverview } from "../lib/types";
@@ -24,9 +25,12 @@ function ProjectPicker() {
     let alive = true;
     // Folder induk project terakhir ikut dipindai: project "saudara" biasanya relevan.
     const parents = [...new Set(recents.map((r) => dirname(r)))];
-    api.discoverProjects(parents).then((f) => alive && setFound(f)).catch(() => alive && setFound([]));
+    const cancel = afterFirstPaint(() => {
+      api.discoverProjects(parents).then((f) => alive && setFound(f)).catch(() => alive && setFound([]));
+    }, 1200);
     return () => {
       alive = false;
+      cancel();
     };
   }, [recents]);
   const recentSet = new Set(recents);
@@ -119,7 +123,7 @@ export function Welcome() {
                 <ActiveAgentIcon size={24} badge />
                 <span>
                   <strong>{tl("Kerja bareng agen AI")}</strong>
-                  <span className="hint">{tl("Pakai Claude Code, Codex, Gemini, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
+                  <span className="hint">{tl("Pakai Claude Code, Codex, Antigravity, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
                 </span>
               </button>
               <button className="walk-card" onClick={() => openPalette(">")}>

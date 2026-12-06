@@ -13,11 +13,14 @@ import { setSafeStorage } from "./secrets";
 import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./browser";
 import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
 import { remoteForwardCleanupAll } from "./remote";
+import { stopAllRemoteServers } from "./remoteServer";
+import { stopLiveShareHost } from "./liveShare";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { agentClose, killAllAgents } from "./agents";
 import { closeWindowMcp, killAllMcp } from "./agents/mcp";
+import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import { killAllDap, killWindowDap } from "./dap";
 import { killAllLsp, killWindowLsp } from "./lsp";
 import { buildCommands } from "./commands";
@@ -28,6 +31,7 @@ import { killAllPtys, ptyKillWindow } from "./pty";
 import { migrateOldData } from "./store";
 import { setAppPackaged, warmPath, type Ctx } from "./util";
 import { unwatch, unwatchAll } from "./watcher";
+import { setCodebaseUserData, stopCodebaseWorker, syncEmbeddingConfigFromCtx } from "./codebaseIndex";
 
 const DEV_URL = !app.isPackaged ? process.env.VITE_DEV_SERVER_URL : undefined;
 const APP_ORIGIN = "app://nozel";
@@ -628,14 +632,18 @@ function stopAllProcesses() {
   killAllPtys();
   killAllAgents();
   killAllMcp();
+  void stopBuiltinMcpHttpServer().catch(() => {});
   killAllDap();
   killAllLsp();
   stopExtHost();
   stopIde();
   remoteForwardCleanupAll();
+  stopAllRemoteServers();
+  void stopLiveShareHost().catch(() => {});
   void closeAllDb();
   stopAllJupyter();
   destroyAllBrowsers(); // WebContentsView tab browser tidak ikut hancur saat jendela ditutup
+  stopCodebaseWorker();
   void unwatchAll();
 }
 
@@ -655,6 +663,8 @@ app.on("activate", () => {
 
 app.whenReady().then(() => {
   setAppPackaged(app.isPackaged);
+  setCodebaseUserData(defaultCtx.userData);
+  void syncEmbeddingConfigFromCtx(defaultCtx).catch(() => {});
   warmPath();
   if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(defaultCtx, app.getPath("appData"));
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) =>

@@ -6,6 +6,7 @@
 import { acceptChunk, getChunks, rejectChunk, unifiedMergeView } from "@codemirror/merge";
 import { type Extension } from "@codemirror/state";
 import { EditorView, keymap, showPanel, type Panel } from "@codemirror/view";
+import * as A from "../app/actions";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
 import { prettyKeys } from "../lib/keys";
@@ -134,8 +135,7 @@ async function rejectAll(path: string) {
     await api.checkpointRestore(root, r.chatKey, r.turnId, [path]);
     stopReview(path);
     if (r.created) {
-      const { closeTabEverywhere } = await import("../app/actions");
-      closeTabEverywhere(path);
+      A.closeTabEverywhere(path);
     } else await docs.reloadFromDisk(path);
     toast(tl("Perubahan agen di {name} ditolak.", { name: basename(path) }), "info");
   } catch (e) {
@@ -157,8 +157,7 @@ export async function reviewFile(path: string, opts: { chatKey?: string; root?: 
     return false;
   }
   if (opts.open !== false) {
-    const { openFile } = await import("../app/actions");
-    await openFile(path);
+    await A.openFile(path);
   }
   if (!docs.getDoc(path)) return false;
   // Pastikan editor memuat isi terbaru dari disk (tulisan agen bisa lebih baru dari event watcher).

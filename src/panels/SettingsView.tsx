@@ -6,10 +6,10 @@ import * as A from "../app/actions";
 import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
-import { confirmDialog, isSaver, toastOnError, useStore, type Settings } from "../state/store";
+import { confirmDialog, isSaver, promptDialog, toast, toastOnError, useStore, type Settings } from "../state/store";
 import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
-import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
-import { isMac } from "../lib/ipc";
+import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
+import { api, errMsg, isMac, type CodebaseIndexStats, type EmbeddingConfigView, type EmbeddingProvider } from "../lib/ipc";
 import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
 import { tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
@@ -507,7 +507,7 @@ export default function SettingsView() {
         <h2 id="set-agents">{tl("Agen AI")}</h2>
         <Row label={tl("Agen bawaan")} hint={tl("Agen yang dipakai panel Agen AI. Pasang agen lain dari panel Ekstensi → Agen AI.")}>
           <select className="input select" value={s.agent} onChange={(e) => void selectAgent(e.target.value as AgentId)} aria-label={tl("Agen AI")}>
-            {AGENTS.map((a) => (
+            {visibleAgents(s.acpCommand, s.agent).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
               </option>
@@ -585,6 +585,8 @@ export default function SettingsView() {
 
       <LanguageServers />
 
+      <CodebaseIntelligenceSettings />
+
       <ExtensionSettings />
 
       <section className="set-section">
@@ -600,6 +602,17 @@ export default function SettingsView() {
           <Toggle label={tl("Konfirmasi hapus")} value={s.confirmDelete} onChange={(v) => set({ confirmDelete: v })} />
         </Row>
       </section>
+
+      <section className="set-section" id="set-security">
+        <h2>{tl("Keamanan & Kepercayaan")}</h2>
+        <Row label={tl("Pusat Keamanan & Kepercayaan")} hint={tl("Kelola folder terpercaya, ekstensi berkode, cakupan server MCP, integritas pembaruan, keychain OS, dan log audit izin.")}>
+          <button className="btn btn-sm" onClick={A.openSecurityCenter}>
+            {tl("Buka Pusat Keamanan")}
+          </button>
+        </Row>
+      </section>
+
+      <SyncAndGitHubSettings />
 
       <section className="set-section" id="set-profiles">
         <h2>{tl("Profil")}</h2>
@@ -618,5 +631,413 @@ export default function SettingsView() {
         </button>
       </section>
     </div>
+  );
+}
+
+function SyncAndGitHubSettings() {
+  const [ghUser, setGhUser] = useState<string | null>(null);
+  const [pat, setPat] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [gistId, setGistId] = useState("");
+  const [gitUrl, setGitUrl] = useState("");
+
+  useEffect(() => {
+    void api.ghStatus().then((st) => setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null)).catch(() => {});
+  }, []);
+
+  const refreshGh = async () => {
+    const st = await api.ghStatus().catch(() => null);
+    setGhUser(st?.authenticated ? st.user?.login ?? "authenticated" : null);
+  };
+
+  return (
+    <section className="set-section" id="set-sync">
+      <h2>{tl("Akun GitHub & Sinkronisasi")}</h2>
+      <Row label={tl("Akun GitHub")} hint={tl("Masuk via GitHub CLI atau PAT terenkripsi di OS Keychain untuk PR, Issues, Clone, & Gist Sync.")}>
+        {ghUser ? (
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <span className="tone-success-fg">@{ghUser}</span>
+            <button type="button" className="btn btn-sm" onClick={() => void api.ghLogout().then(refreshGh)}>
+              {tl("Keluar")}
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void api.ghLoginWeb().then(refreshGh).catch((e) => toast(errMsg(e), "error"))}
+            >
+              {tl("Masuk via Browser")}
+            </button>
+            <input
+              type="password"
+              className="input"
+              aria-label={tl("Personal Access Token GitHub")}
+              placeholder="PAT (ghp_...)"
+              value={pat}
+              onChange={(e) => setPat(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void api.ghLoginToken(pat).then(() => { setPat(""); return refreshGh(); }).catch((e) => toast(errMsg(e), "error"))}
+            >
+              {tl("Simpan PAT")}
+            </button>
+          </div>
+        )}
+      </Row>
+      <Row label={tl("Passphrase Enkripsi (AES-256-GCM)")} hint={tl("Opsional (direkomendasikan). Semua API key & secrets.json selalu dikecualikan dari sync.")}>
+        <input
+          type="password"
+          className="input"
+          aria-label={tl("Passphrase enkripsi sync")}
+          placeholder={tl("Passphrase opsional…")}
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+        />
+      </Row>
+      <Row label={tl("GitHub Gist Sync")} hint={tl("Simpan atau pulihkan pengaturan & skill global ke Gist pribadi.")}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
+          <input
+            className="input"
+            aria-label={tl("GitHub Gist ID")}
+            placeholder={tl("Gist ID (kosong = buat baru)")}
+            value={gistId}
+            onChange={(e) => setGistId(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void api
+                .syncPushGist(gistId || undefined, passphrase || undefined)
+                .then((r) => {
+                  setGistId(r.gistId);
+                  toast(tl("Sync ke Gist berhasil: {id}", { id: r.gistId }), "success");
+                })
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Push Gist")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!gistId.trim()}
+            onClick={() =>
+              void api
+                .syncPullGist(gistId, passphrase || undefined)
+                .then((r) => toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success"))
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Pull Gist")}
+          </button>
+        </div>
+      </Row>
+      <Row label={tl("Private Git Repo Sync")} hint={tl("Sinkronkan ke repositori Git pribadi (https:// atau ssh://).")}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
+          <input
+            className="input"
+            aria-label={tl("URL repo Git sync")}
+            placeholder="https://github.com/user/dotfiles.git"
+            value={gitUrl}
+            onChange={(e) => setGitUrl(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!gitUrl.trim()}
+            onClick={() => void api.syncPushGit(gitUrl, passphrase || undefined).then(() => toast(tl("Push Git sync berhasil"), "success")).catch((e) => toast(errMsg(e), "error"))}
+          >
+            {tl("Push Git")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!gitUrl.trim()}
+            onClick={() => void api.syncPullGit(gitUrl, passphrase || undefined).then(() => toast(tl("Pull Git sync berhasil"), "success")).catch((e) => toast(errMsg(e), "error"))}
+          >
+            {tl("Pull Git")}
+          </button>
+        </div>
+      </Row>
+      <Row label={tl("Ekspor & Impor Bundle JSON")}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void api
+                .syncExport(passphrase || undefined)
+                .then((txt) => navigator.clipboard?.writeText(txt).then(() => toast(tl("Bundle sync disalin ke clipboard"), "success")))
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Salin Bundle Sync")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void promptDialog(tl("Impor Bundle Sync"), {
+                message: tl("Tempel JSON bundle sync yang diekspor dari perangkat lain."),
+                placeholder: '{"version":1,...}',
+                okLabel: tl("Impor"),
+              }).then((txt) => {
+                if (!txt) return;
+                return api
+                  .syncImport(txt, passphrase || undefined)
+                  .then((r) => toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success"))
+                  .catch((e) => toast(errMsg(e), "error"));
+              })
+            }
+          >
+            {tl("Impor Bundle Sync")}
+          </button>
+        </div>
+      </Row>
+    </section>
+  );
+}
+
+const EMBED_PROVIDER_DEFAULTS: Record<EmbeddingProvider, { model: string; baseUrl: string; needsKey: boolean; hasUrl: boolean }> = {
+  none: { model: "", baseUrl: "", needsKey: false, hasUrl: false },
+  ollama: { model: "nomic-embed-text", baseUrl: "http://127.0.0.1:11434", needsKey: false, hasUrl: true },
+  onnx: { model: "Xenova/all-MiniLM-L6-v2", baseUrl: "", needsKey: false, hasUrl: false },
+  openai: { model: "text-embedding-3-small", baseUrl: "https://api.openai.com/v1", needsKey: true, hasUrl: true },
+  voyage: { model: "voyage-code-3", baseUrl: "https://api.voyageai.com/v1", needsKey: true, hasUrl: true },
+  gemini: { model: "text-embedding-004", baseUrl: "https://generativelanguage.googleapis.com/v1beta", needsKey: true, hasUrl: true },
+};
+
+function CodebaseIntelligenceSettings() {
+  const root = useStore((s) => s.root);
+  const [stats, setStats] = useState<CodebaseIndexStats | null>(null);
+  const [cfg, setCfg] = useState<EmbeddingConfigView | null>(null);
+  const [provider, setProvider] = useState<EmbeddingProvider>("none");
+  const [model, setModel] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [autoEmbed, setAutoEmbed] = useState(false);
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState<"reindex" | "save" | "test" | "embed" | null>(null);
+
+  const refresh = () => {
+    void api
+      .codebaseEmbedConfigGet()
+      .then((c) => {
+        setCfg(c);
+        setProvider(c.provider);
+        setModel(c.model);
+        setBaseUrl(c.baseUrl);
+        setAutoEmbed(c.autoEmbed);
+      })
+      .catch(() => {});
+    if (root) {
+      void api
+        .codebaseIndexStats(root)
+        .then(setStats)
+        .catch(() => {});
+    }
+  };
+
+  useEffect(refresh, [root]);
+
+  const onProviderChange = (next: EmbeddingProvider) => {
+    setProvider(next);
+    const def = EMBED_PROVIDER_DEFAULTS[next];
+    setModel(def.model);
+    setBaseUrl(def.baseUrl);
+    setApiKey("");
+  };
+
+  const meta = EMBED_PROVIDER_DEFAULTS[provider];
+  const savedHasKey = cfg?.hasKeyByProvider?.[provider] ?? false;
+
+  const save = async (clearKey = false) => {
+    setBusy("save");
+    try {
+      const next = await api.codebaseEmbedConfigSave({
+        provider,
+        model,
+        baseUrl,
+        autoEmbed,
+        ...(clearKey ? { apiKey: null } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      });
+      setCfg(next);
+      setApiKey("");
+      toast(tl("Konfigurasi embedding disimpan."), "success");
+      if (root) void api.codebaseIndexStats(root).then(setStats).catch(() => {});
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const testEmbed = async () => {
+    setBusy("test");
+    try {
+      const res = await api.codebaseEmbedTest({
+        provider,
+        model,
+        baseUrl,
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      });
+      if (res.ok) {
+        toast(tl("Embedding siap: {model} ({dims} dimensi, {ms}ms)", { model: res.model || res.provider, dims: res.dims ?? 0, ms: res.latencyMs }), "success");
+      } else {
+        toast(tl("Gagal uji embedding: {error}", { error: res.error ?? "error" }), "error");
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reindex = async () => {
+    if (!root) return;
+    setBusy("reindex");
+    try {
+      const r = await api.codebaseReindex(root);
+      toast(tl("Indeks codebase diperbarui ({files} berkas, {symbols} simbol)", { files: r.files, symbols: r.symbols }), "success");
+      const st = await api.codebaseIndexStats(root);
+      setStats(st);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const buildEmbeddings = async () => {
+    if (!root) return;
+    setBusy("embed");
+    try {
+      const r = await api.codebaseEmbedSync(root);
+      if (r.error) toast(tl("Gagal uji embedding: {error}", { error: r.error }), "error");
+      else toast(tl("Embedding selesai: {embedded} baru, {skipped} dilewati ({total} berkas)", { embedded: r.embedded, skipped: r.skipped, total: r.total }), "success");
+      const st = await api.codebaseIndexStats(root);
+      setStats(st);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="set-section" id="set-codebase">
+      <h2>{tl("Codebase Intelligence (Worker AST + SQLite FTS5)")}</h2>
+      <p className="hint">{tl("Indeks simbol, graf panggilan (Call Hierarchy), dan retrieval @codebase berjalan terisolasi di worker proses tersendiri.")}</p>
+
+      {stats && (
+        <div className="ci-badges">
+          <span className={`ci-badge ${stats.workerIsolated ? "is-ok" : ""}`}>
+            {stats.workerIsolated ? `Worker PID ${stats.workerPid ?? ""}` : "SQLite FTS5"}
+          </span>
+          <span className="ci-badge">{stats.files} files</span>
+          <span className="ci-badge">{stats.symbols} symbols</span>
+          <span className="ci-badge">{stats.calls} calls</span>
+          <span className="ci-badge">{stats.embeddings} vectors</span>
+        </div>
+      )}
+
+      <Row label={tl("Status Indeks Workspace")} hint={root ?? tl("Buka folder project dulu.")}>
+        <button type="button" className="btn btn-sm" disabled={!root || busy !== null} onClick={() => void reindex()}>
+          {tl("Indeks ulang")}
+        </button>
+      </Row>
+
+      <Row
+        label={tl("Provider Embedding (Hybrid Semantic)")}
+        hint={tl("Opsional. Jika mati atau offline, pencarian otomatis memakai SQLite FTS5 BM25 + AST lokal.")}
+      >
+        <select
+          className="input select"
+          aria-label={tl("Provider Embedding (Hybrid Semantic)")}
+          value={provider}
+          onChange={(e) => onProviderChange(e.target.value as EmbeddingProvider)}
+        >
+          <option value="none">{tl("Mati (BM25 + AST lokal saja)")}</option>
+          <option value="ollama">{tl("Ollama (Lokal — nomic-embed-text)")}</option>
+          <option value="onnx">{tl("ONNX Runtime (Lokal)")}</option>
+          <option value="openai">{tl("OpenAI (BYOK)")}</option>
+          <option value="voyage">{tl("Voyage AI (BYOK)")}</option>
+          <option value="gemini">{tl("Google Gemini (BYOK)")}</option>
+        </select>
+      </Row>
+
+      {provider !== "none" && (
+        <>
+          <Row label={tl("Model Embedding")}>
+            <input
+              className="input"
+              aria-label={tl("Model Embedding")}
+              value={model}
+              placeholder={meta.model}
+              onChange={(e) => setModel(e.target.value)}
+            />
+          </Row>
+          {meta.hasUrl && (
+            <Row label={tl("Base URL Embedding")}>
+              <input
+                className="input"
+                aria-label={tl("Base URL Embedding")}
+                value={baseUrl}
+                placeholder={meta.baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </Row>
+          )}
+          {meta.needsKey && (
+            <Row
+              label={tl("API Key Embedding")}
+              hint={tl("Disimpan terenkripsi di OS Keychain (tidak pernah dikirim balik ke UI). Kosongkan untuk mempertahankan key tersimpan.")}
+            >
+              <div style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "flex-end", width: "100%" }}>
+                {savedHasKey && <span className="tone-success-fg">{tl("Key tersimpan")}</span>}
+                <input
+                  type="password"
+                  className="input"
+                  aria-label={tl("API Key Embedding")}
+                  placeholder={tl("Masukkan API key…")}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+                {savedHasKey && (
+                  <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void save(true)}>
+                    {tl("Hapus Key")}
+                  </button>
+                )}
+              </div>
+            </Row>
+          )}
+          <Row label={tl("Bangun embedding otomatis saat reindex")}>
+            <Toggle label={tl("Bangun embedding otomatis saat reindex")} value={autoEmbed} onChange={setAutoEmbed} />
+          </Row>
+        </>
+      )}
+
+      <Row label="">
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy !== null} onClick={() => void save(false)}>
+            {tl("Simpan Konfigurasi")}
+          </button>
+          {provider !== "none" && (
+            <>
+              <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void testEmbed()}>
+                {tl("Uji Embedding")}
+              </button>
+              <button type="button" className="btn btn-sm" disabled={!root || busy !== null} onClick={() => void buildEmbeddings()}>
+                {tl("Bangun Embedding Sekarang")}
+              </button>
+            </>
+          )}
+        </div>
+      </Row>
+    </section>
   );
 }

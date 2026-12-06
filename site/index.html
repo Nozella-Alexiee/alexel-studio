@@ -7,7 +7,9 @@
 <meta name="description" content="Free, open source code editor with AI agents you approve, plus a built-in database client, HTTP client, Docker panel, notebooks, browser tab, and Remote SSH.">
 <meta property="og:title" content="Alexel Studio">
 <meta property="og:description" content="AI agents you approve, plus database, API, Docker, notebooks, and a browser — in one light editor.">
-<meta property="og:image" content="https://alexel-stdio.netlify.app/img/designs/antartika.jpg">
+<meta property="og:image" content="https://alexel-studio.netlify.app/img/designs/antartika.jpg">
+<meta property="og:url" content="https://alexel-studio.netlify.app/">
+<link rel="canonical" href="https://alexel-studio.netlify.app/">
 <link rel="icon" href="img/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -295,7 +297,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
 <section class="hero">
   <div class="wrap grid">
     <div>
-      <span class="sticker"><i></i><span data-en="v2.1.0 · free &amp; open source" data-id="v2.1.0 · gratis &amp; open source">v2.1.0 · free &amp; open source</span></span>
+      <span class="sticker"><i></i><span data-en="v3.0.0 · free &amp; open source" data-id="v3.0.0 · gratis &amp; open source">v3.0.0 · free &amp; open source</span></span>
       <h1 id="h1"></h1>
       <p class="lead" data-en="Your AI agent of choice, a database client, an API client, Docker, notebooks, and a browser — in one lightweight editor. You stay in control: every change an agent proposes waits for your approval." data-id="Agen AI pilihan Anda, klien database, klien API, Docker, notebook, dan browser — dalam satu editor yang ringan. Kendali tetap di tangan Anda: setiap perubahan dari agen menunggu persetujuan Anda."></p>
       <div class="cta-row">
@@ -431,7 +433,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
 <section id="download">
   <div class="wrap">
-    <span class="kicker" data-en="Download" data-id="Unduh"></span>
+    <span class="kicker" data-en="Download · v3.0.0" data-id="Unduh · v3.0.0"></span>
     <h2 data-en="Download for free." data-id="Unduh gratis."></h2>
     <p class="sub" id="dlSub"></p>
     <div class="dl">
@@ -562,7 +564,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi. Pick an AI agent, then review the change it proposes.", "Halo, saya Nozi. Pilih agen AI, lalu tinjau perubahan yang diusulkan.", 5200); }, 700);
 
   /* agen & diff */
-  const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Gemini CLI", "#4285f4"], ["Antigravity", "#3b82f6"], ["BYOK / Ollama", "#8b5cf6"], ["Cline", "#6cc4ff"]];
+  const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Antigravity", "#3b82f6"], ["BYOK / Ollama", "#8b5cf6"], ["ACP Custom", "#4285f4"], ["Cline", "#6cc4ff"]];
   let agent = 0;
   const hat = $("#hat"), agentsEl = $("#agents"), diff = $("#diff");
   AGENTS.forEach(([name, color], i) => {
@@ -740,20 +742,17 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
   /* perbandingan jujur */
   const AHEAD = [
-    ["Unified AI panel: one AI tab, visual agent switcher with per-agent icons, live model discovery with Refresh &amp; anti-conflict per-model effort (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK).", "Panel AI terpadu: satu tab AI, pemilih agen visual dengan ikon per agen, penemuan model live dengan tombol Segarkan &amp; effort anti-konflik sesuai model (Claude Code, Codex, Gemini, Antigravity, ACP, BYOK)."],
-    ["AI Ghost-Text Tab Autocomplete (local Ollama FIM &amp; BYOK/Cloud), Terminal AI (Cmd+K shell generator &amp; Fix Error with AI), and Visual Browser-to-Agent Loop (@browser screenshots, console/network errors, and Inspect Element).", "AI Ghost-Text Tab Autocomplete (FIM lokal Ollama &amp; BYOK/Cloud), Terminal AI (generator shell Cmd+K &amp; Perbaiki Error dengan AI), serta Visual Browser-to-Agent Loop (@browser screenshot, error console/network, dan Inspect Element)."],
-    ["AI agents (Claude Code, Codex, Gemini CLI, Antigravity, BYOK Pro Engine with /compact, Prompt Caching, GetDiagnostics, TodoWrite &amp; parallel Task sub-agents) with multi-tab Prompt Queue, Git Worktree diff isolation, Interactive MCP Playground, and per-change review.", "Agen AI (Claude Code, Codex, Gemini CLI, Antigravity, BYOK Pro Engine dengan /compact, Prompt Caching, GetDiagnostics, TodoWrite &amp; sub-agen Task paralel) lengkap dengan antrean prompt multi-tab, isolasi diff Git Worktree, Interactive MCP Playground, dan peninjauan per perubahan."],
-    ["Multi-window workspaces, floating 3-way Git merge conflict navigation bar with Resolve All with AI, Ripgrep project search, and responsive shells across 8 designs.", "Dukungan multi-jendela, bilah navigasi konflik merge Git 3-arah mengambang dengan Selesaikan Semua dengan AI, pencarian proyek Ripgrep, dan tampilan responsif di 8 desain."],
-    ["A database client for five engines, with AI-assisted queries and ER diagrams.", "Klien database untuk lima engine, lengkap dengan query berbantuan AI dan diagram ER."],
-    ["An HTTP client with .http files, encrypted secrets, and Workspace Trust protection.", "Klien HTTP dengan berkas .http, penyimpanan rahasia terenkripsi, dan perlindungan Workspace Trust."],
-    ["A Docker panel, Remote SSH v2 with integrated port forwarding (-L) &amp; conflict-safe sync, and a .env editor that warns before secrets get committed.", "Panel Docker, Remote SSH v2 dengan port forwarding (-L) terintegrasi &amp; sinkronisasi aman konflik, serta editor .env dengan peringatan sebelum rahasia ter-commit."],
-    ["Jupyter notebooks, eight designs with dynamic accent contrast, and an English and Indonesian interface.", "Notebook Jupyter, delapan desain dengan kontras aksen dinamis, serta antarmuka berbahasa Inggris dan Indonesia."],
+    ["Worker-Isolated AST &amp; Hybrid Codebase Intelligence (v3.0.0): SQLite FTS5 + AST call-graph in a dedicated utilityProcess worker, Hybrid Local (Ollama / ONNX) &amp; BYOK (OpenAI / Voyage / Gemini) embeddings with automatic BM25 fallback, plus Cmd+T Workspace Symbols &amp; Call Hierarchy.", "Worker-Isolated AST &amp; Hybrid Codebase Intelligence (v3.0.0): SQLite FTS5 + call-graph AST di proses worker terisolasi (utilityProcess), Hybrid Embeddings lokal (Ollama / ONNX) &amp; BYOK (OpenAI / Voyage / Gemini) dengan fallback BM25 otomatis, plus Cmd+T Simbol Workspace &amp; Call Hierarchy."],
+    ["Autonomous Multi-Agent Orchestrator v2 &amp; Full MCP: background Git Worktree runs with automated Test-Gate (Vitest, Jest, Pytest, Go, Cargo) before merge, full MCP tools/resources/prompts, and built-in IDE MCP server exposing live LSP diagnostics &amp; call graphs.", "Autonomous Multi-Agent Orchestrator v2 &amp; MCP Penuh: eksekusi latar di Git Worktree dengan Test-Gate otomatis (Vitest, Jest, Pytest, Go, Cargo) sebelum merge, dukungan MCP tools/resources/prompts penuh, dan server MCP IDE bawaan untuk diagnostik LSP &amp; call graph."],
+    ["True Remote Server Architecture v4 (SSH / WSL / Devcontainer): multiplexed remote daemon over SSH, wsl.exe, or docker exec running remote LSP, DAP, Extension Host, file watcher, and AI agents natively inside the target host or container.", "Arsitektur Remote Server v4 (SSH / WSL / Devcontainer): daemon remote termultipleks lewat SSH, wsl.exe, atau docker exec untuk menjalankan LSP, DAP, Extension Host, file watcher, dan agen AI secara native di host atau container tujuan."],
+    ["Real-Time Multiplayer Live Share (CRDT + Hybrid WebRTC P2P): shared editing sessions, multi-cursor presence, follow-mode, shared read/write terminal streams, and collaborative AI diff review over direct WebRTC P2P or self-hostable signaling relay.", "Kolaborasi Real-Time Live Share (CRDT + WebRTC P2P Hybrid): sesi edit bersama, kehadiran multi-kursor, mode ikuti (follow-mode), stream terminal baca/tulis bersama, dan tinjauan diff AI kolaboratif lewat WebRTC P2P langsung atau relay self-host."],
+    ["VS Code Extension Host Parity &amp; Node-Level Sandboxing: vscode.authentication (OS Keychain + GitHub), scm, comments, debug providers, semantic tokens, environmentVariableCollection, plus per-extension Node module capability sandboxing (fs, child_process, net/http, os).", "Paritas Extension Host VS Code &amp; Sandboxing Level Node: vscode.authentication (Keychain OS + GitHub), scm, comments, provider debug, semantic tokens, environmentVariableCollection, serta sandboxing kapabilitas modul Node per ekstensi (fs, child_process, net/http, os)."],
+    ["Unified @codemirror/merge Diff Review &amp; Security Center: Side-by-Side and Unified diffs across Review Mode, Agent Arena, and GitHub PR Review (with direct PR commenting), Ed25519 + SHA-512 signed updates, Electron Fuses, and macOS/Windows signing readiness.", "Review Diff @codemirror/merge Terpadu &amp; Pusat Keamanan: diff Side-by-Side dan Unified di Review Mode, Agent Arena, dan GitHub PR Review (langsung kirim komentar PR), pembaruan bertanda tangan Ed25519 + SHA-512, Electron Fuses, dan kesiapan signing macOS/Windows."],
+    ["Built-in Dev Suite: 5-engine Database client with ER diagrams, .http API client, Docker &amp; .env editor, Jupyter notebooks, integrated dev browser (@browser loop), AI Ghost-Text autocomplete, and 8 WCAG AA designs in English &amp; Indonesian.", "Paket Dev Bawaan: klien Database 5 engine dengan diagram ER, klien API .http, Docker &amp; editor .env, notebook Jupyter, browser dev terintegrasi (loop @browser), autocomplete Ghost-Text AI, serta 8 desain WCAG AA dalam Bahasa Inggris &amp; Indonesia."],
   ];
   const BEHIND = [
-    ["Broader extension compatibility: extensions come from Open VSX, and some rely on APIs we don't support yet.", "Kompatibilitas ekstensi yang lebih luas: ekstensi berasal dari Open VSX, dan sebagian memerlukan API yang belum kami dukung."],
-    ["Full remote development: Remote SSH edits files and opens terminals today, while language servers still run locally.", "Remote development penuh: saat ini Remote SSH dapat mengedit berkas dan membuka terminal, sementara language server masih berjalan lokal."],
-    ["Real-time collaboration and development containers.", "Kolaborasi real-time dan development container."],
-    ["Code signing for the macOS and Windows installers.", "Tanda tangan kode (code signing) untuk installer macOS dan Windows."],
+    ["Broader extension compatibility: extensions come from Open VSX, and some niche VS Code APIs are still expanding.", "Kompatibilitas ekstensi yang lebih luas: ekstensi berasal dari Open VSX, dan sebagian kecil API khusus VS Code masih terus diperluas."],
+    ["Public notarized Apple Developer &amp; Windows EV certificates for zero-warning OS Gatekeeper / SmartScreen installs (CI signing hooks are ready).", "Sertifikat Apple Developer notarized &amp; Windows EV publik agar bebas peringatan Gatekeeper / SmartScreen (hook signing CI sudah siap)."],
   ];
   const li2 = (x, icon, color) => `<li><svg width="18" height="18" style="color:${color}" aria-hidden="true"><use href="#${icon}"/></svg><span>${T(...x)}</span></li>`;
   rerender.push(() => { $("#aheadList").innerHTML = AHEAD.map((x) => li2(x, "i-check", "var(--ok)")).join(""); $("#behindList").innerHTML = BEHIND.map((x) => li2(x, "i-dot", "var(--beak2)")).join(""); });
@@ -762,7 +761,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   const FAQ = [
     [["Is Alexel Studio free?", "Yes. It's open source, needs no account, and has no paid plan. AI agents use your own subscription or API key with each provider."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source, tanpa akun, dan tanpa paket berbayar. Agen AI menggunakan langganan atau API key Anda sendiri di masing-masing penyedia."]],
     [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Agents only receive table and column names, and only when you ask."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Agen hanya menerima nama tabel dan kolom, itu pun hanya ketika Anda memintanya."]],
-    [["Which AI agents are supported?", "Claude Code, Codex, Gemini CLI, Antigravity, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) with MCP servers, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Gemini CLI, Antigravity, agen apa pun yang mendukung ACP, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) lengkap dengan server MCP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
+    [["Which AI agents are supported?", "Claude Code, Codex, Antigravity, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) with MCP servers, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity, agen apa pun yang mendukung ACP, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) lengkap dengan server MCP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
     [["Can I install extensions?", "Yes, from Open VSX. Themes, language packs, tree views, webviews, tests, and debuggers run in the extension host; extensions that rely on unsupported APIs may only partly work."], ["Apakah saya bisa memasang ekstensi?", "Bisa, dari Open VSX. Tema, paket bahasa, tree view, webview, test, dan debugger berjalan di extension host; ekstensi yang memerlukan API yang belum didukung mungkin hanya berfungsi sebagian."]],
     [["Do I need Jupyter or Docker installed?", "Only for those features. Everything else works without them; notebooks still open and edit, and Alexel Studio shows how to install what's missing."], ["Apakah Jupyter atau Docker wajib dipasang?", "Hanya untuk fitur terkait. Tanpa keduanya, fitur lain tetap berjalan normal; notebook tetap dapat dibuka dan diedit, dan Alexel Studio akan menampilkan panduan pemasangan."]],
     [["Does it work offline?", "Yes. Everything runs locally except AI agents and the extension catalog."], ["Apakah bisa digunakan secara offline?", "Bisa. Semua fitur berjalan lokal, kecuali agen AI dan katalog ekstensi."]],

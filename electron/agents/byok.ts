@@ -309,6 +309,16 @@ export async function byokStatus(ctx: Ctx, cfg?: Record<string, unknown>): Promi
   };
 }
 
+export async function byokLogout(ctx: Ctx, cfg?: Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
+  killAllByok();
+  const { profile } = resolveByokProfileAndKey(ctx, cfg);
+  if (!profile.requiresKey) {
+    return { ok: true, message: `Sesi ${profile.name} ditutup (provider lokal tidak memakai API key).` };
+  }
+  setByokKey(ctx, profile.id, null);
+  return { ok: true, message: `API key untuk ${profile.name} telah dihapus.` };
+}
+
 const NON_CHAT_OPENAI_MODEL_RE = /^(text-embedding|embedding|whisper|tts-|dall-e|omni-moderation|moderation|babbage|davinci|gpt-image|sora)/i;
 const isOpenAiChatModel = (id: string) => {
   const base = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;

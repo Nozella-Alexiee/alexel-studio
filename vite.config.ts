@@ -14,6 +14,31 @@ export default defineConfig(() => ({
   build: {
     target: "chrome130",
     chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/") || id.includes("node_modules/scheduler/")) {
+            return "vendor-react";
+          }
+          if (
+            id.includes("node_modules/@codemirror/state/") ||
+            id.includes("node_modules/@codemirror/view/") ||
+            id.includes("node_modules/@codemirror/language/") ||
+            id.includes("node_modules/@codemirror/commands/") ||
+            id.includes("node_modules/@codemirror/search/") ||
+            id.includes("node_modules/@codemirror/autocomplete/") ||
+            id.includes("node_modules/@codemirror/lint/") ||
+            id.includes("node_modules/@lezer/common/") ||
+            id.includes("node_modules/@lezer/highlight/")
+          ) {
+            return "vendor-codemirror";
+          }
+          if (id.includes("node_modules/marked/") || id.includes("node_modules/dompurify/")) {
+            return "vendor-markdown";
+          }
+        },
+      },
+    },
   },
   test: {
     include: ["src/**/*.test.ts", "electron/**/*.test.ts"],

@@ -2,6 +2,7 @@
 // `at f (/p/a.js:1:2)`. Cmd/Ctrl+klik membuka berkas di baris itu (seperti terminal VS Code).
 
 import type { IBufferRange, ILink, Terminal } from "@xterm/xterm";
+import * as A from "../app/actions";
 import { api } from "../lib/ipc";
 import { join } from "../lib/paths";
 import { getState } from "../state/store";
@@ -100,7 +101,7 @@ export function registerLocationLinks(term: Terminal, cwdOf: () => string) {
             decorations: { underline: true, pointerCursor: true },
             activate(e) {
               if (!(e.metaKey || e.ctrlKey)) return;
-              void import("../app/actions").then((A) => A.openFile(abs, { line: l.line, col: l.col }));
+              void A.openFile(abs, { line: l.line, col: l.col });
             },
           };
         })

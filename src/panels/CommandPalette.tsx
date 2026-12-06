@@ -1,17 +1,19 @@
 // Satu kotak untuk semuanya. Awalan: (kosong) berkas · ">" perintah · ":" baris ·
 // "@" simbol · "!" Smart Run · "?" tanya Claude.
 
-import { CornerDownLeft, Hash, Play, SquareFunction, Terminal } from "lucide-react";
+import { CornerDownLeft, GitBranch, Hash, Play, SquareFunction, Terminal } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { keysOf, prettyKeys, runCommandSafely, visibleCommands } from "../app/commands";
+import { keysOf, openCallHierarchyAtCursor, prettyKeys, runCommandSafely, visibleCommands } from "../app/commands";
 import * as A from "../app/actions";
+import { sendToClaude } from "../claude/claude";
 import { runTarget } from "../app/run";
 import { FileIcon } from "../components/FileIcon";
 import { Highlighted } from "../components/ui";
 import * as docs from "../editor/documents";
 import { extractSymbols } from "../editor/symbols";
-import type { WorkspaceSymbol } from "../editor/lsp";
+import { workspaceSymbols, type WorkspaceSymbol } from "../editor/lsp";
+import { api } from "../lib/ipc";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { basename, join, relative } from "../lib/paths";
 import { activeTab, getState, isFileTab, setState, useStore } from "../state/store";
@@ -26,6 +28,7 @@ interface Item {
   positions?: number[];
   detail?: string;
   keys?: string;
+  action?: { title: string; icon: React.ReactNode; run: () => void };
   run: (side?: boolean) => void;
 }
 
@@ -67,18 +70,39 @@ export function CommandPalette() {
     if (!palette.open || prefix !== "#") return;
     let live = true;
     const t = setTimeout(async () => {
-      const { workspaceSymbols } = await import("../editor/lsp");
-      let found = await workspaceSymbols(query);
-      // Tanpa server bahasa: simbol dari berkas yang sedang terbuka.
-      if (!found.length)
-        found = docs.openDocs().flatMap((d) => extractSymbols(d.langId, docs.currentText(d.path) ?? "").map((x) => ({ name: x.name, kind: x.kind, path: d.path, line: x.line, col: 1 })));
-      if (live) setWsSyms(found);
-    }, 150);
+      // Query worker-isolated SQLite FTS5 + AST index alongside active LSP servers and merge.
+      const [indexed, lspFound] = await Promise.all([
+        root ? api.codebaseSymbols(root, query, 140).catch(() => []) : Promise.resolve([]),
+        workspaceSymbols(query).catch(() => []),
+      ]);
+      const seen = new Set<string>();
+      const merged: WorkspaceSymbol[] = [];
+      for (const s of indexed) {
+        const k = `${s.path}:${s.line}:${s.name}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        merged.push({ name: s.name, kind: s.kind, container: s.container, path: s.path, line: s.line, col: s.col || 1 });
+      }
+      for (const s of lspFound) {
+        const k = `${s.path}:${s.line}:${s.name}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        merged.push(s);
+      }
+      if (!merged.length) {
+        for (const d of docs.openDocs()) {
+          for (const x of extractSymbols(d.langId, docs.currentText(d.path) ?? "")) {
+            merged.push({ name: x.name, kind: x.kind, path: d.path, line: x.line, col: 1 });
+          }
+        }
+      }
+      if (live) setWsSyms(merged);
+    }, 90);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [palette.open, prefix, query]);
+  }, [palette.open, prefix, query, root]);
   const close = () => setState({ palette: { open: false, initial: "" } });
 
   const items: Item[] = useMemo(() => {
@@ -116,14 +140,22 @@ export function CommandPalette() {
     }
     if (prefix === "#") {
       const rootDir = root ?? "";
-      return fuzzyFilter(query, wsSyms, (x) => x.name, 120).map(({ item: x, positions }) => ({
-        key: `${x.path}:${x.line}:${x.name}`,
-        icon: <SquareFunction size={14} aria-hidden />,
-        label: x.name,
-        positions,
-        detail: `${x.kind} · ${x.path.startsWith(rootDir) ? x.path.slice(rootDir.length + 1) : x.path}:${x.line}`,
-        run: () => void A.openFile(x.path, { line: x.line, col: x.col }),
-      }));
+      return fuzzyFilter(query, wsSyms, (x) => `${x.name} ${x.container ?? ""}`, 120).map(({ item: x, positions }) => {
+        const relPath = rootDir && x.path.startsWith(rootDir) ? x.path.slice(rootDir.length + 1) : x.path;
+        return {
+          key: `${x.path}:${x.line}:${x.name}`,
+          icon: <SquareFunction size={14} aria-hidden />,
+          label: x.name,
+          positions: positions.filter((p) => p < x.name.length),
+          detail: `${x.kind}${x.container ? ` · ${x.container}` : ""} · ${relPath}:${x.line}`,
+          action: {
+            title: tl("Tampilkan Call Hierarchy"),
+            icon: <GitBranch size={12} aria-hidden />,
+            run: () => openCallHierarchyAtCursor(x.name, x.path),
+          },
+          run: (side?: boolean) => void A.openFile(x.path, { group: side ? 1 : undefined, line: x.line, col: x.col }),
+        };
+      });
     }
     if (prefix === "!") {
       return fuzzyFilter(query, s.runTargets, (t) => t.label, 50).map(({ item: t, positions }) => ({
@@ -137,7 +169,7 @@ export function CommandPalette() {
     }
     if (prefix === "?") {
       if (!query) return [];
-      return [{ key: "ask", icon: <ActiveAgentIcon size={15} />, label: `${tl("Tanya agen AI")}: ${query}`, detail: tl("dengan berkas aktif sebagai konteks"), run: () => void import("../claude/claude").then((m) => m.sendToClaude(query, { includeFile: s.settings.claudeIncludeFile })) }];
+      return [{ key: "ask", icon: <ActiveAgentIcon size={15} />, label: `${tl("Tanya agen AI")}: ${query}`, detail: tl("dengan berkas aktif sebagai konteks"), run: () => void sendToClaude(query, { includeFile: s.settings.claudeIncludeFile }) }];
     }
     // Berkas: tab terbuka dulu (urutan terbaru, tanpa tab virtual nozel:*), lalu seluruh project.
     const openIds = s.groups
@@ -251,6 +283,22 @@ export function CommandPalette() {
               {it.icon}
               <span className="pal-label">{it.positions ? <Highlighted text={it.label} positions={it.positions} /> : it.label}</span>
               {it.detail && <span className="pal-detail">{it.detail}</span>}
+              {it.action && (
+                <button
+                  type="button"
+                  className="pal-action"
+                  title={it.action.title}
+                  aria-label={it.action.title}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    close();
+                    it.action!.run();
+                  }}
+                >
+                  {it.action.icon}
+                </button>
+              )}
               {it.keys && <kbd className="kbd">{prettyKeys(it.keys)}</kbd>}
             </div>
           ))}

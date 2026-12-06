@@ -1,18 +1,21 @@
 import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GitBranch, Minus, MoreHorizontal, Plus, RefreshCw, Sparkles, Undo2 } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import * as G from "../app/gitOps";
+import { activeSessionTab, agentNow, ensureConsent, useAgentSessions } from "../claude/claude";
 import { layoutGraph, type GraphRow } from "../lib/gitGraph";
 import { openCommit } from "./CommitView";
 import { refreshHeads } from "../editor/documents";
 import { FileIcon, FolderIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
+import { InteractiveRebaseModal } from "../components/InteractiveRebaseModal";
 import { Empty, IconButton, Spinner } from "../components/ui";
+import { useRemote } from "../remote/RemotePanel";
 import { api, call, errMsg } from "../lib/ipc";
 import { basename, join } from "../lib/paths";
 import { timeAgo } from "../lib/format";
-import type { Commit, GitFile, GitOp, StashEntry } from "../lib/types";
-import { ask, confirmDialog, getState, toast, toastOnError, useLayout, useStore } from "../state/store";
+import type { Commit, GitFile, GitOp, GitStatus, StashEntry } from "../lib/types";
+import { ask, confirmDialog, getState, promptDialog, toast, toastOnError, useLayout, useStore } from "../state/store";
 import { prettyKeys, modKey } from "../lib/keys";
 import { tl } from "../i18n";
 
@@ -90,6 +93,8 @@ export function applyUnifiedDiff(base: string, diff: string): string | null {
   return out.join("\n") + (wantTrail ? "\n" : "");
 }
 
+const GitHubPanel = lazy(() => import("./GitHubPanel"));
+
 const MAX_RENDER = 300;
 let savedHistoryOpen = true;
 
@@ -107,6 +112,7 @@ export default function GitPanel() {
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [op, setOp] = useState<{ op: GitOp | null; conflicts: number }>({ op: null, conflicts: 0 });
   const [rev, setRev] = useState(0);
+  const [subTab, setSubTab] = useState<"changes" | "github">("changes");
   const [docVisible, setDocVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
 
   useEffect(() => {
@@ -123,7 +129,6 @@ export default function GitPanel() {
       setWriting(null);
       return;
     }
-    const { ensureConsent, agentNow, activeSessionTab, useAgentSessions } = await import("../claude/claude");
     if (!(await ensureConsent())) return;
     const C = await import("../app/commitMessage");
     const runId = `commit-${Date.now().toString(36)}`;
@@ -256,7 +261,81 @@ export default function GitPanel() {
     }
   };
 
-  if (!root) return <Empty title={tl("Buka folder dulu")} />;
+  const [rebaseOnto, setRebaseOnto] = useState<string | null>(null);
+  const remoteConns = useRemote((s) => s.conns);
+  const activeRemote = React.useMemo(() => {
+    const first = Object.entries(remoteConns).find(([, c]) => c?.root);
+    return first ? { target: first[0], root: first[1].root } : null;
+  }, [remoteConns]);
+  const [remoteGit, setRemoteGit] = useState<GitStatus | null>(null);
+  const [remoteDiff, setRemoteDiff] = useState<{ path: string; text: string } | null>(null);
+
+  useEffect(() => {
+    if (root || !activeRemote || !isPanelActive) {
+      setRemoteGit(null);
+      return;
+    }
+    let alive = true;
+    void api
+      .remoteGitStatus(activeRemote.target, activeRemote.root)
+      .then((st) => alive && setRemoteGit(st))
+      .catch(() => alive && setRemoteGit(null));
+    return () => {
+      alive = false;
+    };
+  }, [root, activeRemote, isPanelActive, rev]);
+
+  if (!root) {
+    if (activeRemote && remoteGit?.is_repo) {
+      return (
+        <div className="git-panel">
+          <div className="git-branch">
+            <span className="git-branch-btn">
+              <GitBranch size={14} />
+              <span>SSH: {remoteGit.branch || "HEAD"}</span>
+            </span>
+            <IconButton label={tl("Muat ulang")} onClick={() => setRev((n) => n + 1)}>
+              <RefreshCw size={14} />
+            </IconButton>
+          </div>
+          <div className="side-scroll">
+            <div className="git-section">
+              <div className="git-section-head">
+                <span>{tl("Perubahan Remote")}</span>
+                <span className="count-badge">{remoteGit.files.length}</span>
+              </div>
+              {remoteGit.files.length === 0 ? (
+                <div className="hint pad-x">{tl("Bersih. Tidak ada perubahan.")}</div>
+              ) : (
+                remoteGit.files.map((f) => (
+                  <button
+                    key={f.path}
+                    type="button"
+                    className="git-row"
+                    onClick={() =>
+                      void api
+                        .remoteGitDiff(activeRemote.target, activeRemote.root, f.path, f.staged)
+                        .then((text) => setRemoteDiff({ path: f.path, text: text || tl("(tidak ada diff)") }))
+                        .catch((e) => toast(errMsg(e), "error"))
+                    }
+                  >
+                    <span className="git-name">{f.path}</span>
+                    <span className="git-letter">{f.xy.trim() || "M"}</span>
+                  </button>
+                ))
+              )}
+              {remoteDiff && (
+                <pre className="hint pad-x" style={{ fontSize: 11, whiteSpace: "pre-wrap", maxHeight: 220, overflow: "auto" }}>
+                  {remoteDiff.path}{"\n"}{remoteDiff.text}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <Empty title={tl("Buka folder dulu")} />;
+  }
   if (!git) return <div className="pad"><Spinner /></div>;
   if (!git.is_repo) {
     return (
@@ -367,6 +446,20 @@ export default function GitPanel() {
       { label: "Fetch", run: () => void G.fetchAll().finally(bump) },
       { label: tl("Merge branch ke {branch}…", { branch: git.branch || "HEAD" }), run: () => void G.mergeBranch().finally(bump) },
       { label: tl("Rebase ke…"), run: () => void G.rebaseBranch().finally(bump) },
+      {
+        label: tl("Interactive Rebase…"),
+        disabled: !hasHead,
+        run: () =>
+          void promptDialog(tl("Interactive Rebase"), {
+            message: tl("Masukkan branch/ref dasar (mis. main atau HEAD~5):"),
+            defaultValue: "HEAD~5",
+            okLabel: tl("Lanjut"),
+          }).then((onto) => {
+            if (onto) setRebaseOnto(onto.trim());
+          }),
+      },
+      { separator: true, label: "" },
+      { label: tl("Buka Review Mode (Diff Branch)"), run: () => A.openReviewMode() },
       { separator: true, label: "" },
       { label: tl("Stash perubahan…"), disabled: !git.files.length, run: () => void G.stashChanges().finally(bump) },
       { label: tl("Terapkan stash terakhir (pop)"), disabled: !stashes.length, run: () => void G.popLatestStash().finally(bump) },
@@ -441,6 +534,25 @@ export default function GitPanel() {
 
   return (
     <div className="git-panel">
+      <div style={{ display: "flex", gap: 4, padding: "4px 8px 0" }}>
+        <button type="button" className={`chip ${subTab === "changes" ? "is-on" : ""}`} onClick={() => setSubTab("changes")}>
+          {tl("Git")}
+        </button>
+        <button type="button" className={`chip ${subTab === "github" ? "is-on" : ""}`} onClick={() => setSubTab("github")}>
+          GitHub
+        </button>
+        <button type="button" className="chip" onClick={() => A.openReviewMode()}>
+          {tl("Review")}
+        </button>
+      </div>
+      {subTab === "github" ? (
+        <div className="side-scroll">
+          <Suspense fallback={<div className="hint pad-x">{tl("Memuat GitHub…")}</div>}>
+            <GitHubPanel onOpenPrReview={(num, title, diffText) => A.openReviewMode(undefined, { number: num, title, diffText })} />
+          </Suspense>
+        </div>
+      ) : (
+        <>
       <div className="git-branch">
         <button className="btn btn-ghost git-branch-btn" onClick={(e) => void branchMenu(e)} aria-label={tl("Ganti branch")}>
           <GitBranch size={14} />
@@ -596,13 +708,26 @@ export default function GitPanel() {
           onRefresh={bump}
         />
       )}
+        </>
+      )}
+      {rebaseOnto && (
+        <InteractiveRebaseModal
+          repo={repo}
+          onto={rebaseOnto}
+          onClose={() => setRebaseOnto(null)}
+          onDone={() => {
+            bump();
+            void A.refreshGit();
+          }}
+        />
+      )}
     </div>
   );
 }
 
 const ROW_H = 24;
 const LANE_W = 12;
-const LANE_COLORS = ["var(--accent)", "var(--success)", "var(--warning)", "var(--info, var(--accent))", "var(--danger)"];
+const LANE_COLORS = ["var(--accent)", "var(--success)", "var(--warning)", "var(--accent)", "var(--danger)"];
 const laneX = (i: number) => LANE_W / 2 + i * LANE_W + 2;
 const laneColor = (i: number) => LANE_COLORS[i % LANE_COLORS.length];
 
@@ -630,7 +755,12 @@ function GraphCell({ row, width, head }: { row?: GraphRow; width: number; head: 
 }
 
 function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: boolean; onToggle: () => void; onRefresh: () => void }) {
-  const rows = React.useMemo(() => (open ? layoutGraph(log) : []), [log, open]);
+  const [filter, setFilter] = useState("");
+  const shown = React.useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? log.filter((c) => c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.refs.toLowerCase().includes(q)) : log;
+  }, [log, filter]);
+  const rows = React.useMemo(() => (open ? layoutGraph(shown) : []), [shown, open]);
   const width = Math.min(8, Math.max(1, ...rows.map((r) => r.width)));
   return (
     <section className="git-section">
@@ -639,27 +769,37 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
         <span>{tl("Riwayat")}</span>
       </button>
       {open && (
-        <ol className="git-log git-graph">
-          {log.map((c, i) => {
-            const refs = [...new Set(c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 ")))];
-            return (
-              <li key={`${c.sha}-${i}`}>
-                <button
-                  className="git-commit-row"
-                  title={`${c.short} · ${c.author}\n${c.subject}`}
-                  onClick={() => openCommit(c.sha, c.subject)}
-                  onContextMenu={(e) =>
-                    openMenu(e, [
-                      { label: tl("Lihat commit"), run: () => openCommit(c.sha, c.subject) },
-                      { label: tl("Cherry-pick"), run: () => void G.cherryPick(c.sha, c.subject).finally(onRefresh) },
-                      { label: tl("Revert"), run: () => void G.revertCommit(c.sha, c.subject).finally(onRefresh) },
-                      { label: tl("Branch dari sini…"), run: () => void G.createBranch(c.sha).finally(onRefresh) },
-                      { label: tl("Tag di sini…"), run: () => void G.createTag(c.sha).finally(onRefresh) },
-                      { label: tl("Salin sha"), run: () => void navigator.clipboard.writeText(c.sha) },
-                    ])
-                  }
-                >
-                  <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !log.some((x) => /HEAD/.test(x.refs)))} />
+        <>
+          <div style={{ padding: "4px 8px" }}>
+            <input
+              className="input"
+              aria-label={tl("Filter riwayat commit")}
+              placeholder={tl("Filter pesan, author, atau branch…")}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </div>
+          <ol className="git-log git-graph">
+            {shown.map((c, i) => {
+              const refs = [...new Set(c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 ")))];
+              return (
+                <li key={`${c.sha}-${i}`}>
+                  <button
+                    className="git-commit-row"
+                    title={`${c.short} · ${c.author}\n${c.subject}`}
+                    onClick={() => openCommit(c.sha, c.subject)}
+                    onContextMenu={(e) =>
+                      openMenu(e, [
+                        { label: tl("Lihat commit"), run: () => openCommit(c.sha, c.subject) },
+                        { label: tl("Cherry-pick"), run: () => void G.cherryPick(c.sha, c.subject).finally(onRefresh) },
+                        { label: tl("Revert"), run: () => void G.revertCommit(c.sha, c.subject).finally(onRefresh) },
+                        { label: tl("Branch dari sini…"), run: () => void G.createBranch(c.sha).finally(onRefresh) },
+                        { label: tl("Tag di sini…"), run: () => void G.createTag(c.sha).finally(onRefresh) },
+                        { label: tl("Salin sha"), run: () => void navigator.clipboard.writeText(c.sha) },
+                      ])
+                    }
+                  >
+                    <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !shown.some((x) => /HEAD/.test(x.refs)))} />
                   {refs.map((r, ri) => (
                     <span key={`${r}-${ri}`} className="git-ref">{r}</span>
                   ))}
@@ -670,6 +810,7 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
             );
           })}
         </ol>
+        </>
       )}
     </section>
   );

@@ -1,0 +1,430 @@
+import { CheckCircle2, FolderCheck, KeyRound, Lock, RefreshCw, Server, Shield, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { checkFolderTrust, trustFolders } from "../app/workspaceTrust";
+import * as A from "../app/actions";
+import { useFocusTrap } from "../components/Overlays";
+import { tl } from "../i18n";
+import { api, errMsg, pickFolder, type SecurityAuditEntry, type SecurityStatus } from "../lib/ipc";
+import { getState, setState, toast, useStore } from "../state/store";
+
+type TabId = "workspace" | "extensions" | "mcp" | "audit";
+
+export function SecurityCenter() {
+  const open = useStore((s) => s.securityCenterOpen);
+  const root = useStore((s) => s.root);
+  const restricted = useStore((s) => s.restricted);
+  const trustedFolders = useStore((s) => s.settings.trustedFolders);
+  const trustedExts = useStore((s) => s.settings.trustedExts);
+
+  const [tab, setTab] = useState<TabId>("workspace");
+  const [status, setStatus] = useState<SecurityStatus | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [auditFilter, setAuditFilter] = useState<"all" | SecurityAuditEntry["category"]>("all");
+  const box = useRef<HTMLDivElement>(null);
+
+  const close = useCallback(() => setState({ securityCenterOpen: false }), []);
+  useFocusTrap(box, close, open);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      await api.storeSave("settings", JSON.stringify(getState().settings)).catch(() => {});
+      const data = await api.securityStatus(getState().root);
+      setStatus(data);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open, refresh]);
+
+  if (!open) return null;
+
+  const isTrustedRoot = !!root && trustedFolders.some((f) => root === f || root.startsWith(f + "/") || root.startsWith(f + "\\"));
+
+  const addTrustedFolder = async () => {
+    const picked = await pickFolder();
+    if (!picked) return;
+    trustFolders([picked]);
+    await refresh();
+  };
+
+  const revokeTrustedFolder = async (folder: string) => {
+    const next = trustedFolders.filter((f) => f !== folder);
+    A.updateSettings({ trustedFolders: next });
+    if (root && !next.some((f) => root === f || root.startsWith(f + "/") || root.startsWith(f + "\\"))) {
+      setState({ restricted: true });
+      void checkFolderTrust([root]).catch(() => {});
+    }
+    await api.securityAuditRecord({ category: "trust", action: "revoke_workspace", target: folder, decision: "revoked" }).catch(() => {});
+    await refresh();
+  };
+
+  const toggleExtensionTrust = async (extId: string, grant: boolean) => {
+    const next = grant
+      ? [...trustedExts, ...(trustedExts.includes(extId) ? [] : [extId])]
+      : trustedExts.filter((id) => id.toLowerCase() !== extId.toLowerCase());
+    A.updateSettings({ trustedExts: next });
+    await api.securityAuditRecord({
+      category: "extension",
+      action: grant ? "grant_extension_trust" : "revoke_extension_trust",
+      target: extId,
+      decision: grant ? "allowed" : "revoked",
+    }).catch(() => {});
+    await refresh();
+  };
+
+  const toggleMcpEnabled = async (scope: "global" | "project", index: number) => {
+    if (!status) return;
+    try {
+      const list = [...(scope === "global" ? status.mcp.global : status.mcp.project)];
+      const cur = list[index];
+      if (!cur) return;
+      list[index] = { ...cur, enabled: !cur.enabled };
+      if (scope === "global") await api.mcpSaveGlobal(list);
+      else if (root) await api.mcpSaveProject(root, list);
+      await refresh();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const moveMcpScope = async (from: "global" | "project", index: number) => {
+    if (!status || !root || !isTrustedRoot) {
+      toast(tl("Workspace aktif harus dipercaya untuk mengubah cakupan MCP proyek."), "error");
+      return;
+    }
+    try {
+      const globalList = [...status.mcp.global];
+      const projectList = [...status.mcp.project];
+      let movedId = "mcp";
+      if (from === "global") {
+        const [item] = globalList.splice(index, 1);
+        if (!item) return;
+        movedId = String(item.id ?? "mcp");
+        projectList.push({ ...item, scope: "project" });
+      } else {
+        const [item] = projectList.splice(index, 1);
+        if (!item) return;
+        movedId = String(item.id ?? "mcp");
+        globalList.push({ ...item, scope: "global" });
+      }
+      await api.mcpSaveGlobal(globalList);
+      await api.mcpSaveProject(root, projectList);
+      await api.securityAuditRecord({
+        category: "mcp",
+        action: "move_mcp_scope",
+        target: movedId,
+        decision: "allowed",
+        detail: from === "global" ? "global -> project" : "project -> global",
+      }).catch(() => {});
+      await refresh();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const clearAudit = async () => {
+    try {
+      await api.securityAuditClear();
+      await refresh();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const extraTrustedExts = trustedExts.filter((id) => !(status?.installedCodeExts ?? []).some((e) => e.id.toLowerCase() === id.toLowerCase()));
+  const filteredAudit = (status?.auditLog ?? []).filter((e) => auditFilter === "all" || e.category === auditFilter);
+
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dialog security-dialog" role="dialog" aria-modal="true" aria-labelledby="sec-title" ref={box}>
+        <div className="security-head">
+          <h2 id="sec-title" className="dialog-title">
+            <ShieldCheck size={16} aria-hidden />
+            {tl("Pusat Keamanan & Kepercayaan")}
+          </h2>
+          <div className="security-head-actions">
+            <button type="button" className="icon-btn" onClick={() => void refresh()} aria-label={tl("Muat ulang")} title={tl("Muat ulang")} disabled={loading}>
+              <RefreshCw size={14} className={loading ? "spin" : ""} aria-hidden />
+            </button>
+            <button type="button" className="icon-btn" onClick={close} aria-label={tl("Tutup")} title={tl("Tutup")}>
+              <X size={15} aria-hidden />
+            </button>
+          </div>
+        </div>
+
+        <div className="security-tabs" role="tablist" aria-label={tl("Kategori keamanan")}>
+          <button type="button" role="tab" aria-selected={tab === "workspace"} className={`security-tab ${tab === "workspace" ? "is-active" : ""}`} onClick={() => setTab("workspace")}>
+            <FolderCheck size={13} aria-hidden /> {tl("Workspace")} ({trustedFolders.length})
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "extensions"} className={`security-tab ${tab === "extensions" ? "is-active" : ""}`} onClick={() => setTab("extensions")}>
+            <Shield size={13} aria-hidden /> {tl("Ekstensi")} ({trustedExts.length})
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "mcp"} className={`security-tab ${tab === "mcp" ? "is-active" : ""}`} onClick={() => setTab("mcp")}>
+            <Server size={13} aria-hidden /> {tl("Server MCP")} ({(status?.mcp.global.length ?? 0) + (status?.mcp.project.length ?? 0)})
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "audit"} className={`security-tab ${tab === "audit" ? "is-active" : ""}`} onClick={() => setTab("audit")}>
+            <Lock size={13} aria-hidden /> {tl("Integritas & Audit")}
+          </button>
+        </div>
+
+        <div className="security-body">
+          {tab === "workspace" && (
+            <div className="security-pane">
+              <div className="security-card">
+                <div className="security-card-row">
+                  <div>
+                    <div className="security-label">{tl("Workspace aktif")}</div>
+                    <div className="mono security-path">{root ?? tl("Belum ada folder terbuka")}</div>
+                  </div>
+                  {root && (
+                    <span className={`security-badge ${restricted ? "is-warn" : isTrustedRoot ? "is-ok" : ""}`}>
+                      {restricted ? <ShieldAlert size={12} aria-hidden /> : <CheckCircle2 size={12} aria-hidden />}
+                      {restricted ? tl("Mode terbatas") : isTrustedRoot ? tl("Dipercaya") : tl("Aman (tanpa skrip otomatis)")}
+                    </span>
+                  )}
+                </div>
+                {root && !isTrustedRoot && (
+                  <div className="security-card-actions">
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => { trustFolders([root]); void refresh(); }}>
+                      {tl("Percayai workspace ini")}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="security-toolbar">
+                <span className="hint">{tl("Folder terpercaya mengizinkan task folder, server MCP proyek, dan ekstensi berkode.")}</span>
+                <button type="button" className="btn btn-sm" onClick={() => void addTrustedFolder()}>
+                  {tl("+ Percayai Folder…")}
+                </button>
+              </div>
+
+              <div className="security-list">
+                {trustedFolders.length === 0 ? (
+                  <p className="hint">{tl("Belum ada folder terpercaya.")}</p>
+                ) : (
+                  trustedFolders.map((folder) => (
+                    <div key={folder} className="security-row">
+                      <span className="mono security-path">{folder}</span>
+                      <button type="button" className="btn btn-sm" onClick={() => void revokeTrustedFolder(folder)}>
+                        {tl("Cabut")}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "extensions" && (
+            <div className="security-pane">
+              <p className="hint">{tl("Ekstensi berkode berjalan di proses host terisolasi dan memerlukan kepercayaan eksplisit sebelum diaktifkan.")}</p>
+              <div className="security-list">
+                {(status?.installedCodeExts ?? []).map((ext) => {
+                  const granted = trustedExts.some((id) => id.toLowerCase() === ext.id.toLowerCase());
+                  return (
+                    <div key={ext.id} className="security-row">
+                      <div>
+                        <div className="security-label">
+                          {ext.name} <span className="hint mono">v{ext.version}</span>
+                        </div>
+                        <div className="hint mono">{ext.id}</div>
+                      </div>
+                      <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                        {granted &&
+                          (["filesystem", "network", "terminal", "env"] as const).map((cap) => {
+                            const caps = ext.capabilities ?? ["filesystem", "network", "terminal", "env"];
+                            const hasCap = caps.includes(cap);
+                            const label = cap === "filesystem" ? "FS" : cap === "network" ? "Net" : cap === "terminal" ? "Term" : "Env";
+                            return (
+                              <button
+                                key={cap}
+                                type="button"
+                                className={`chip ${hasCap ? "is-on" : ""}`}
+                                title={`${cap}: ${hasCap ? tl("diizinkan") : tl("diblokir")}`}
+                                onClick={async () => {
+                                  const nextCaps = hasCap ? caps.filter((c) => c !== cap) : [...caps, cap];
+                                  const curMap = getState().settings.extCapabilities ?? {};
+                                  const nextMap = { ...curMap, [ext.id.toLowerCase()]: nextCaps };
+                                  setState((s) => ({ settings: { ...s.settings, extCapabilities: nextMap } }));
+                                  await api.storeSave("settings", JSON.stringify(getState().settings));
+                                  await api.exthostUpdateCapabilities(ext.id, nextMap, cap, !hasCap).catch(() => {});
+                                  await refresh();
+                                }}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        <button type="button" className={`btn btn-sm ${granted ? "" : "btn-primary"}`} onClick={() => void toggleExtensionTrust(ext.id, !granted)}>
+                          {granted ? tl("Cabut kepercayaan") : tl("Percayai")}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {extraTrustedExts.map((id) => (
+                  <div key={id} className="security-row">
+                    <div>
+                      <div className="security-label mono">{id}</div>
+                      <div className="hint">{tl("Dipercaya di pengaturan (belum terpasang)")}</div>
+                    </div>
+                    <button type="button" className="btn btn-sm" onClick={() => void toggleExtensionTrust(id, false)}>
+                      {tl("Cabut kepercayaan")}
+                    </button>
+                  </div>
+                ))}
+                {(status?.installedCodeExts.length ?? 0) === 0 && extraTrustedExts.length === 0 && (
+                  <p className="hint">{tl("Tidak ada ekstensi berkode yang terpasang atau dipercaya.")}</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "mcp" && (
+            <div className="security-pane">
+              {status?.mcp.projectHasFile && !status.mcp.projectTrusted && (
+                <div className="security-banner">
+                  <ShieldAlert size={14} aria-hidden />
+                  <span>{tl("Konfigurasi .alexel/mcp.json di workspace ini diblokir karena folder belum dipercaya.")}</span>
+                </div>
+              )}
+
+              <div className="security-subtitle">{tl("Cakupan Global (userData/mcp.json)")}</div>
+              <div className="security-list">
+                {(status?.mcp.global ?? []).length === 0 ? (
+                  <p className="hint">{tl("Belum ada server MCP global.")}</p>
+                ) : (
+                  status!.mcp.global.map((srv, idx) => (
+                    <div key={`g-${String(srv.id ?? idx)}`} className="security-row">
+                      <div>
+                        <div className="security-label">{String(srv.name || srv.id || "MCP")}</div>
+                        <div className="hint mono">{String(srv.transport ?? "stdio")} · {String(srv.command ?? srv.url ?? "")}</div>
+                      </div>
+                      <div className="security-row-actions">
+                        {root && isTrustedRoot && (
+                          <button type="button" className="btn btn-sm" onClick={() => void moveMcpScope("global", idx)}>
+                            {tl("Pindah ke Proyek")}
+                          </button>
+                        )}
+                        <button type="button" className={`btn btn-sm ${srv.enabled !== false ? "btn-primary" : ""}`} onClick={() => void toggleMcpEnabled("global", idx)}>
+                          {srv.enabled !== false ? tl("Aktif") : tl("Nonaktif")}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="security-subtitle">{tl("Cakupan Proyek (.alexel/mcp.json)")}</div>
+              <div className="security-list">
+                {(status?.mcp.project ?? []).length === 0 ? (
+                  <p className="hint">{tl("Tidak ada server MCP proyek aktif.")}</p>
+                ) : (
+                  status!.mcp.project.map((srv, idx) => (
+                    <div key={`p-${String(srv.id ?? idx)}`} className="security-row">
+                      <div>
+                        <div className="security-label">{String(srv.name || srv.id || "MCP")}</div>
+                        <div className="hint mono">{String(srv.transport ?? "stdio")} · {String(srv.command ?? srv.url ?? "")}</div>
+                      </div>
+                      <div className="security-row-actions">
+                        <button type="button" className="btn btn-sm" onClick={() => void moveMcpScope("project", idx)}>
+                          {tl("Pindah ke Global")}
+                        </button>
+                        <button type="button" className={`btn btn-sm ${srv.enabled !== false ? "btn-primary" : ""}`} onClick={() => void toggleMcpEnabled("project", idx)}>
+                          {srv.enabled !== false ? tl("Aktif") : tl("Nonaktif")}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "audit" && (
+            <div className="security-pane">
+              <div className="security-grid">
+                <div className="security-card">
+                  <div className="security-label">
+                    <ShieldCheck size={13} aria-hidden /> {tl("Tanda tangan pembaruan")}
+                  </div>
+                  <div className="hint">
+                    {tl("Integritas biner: SHA-512 aktif")} ·{" "}
+                    {status?.updater.ed25519Configured
+                      ? tl("Ed25519 aktif ({fp})", { fp: status.updater.pubKeyFingerprint ?? "" })
+                      : tl("Ed25519 opsional (ALEXEL_UPDATE_PUBKEY belum diset)")}
+                  </div>
+                </div>
+                <div className="security-card">
+                  <div className="security-label">
+                    <KeyRound size={13} aria-hidden /> {tl("Keychain OS (safeStorage)")}
+                  </div>
+                  <div className="hint">
+                    {status?.keychain.persistent ? tl("Enkripsi OS permanen aktif") : tl("Penyimpanan sesi sementara (enkripsi OS tidak tersedia)")} ·{" "}
+                    {tl("{n} rahasia tersimpan", { n: status?.keychain.count ?? 0 })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="security-toolbar" style={{ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: 8 }}>
+                <select
+                  className="input select"
+                  style={{ width: "auto", minWidth: 160, flex: "0 1 auto" }}
+                  aria-label={tl("Filter kategori audit")}
+                  value={auditFilter}
+                  onChange={(e) => setAuditFilter(e.target.value as "all" | SecurityAuditEntry["category"])}
+                >
+                  <option value="all">{tl("Semua kategori")}</option>
+                  <option value="trust">{tl("Workspace")}</option>
+                  <option value="extension">{tl("Ekstensi")}</option>
+                  <option value="mcp">MCP</option>
+                  <option value="agent">{tl("Agen AI")}</option>
+                  <option value="updater">{tl("Updater")}</option>
+                  <option value="secret">{tl("Rahasia")}</option>
+                </select>
+                <button type="button" className="btn btn-sm" onClick={() => void clearAudit()} disabled={!filteredAudit.length}>
+                  <Trash2 size={12} aria-hidden /> {tl("Bersihkan log")}
+                </button>
+              </div>
+
+              <div className="security-list">
+                {filteredAudit.length === 0 ? (
+                  <p className="hint">{tl("Belum ada catatan audit izin.")}</p>
+                ) : (
+                  filteredAudit.map((entry) => (
+                    <div key={entry.id} className="security-row">
+                      <div>
+                        <div className="security-label">
+                          <span className="mono">{entry.category}</span> · {entry.action}
+                        </div>
+                        <div className="hint mono">
+                          {entry.target}
+                          {entry.detail ? ` — ${entry.detail}` : ""}
+                        </div>
+                      </div>
+                      <div className="security-row-actions">
+                        <span className={`security-badge ${entry.decision === "denied" || entry.decision === "revoked" ? "is-warn" : entry.decision === "allowed" ? "is-ok" : ""}`}>
+                          {entry.decision}
+                        </span>
+                        <span className="hint mono">{new Date(entry.ts).toLocaleTimeString()}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default SecurityCenter;

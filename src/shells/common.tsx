@@ -1,6 +1,7 @@
-import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, Sparkles } from "lucide-react";
+import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { ActiveAgentIcon, useActiveAgentIdentity } from "../components/AgentIcon";
-import { DebugToolbar } from "../components/DebugToolbar";
+import { trustCurrentWorkspace } from "../app/workspaceTrust";
+import { useDebug } from "../debug/state";
 import { agentInfo } from "../agents/registry";
 import { useAgentSessions } from "../claude/claude";
 import React, { Suspense, lazy, useEffect, useState } from "react";
@@ -33,6 +34,17 @@ const RemotePanel = lazy(() => import("../remote/RemotePanel"));
 const OutlinePanel = lazy(() => import("../panels/OutlinePanel"));
 const RunView = lazy(() => import("../panels/RunView"));
 const TodoSide = lazy(() => import("../panels/BottomPanels").then((m) => ({ default: m.TodoPanel })));
+const DebugToolbar = lazy(() => import("../components/DebugToolbar").then((m) => ({ default: m.DebugToolbar })));
+
+function LazyDebugToolbar() {
+  const active = useDebug((s) => s.status !== "idle" && s.status !== "stopped");
+  if (!active) return null;
+  return (
+    <Suspense fallback={null}>
+      <DebugToolbar />
+    </Suspense>
+  );
+}
 
 export const Loading = () => (
   <div className="pad">
@@ -47,7 +59,7 @@ export function EditorGroups({ tabs = true, breadcrumb = true }: { tabs?: boolea
   const [split, setSplit] = useState(50);
   return (
     <div className="editor-groups" style={{ gridTemplateColumns: count > 1 ? `${split}% 4px minmax(0,1fr)` : "minmax(0,1fr)" }}>
-      <DebugToolbar />
+      <LazyDebugToolbar />
       {Array.from({ length: count }, (_, g) => (
         <React.Fragment key={g}>
           {g === 1 && <Resizer axis="x" value={split} min={20} max={80} onChange={(v) => setSplit(v)} className="group-resizer" />}
@@ -325,9 +337,13 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
         </button>
       )}
       <ExtStatusItems side="left" />
-      {restricted && (
-        <button className="status-item tone-warning-fg" onClick={() => void import("../app/workspaceTrust").then((t) => t.trustCurrentWorkspace())} title={tl("Folder belum dipercaya: ekstensi berkode dan task folder tidak dijalankan. Klik untuk mempercayai.")}>
+      {restricted ? (
+        <button className="status-item tone-warning-fg" onClick={trustCurrentWorkspace} title={tl("Folder belum dipercaya: ekstensi berkode dan task folder tidak dijalankan. Klik untuk mempercayai.")}>
           <ShieldAlert size={12} aria-hidden /> {tl("Mode terbatas")}
+        </button>
+      ) : (
+        <button className="status-item sb-secondary" onClick={A.openSecurityCenter} title={tl("Pusat Keamanan & Kepercayaan")}>
+          <ShieldCheck size={12} aria-hidden />
         </button>
       )}
       <span className="spacer" />

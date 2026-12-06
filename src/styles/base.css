@@ -471,9 +471,8 @@ textarea.input {
 }
 .demo-ribbon {
   position: fixed;
-  top: calc(var(--titlebar-h) + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 30px;
+  right: 14px;
   z-index: 50;
   display: inline-flex;
   align-items: center;

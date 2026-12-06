@@ -64,6 +64,10 @@ export interface Settings {
   agentPrefs: Record<string, { model?: string; effort?: string; mode?: string }>;
   /** Perintah untuk "Agen ACP" kustom, mis. "my-agent --acp". */
   acpCommand: string;
+  /** Peta izin kapabilitas per ekstensi (filesystem, network, terminal, env). */
+  extCapabilities?: Record<string, ("filesystem" | "network" | "terminal" | "env")[]>;
+  /** Toggle auto-inject Project Memory per workspace root (bawaan: aktif bila workspace dipercaya). */
+  memoryAutoInject?: Record<string, boolean>;
   /** Shortcut buatan pengguna: id perintah → kombinasi ("" = dilepas). */
   keybindings: Record<string, string>;
   /** Tampilkan RAM & CPU aplikasi di status bar. */
@@ -134,6 +138,8 @@ export const DEFAULT_SETTINGS: Settings = {
   agent: "claude",
   agentPrefs: {},
   acpCommand: "",
+  memoryAutoInject: {},
+  extCapabilities: {},
   keybindings: {},
   showResources: false,
   updateCheck: true,
@@ -183,7 +189,7 @@ export const DEFAULT_LAYOUTS: Record<DesignId, Layout> = {
   kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
 };
 
-export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser";
+export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser" | "arena" | "review";
 /** Tab yang mewakili berkas di disk (bukan halaman khusus). */
 export const isFileTab = (k: TabKind) => k === "text" || k === "image" || k === "pdf" || k === "binary";
 
@@ -291,6 +297,7 @@ export interface DialogRequest {
   danger?: boolean;
   defaultValue?: string;
   placeholder?: string;
+  password?: boolean;
   validate?: (v: string) => string | null;
   choices?: { id: string; label: string; danger?: boolean }[];
   resolve: (v: string | boolean | null) => void;
@@ -406,12 +413,16 @@ interface State {
   toasts: Toast[];
   dialog: DialogRequest | null;
   snapshotOpen: boolean;
+  securityCenterOpen: boolean;
+  liveShareOpen: boolean;
   historyFor: string | null;
   compare: CompareRequest | null;
   penguinFlash: { mood: PenguinMood; until: number } | null;
   /** Claude inline (⌘K) sedang menulis perubahan. */
   inlineClaudeBusy: boolean;
   penguinTip: number;
+  prReview: { number: number; title: string; diffText: string; repo?: string } | null;
+  callHierarchy: { symbol: string; filePath?: string | null; direction?: "incoming" | "outgoing" } | null;
 }
 
 export const useStore = create<State>(() => ({
@@ -466,11 +477,15 @@ export const useStore = create<State>(() => ({
   toasts: [],
   dialog: null,
   snapshotOpen: false,
+  securityCenterOpen: false,
+  liveShareOpen: false,
   historyFor: null,
   compare: null,
   penguinFlash: null,
   inlineClaudeBusy: false,
   penguinTip: 0,
+  prReview: null,
+  callHierarchy: null,
 }));
 
 export const getState = useStore.getState;
@@ -478,10 +493,15 @@ export const setState = useStore.setState;
 
 export const useLayout = () => useStore((s) => s.layouts[s.settings.design]);
 
+let layoutPersistHook: (() => void) | null = null;
+export function setLayoutPersistHook(fn: () => void) {
+  layoutPersistHook = fn;
+}
+
 export function setLayout(patch: Partial<Layout>) {
   setState((s) => ({ layouts: { ...s.layouts, [s.settings.design]: { ...s.layouts[s.settings.design], ...patch } } }));
   // Lebar sidebar/panel yang digeser disimpan per desain (persistSession ditunda sendiri).
-  void import("../app/persist").then((m) => m.persistSession()).catch(() => {});
+  layoutPersistHook?.();
 }
 
 export function currentLayout(): Layout {
@@ -547,7 +567,7 @@ export async function confirmDialog(title: string, message: string, okLabel = tl
   return (await ask({ kind: "confirm", title, message, okLabel, danger })) === true;
 }
 
-export async function promptDialog(title: string, opts: { message?: string; defaultValue?: string; placeholder?: string; okLabel?: string; validate?: (v: string) => string | null } = {}): Promise<string | null> {
+export async function promptDialog(title: string, opts: { message?: string; defaultValue?: string; placeholder?: string; password?: boolean; okLabel?: string; validate?: (v: string) => string | null } = {}): Promise<string | null> {
   const r = await ask({ kind: "prompt", title, ...opts });
   return typeof r === "string" ? r : null;
 }

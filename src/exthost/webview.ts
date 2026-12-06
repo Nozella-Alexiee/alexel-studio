@@ -1,9 +1,10 @@
 // Webview dari ekstensi: tab editor berisi iframe ber-sandbox (nozelweb://), pesan dua arah dengan host.
 
 import { create } from "zustand";
+import * as A from "../app/actions";
 import { bridge } from "../lib/ipc";
 import { getState, setState, useStore } from "../state/store";
-import { hostNotify } from "./client";
+import { hostNotify, notifyConfig } from "./client";
 import { colorFor, paletteFromDocument, vscodeThemeVars } from "./vscodeTheme";
 
 export const WEBVIEW_PREFIX = "nozel:webview:";
@@ -118,7 +119,7 @@ export function openWebviewTab(id: number, title: string, viewType: string, owne
   useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host } } }));
   const tid = webviewTabId(id);
   setState((s) => ({ tabs: { ...s.tabs, [tid]: { id: tid, name: title, kind: "webview", dirty: false, lang: "", preview: "code" } } }));
-  void import("../app/actions").then((A) => A.showTab(tid, column === -2 || column === 2 ? 1 : getState().focusedGroup));
+  A.showTab(tid, column === -2 || column === 2 ? 1 : getState().focusedGroup);
 }
 
 export function closeWebviewTab(id: number) {
@@ -133,7 +134,7 @@ export function closeWebviewTab(id: number) {
   loaded.delete(id);
   queue.delete(id);
   extraVars.delete(id);
-  void import("../app/actions").then((A) => A.closeTabEverywhere(tid));
+  A.closeTabEverywhere(tid);
 }
 
 /** Iframe panel ini sudah selesai dimuat (dipakai uji). */
@@ -148,6 +149,6 @@ useStore.subscribe((st) => {
   themeKey = k;
   requestAnimationFrame(() => requestAnimationFrame(() => {
     for (const id of frames.keys()) sendTheme(id);
-    void import("./client").then((c) => c.notifyConfig());
+    notifyConfig();
   }));
 });

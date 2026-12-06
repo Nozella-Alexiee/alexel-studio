@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0
+
+Major hybrid local-first + optional cloud architecture release across 6 core pillars:
+
+- **Phase 1 — Modular Core, Unified `@codemirror/merge` Diff Review & Signing Readiness**: Automated i18n parity & stale-agent quality gate (`src/i18n/i18n.test.ts`), modular component CSS & Claude helpers, unified `<CodeDiffView />` (Unified & Side-by-Side) across Review Mode, Agent Arena, and GitHub PR Review with direct `gh_pr_comment` posting, plus `build/entitlements.mac.plist` and conditional macOS/Windows CI signing hooks.
+- **Phase 2 — Worker-Isolated AST + Hybrid Codebase Intelligence**: Dedicated `utilityProcess` indexer (`codebaseWorker.cjs`), persistent SQLite FTS5 + AST symbol/call-graph store with live `@parcel/watcher` incremental updates, Hybrid Local (Ollama `nomic-embed-text` / ONNX) & BYOK (OpenAI / Voyage / Gemini) embeddings with automatic BM25+AST fallback, `Cmd+T` Workspace Symbols, and Call Hierarchy tree (`Shift+Alt+H`).
+- **Phase 3 — Autonomous Multi-Agent Orchestrator v2 & Full MCP**: Background Git Worktree runs with automated **Test-Gate** verification (`Vitest`, `Jest`, `Pytest`, `Go`, `Cargo`) before proposing merge to main, full MCP protocol support (`tools`, `resources`, `prompts`), and built-in Alexel Studio MCP server (in-process + loopback HTTP JSON-RPC 2.0) exposing live LSP diagnostics, AST call graphs, and test runner output.
+- **Phase 4 — True Remote Server Architecture (SSH / WSL / Devcontainer v4)**: Multiplexed remote Node daemon deployed over SSH, `wsl.exe`, or `docker exec` supporting remote FS, file watching (`@parcel/watcher` / `fs.watch`), and concurrent remote LSP, DAP, Extension Host, and AI agent channels.
+- **Phase 5 — VS Code Extension Host Parity & True Sandboxing**: Implemented `vscode.authentication` (OS Keychain + GitHub + custom providers), `vscode.scm`, `vscode.comments`, `vscode.debug` providers/breakpoints/sessions, semantic tokens, `context.environmentVariableCollection`, and Node-level module capability sandboxing (`fs`, `fs/promises`, `child_process`, `net`/`http`/`https`/`dns`, `os`) per extension ID.
+- **Phase 6 — Real-Time Multiplayer Collaboration (CRDT Live Share)**: Shared editing sessions with multi-cursor presence, follow-mode, shared read/write terminal streams, and collaborative AI diff review over Hybrid WebRTC P2P DataChannel + self-hostable WebSocket signaling relay.
+
 ## 2.1.0
 
 Live multi-agent model discovery, model-aware effort validation, and conflict-free CLI arguments across all 6 AI agents.

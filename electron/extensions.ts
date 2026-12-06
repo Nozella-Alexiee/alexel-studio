@@ -3,14 +3,14 @@
 // oleh extension host (exthost/) setelah pemakai mempercayainya.
 // (Server bahasa pilihan di managedServers.ts di-pin SHA-256.)
 
-import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { unzipSync, type UnzipFileFilter } from "fflate";
 import { parseJsonc } from "./jsonc";
 import { classifyManifest, type Compatibility } from "./extCompat";
-import { childEnv, type Ctx } from "./util";
+import { type Ctx } from "./util";
+import { forkIpcWorker } from "./worker";
 
 const API = "https://open-vsx.org/api";
 // Ekstensi AI resmi (Claude Code, Codex) membawa biner CLI sendiri: ratusan MB.
@@ -292,17 +292,18 @@ async function extractCodeOffThread(buf: Uint8Array, dest: string): Promise<void
   fs.writeFileSync(tmp, buf);
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = fork(script, [tmp, dest], { env: childEnv({ ELECTRON_RUN_AS_NODE: "1" }), stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true });
+      const child = forkIpcWorker(script, [tmp, dest], { serviceName: "Alexel VSIX Extractor" });
       let done = false;
       let err = "";
       child.stderr?.on("data", (d) => (err += String(d).slice(-500)));
-      child.on("error", (e) => !done && ((done = true), reject(e)));
-      child.on("message", (m: { ok: boolean; error?: string }) => {
+      child.onError((e) => !done && ((done = true), reject(e)));
+      child.onMessage((raw) => {
+        const m = raw as { ok: boolean; error?: string };
         done = true;
         if (m.ok) resolve();
         else reject(new Error(m.error ?? "Ekstraksi gagal."));
       });
-      child.on("exit", () => !done && reject(new Error(`Pengekstrak berhenti tiba-tiba. ${err}`.trim())));
+      child.onExit(() => !done && reject(new Error(`Pengekstrak berhenti tiba-tiba. ${err}`.trim())));
     });
   } finally {
     fs.rmSync(tmp, { force: true });

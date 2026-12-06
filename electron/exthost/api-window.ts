@@ -1,7 +1,7 @@
 // vscode.window: pesan, quick pick, input, output channel, status bar, progress, editor, dekorasi, terminal.
 
 import path from "node:path";
-import type { HostCtx, LoadedExt } from "./context";
+import { requireCapability, type HostCtx, type LoadedExt } from "./context";
 import { edits as jEdits, range as jRange, toRange } from "./convert";
 import type { HostDocument } from "./document";
 import { ownerHost } from "./webviews";
@@ -372,7 +372,10 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       return editorFor(doc);
     },
     createTextEditorDecorationType,
-    createTerminal,
+    createTerminal: (...args: Parameters<typeof createTerminal>) => {
+      requireCapability(hc, ext, "terminal");
+      return createTerminal(...args);
+    },
     get terminals() {
       return [];
     },
@@ -382,9 +385,36 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
     registerTreeDataProvider,
     createTreeView: (viewId: string, o: { treeDataProvider: Parameters<typeof registerTreeDataProvider>[1] }) => {
       const d = registerTreeDataProvider(viewId, o.treeDataProvider);
-      const base: Record<string, unknown> = { visible: true, selection: [], reveal: async () => rpc.notify("ui/revealView", { viewId }), dispose: () => d.dispose(), message: undefined, title: undefined, description: undefined, badge: undefined };
-      // Semua on* (selection, visibility, expand, checkbox, …) adalah event kosong.
-      return new Proxy(base, { get: (t, p: string) => (p in t ? t[p] : /^on[A-Z]/.test(p) ? new EventEmitter<unknown>().event : undefined), set: (t, p: string, v) => ((t[p] = v), true) });
+      const onDidChangeSelection = new EventEmitter<unknown>();
+      const onDidExpandElement = new EventEmitter<unknown>();
+      const onDidCollapseElement = new EventEmitter<unknown>();
+      const onDidChangeVisibility = new EventEmitter<unknown>();
+      const onDidChangeCheckboxState = new EventEmitter<unknown>();
+      const base: Record<string, unknown> = {
+        visible: true,
+        selection: [],
+        reveal: async () => rpc.notify("ui/revealView", { viewId }),
+        dispose: () => d.dispose(),
+        message: undefined,
+        title: undefined,
+        description: undefined,
+        badge: undefined,
+        onDidChangeSelection: onDidChangeSelection.event,
+        onDidExpandElement: onDidExpandElement.event,
+        onDidCollapseElement: onDidCollapseElement.event,
+        onDidChangeVisibility: onDidChangeVisibility.event,
+        onDidChangeCheckboxState: onDidChangeCheckboxState.event,
+      };
+      return new Proxy(base, {
+        get: (t, p: string) => (p in t ? t[p] : /^on[A-Z]/.test(p) ? new EventEmitter<unknown>().event : undefined),
+        set: (t, p: string, v) => {
+          t[p] = v;
+          if (p === "title" || p === "description" || p === "message" || p === "badge") {
+            rpc.notify("ui/treeViewMeta", { viewId, [p]: v ?? null });
+          }
+          return true;
+        },
+      });
     },
     createWebviewPanel: (viewType: string, title: string, showOptions: unknown, options: { localResourceRoots?: Uri[]; enableScripts?: boolean; retainContextWhenHidden?: boolean } = {}) => makeWebview(viewType, title, showOptions, options),
     registerWebviewViewProvider: (viewId: string, provider: { resolveWebviewView(view: unknown, ctx: unknown, token: unknown): unknown }, _options?: unknown) => {
@@ -400,7 +430,16 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       hc.customEditors.set(viewType, { provider, ext, make: (title: string, column: unknown) => makeWebview(viewType, title, column) });
       return new Disposable(() => hc.customEditors.delete(viewType));
     },
-    registerFileDecorationProvider: () => new Disposable(() => {}),
+    registerFileDecorationProvider: (provider: { provideFileDecoration?: (uri: Uri, token: unknown) => unknown; onDidChangeFileDecorations?: unknown }) => {
+      const id = nextId();
+      if (!hc.fileDecorationProviders) hc.fileDecorationProviders = new Map();
+      hc.fileDecorationProviders.set(id, { provider, ext });
+      rpc.notify("ui/fileDecorationsChanged", { id });
+      return new Disposable(() => {
+        hc.fileDecorationProviders?.delete(id);
+        rpc.notify("ui/fileDecorationsChanged", { id });
+      });
+    },
     registerUriHandler: () => new Disposable(() => {}),
     registerTerminalLinkProvider: () => new Disposable(() => {}),
     registerTerminalProfileProvider: () => new Disposable(() => {}),

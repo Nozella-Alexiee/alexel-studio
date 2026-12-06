@@ -6,9 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { languagesApi } from "./api-languages";
+import { authenticationApi, commentsApi, createEnvVariableCollection, debugApi, scmApi } from "./api-parity";
 import { windowApi } from "./api-window";
 import { workspaceApi } from "./api-workspace";
-import type { HostCtx, LoadedExt } from "./context";
+import { requireCapability, type HostCtx, type LoadedExt } from "./context";
 import { Memento } from "./memento";
 import { createTestController } from "./tests";
 import { tasksApi } from "./tasks";
@@ -141,7 +142,7 @@ function findInPath(name: string): string | null {
   return null;
 }
 
-function envApi(hc: HostCtx) {
+function envApi(hc: HostCtx, ext: LoadedExt | null) {
   return {
     appName: "Alexel Studio",
     appRoot: appRoot(hc),
@@ -159,11 +160,23 @@ function envApi(hc: HostCtx) {
     logLevel: 2,
     onDidChangeLogLevel: new T.EventEmitter<number>().event,
     clipboard: {
-      readText: () => hc.rpc.request<string>("ui/clipboardRead"),
-      writeText: (t: string) => hc.rpc.request<void>("ui/clipboardWrite", { text: t }),
+      readText: () => {
+        requireCapability(hc, ext, "env");
+        return hc.rpc.request<string>("ui/clipboardRead");
+      },
+      writeText: (t: string) => {
+        requireCapability(hc, ext, "env");
+        return hc.rpc.request<void>("ui/clipboardWrite", { text: t });
+      },
     },
-    openExternal: async (uri: Uri) => !!(await hc.rpc.request("ui/openExternal", { url: uri.toString() })),
-    asExternalUri: async (uri: Uri) => uri,
+    openExternal: async (uri: Uri) => {
+      requireCapability(hc, ext, "env");
+      return !!(await hc.rpc.request("ui/openExternal", { url: uri.toString() }));
+    },
+    asExternalUri: async (uri: Uri) => {
+      requireCapability(hc, ext, "network");
+      return uri;
+    },
     createTelemetryLogger: () => ({ logUsage() {}, logError() {}, dispose() {}, onDidChangeEnableStates: new T.EventEmitter<unknown>().event, isUsageEnabled: false, isErrorsEnabled: false }),
   };
 }
@@ -241,13 +254,13 @@ export function buildApi(hc: HostCtx, ext: LoadedExt | null): Record<string, unk
     window: lenient(hc, ext, "window", windowApi(hc, ext)),
     workspace: lenient(hc, ext, "workspace", workspaceApi(hc, ext)),
     languages: lenient(hc, ext, "languages", languagesApi(hc, ext)),
-    env: envApi(hc),
+    env: envApi(hc, ext),
     extensions: extensionsApi(hc),
     tasks: lenient(hc, ext, "tasks", tasksApi(hc, ext)),
-    debug: lenient(hc, ext, "debug", { breakpoints: [], activeDebugSession: undefined, registerDebugConfigurationProvider: () => new T.Disposable(() => {}), registerDebugAdapterDescriptorFactory: () => new T.Disposable(() => {}), registerDebugAdapterTrackerFactory: () => new T.Disposable(() => {}) }),
-    scm: lenient(hc, ext, "scm", {}),
-    authentication: lenient(hc, ext, "authentication", { getSession: async () => undefined, registerAuthenticationProvider: () => new T.Disposable(() => {}) }),
-    comments: lenient(hc, ext, "comments", {}),
+    debug: lenient(hc, ext, "debug", debugApi(hc, ext)),
+    scm: lenient(hc, ext, "scm", scmApi(hc, ext)),
+    authentication: lenient(hc, ext, "authentication", authenticationApi(hc, ext)),
+    comments: lenient(hc, ext, "comments", commentsApi(hc, ext)),
     notebooks: lenient(hc, ext, "notebooks", {}),
     tests: lenient(hc, ext, "tests", { createTestController: (id: string, label: string) => createTestController(hc, id, label) }),
     chat: lenient(hc, ext, "chat", {}),
@@ -297,7 +310,7 @@ export function buildContext(hc: HostCtx, ext: LoadedExt): Record<string, unknow
     logPath: path.join(base, "log"),
     logUri: Uri.file(path.join(base, "log")),
     extensionMode: T.ExtensionMode.Production,
-    environmentVariableCollection: { persistent: true, description: undefined, replace() {}, append() {}, prepend() {}, get: () => undefined, forEach() {}, delete() {}, clear() {}, getScoped: () => ({}) },
+    environmentVariableCollection: createEnvVariableCollection(hc, ext),
     asAbsolutePath: (rel: string) => path.join(ext.dir, rel),
     globalState,
     workspaceState,

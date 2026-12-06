@@ -36,7 +36,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Draft otomatis dari CI."
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Draft otomatis dari CI. Unduh melalui https://alexel-studio.netlify.app/ atau halaman Releases."
           fi
 
   build:
@@ -85,13 +85,45 @@ jobs:
         run: npx electron-builder ${{ matrix.target }} --publish always -c.publish.provider=github -c.publish.releaseType=draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional enterprise signing & notarization credentials (unsigned builds continue safely when unset)
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Tanda tangan Ed25519 feed pembaruan (opsional)
+        shell: bash
+        env:
+          ALEXEL_UPDATE_PRIVATE_KEY: ${{ secrets.ALEXEL_UPDATE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$ALEXEL_UPDATE_PRIVATE_KEY" ]; then
+            echo "ALEXEL_UPDATE_PRIVATE_KEY belum diset; melewati penandatanganan Ed25519 feed pembaruan."
+            exit 0
+          fi
+          shopt -s nullglob
+          feeds=(release/latest*.yml)
+          if [ ${#feeds[@]} -eq 0 ]; then
+            echo "Tidak ada berkas release/latest*.yml untuk ditandatangani."
+            exit 0
+          fi
+          node scripts/sign-release.mjs "${feeds[@]}"
+          sigs=(release/latest*.yml.sig)
+          if [ ${#sigs[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${sigs[@]}" --clobber -R "$GITHUB_REPOSITORY"
+          fi
 
   # Pemeriksaan akhir: semua installer harus ada di SATU rilis sebelum dipublikasikan.
   verify:
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Periksa berkas rilis
+      - name: Periksa berkas rilis & publikasikan sebagai latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
@@ -104,4 +136,5 @@ jobs:
           for f in Alexel-Studio-mac-arm64.dmg Alexel-Studio-mac-x64.dmg Alexel-Studio-mac-arm64.zip Alexel-Studio-mac-x64.zip Alexel-Studio-win-x64.exe Alexel-Studio-win-arm64.exe Alexel-Studio-linux-amd64.deb Alexel-Studio-linux-x86_64.AppImage Alexel-Studio-linux-x86_64.rpm latest-mac.yml latest.yml latest-linux.yml; do
             echo "$names" | grep -qx "$f" || { echo "::error::Berkas $f tidak ada di rilis $TAG"; exit 1; }
           done
-          echo "Semua berkas ada. Publikasikan dengan: gh release edit $TAG --draft=false --latest"
+          echo "Semua 12 berkas terverifikasi. Mempublikasikan $TAG sebagai Latest..."
+          gh release edit "$TAG" --draft=false --latest -R "$GITHUB_REPOSITORY"

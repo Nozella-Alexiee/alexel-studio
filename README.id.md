@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.0-38BDF8?style=flat" alt="Rilis Terbaru" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v3.0.0-38BDF8?style=flat" alt="Rilis Terbaru" /></a>
   <a href="#unduh"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platform" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="Lisensi MIT" /></a>
 </p>
@@ -18,7 +18,7 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="README.id.md">Bahasa Indonesia</a> ·
-  <a href="https://alexel-studio.vercel.app/">Website</a> ·
+  <a href="https://alexel-studio.netlify.app/">Website</a> ·
   <a href="#unduh">Unduh</a> ·
   <a href="#arsitektur">Arsitektur</a> ·
   <a href="docs/AGENTS.md">Protokol Agent</a>
@@ -101,12 +101,9 @@ Dibangun di atas **Debug Adapter Protocol** dengan conditional breakpoint, call 
 
 ### Keterbatasan Saat Ini
 
-- Belum mendukung remote development penuh (language server belum berjalan di server remote)
-- Belum mendukung WSL atau devcontainer
-- Belum ada kolaborasi real-time atau sinkronisasi pengaturan ke cloud
-- Binary macOS dan Windows belum di-sign (unsigned)
+- Binary macOS dan Windows default-nya belum di-sign hingga sertifikat Apple Developer / Windows EV diisi di secret CI (`build/entitlements.mac.plist` dan hook signing sudah tersedia)
 - Bahasa antarmuka baru tersedia dalam Bahasa Inggris dan Bahasa Indonesia
-- API ekstensi masih parsial, sehingga sebagian ekstensi VS Code hanya berjalan sebagian
+- Sebagian kecil API ekstensi VS Code khusus masih terus diperluas di luar set paritas inti (`authentication`, `scm`, `comments`, `debug`, `semanticTokens`, `environmentVariableCollection`)
 
 ---
 
@@ -223,8 +220,8 @@ alexel-studio/
 ├── electron/       # Main process Electron (agents, DAP, LSP, PTY, git, runner)
 ├── public/         # Aset statis publik
 ├── scripts/        # Skrip bantu build dan rilis
-├── site/           # Website produk (alexel-studio.vercel.app)
-├── src/            # Renderer process (React 18, CodeMirror 6, Zustand)
+├── site/           # Website produk (alexel-studio.netlify.app)
+├── src/            # Renderer process (React 19, CodeMirror 6, Zustand)
 ├── package.json
 └── vite.config.ts
 ```

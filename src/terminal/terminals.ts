@@ -3,7 +3,9 @@
 // ditutup atau desain diganti.
 
 import { FitAddon } from "@xterm/addon-fit";
-import { ideEnv } from "../ide/ide";
+import * as A from "../app/actions";
+import { explainTerminal } from "../claude/claude";
+import { ideEnv } from "../ide/env";
 import { registerLocationLinks } from "./links";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ITheme } from "@xterm/xterm";
@@ -110,7 +112,7 @@ function init() {
     if (sess?.kind === "run" && !stopped && code !== 0 && code !== 130 && code !== null) {
       toast(tl("{name} gagal (kode {code})", { name: sess.title, code: String(code) }), "error", {
         label: tl("Tanya agen AI"),
-        run: () => void import("../claude/claude").then((m) => m.explainTerminal(key)),
+        run: () => void explainTerminal(key),
       });
     }
   });
@@ -209,10 +211,15 @@ function createRuntime(key: string): Runtime {
   return rt;
 }
 
-async function spawn(rt: Runtime, cwd: string, command?: string) {
+async function spawn(
+  rt: Runtime,
+  cwd: string,
+  command?: string,
+  target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string }
+) {
   const { cols, rows } = rt.term;
   try {
-    const id = await api.ptySpawn(cwd, cols || 100, rows || 24, command, rt.env);
+    const id = await api.ptySpawn(cwd, cols || 100, rows || 24, command, rt.env, target);
     // Terminal sudah ditutup selama spawn berjalan: jangan tinggalkan proses yatim tanpa tab.
     if (runtimes.get(rt.key) !== rt) {
       pending.delete(id);
@@ -231,7 +238,15 @@ async function spawn(rt: Runtime, cwd: string, command?: string) {
   }
 }
 
-export async function newTerminal(opts: { kind?: TermSession["kind"]; title?: string; cwd?: string; command?: string; focus?: boolean; env?: Record<string, string> } = {}): Promise<string> {
+export async function newTerminal(opts: {
+  kind?: TermSession["kind"];
+  title?: string;
+  cwd?: string;
+  command?: string;
+  focus?: boolean;
+  env?: Record<string, string>;
+  target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string };
+} = {}): Promise<string> {
   init();
   const s = getState();
   const cwd = opts.cwd ?? s.root ?? "";
@@ -245,13 +260,12 @@ export async function newTerminal(opts: { kind?: TermSession["kind"]; title?: st
   // `claude` di terminal mana pun otomatis tersambung ke editor (seleksi, diagnostik, diff), seperti di VS Code.
   rt.env = { ...ideEnv(), ...opts.env };
   if (opts.command && kind !== "shell") rt.term.write(`\x1b[36m$ ${opts.command}\x1b[0m\r\n`);
-  const { togglePanel } = await import("../app/actions");
   const l = getState().layouts[getState().settings.design];
-  if (!l.panel || l.panelTab !== "terminal") togglePanel("terminal");
+  if (!l.panel || l.panelTab !== "terminal") A.togglePanel("terminal");
   // Tunggu panel terpasang supaya ukuran kolom/baris benar sebelum spawn.
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   safeFit(rt);
-  await spawn(rt, cwd, opts.command);
+  await spawn(rt, cwd, opts.command, opts.target);
   if (opts.focus !== false) rt.term.focus();
   return key;
 }

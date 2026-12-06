@@ -328,6 +328,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
   ];
   let mcpProject: Record<string, unknown>[] = [];
+  let securityAudit: { id: string; ts: number; category: string; action: string; target: string; decision: string; detail?: string }[] = [
+    { id: "demo-audit-1", ts: Date.now() - 60_000, category: "trust", action: "trust_workspace", target: ROOT, decision: "allowed", detail: "Mode pratinjau" },
+  ];
 
   // Worktree mock state
   const worktrees: { path: string; head: string; branch: string | null; isMain: boolean }[] = [];
@@ -554,6 +557,52 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       }
       return out;
     },
+    codebase_search: () => [],
+    codebase_index_stats: () => ({
+      indexed: true,
+      files: files.size,
+      symbols: 0,
+      calls: 0,
+      embeddings: 0,
+      provider: "none",
+      model: "",
+      updatedAt: Date.now(),
+      backend: "sqlite-fts5",
+      workerIsolated: false,
+    }),
+    codebase_reindex: () => ({ files: files.size, symbols: 0, calls: 0, updatedAt: Date.now() }),
+    codebase_symbols: () => [],
+    codebase_call_hierarchy: ({ symbol = "" } = {}) => ({ symbol: String(symbol), definitions: [], incoming: [], outgoing: [] }),
+    codebase_embed_config_get: () => ({
+      provider: "none",
+      model: "",
+      baseUrl: "",
+      autoEmbed: false,
+      hasKey: false,
+      hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
+      persistentSecrets: false,
+    }),
+    codebase_embed_config_save: () => ({
+      provider: "none",
+      model: "",
+      baseUrl: "",
+      autoEmbed: false,
+      hasKey: false,
+      hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
+      persistentSecrets: false,
+    }),
+    codebase_embed_test: () => ({ ok: true, provider: "none", model: "", latencyMs: 1 }),
+    codebase_embed_sync: () => ({ embedded: 0, skipped: 0, total: files.size, provider: "none", model: "" }),
+    orchestrator_list: () => [],
+    mcp_resources: () => ({ resources: [], errors: [] }),
+    mcp_read_resource: () => [],
+    mcp_prompts: () => ({ prompts: [], errors: [] }),
+    mcp_get_prompt: () => ({ messages: [] }),
+    mcp_builtin_status: () => ({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
+    remote_server_list: () => [],
+    remote_server_disconnect: () => false,
+    liveshare_host_status: () => null,
+    liveshare_host_stop: () => false,
     project_overview: ({ root } = {}) => {
       adoptRoot(root);
       const by = new Map<string, { files: number; bytes: number }>();
@@ -630,6 +679,31 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       if (i >= 0) stashes.splice(i, 1);
     },
     git_branches: () => ({ current: "main", local: ["main", "fitur/tema"] }),
+    git_diff_branch: ({ baseRef = "main" }: { baseRef?: string } = {}) => ({
+      baseRef,
+      headRef: "HEAD",
+      files: [
+        {
+          path: "src/index.tsx",
+          additions: 2,
+          deletions: 1,
+          patch: [
+            "diff --git a/src/index.tsx b/src/index.tsx",
+            "--- a/src/index.tsx",
+            "+++ b/src/index.tsx",
+            "@@ -1,4 +1,5 @@",
+            ' import { App } from "./App";',
+            "-export const version = \"2.5.0\";",
+            "+export const version = \"3.0.0\";",
+            "+export const engine = \"codemirror-merge\";",
+            " export default App;",
+          ].join("\n"),
+        },
+      ],
+    }),
+    git_log_filtered: () => commits,
+    git_rebase_plan: () => [],
+    git_interactive_rebase: () => ({ ok: true, conflicts: false, output: "Rebase selesai (pratinjau)." }),
     git_remote_branches: () => ["origin/main"],
     git_branch_delete: () => undefined,
     git_branch_rename: () => undefined,
@@ -745,6 +819,21 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { id: "cargo:run", label: "cargo run", command: "cargo run", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
       { id: "cargo:test", label: "cargo test", command: "cargo test", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
     ],
+    test_detect: () => [{ framework: "vitest", label: "Vitest", configPath: "vite.config.ts" }],
+    test_run: () => ({
+      framework: "vitest",
+      passed: 2,
+      failed: 0,
+      skipped: 0,
+      durationMs: 42,
+      cases: [
+        { name: "preview sample suite > renders workspace", status: "passed", durationMs: 18 },
+        { name: "preview sample suite > parses config safely", status: "passed", durationMs: 24 },
+      ],
+      rawOutput: "2 passed (mode pratinjau browser)",
+    }),
+    test_cancel: () => false,
+    test_last_failures: () => null,
 
     // Agents & Claude
     claude_detect: () => ({ installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0 (Claude Code) — pratinjau", error: null, loggedIn: true, plan: "pro" }),
@@ -993,7 +1082,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" };
       if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: true, plan: "plus", source: "system" };
       if (agent === "antigravity") return { installed: true, path: "/opt/homebrew/bin/agy", version: "2.0.0", loggedIn: true, plan: "pro", source: "system" };
-      if (agent === "gemini") return { installed: true, path: "/opt/homebrew/bin/gemini", version: "0.3.0", loggedIn: true, source: "system" };
       if (agent === "byok") {
         const active = byokState.profiles.find((p) => p.id === byokState.activeProfileId) ?? byokState.profiles[0];
         return { installed: true, path: active.baseUrl, version: active.model, loggedIn: !active.requiresKey || active.hasKey, plan: active.name, source: "byok" };
@@ -1002,6 +1090,72 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
     agent_installed: () => null,
     agent_login: () => "Mode pratinjau browser.",
+    agent_logout: ({ agent }) => ({ ok: true, message: `Keluar dari ${String(agent ?? "agen")} (mode pratinjau).` }),
+    agent_skills_list: () => ({ items: [], projectTrusted: true }),
+    agent_skill_save: ({ input }) => ({
+      id: `project:${String((input as { kind?: string })?.kind ?? "command")}:${String((input as { name?: string })?.name ?? "custom")}`,
+      name: String((input as { name?: string })?.name ?? "custom"),
+      kind: ((input as { kind?: "skill" | "command" })?.kind ?? "command"),
+      scope: ((input as { scope?: "global" | "project" })?.scope ?? "project"),
+      description: String((input as { description?: string })?.description ?? ""),
+      body: String((input as { body?: string })?.body ?? ""),
+      filePath: "",
+      trusted: true,
+    }),
+    agent_skill_delete: () => true,
+    agent_memory_list: () => ({ entries: [], trusted: true }),
+    agent_memory_save: ({ input }) => ({
+      id: "demo-mem",
+      category: ((input as { category?: "architecture" | "convention" | "preference" | "decision" })?.category ?? "decision"),
+      title: String((input as { title?: string })?.title ?? ""),
+      content: String((input as { content?: string })?.content ?? ""),
+      enabled: (input as { enabled?: boolean })?.enabled !== false,
+      updatedAt: Date.now(),
+    }),
+    agent_memory_delete: () => true,
+    agent_memory_context: () => "",
+    arena_start: ({ agents: list }) => ({
+      runId: "demo-arena",
+      contenders: ((list as string[]) ?? ["claude", "codex"]).map((a) => ({ agent: a, branch: `alexel/arena-${a}`, worktreePath: `/tmp/arena-${a}` })),
+    }),
+    arena_cancel: () => true,
+    arena_diff: ({ agent }) => ({ agent: String(agent ?? "claude"), branch: `alexel/arena-${String(agent ?? "claude")}`, dirty: [], committed: [], stat: "", patch: "", hasChanges: false }),
+    arena_pick_winner: () => ({ ok: true, conflicts: false, output: "Merged (preview)", cleanedLosers: [] }),
+    arena_cleanup: () => true,
+    arena_list: () => [],
+    gh_status: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
+    gh_login_web: () => ({ authenticated: true, method: "gh", ghInstalled: true, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
+    gh_login_token: () => ({ authenticated: true, method: "token", ghInstalled: false, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
+    gh_logout: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
+    gh_repos_list: () => [],
+    gh_clone_repo: ({ parentDir }) => ({ path: String(parentDir ?? "/tmp") }),
+    gh_pr_list: () => [],
+    gh_pr_view: () => ({ number: 1, title: "Demo PR", state: "open", author: "demo", headRefName: "feat", baseRefName: "main", url: "", updatedAt: new Date().toISOString() }),
+    gh_pr_diff: () => "",
+    gh_pr_create: () => ({ url: "https://github.com/demo/repo/pull/1", number: 1 }),
+    gh_pr_comment: () => ({ ok: true, url: "https://github.com/demo/repo/pull/1#issuecomment-1" }),
+    gh_issue_list: () => [],
+    gh_issue_view: () => ({ number: 1, title: "Demo Issue", state: "open", author: "demo", url: "", labels: [], updatedAt: new Date().toISOString() }),
+    sync_export: () => JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), settings: {}, profiles: null, skills: [], commands: [] }),
+    sync_import: () => ({ settingsApplied: true, skillsRestored: 0, commandsRestored: 0 }),
+    sync_push_gist: () => ({ gistId: "0123456789abcdef", url: "https://gist.github.com/0123456789abcdef" }),
+    sync_pull_gist: () => ({ settingsApplied: true, skillsRestored: 0, commandsRestored: 0 }),
+    sync_push_git: () => ({ ok: true }),
+    sync_pull_git: () => ({ settingsApplied: true, skillsRestored: 0, commandsRestored: 0 }),
+    wsl_list_distros: () => [],
+    devcontainer_detect: () => ({ found: false, configPath: null, config: null, runningContainerId: null }),
+    devcontainer_start: () => ({ containerId: "demo-container", name: "Devcontainer", workspaceFolder: "/workspace" }),
+    devcontainer_stop: () => true,
+    agent_queue_list: () => ({ paused: false, tasks: [] }),
+    agent_queue_enqueue: ({ item }) => ({ id: (item as { id?: string })?.id ?? "q-demo" }),
+    agent_queue_update: () => null,
+    agent_queue_remove: () => true,
+    agent_queue_pause: ({ paused }) => ({ paused: !!paused }),
+    agent_queue_clear: () => ({ paused: false, tasks: [] }),
+    agent_queue_notify: () => false,
+    skill_pack_preview: ({ source }) => ({ source: String(source ?? ""), files: [], warnings: [] }),
+    skill_pack_install: () => ({ installed: 0, targetDir: "/tmp/skills", files: [] }),
+    mcp_gallery_install: () => [],
     agent_install: () => ({ version: "1.0.0", target: "preview", binary: "demo" }),
     agent_uninstall: () => undefined,
     agent_sessions: () => [
@@ -1292,6 +1446,10 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       const removed = sshForwards.length < before;
       return { ok: removed, removed };
     },
+    remote_search: () => ({ matches: [], files_searched: 0, truncated: false }),
+    remote_git_status: () => ({ is_repo: false, root: "", branch: "", upstream: null, ahead: 0, behind: 0, files: [] }),
+    remote_git_diff: () => "",
+    remote_git_branches: () => ({ current: "", local: [] }),
 
     // Browser (@browser)
     browser_create: ({ url }) => {
@@ -1345,6 +1503,50 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     kill_process: () => undefined,
     app_info: () => ({ version: "1.5.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
+    security_status: ({ root }) => {
+      let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
+      try {
+        settings = JSON.parse(localStorage.getItem("nozel-demo:settings") || "{}");
+      } catch {
+        /* abaikan */
+      }
+      const trustedFolders = Array.isArray(settings.trustedFolders) ? settings.trustedFolders : [ROOT];
+      const trustedExts = Array.isArray(settings.trustedExts) ? settings.trustedExts : [];
+      const cur = typeof root === "string" ? root : activeRoot;
+      return {
+        trustedFolders,
+        trustedExts,
+        currentRoot: cur,
+        currentRootTrusted: !!cur && trustedFolders.some((f) => cur === f || cur.startsWith(f + "/")),
+        installedCodeExts: [],
+        mcp: {
+          global: mcpGlobal,
+          project: mcpProject,
+          projectTrusted: !!cur && trustedFolders.some((f) => cur === f || cur.startsWith(f + "/")),
+          projectHasFile: mcpProject.length > 0,
+        },
+        updater: { sha512: true, ed25519Configured: false, pubKeyFingerprint: null },
+        keychain: { persistent: true, count: httpSecrets.size + 1 },
+        auditLog: securityAudit,
+      };
+    },
+    exthost_update_capabilities: () => ({ ok: true }),
+    security_audit_record: ({ category = "trust", action = "event", target = "-", decision = "info", detail }) => {
+      const entry = {
+        id: `demo-${Date.now().toString(36)}`,
+        ts: Date.now(),
+        category: String(category),
+        action: String(action),
+        target: String(target),
+        decision: String(decision),
+        ...(detail ? { detail: String(detail) } : {}),
+      };
+      securityAudit = [entry, ...securityAudit].slice(0, 200);
+      return entry;
+    },
+    security_audit_clear: () => {
+      securityAudit = [];
+    },
     app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "1.5.0", latest: "1.5.0", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),

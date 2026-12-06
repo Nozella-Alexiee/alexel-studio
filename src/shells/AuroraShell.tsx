@@ -22,13 +22,13 @@ export default function AuroraShell() {
   const l = useFitLayout(0);
   const visibleRightContainers = useVisibleExtContainers(false);
   const sideContainers = useSidebarContainers();
-  const hasTests = useTests((s) => s.controllers.length > 0);
+  const root = useStore((s) => s.root);
+  const hasTests = useTests((s) => s.controllers.length > 0) || Boolean(root);
   const activeContainer = useActiveContainer(false);
   const rightContainers =
     l.rightView === "extviews" && activeContainer && !visibleRightContainers.some((c) => c.id === activeContainer.id)
       ? [...visibleRightContainers, activeContainer]
       : visibleRightContainers;
-  const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
   const split = useStore((s) => s.groups.length > 1);
   const name = root ? basename(root) : undefined;

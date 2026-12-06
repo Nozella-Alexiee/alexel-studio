@@ -166,6 +166,23 @@ export async function claudeDetect() {
   }
 }
 
+export async function claudeLogout(): Promise<{ ok: boolean; message: string }> {
+  killAllClaude();
+  const p = findClaude();
+  if (!p) return { ok: false, message: "Claude Code CLI belum terpasang." };
+  const r = await runCapture(p, ["auth", "logout"], { timeoutMs: 15_000 }).catch((e) => ({
+    success: false,
+    stdout: "",
+    stderr: (e as Error).message,
+    timedOut: false,
+  }));
+  const out = `${r.stdout}\n${r.stderr}`.trim();
+  if (r.success || /logged out|not logged in|signed out/i.test(out)) {
+    return { ok: true, message: out || "Berhasil keluar dari akun Claude Code." };
+  }
+  return { ok: false, message: out || "Gagal keluar dari akun Claude Code." };
+}
+
 /**
  * Mode izin yang bisa dipilih di panel:
  * "default" = tanya dulu sebelum mengedit atau menjalankan perintah (kartu izin di panel),

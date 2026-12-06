@@ -296,9 +296,7 @@ export interface NpmAgent {
   entry: string;
 }
 
-export const NPM_PACKAGES: Record<string, NpmAgent> = {
-  gemini: { pkg: "@google/gemini-cli", entry: "bundle/gemini.js" },
-};
+export const NPM_PACKAGES: Record<string, NpmAgent> = {};
 
 /** Baca arsip tar (sudah di-gunzip) dan tulis entri yang lolos filter. Path aman saja. */
 export function extractTar(buf: Buffer, dest: string, keep: (name: string) => boolean): number {

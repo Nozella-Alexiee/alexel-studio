@@ -1,5 +1,6 @@
 // Pasang/hapus server bahasa terkurasi (Pengaturan → Server bahasa, dan tombol di katalog ekstensi).
 
+import * as docs from "../editor/documents";
 import { serverStatus, type ServerStatus } from "../editor/lsp";
 import { call, errMsg } from "../lib/ipc";
 import { confirmDialog, stickyToast, toast } from "../state/store";
@@ -17,7 +18,7 @@ export async function installServer(s: Pick<ServerStatus, "id" | "name" | "versi
   try {
     await call("lsp_install", { id: s.id });
     await serverStatus(true);
-    (await import("../editor/documents")).reattachLsp();
+    docs.reattachLsp();
     toast(tl("{name} terpasang", { name: s.name }), "success");
     return true;
   } catch (e) {

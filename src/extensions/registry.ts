@@ -1,5 +1,7 @@
 // Registry ekstensi terpasang: tema, snippet, bahasa ber-grammar. Dimuat saat aplikasi mulai.
 
+import * as A from "../app/actions";
+import * as docs from "../editor/documents";
 import { applyDesign } from "../design/designs";
 import { snippetCompletion, type Completion } from "@codemirror/autocomplete";
 import { create } from "zustand";
@@ -218,22 +220,22 @@ export async function loadExtensions() {
   tm.setGrammarReader(grammarReader, injectionsFor);
   await applySavedIconTheme();
   // Tab yang dipulihkan sebelum daftar ekstensi siap perlu dideteksi ulang bahasanya.
-  (await import("../editor/documents")).redetectLanguages();
+  docs.redetectLanguages();
   await loadSnippets(list);
   await applySavedTheme();
 }
 
 /** Setelah warna berubah (desain / tema ekstensi): editor, terminal & warna tombol jendela OS ikut menyesuaikan. */
 function themeChanged() {
-  void import("../editor/documents").then((d) => requestAnimationFrame(() => d.applyEditorSettings()));
-  void import("../app/actions").then((a) => a.syncTrafficLights());
+  requestAnimationFrame(() => docs.applyEditorSettings());
+  A.syncTrafficLights();
   window.dispatchEvent(new Event("alexel:theme"));
 }
 
 /** Setelah ekstensi dimatikan/dihidupkan: terapkan ulang tema, ikon, snippet, dan deteksi bahasa. */
 export async function reapplyExtensions() {
   await applySavedIconTheme();
-  (await import("../editor/documents")).redetectLanguages();
+  docs.redetectLanguages();
   await loadSnippets(useExtensions.getState().list);
   await applySavedTheme();
 }

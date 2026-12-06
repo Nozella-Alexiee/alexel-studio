@@ -9,12 +9,17 @@ import { isInside, join, normalizePath, relative } from "../lib/paths";
 import { getState } from "../state/store";
 
 export interface ContextMention {
-  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser";
+  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser" | "codebase" | "memory" | "test-fail" | "pr" | "issue";
   label: string;
   hint: string;
 }
 
 export const MENTIONS: ContextMention[] = [
+  { id: "codebase", label: "@codebase", hint: tl("Cari berkas & simbol paling relevan di workspace secara lokal (BM25)") },
+  { id: "memory", label: "@memory", hint: tl("Memori proyek persisten (.alexel/memory/)") },
+  { id: "test-fail", label: "@test-fail", hint: tl("Kegagalan test terakhir & stack trace untuk diperbaiki AI") },
+  { id: "pr", label: "@pr", hint: tl("Ringkasan Pull Request GitHub terbaru (atau @pr#123)") },
+  { id: "issue", label: "@issue", hint: tl("Daftar Issue GitHub terbuka (atau @issue#123)") },
   { id: "problems", label: "@problems", hint: tl("Error & peringatan di panel Masalah") },
   { id: "terminal", label: "@terminal", hint: tl("Output terakhir terminal aktif") },
   { id: "git-diff", label: "@git-diff", hint: tl("Perubahan yang belum di-commit") },
@@ -25,7 +30,7 @@ export const MENTIONS: ContextMention[] = [
 ];
 
 const BUILTIN_IDS = new Set<string>(MENTIONS.map((m) => m.id));
-const MENTION_RE = /(^|\s)@(problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
+const MENTION_RE = /(^|\s)@(codebase|memory|test-fail|pr|issue|problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
 const PATH_MENTION_RE = /(^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g;
 
 /** Mention konteks bawaan di pesan, urut & tanpa duplikat. */
@@ -240,6 +245,74 @@ export async function resolveMentions(prompt: string, opts?: { cwd?: string }): 
           label: tl("Tab Browser (@browser)"),
           body: lines.join("\n") || tl("(halaman browser kosong)"),
           ...(images.length ? { images } : {}),
+        });
+      }
+    } else if (id === "codebase") {
+      const q = prompt.replace(/@codebase\b/g, "").trim();
+      const hits = root ? await api.codebaseSearch(root, q, { limit: 8, maxSnippetChars: 1400 }).catch(() => []) : [];
+      if (!hits.length) {
+        out.push({ label: tl("Indeks Codebase (@codebase)"), body: tl("(tidak ditemukan berkas relevan)") });
+      } else {
+        let total = 0;
+        const blocks: string[] = [];
+        for (const h of hits) {
+          if (total >= 24_000) break;
+          const syms = h.symbols.length ? `Symbols: ${h.symbols.map((s) => `${s.name}:${s.line}`).join(", ")}\n` : "";
+          const blk = `### ${h.rel} (score ${h.score})\n${syms}\`\`\`\n${h.snippet}\n\`\`\``;
+          total += blk.length;
+          blocks.push(blk);
+        }
+        out.push({ label: tl("Indeks Codebase (@codebase)"), body: blocks.join("\n\n") });
+      }
+    } else if (id === "memory") {
+      const mem = root ? await api.agentMemoryContext(root, { maxChars: 6000 }).catch(() => "") : "";
+      out.push({
+        label: tl("Memori Proyek (@memory)"),
+        body: mem || tl("(belum ada memori proyek atau workspace belum dipercaya)"),
+      });
+    } else if (id === "test-fail") {
+      const tf = root ? await api.testLastFailures(root).catch(() => null) : null;
+      if (!tf || !tf.cases.length) {
+        out.push({ label: tl("Kegagalan Test (@test-fail)"), body: tl("(belum ada test gagal yang tercatat)") });
+      } else {
+        const txt = tf.cases
+          .slice(0, 12)
+          .map((c) => `### ${c.name}${c.file ? ` (${relative(root, c.file)}${c.line ? `:${c.line}` : ""})` : ""}\n\`\`\`\n${(c.stack || c.error || "failed").slice(0, 2000)}\n\`\`\``)
+          .join("\n\n");
+        out.push({ label: tl("Kegagalan Test ({fw}) (@test-fail)", { fw: tf.framework }), body: txt });
+      }
+    } else if (id === "pr") {
+      const numMatch = /@pr#(\d+)/.exec(prompt);
+      if (root && numMatch) {
+        const pr = await api.ghPrView(root, numMatch[1]).catch(() => null);
+        out.push({
+          label: `GitHub PR #${numMatch[1]} (@pr)`,
+          body: pr ? `#${pr.number} ${pr.title} (${pr.headRefName} → ${pr.baseRefName})\n${pr.body ?? ""}` : tl("(PR tidak ditemukan)"),
+        });
+      } else {
+        const list = root ? await api.ghPrList(root, "open").catch(() => []) : [];
+        out.push({
+          label: tl("Pull Request GitHub (@pr)"),
+          body: list.length
+            ? list.slice(0, 10).map((p) => `- #${p.number} ${p.title} (${p.headRefName} → ${p.baseRefName}) @${p.author}`).join("\n")
+            : tl("(tidak ada PR terbuka atau belum terhubung ke GitHub)"),
+        });
+      }
+    } else if (id === "issue") {
+      const numMatch = /@issue#(\d+)/.exec(prompt);
+      if (root && numMatch) {
+        const iss = await api.ghIssueView(root, numMatch[1]).catch(() => null);
+        out.push({
+          label: `GitHub Issue #${numMatch[1]} (@issue)`,
+          body: iss ? `#${iss.number} ${iss.title}\n${iss.body ?? ""}` : tl("(Issue tidak ditemukan)"),
+        });
+      } else {
+        const list = root ? await api.ghIssueList(root, "open").catch(() => []) : [];
+        out.push({
+          label: tl("Issues GitHub (@issue)"),
+          body: list.length
+            ? list.slice(0, 10).map((i) => `- #${i.number} ${i.title} (${i.state}) @${i.author}`).join("\n")
+            : tl("(tidak ada Issue terbuka atau belum terhubung ke GitHub)"),
         });
       }
     } else {

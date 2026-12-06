@@ -10,30 +10,38 @@ import os from "node:os";
 import path from "node:path";
 import * as agents from "./agents";
 import * as CP from "./checkpoints";
+import * as CT from "./containers";
 import * as DB from "./db";
 import * as HTTP from "./http";
 import * as DK from "./docker";
 import * as BR from "./browser";
 import * as JP from "./jupyter";
 import * as RM from "./remote";
+import * as RS from "./remoteServer";
+import * as LS from "./liveShare";
 import { detect as dbDetect, detectFull as dbDetectFull } from "./db/detect";
 import * as dap from "./dap";
 import { checkUpdate, repoSlug } from "./update";
 import { updateApply, updateCheck, updatePrepare } from "./updater";
+import * as CI from "./codebaseIndex";
 import * as claude from "./claude";
 import * as X from "./extensions";
 import * as F from "./fsOps";
 import * as G from "./git";
+import * as GH from "./github";
 import * as H from "./history";
 import * as lsp from "./lsp";
 import * as preview from "./preview";
 import * as pty from "./pty";
 import * as runner from "./runner";
 import * as S from "./search";
+import { clearSecurityAudit, getSecurityStatus, recordSecurityAudit, type SecurityAuditInput } from "./security";
+import * as SYNC from "./sync";
 import * as store from "./store";
 import { discoverProjects } from "./projects";
 import * as sys from "./system";
 import { gitEnv, runCapture, type Ctx } from "./util";
+import * as TR from "./testRunner";
 import * as watcher from "./watcher";
 
 type A = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -107,6 +115,21 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     replace_in_files: (a, w) => S.replaceInFiles(ctxOf(w), a.paths, a.query, a.replacement, a as never),
     scan_todos: (a) => S.scanTodos(a.root),
     project_overview: (a) => S.projectOverview(a.root),
+    codebase_search: (a) => CI.searchCodebase(String(a.root ?? ""), String(a.query ?? ""), a.opts ?? undefined),
+    codebase_index_stats: (a) => CI.getCodebaseIndexStatsAsync(String(a.root ?? "")),
+    codebase_reindex: (a) => CI.indexWorkspace(String(a.root ?? ""), { force: true }),
+    codebase_symbols: (a) => CI.searchWorkspaceSymbols(String(a.root ?? ""), String(a.query ?? ""), Number(a.limit) || 120),
+    codebase_call_hierarchy: (a) =>
+      CI.getCallHierarchy(
+        String(a.root ?? ""),
+        String(a.symbol ?? ""),
+        typeof a.filePath === "string" ? a.filePath : null,
+        Number(a.maxDepth) || 1
+      ),
+    codebase_embed_config_get: (_a, w) => CI.getEmbeddingConfigView(ctxOf(w)),
+    codebase_embed_config_save: (a, w) => CI.saveEmbeddingConfig(ctxOf(w), (a.config ?? {}) as Record<string, unknown>),
+    codebase_embed_test: (a, w) => CI.testEmbeddingConnection(ctxOf(w), a.config ? (a.config as Record<string, unknown>) : undefined),
+    codebase_embed_sync: (a, w) => CI.embedCodebaseWorkspace(ctxOf(w), String(a.root ?? ""), a.opts ?? undefined),
 
     // Git
     git_status: (a) => G.gitStatus(a.projectDir),
@@ -115,8 +138,8 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_unstage: (a) => G.gitUnstage(a.projectDir, a.paths),
     git_discard: (a, w) => G.gitDiscard(ctxOf(w), a.projectDir, a.paths, a.untracked),
     git_commit: (a) => G.gitCommit(a.projectDir, a.message, !!a.amend),
-    git_push: (a) => G.gitPush(a.projectDir),
-    git_pull: (a) => G.gitPull(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
+    git_push: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPush(a.projectDir, env)),
+    git_pull: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPull(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined, env)),
     git_pull_safe: (a) => G.gitPullSafe(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
     git_log: (a) => G.gitLog(a.projectDir, a.limit ?? 50, !!a.all),
     git_stash_list: (a) => G.gitStashList(a.projectDir),
@@ -140,6 +163,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_apply_patch: (a) => G.gitApplyPatch(a.projectDir, String(a.patch ?? ""), !!a.cached, !!a.reverse),
     git_blame: (a) => G.gitBlame(String(a.path ?? "")),
     git_show_commit: (a) => G.gitShowCommit(a.projectDir, String(a.sha ?? "")),
+    git_diff_branch: (a) => G.gitDiffBranch(String(a.projectDir ?? ""), String(a.baseRef ?? "main"), typeof a.headRef === "string" ? a.headRef : "HEAD"),
+    git_log_filtered: (a) => G.gitLogFiltered(String(a.projectDir ?? ""), a.opts ?? {}),
+    git_rebase_plan: (a) => G.gitRebasePlan(String(a.projectDir ?? ""), String(a.onto ?? "HEAD~5")),
+    git_interactive_rebase: (a) => G.gitInteractiveRebase(String(a.projectDir ?? ""), String(a.onto ?? "HEAD~5"), a.entries ?? []),
     git_branches: (a) => G.gitBranches(a.projectDir),
     git_checkout: (a) => G.gitCheckout(a.projectDir, a.branch, !!a.create, a.start ? String(a.start) : null),
     git_init: (a) => G.gitInit(a.projectDir),
@@ -149,18 +176,92 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_auto_commit_file: (a) => G.gitAutoCommitFile(a.projectDir, a.path, !!a.push),
 
     // Terminal & run
-    pty_spawn: (a, w) => pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env),
+    pty_spawn: (a, w) =>
+      a.target
+        ? pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env, a.target)
+        : pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env),
     pty_write: (a) => pty.ptyWrite(a.id, a.data),
     pty_resize: (a) => pty.ptyResize(a.id, a.cols, a.rows),
     pty_kill: (a) => pty.ptyKill(a.id),
     command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
     detect_run_targets: (a) => runner.detectTargets(a.projectDir),
+    test_detect: (a) => TR.detectTestFrameworks(String(a.root ?? "")),
+    test_run: (a, w) => TR.runBuiltInTests(ctxOf(w), String(a.root ?? ""), a.opts ?? undefined),
+    test_cancel: (a) => TR.cancelBuiltInTests(String(a.root ?? "")),
+    test_last_failures: (a) => TR.getLastTestFailures(String(a.root ?? "")),
+    gh_status: (a, w) => GH.ghAuthStatus(ctxOf(w), typeof a.dir === "string" ? a.dir : null),
+    gh_login_web: (a, w) => GH.ghLoginWeb(ctxOf(w), typeof a.clientId === "string" ? a.clientId : undefined),
+    gh_login_token: (a, w) => GH.ghLoginToken(ctxOf(w), String(a.token ?? "")),
+    gh_logout: (_a, w) => GH.ghLogout(ctxOf(w)),
+    gh_repos_list: (a, w) => GH.ghReposList(ctxOf(w), typeof a.query === "string" ? a.query : undefined),
+    gh_clone_repo: (a, w) => GH.ghCloneRepo(ctxOf(w), String(a.repoOrUrl ?? ""), String(a.parentDir ?? "")),
+    gh_pr_list: (a, w) => GH.ghPrList(ctxOf(w), String(a.dir ?? ""), typeof a.state === "string" ? a.state : undefined),
+    gh_pr_view: (a, w) => GH.ghPrView(ctxOf(w), String(a.dir ?? ""), a.num),
+    gh_pr_diff: (a, w) => GH.ghPrDiff(ctxOf(w), String(a.dir ?? ""), a.num),
+    gh_pr_create: (a, w) => GH.ghPrCreate(ctxOf(w), String(a.dir ?? ""), a.input as never),
+    gh_pr_comment: (a, w) => GH.ghPrComment(ctxOf(w), String(a.dir ?? ""), a.num as number | string, String(a.body ?? "")),
+    gh_issue_list: (a, w) => GH.ghIssueList(ctxOf(w), String(a.dir ?? ""), typeof a.state === "string" ? a.state : undefined),
+    gh_issue_view: (a, w) => GH.ghIssueView(ctxOf(w), String(a.dir ?? ""), a.num),
+    sync_export: (a, w) => SYNC.syncExportBundle(ctxOf(w), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_import: (a, w) => SYNC.syncImportBundle(ctxOf(w), String(a.payloadText ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_push_gist: (a, w) => SYNC.syncPushGist(ctxOf(w), { gistId: typeof a.gistId === "string" ? a.gistId : undefined, passphrase: typeof a.passphrase === "string" ? a.passphrase : undefined }),
+    sync_pull_gist: (a, w) => SYNC.syncPullGist(ctxOf(w), String(a.gistId ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_push_git: (a, w) => SYNC.syncPushGit(ctxOf(w), String(a.repoUrl ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_pull_git: (a, w) => SYNC.syncPullGit(ctxOf(w), String(a.repoUrl ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    wsl_list_distros: () => CT.detectWslDistros(),
+    devcontainer_detect: (a) => CT.detectDevcontainer(String(a.root ?? "")),
+    devcontainer_start: (a, w) => CT.startDevcontainer(ctxOf(w), String(a.root ?? "")),
+    devcontainer_stop: (a) => CT.stopDevcontainer(String(a.containerId ?? "")),
 
-    // Agen AI (Claude, Codex, Gemini/ACP, Antigravity, BYOK)
+    // Agen AI (Claude, Codex, Antigravity, ACP, BYOK)
     claude_detect: () => claude.claudeDetect(),
     claude_inline: (a) => claude.claudeOnce(String(a.runId), String(a.projectDir ?? ""), String(a.prompt ?? ""), a.model === "default" ? "default" : "fast"),
     agent_status: (a, w) => agents.agentStatus(ctxOf(w), a.agent, a.cfg ?? undefined),
     agent_login: (a, w) => agents.agentLogin(ctxOf(w), a.agent, a.cfg ?? undefined),
+    agent_logout: (a, w) => agents.agentLogout(ctxOf(w), a.agent, a.cfg ?? undefined),
+    agent_skills_list: (a, w) => agents.listSkillsAndCommands(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    agent_skill_save: (a, w) => agents.saveCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, a.input as agents.SaveCustomSkillInput),
+    agent_skill_delete: (a, w) => agents.deleteCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, String(a.id ?? "")),
+    agent_memory_list: (a, w) => agents.listProjectMemory(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    agent_memory_save: (a, w) => agents.saveProjectMemory(ctxOf(w), String(a.root ?? ""), a.input as agents.SaveProjectMemoryInput),
+    agent_memory_delete: (a, w) => agents.deleteProjectMemory(ctxOf(w), String(a.root ?? ""), String(a.id ?? "")),
+    agent_memory_context: (a, w) => agents.readProjectMemoryContext(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts ?? undefined),
+    arena_start: (a, w) => agents.startArenaRun(ctxOf(w), a as never),
+    arena_cancel: (a) => agents.cancelArenaRun(String(a.runId ?? "")),
+    arena_diff: (a) => agents.getArenaDiff(String(a.runId ?? ""), String(a.agent ?? "claude") as agents.AgentId),
+    arena_pick_winner: (a, w) => agents.pickArenaWinner(ctxOf(w), String(a.runId ?? ""), String(a.winnerAgentId ?? "claude") as agents.AgentId),
+    arena_cleanup: (a) => agents.cleanupArenaRun(String(a.runId ?? "")),
+    arena_list: () => agents.listArenaRuns(),
+    arena_test_gate: (a, w) =>
+      agents.runArenaTestGate(
+        ctxOf(w),
+        String(a.runId ?? ""),
+        String(a.agent ?? "claude") as agents.AgentId,
+        typeof a.framework === "string" ? (a.framework as never) : undefined
+      ),
+    orchestrator_start: (a, w) => agents.startOrchestratorRun(ctxOf(w), a as never),
+    orchestrator_list: () => agents.listOrchestratorRuns(),
+    orchestrator_diff: (a) => agents.getOrchestratorDiff(String(a.runId ?? "")),
+    orchestrator_retest: (a, w) =>
+      agents.retestOrchestratorRun(ctxOf(w), String(a.runId ?? ""), {
+        framework: typeof a.framework === "string" ? (a.framework as never) : undefined,
+      }),
+    orchestrator_merge: (a, w) =>
+      agents.mergeOrchestratorRun(ctxOf(w), String(a.runId ?? ""), {
+        forceBypassTestGate: !!a.forceBypassTestGate,
+      }),
+    orchestrator_cancel: (a) => agents.cancelOrchestratorRun(String(a.runId ?? "")),
+    orchestrator_cleanup: (a) => agents.cleanupOrchestratorRun(String(a.runId ?? "")),
+    agent_queue_list: (a, w) => agents.queueList(ctxOf(w), String(a.workspace ?? "")),
+    agent_queue_enqueue: (a, w) => agents.queueEnqueue(ctxOf(w), a.item as never),
+    agent_queue_update: (a, w) => agents.queueUpdate(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? ""), a.patch as never),
+    agent_queue_remove: (a, w) => agents.queueRemove(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? "")),
+    agent_queue_pause: (a, w) => agents.queueSetPaused(ctxOf(w), String(a.workspace ?? ""), !!a.paused),
+    agent_queue_clear: (a, w) => agents.queueClearCompleted(ctxOf(w), String(a.workspace ?? "")),
+    agent_queue_notify: (a) => agents.queueNotify(String(a.title ?? ""), String(a.body ?? "")),
+    skill_pack_preview: (a) => agents.previewSkillPack(String(a.source ?? "")),
+    skill_pack_install: (a, w) => agents.installSkillPack(ctxOf(w), String(a.source ?? ""), a.opts as never),
+    mcp_gallery_install: (a, w) => agents.installMcpFromGallery(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts as never),
     agent_install: (a, w) => agents.agentInstall(ctxOf(w), a.agent),
     agent_uninstall: (a, w) => agents.agentUninstall(ctxOf(w), a.agent),
     agent_installed: (a, w) => agents.agentInstalled(ctxOf(w), a.agent),
@@ -229,9 +330,12 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     // MCP Servers & Project Rules
     mcp_list: (a, w) => agents.loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
     mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
-    mcp_save_project: (a) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : []),
+    mcp_save_project: (a, w) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
     mcp_probe: (a) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null),
-    mcp_tools: (a, w) => agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_tools: (a, w) =>
+      a.includeBuiltin !== undefined
+        ? agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: !!a.includeBuiltin })
+        : agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
     mcp_call_tool: (a, w) =>
       agents.callMcpTool(
         ctxOf(w),
@@ -240,6 +344,19 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {}) as Record<string, unknown>,
         typeof a.cwd === "string" ? a.cwd : null
       ),
+    mcp_resources: (a, w) => agents.listAllMcpResources(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_read_resource: (a, w) =>
+      agents.readMcpResource(ctxOf(w), String(a.serverId ?? ""), String(a.uri ?? ""), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_prompts: (a, w) => agents.listAllMcpPrompts(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_get_prompt: (a, w) =>
+      agents.getMcpPrompt(
+        ctxOf(w),
+        String(a.serverId ?? ""),
+        String(a.name ?? ""),
+        (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : undefined) as Record<string, string> | undefined,
+        typeof a.cwd === "string" ? a.cwd : null
+      ),
+    mcp_builtin_status: () => agents.getBuiltinMcpStatus(),
     rules_list: (a) => agents.listProjectRules(typeof a.root === "string" ? a.root : null),
     rules_save: (a) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? "")),
     rules_context: (a) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null),
@@ -361,6 +478,24 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       const r = await RM.remoteForwardRemove({ id: String(a.id ?? "") });
       return { ok: r.removed, removed: r.removed };
     },
+    remote_search: (a) => RM.remoteSearch(String(a.target ?? ""), String(a.remoteRoot ?? ""), String(a.query ?? ""), a.opts ?? undefined),
+    remote_git_status: (a) => RM.remoteGitStatus(String(a.target ?? ""), String(a.remoteRoot ?? "")),
+    remote_git_diff: (a) => RM.remoteGitDiff(String(a.target ?? ""), String(a.remoteRoot ?? ""), typeof a.relPath === "string" ? a.relPath : undefined, !!a.staged),
+    remote_git_branches: (a) => RM.remoteGitBranches(String(a.target ?? ""), String(a.remoteRoot ?? "")),
+    // True Remote Server Architecture v4 (multiplexed daemon over SSH / WSL / Docker)
+    remote_server_connect: (a, w) => RS.connectRemoteServer(ctxOf(w), a.target as never),
+    remote_server_list: () => RS.listRemoteServers(),
+    remote_server_disconnect: (a) => RS.disconnectRemoteServer(String(a.sessionId ?? "")),
+    remote_server_rpc: (a) => RS.remoteDaemonCall(String(a.sessionId ?? ""), String(a.method ?? ""), a.params ?? undefined),
+    remote_server_spawn: (a) => RS.remoteSpawnChannel(String(a.sessionId ?? ""), a.opts as never),
+    remote_server_write: (a) => RS.remoteChannelWrite(String(a.sessionId ?? ""), String(a.channelId ?? ""), String(a.data ?? "")),
+    remote_server_kill: (a) => RS.remoteChannelKill(String(a.sessionId ?? ""), String(a.channelId ?? "")),
+    remote_server_watch: (a) => RS.remoteWatchStart(String(a.sessionId ?? ""), String(a.dir ?? "")),
+    remote_server_unwatch: (a) => RS.remoteWatchStop(String(a.sessionId ?? ""), String(a.watchId ?? "")),
+    // Real-Time Multiplayer Collaboration (CRDT Live Share)
+    liveshare_host_start: (a, w) => LS.startLiveShareHost(ctxOf(w), a.opts ?? undefined),
+    liveshare_host_status: () => LS.getLiveShareHostStatus(),
+    liveshare_host_stop: () => LS.stopLiveShareHost(),
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root), a.jupyter ?? null, ctxOf(w)),
@@ -491,10 +626,40 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       hostManager(ctxOf(w)).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
       return null;
     },
+    exthost_update_capabilities: async (a, w) => {
+      const ctx = ctxOf(w);
+      const mgr = hostManager(ctx);
+      if (mgr.running) {
+        await mgr.call("capabilities/update", { capabilities: a.capabilities ?? {} }).catch(() => {});
+      }
+      if (a.extId) {
+        recordSecurityAudit(ctx, {
+          category: "extension",
+          action: "capability-update",
+          target: String(a.extId),
+          decision: a.granted ? "allowed" : "revoked",
+          detail: typeof a.cap === "string" ? a.cap : undefined,
+        });
+      }
+      return { ok: true };
+    },
     update_check: () => updateCheck(),
     update_prepare: (_a, w) => updatePrepare(ctxOf(w)),
     update_apply: () => updateApply(),
     app_repo: () => repoSlug(),
+    security_status: (a, w) => getSecurityStatus(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    security_audit_record: (a, w) =>
+      recordSecurityAudit(ctxOf(w), {
+        category: String(a.category ?? "trust") as SecurityAuditInput["category"],
+        action: String(a.action ?? ""),
+        target: String(a.target ?? ""),
+        decision: String(a.decision ?? "info") as SecurityAuditInput["decision"],
+        detail: typeof a.detail === "string" ? a.detail : undefined,
+      }),
+    security_audit_clear: (_a, w) => {
+      clearSecurityAudit(ctxOf(w));
+      return null;
+    },
     app_info: () => ({ version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, arch: process.arch, osBuild: process.platform === "win32" ? os.release().split(".")[2] : undefined, home: os.homedir() }),
     /** Aksi jendela untuk menu bar di dalam jendela (Windows/Linux). */
     window_action: (a, win) => {

@@ -4,6 +4,9 @@ import { AlertCircle, AlertTriangle, ExternalLink, Globe, Info, RefreshCw, Squar
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useMemo, useState } from "react";
 import * as A from "../app/actions";
+import { explainProblem } from "../claude/claude";
+import * as docs from "../editor/documents";
+import { fixProblem } from "../editor/fixWithAi";
 import { FileIcon } from "../components/FileIcon";
 import { Empty, IconButton, Segmented, Spinner } from "../components/ui";
 import { api, call, errMsg, openExternal } from "../lib/ipc";
@@ -17,7 +20,6 @@ import { tl } from "../i18n";
 // ---------------- Masalah ----------------
 
 async function runProblemAi(path: string, p: Problem, fn: () => Promise<void>) {
-  const docs = await import("../editor/documents");
   if (!docs.currentText(path)) {
     await A.openFile(path, { line: p.line, col: p.col, quiet: true }).catch(() => {});
   }
@@ -57,10 +59,10 @@ export function ProblemsPanel() {
                   {p.source} · {p.line}:{p.col}
                 </span>
               </button>
-              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => import("../claude/claude").then((m) => m.explainProblem(path, p)))} title={tl("Minta agen AI menjelaskan dan memperbaiki")}>
+              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => explainProblem(path, p))} title={tl("Minta agen AI menjelaskan dan memperbaiki")}>
                 <ActiveAgentIcon size={14} /> {tl("Jelaskan")}
               </button>
-              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => import("../editor/fixWithAi").then((m) => m.fixProblem(path, p)))} title={tl("Perbaiki dengan AI")}>
+              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => fixProblem(path, p))} title={tl("Perbaiki dengan AI")}>
                 <Wand2 size={13} /> {tl("Perbaiki")}
               </button>
             </div>

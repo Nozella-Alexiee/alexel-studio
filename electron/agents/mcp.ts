@@ -8,6 +8,8 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../fsOps";
+import { getSecret, setSecret } from "../secrets";
+import { recordSecurityAudit } from "../security";
 import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
 import { LineRpc } from "./rpc";
 
@@ -34,6 +36,37 @@ export interface McpToolDef {
   inputSchema?: Record<string, unknown>;
 }
 
+export interface McpResourceDef {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface McpResourceContent {
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface McpPromptDef {
+  name: string;
+  description?: string;
+  arguments?: McpPromptArgument[];
+}
+
+export interface McpPromptMessage {
+  role: "user" | "assistant";
+  content: { type: string; text?: string };
+}
+
 export interface McpToolCallResult {
   content: { type: string; text?: string }[];
   isError?: boolean;
@@ -42,6 +75,8 @@ export interface McpToolCallResult {
 export interface McpProbeResult {
   ok: boolean;
   tools: McpToolDef[];
+  resources?: McpResourceDef[];
+  prompts?: McpPromptDef[];
   error?: string;
 }
 
@@ -147,18 +182,90 @@ export function loadMcpServers(ctx: Ctx, root?: string | null): McpServerConfig[
   return [...map.values()];
 }
 
+function resolveServerEnv(ctx: Ctx | undefined, env?: Record<string, string>): Record<string, string> {
+  if (!env) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === "string" && v.startsWith("secret:") && ctx) {
+      const val = getSecret(ctx, v.slice(7));
+      if (val != null) out[k] = val;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export async function installMcpFromGallery(
+  ctx: Ctx,
+  root: string | null | undefined,
+  opts: {
+    id: string;
+    name: string;
+    transport: McpTransport;
+    scope: McpScope;
+    command?: string;
+    args?: string[];
+    url?: string;
+    env?: Record<string, string>;
+    secretEnv?: Record<string, string>;
+  }
+): Promise<McpServerConfig[]> {
+  const mergedEnv: Record<string, string> = { ...(opts.env ?? {}) };
+  for (const [k, v] of Object.entries(opts.secretEnv ?? {})) {
+    if (!v.trim()) continue;
+    const secretKey = `mcp:${opts.id}:${k}`;
+    setSecret(ctx, secretKey, v.trim());
+    mergedEnv[k] = `secret:${secretKey}`;
+  }
+  const existing = opts.scope === "project" ? (root ? loadProjectMcpServers(root, ctx) : []) : loadGlobalMcpServers(ctx);
+  const next = existing.filter((s) => s.id !== opts.id);
+  next.push({
+    id: opts.id,
+    name: opts.name,
+    transport: opts.transport,
+    enabled: true,
+    scope: opts.scope,
+    command: opts.command,
+    args: opts.args,
+    url: opts.url,
+    env: Object.keys(mergedEnv).length ? mergedEnv : undefined,
+  });
+  return opts.scope === "project" ? await saveProjectMcpServers(root ?? "", next, ctx) : await saveGlobalMcpServers(ctx, next);
+}
+
 export async function saveGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
   const servers = raw.map((s) => sanitizeMcpServer(s, "global")).filter((s): s is McpServerConfig => !!s);
   await writeAtomic(globalMcpPath(ctx), JSON.stringify({ servers }, null, 2) + "\n");
   closePooledScope("global");
+  try {
+    recordSecurityAudit(ctx, { category: "mcp", action: "save_global_mcp", target: `${servers.length} server`, decision: "allowed" });
+  } catch {
+    /* abaikan jika userData tidak tersedia di uji minimal */
+  }
   return servers;
 }
 
-export async function saveProjectMcpServers(root: string, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
+export async function saveProjectMcpServers(root: string, raw: Partial<McpServerConfig>[], ctx?: Ctx): Promise<McpServerConfig[]> {
   if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
+  if (ctx && !isTrustedWorkspace(ctx, root)) {
+    try {
+      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
+    } catch {
+      /* abaikan */
+    }
+    throw new Error("Folder workspace belum dipercaya untuk menyimpan konfigurasi MCP proyek.");
+  }
   const servers = raw.map((s) => sanitizeMcpServer(s, "project")).filter((s): s is McpServerConfig => !!s);
   await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
   closePooledScope("project", path.resolve(root));
+  if (ctx) {
+    try {
+      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "allowed", detail: `${servers.length} server` });
+    } catch {
+      /* abaikan */
+    }
+  }
   return servers;
 }
 
@@ -194,6 +301,10 @@ export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, 
 export interface McpClientHandle {
   listTools(): Promise<McpToolDef[]>;
   callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult>;
+  listResources(): Promise<McpResourceDef[]>;
+  readResource(uri: string): Promise<McpResourceContent[]>;
+  listPrompts(): Promise<McpPromptDef[]>;
+  getPrompt(name: string, args?: Record<string, string>): Promise<{ description?: string; messages: McpPromptMessage[] }>;
   close(): void;
 }
 
@@ -202,7 +313,7 @@ function resolveStdioCommand(command: string): string {
   return findExecutable(command) ?? command;
 }
 
-function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, onClose?: () => void): Promise<McpClientHandle> {
+function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   return new Promise((resolve, reject) => {
     const cmd = resolveStdioCommand(server.command!);
     const sp = spawnable(cmd, server.args ?? []);
@@ -211,7 +322,7 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
     try {
       child = spawn(sp.cmd, sp.args, {
         cwd,
-        env: childEnv(server.env ?? {}),
+        env: childEnv(resolveServerEnv(ctx, server.env)),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         windowsVerbatimArguments: sp.verbatim,
@@ -258,7 +369,8 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
         },
         MCP_INIT_TIMEOUT_MS
       )
-      .then(() => {
+      .then((initRes: unknown) => {
+        const caps = ((initRes as { capabilities?: { resources?: unknown; prompts?: unknown } } | undefined)?.capabilities) ?? {};
         rpc.notify("notifications/initialized");
         resolve({
           async listTools() {
@@ -268,6 +380,36 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
           async callTool(name, args) {
             const res = await rpc.request<McpToolCallResult>("tools/call", { name, arguments: args }, MCP_TOOL_TIMEOUT_MS);
             return { content: Array.isArray(res?.content) ? res.content : [], isError: !!res?.isError };
+          },
+          async listResources() {
+            if (!caps.resources) return [];
+            try {
+              const res = await rpc.request<{ resources?: McpResourceDef[] }>("resources/list", {}, 5000);
+              return Array.isArray(res?.resources) ? res.resources : [];
+            } catch {
+              return [];
+            }
+          },
+          async readResource(uri) {
+            const res = await rpc.request<{ contents?: McpResourceContent[] }>("resources/read", { uri }, MCP_TOOL_TIMEOUT_MS);
+            return Array.isArray(res?.contents) ? res.contents : [];
+          },
+          async listPrompts() {
+            if (!caps.prompts) return [];
+            try {
+              const res = await rpc.request<{ prompts?: McpPromptDef[] }>("prompts/list", {}, 5000);
+              return Array.isArray(res?.prompts) ? res.prompts : [];
+            } catch {
+              return [];
+            }
+          },
+          async getPrompt(name, args) {
+            const res = await rpc.request<{ description?: string; messages?: McpPromptMessage[] }>(
+              "prompts/get",
+              { name, ...(args ? { arguments: args } : {}) },
+              MCP_TOOL_TIMEOUT_MS
+            );
+            return { description: res?.description, messages: Array.isArray(res?.messages) ? res.messages : [] };
           },
           close,
         });
@@ -368,7 +510,13 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Pr
     return msg.result as T;
   };
 
-  await post("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "1.5.0" } }, false, MCP_INIT_TIMEOUT_MS);
+  const initRes = await post<{ capabilities?: { resources?: unknown; prompts?: unknown } }>(
+    "initialize",
+    { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "3.0.0" } },
+    false,
+    MCP_INIT_TIMEOUT_MS
+  );
+  const caps = initRes?.capabilities ?? {};
   await post("notifications/initialized", {}, true).catch(() => {});
 
   return {
@@ -379,6 +527,37 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Pr
     async callTool(name, args) {
       const res = await post<McpToolCallResult>("tools/call", { name, arguments: args }, false, MCP_TOOL_TIMEOUT_MS);
       return { content: Array.isArray(res?.content) ? res.content : [], isError: !!res?.isError };
+    },
+    async listResources() {
+      if (!caps.resources) return [];
+      try {
+        const res = await post<{ resources?: McpResourceDef[] }>("resources/list", {}, false, 5000);
+        return Array.isArray(res?.resources) ? res.resources : [];
+      } catch {
+        return [];
+      }
+    },
+    async readResource(uri) {
+      const res = await post<{ contents?: McpResourceContent[] }>("resources/read", { uri }, false, MCP_TOOL_TIMEOUT_MS);
+      return Array.isArray(res?.contents) ? res.contents : [];
+    },
+    async listPrompts() {
+      if (!caps.prompts) return [];
+      try {
+        const res = await post<{ prompts?: McpPromptDef[] }>("prompts/list", {}, false, 5000);
+        return Array.isArray(res?.prompts) ? res.prompts : [];
+      } catch {
+        return [];
+      }
+    },
+    async getPrompt(name, args) {
+      const res = await post<{ description?: string; messages?: McpPromptMessage[] }>(
+        "prompts/get",
+        { name, ...(args ? { arguments: args } : {}) },
+        false,
+        MCP_TOOL_TIMEOUT_MS
+      );
+      return { description: res?.description, messages: Array.isArray(res?.messages) ? res.messages : [] };
     },
     close() {
       ctrl.abort();
@@ -528,6 +707,35 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
       const r = await sendRpc<McpToolCallResult>("tools/call", { name, arguments: args }, false, MCP_TOOL_TIMEOUT_MS);
       return { content: Array.isArray(r?.content) ? r.content : [], isError: !!r?.isError };
     },
+    listResources: async () => {
+      try {
+        const r = await sendRpc<{ resources?: McpResourceDef[] }>("resources/list");
+        return Array.isArray(r?.resources) ? r.resources : [];
+      } catch {
+        return [];
+      }
+    },
+    readResource: async (uri) => {
+      const r = await sendRpc<{ contents?: McpResourceContent[] }>("resources/read", { uri }, false, MCP_TOOL_TIMEOUT_MS);
+      return Array.isArray(r?.contents) ? r.contents : [];
+    },
+    listPrompts: async () => {
+      try {
+        const r = await sendRpc<{ prompts?: McpPromptDef[] }>("prompts/list");
+        return Array.isArray(r?.prompts) ? r.prompts : [];
+      } catch {
+        return [];
+      }
+    },
+    getPrompt: async (name, args) => {
+      const r = await sendRpc<{ description?: string; messages?: McpPromptMessage[] }>(
+        "prompts/get",
+        { name, ...(args ? { arguments: args } : {}) },
+        false,
+        MCP_TOOL_TIMEOUT_MS
+      );
+      return { description: r?.description, messages: Array.isArray(r?.messages) ? r.messages : [] };
+    },
     close: () => {
       ctrl.abort();
       if (!closed) {
@@ -538,10 +746,10 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
   };
 }
 
-export function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void): Promise<McpClientHandle> {
+export function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   if (server.transport === "stdio") {
     if (!server.command) return Promise.reject(new Error("Perintah server stdio kosong."));
-    return connectStdioMcp(server, cwd, onClose);
+    return connectStdioMcp(server, cwd, onClose, ctx);
   }
   if (!server.url || !isValidHttpUrl(server.url)) return Promise.reject(new Error("URL server MCP tidak valid."));
   if (server.transport === "sse") return connectSseMcp(server, onClose);
@@ -555,8 +763,12 @@ export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string
   let client: McpClientHandle | null = null;
   try {
     client = await connectMcpServer(s, cwd);
-    const tools = await client.listTools();
-    return { ok: true, tools };
+    const [tools, resources, prompts] = await Promise.all([
+      client.listTools(),
+      client.listResources().catch(() => []),
+      client.listPrompts().catch(() => []),
+    ]);
+    return { ok: true, tools, resources, prompts };
   } catch (e) {
     return { ok: false, tools: [], error: e instanceof Error ? e.message : String(e) };
   } finally {
@@ -638,11 +850,33 @@ export interface DiscoveredMcpTool {
   tool: McpToolDef;
 }
 
-/** Ambil daftar seluruh tool dari semua server MCP yang aktif; server yang gagal tidak memblokir lainnya. */
-export async function listAllMcpTools(ctx: Ctx, cwd?: string | null): Promise<{ tools: DiscoveredMcpTool[]; errors: { serverId: string; error: string }[] }> {
+export interface DiscoveredMcpResource {
+  serverId: string;
+  serverName: string;
+  resource: McpResourceDef;
+}
+
+export interface DiscoveredMcpPrompt {
+  serverId: string;
+  serverName: string;
+  prompt: McpPromptDef;
+}
+
+/** Ambil daftar seluruh tool dari semua server MCP yang aktif (opsional sertakan built-in Alexel Studio IDE MCP). */
+export async function listAllMcpTools(
+  ctx: Ctx,
+  cwd?: string | null,
+  opts?: { includeBuiltin?: boolean }
+): Promise<{ tools: DiscoveredMcpTool[]; errors: { serverId: string; error: string }[] }> {
   const servers = loadMcpServers(ctx, cwd).filter((s) => s.enabled);
   const tools: DiscoveredMcpTool[] = [];
   const errors: { serverId: string; error: string }[] = [];
+  if (opts?.includeBuiltin && cwd) {
+    const builtin = await import("./builtinMcp");
+    for (const t of builtin.BUILTIN_MCP_TOOLS) {
+      tools.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, tool: t });
+    }
+  }
   const winId = ctx.windowId ?? 0;
   await Promise.all(
     servers.map(async (s) => {
@@ -659,10 +893,100 @@ export async function listAllMcpTools(ctx: Ctx, cwd?: string | null): Promise<{ 
 }
 
 export async function callMcpTool(ctx: Ctx, serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null): Promise<McpToolCallResult> {
+  if (serverId === "alexel-builtin") {
+    const builtin = await import("./builtinMcp");
+    return builtin.callBuiltinMcpTool(ctx, cwd, toolName, args);
+  }
   const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
   if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
   const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
   return client.callTool(toolName, args);
+}
+
+/** Ambil daftar seluruh resource dari semua server MCP aktif + built-in Alexel Studio IDE MCP. */
+export async function listAllMcpResources(
+  ctx: Ctx,
+  cwd?: string | null
+): Promise<{ resources: DiscoveredMcpResource[]; errors: { serverId: string; error: string }[] }> {
+  const servers = loadMcpServers(ctx, cwd).filter((s) => s.enabled);
+  const resources: DiscoveredMcpResource[] = [];
+  const errors: { serverId: string; error: string }[] = [];
+  if (cwd) {
+    const builtin = await import("./builtinMcp");
+    for (const r of builtin.BUILTIN_MCP_RESOURCES) {
+      resources.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, resource: r });
+    }
+  }
+  const winId = ctx.windowId ?? 0;
+  await Promise.all(
+    servers.map(async (s) => {
+      try {
+        const c = await getPooledClient(s, cwd, winId);
+        const list = await c.listResources();
+        for (const r of list) resources.push({ serverId: s.id, serverName: s.name, resource: r });
+      } catch (e) {
+        errors.push({ serverId: s.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    })
+  );
+  return { resources, errors };
+}
+
+export async function readMcpResource(ctx: Ctx, serverId: string, uri: string, cwd?: string | null): Promise<McpResourceContent[]> {
+  if (serverId === "alexel-builtin") {
+    const builtin = await import("./builtinMcp");
+    return builtin.readBuiltinMcpResource(ctx, cwd, uri);
+  }
+  const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
+  if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
+  const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
+  return client.readResource(uri);
+}
+
+/** Ambil daftar seluruh prompt reusable dari semua server MCP aktif + built-in Alexel Studio IDE MCP. */
+export async function listAllMcpPrompts(
+  ctx: Ctx,
+  cwd?: string | null
+): Promise<{ prompts: DiscoveredMcpPrompt[]; errors: { serverId: string; error: string }[] }> {
+  const servers = loadMcpServers(ctx, cwd).filter((s) => s.enabled);
+  const prompts: DiscoveredMcpPrompt[] = [];
+  const errors: { serverId: string; error: string }[] = [];
+  if (cwd) {
+    const builtin = await import("./builtinMcp");
+    for (const p of builtin.BUILTIN_MCP_PROMPTS) {
+      prompts.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, prompt: p });
+    }
+  }
+  const winId = ctx.windowId ?? 0;
+  await Promise.all(
+    servers.map(async (s) => {
+      try {
+        const c = await getPooledClient(s, cwd, winId);
+        const list = await c.listPrompts();
+        for (const p of list) prompts.push({ serverId: s.id, serverName: s.name, prompt: p });
+      } catch (e) {
+        errors.push({ serverId: s.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    })
+  );
+  return { prompts, errors };
+}
+
+export async function getMcpPrompt(
+  ctx: Ctx,
+  serverId: string,
+  name: string,
+  args?: Record<string, string>,
+  cwd?: string | null
+): Promise<{ description?: string; messages: McpPromptMessage[] }> {
+  if (serverId === "alexel-builtin") {
+    const builtin = await import("./builtinMcp");
+    return builtin.getBuiltinMcpPrompt(ctx, cwd, name, args);
+  }
+  const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
+  if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
+  const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
+  return client.getPrompt(name, args);
 }
 
 /** Alias untuk Interactive MCP Playground (`mcp_call_tool`). */

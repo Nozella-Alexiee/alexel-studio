@@ -3,99 +3,33 @@
 // yang bisa berjalan paralel di latar belakang.
 
 import { create } from "zustand";
-import { agentAccent, agentAccentRgb, agentInfo, type AgentInfo, type AgentMode, type ByokBrand } from "../agents/registry";
+import * as A from "../app/actions";
+import { runInTerminal, shellExe } from "../app/run";
 import * as docs from "../editor/documents";
 import { tl } from "../i18n";
 import { api, errMsg, on } from "../lib/ipc";
 import { basename, join, relative, uiPath } from "../lib/paths";
 import type { ClaudeContent, ClaudeModel, ClaudePermMode } from "../lib/types";
-import { activeTab, ask, confirmDialog, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type ChatUsage, type Problem } from "../state/store";
+import { activeTab, ask, confirmDialog, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type Problem } from "../state/store";
 import { byokCompact, byokGetConfig, worktreeCreate, worktreeDiff, worktreeRemove, type ActiveAgentId, type WorktreeInfo } from "./agentIpc";
 import { claudeModesAvailable, effortLevelsFor, selectedModel } from "./options";
+import { agentMeta, BYOK_MODES, type AgentSessionTab, type ComposerImage, type QueuedPrompt } from "./types";
 
-export type { ActiveAgentId, WorktreeInfo };
+export { agentMeta, BYOK_MODES };
+export type { ActiveAgentId, AgentSessionTab, ComposerImage, QueuedPrompt, WorktreeInfo };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- batas protokol eksternal, divalidasi di tempat
 type Wire = any;
 
-export const BYOK_MODES: AgentMode[] = [
-  { id: "default", label: tl("Tanya dulu"), hint: tl("Agen meminta izin di panel sebelum mengedit berkas atau menjalankan perintah.") },
-  { id: "acceptEdits", label: tl("Edit otomatis"), hint: tl("Edit berkas langsung diterapkan. Perintah shell tetap ditanyakan dulu.") },
-  { id: "plan", label: tl("Rencana"), hint: tl("Agen hanya membaca dan menyusun rencana, tanpa mengubah apa pun.") },
-  { id: "auto", label: tl("Otomatis"), hint: tl("Edit dan perintah workspace aman berjalan otomatis.") },
-];
-
-export function agentMeta(id: string, byokProfileName?: string | null, byokBrand?: ByokBrand): AgentInfo {
-  if (id === "byok") {
-    const base = agentInfo("byok");
-    return {
-      ...base,
-      id: "byok",
-      name: byokProfileName ? `BYOK · ${byokProfileName}` : "BYOK / Local LLM",
-      short: byokProfileName || "BYOK",
-      vendor: "API / Local",
-      accent: agentAccent("byok", byokBrand),
-      accentRgb: agentAccentRgb("byok", byokBrand),
-      description: tl("Gunakan Ollama, LM Studio, OpenAI, Anthropic, atau Gemini dengan API key sendiri."),
-      caps: { models: true, effort: false, modes: BYOK_MODES, history: true, images: true },
-    };
-  }
-  return agentInfo(id);
-}
-
 // ---------------- Multi-Tab Session Store ----------------
-
-export interface ComposerImage {
-  media_type: string;
-  data: string;
-  url: string;
-  name: string;
-}
-
-export interface QueuedPrompt {
-  id: string;
-  text: string;
-  includeFile: boolean;
-  includeSelection: boolean;
-  images: ComposerImage[];
-}
-
-export interface AgentSessionTab {
-  key: string;
-  title: string;
-  agent: ActiveAgentId;
-  byokProfileId?: string | null;
-  worktree: WorktreeInfo | null;
-  mode?: string;
-  model?: string;
-  effort?: string;
-  draftText: string;
-  draftImages: ComposerImage[];
-  queue: QueuedPrompt[];
-  chat: ChatMessage[];
-  chatRunning: boolean;
-  chatSession: string | null;
-  chatHistoryOpen: boolean;
-  chatTouched: Record<string, { path: string; created: boolean }[]>;
-  chatUsage: ChatUsage | null;
-  claudeModels: ClaudeModel[];
-  claudeUltracodeAvailable: boolean;
-  claudeFastInfo: { state: string; reason?: string } | null;
-  claudeActiveModel: string | null;
-  claudeCommands: { name: string; description: string }[];
-  agentModes: { id: string; label: string; hint: string }[];
-  pendingNote: string | null;
-  unread: boolean;
-  hasPendingPerm: boolean;
-  createdAt: number;
-}
 
 let tabCounter = 1;
 
 function globalChoiceFor(agent: ActiveAgentId): { model: string; effort: string; mode: string } {
-  const st = getState().settings;
+  const st = getState()?.settings;
+  if (!st) return { model: "default", effort: "auto", mode: "default" };
   if (agent === "claude") return { model: st.claudeModel, effort: st.claudeEffort, mode: st.claudeMode };
-  const p = st.agentPrefs[agent] ?? {};
+  const p = st.agentPrefs?.[agent] ?? {};
   return { model: p.model ?? "default", effort: p.effort ?? "auto", mode: p.mode ?? agentMeta(agent).caps.modes[0]?.id ?? "default" };
 }
 
@@ -159,11 +93,12 @@ interface AgentSessionsStore {
   modelsByAgent: Partial<Record<ActiveAgentId, ClaudeModel[]>>;
   modesByAgent: Partial<Record<ActiveAgentId, { id: string; label: string; hint: string }[]>>;
   modelsRefreshing: boolean;
+  queuePaused: boolean;
 }
 
-const initialKey = getState().chatKey;
+const initialKey = getState()?.chatKey ?? "c0";
 export const useAgentSessions = create<AgentSessionsStore>(() => ({
-  tabs: [makeTab({ key: initialKey, agent: getState().settings.agent as ActiveAgentId })],
+  tabs: [makeTab({ key: initialKey, agent: (getState()?.settings?.agent ?? "claude") as ActiveAgentId })],
   activeTabKey: initialKey,
   byokProfileId: null,
   byokProfileName: null,
@@ -172,12 +107,13 @@ export const useAgentSessions = create<AgentSessionsStore>(() => ({
   modelsByAgent: {},
   modesByAgent: {},
   modelsRefreshing: false,
+  queuePaused: false,
 }));
 sessionsReady = true;
 
 let syncingStore = false;
-let lastObservedRoot = getState().root;
-let lastObservedAgent: string = getState().settings.agent;
+let lastObservedRoot = getState()?.root ?? null;
+let lastObservedAgent: string = getState()?.settings?.agent ?? "claude";
 
 function findTab(key: string): AgentSessionTab | undefined {
   return useAgentSessions.getState().tabs.find((t) => t.key === key);
@@ -378,14 +314,71 @@ export function insertIntoComposer(snippet: string) {
 export function enqueuePrompt(key: string, item: Omit<QueuedPrompt, "id">): string {
   const id = `q${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   patchTab(key, (t) => ({ queue: [...t.queue, { ...item, id }] }));
+  const ws = effectiveCwd(key);
+  const tab = findTab(key);
+  if (ws) {
+    void api
+      .agentQueueEnqueue({
+        id,
+        workspace: ws,
+        tabKey: key,
+        agent: tab?.agent ?? getState().settings.agent,
+        prompt: item.text,
+        includeFile: item.includeFile,
+        includeSelection: item.includeSelection,
+      })
+      .catch(() => {});
+  }
   return id;
 }
 
 export function removeQueuedPrompt(key: string, id: string): QueuedPrompt | null {
   const tab = findTab(key);
   const hit = tab?.queue.find((q) => q.id === id) ?? null;
-  if (hit) patchTab(key, (t) => ({ queue: t.queue.filter((q) => q.id !== id) }));
+  if (hit) {
+    patchTab(key, (t) => ({ queue: t.queue.filter((q) => q.id !== id) }));
+    const ws = effectiveCwd(key);
+    if (ws) void api.agentQueueRemove(ws, id).catch(() => {});
+  }
   return hit;
+}
+
+export function toggleQueuePause(key?: string) {
+  const next = !useAgentSessions.getState().queuePaused;
+  useAgentSessions.setState({ queuePaused: next });
+  const ws = effectiveCwd(key ?? activeSessionTab().key);
+  if (ws) void api.agentQueuePause(ws, next).catch(() => {});
+  if (!next) scheduleQueueDrain(key ?? activeSessionTab().key);
+}
+
+export function clearQueuedPrompts(key: string) {
+  patchTab(key, { queue: [] });
+  const ws = effectiveCwd(key);
+  if (ws) void api.agentQueueClear(ws).catch(() => {});
+}
+
+export async function hydrateWorkspaceQueue(workspace: string) {
+  if (!workspace) return;
+  try {
+    const res = await api.agentQueueList(workspace);
+    useAgentSessions.setState({ queuePaused: !!res.paused });
+    const pending = res.tasks.filter((t) => t.status === "queued" || t.status === "paused");
+    if (!pending.length) return;
+    const active = activeSessionTab();
+    const existingIds = new Set(active.queue.map((q) => q.id));
+    const restored: QueuedPrompt[] = pending
+      .filter((t) => !existingIds.has(t.id))
+      .map((t) => ({
+        id: t.id,
+        text: t.prompt,
+        includeFile: !!t.includeFile,
+        includeSelection: !!t.includeSelection,
+        images: [],
+      }));
+    if (restored.length) patchTab(active.key, (t) => ({ queue: [...t.queue, ...restored] }));
+  } catch {
+    /* abaikan */
+  }
 }
 
 export function editQueuedPrompt(key: string, id: string) {
@@ -842,15 +835,25 @@ function onResult(key: string, c: Conv, ev: Wire) {
 
 function scheduleQueueDrain(key: string) {
   setTimeout(() => {
+    if (useAgentSessions.getState().queuePaused) return;
     const tab = findTab(key);
     if (!tab || tab.chatRunning || !tab.queue.length) return;
     const [next, ...rest] = tab.queue;
     patchTab(key, { queue: rest });
+    const ws = effectiveCwd(key);
+    if (ws) void api.agentQueueUpdate(ws, next.id, { status: "running", startedAt: Date.now() }).catch(() => {});
     void sendToClaude(next.text, {
       tabKey: key,
       includeFile: next.includeFile,
       includeSelection: next.includeSelection,
       images: next.images.map(({ media_type, data }) => ({ media_type, data })),
+    }).then((ok) => {
+      if (ws) void api.agentQueueUpdate(ws, next.id, { status: ok ? "done" : "failed", finishedAt: Date.now() }).catch(() => {});
+      void api.agentQueueNotify(
+        ok ? tl("Tugas antrean selesai") : tl("Tugas antrean gagal"),
+        next.text.slice(0, 120)
+      ).catch(() => {});
+      if (!ok) toast(tl("Tugas antrean gagal dijalankan."), "error");
     });
   }, 60);
 }
@@ -955,8 +958,7 @@ export async function selectAgent(agent: ActiveAgentId) {
   syncMainStoreFromTab(nextTab);
   lastObservedAgent = agent;
   if (agent !== "byok") {
-    const { updateSettings } = await import("../app/actions");
-    updateSettings({ agent }, { agentSwitched: true });
+    A.updateSettings({ agent }, { agentSwitched: true });
   }
   await detectAgent(agent);
   if (agent === "byok") {
@@ -973,8 +975,7 @@ export async function refreshByokSession(opts: { profileId?: string; resetModel?
   if (opts.resetModel) {
     const prefs = getState().settings.agentPrefs;
     if (prefs.byok?.model && prefs.byok.model !== "default") {
-      const { updateSettings } = await import("../app/actions");
-      updateSettings({ agentPrefs: { ...prefs, byok: { ...prefs.byok, model: "default" } } });
+      A.updateSettings({ agentPrefs: { ...prefs, byok: { ...prefs.byok, model: "default" } } });
     }
     useAgentSessions.setState((st) => ({ modelsByAgent: { ...st.modelsByAgent, byok: [] } }));
   }
@@ -995,14 +996,14 @@ export function installCommand(): string {
   return p === "win32" ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash";
 }
 
-const LOGIN_ARGS: Record<ActiveAgentId, string> = { claude: "auth login", codex: "login", gemini: "", antigravity: "", acp: "", byok: "" };
+const LOGIN_ARGS: Record<ActiveAgentId, string> = { claude: "auth login", codex: "login", antigravity: "", acp: "", byok: "" };
 
 export async function loginClaude() {
   const agent = agentNow();
-  if (agent === "gemini" || agent === "acp") {
+  if (agent === "acp") {
     toast(tl("Browser akan terbuka untuk masuk. Selesaikan di sana lalu kembali ke sini."), "info");
     try {
-      const how = await api.agentLogin(agent, agent === "acp" ? { command: getState().settings.acpCommand } : undefined);
+      const how = await api.agentLogin(agent, { command: getState().settings.acpCommand });
       toast(tl("Berhasil masuk ({how}).", { how }), "success");
     } catch (e) {
       toast(errMsg(e), "error");
@@ -1013,7 +1014,6 @@ export async function loginClaude() {
   const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
   const info = getState().agentStatus[agent] ?? (agent === "claude" ? getState().claude : null);
   if (!info?.path) return toast(tl("{name} belum terpasang.", { name: meta.name }));
-  const { runInTerminal, shellExe } = await import("../app/run");
   const key = await runInTerminal(`${shellExe(info.path)} ${LOGIN_ARGS[agent]}`.trim(), tl("Masuk ke {name}", { name: meta.short }));
   const unsub = useStore.subscribe((s) => {
     const t = s.terminals.find((x) => x.key === key);
@@ -1031,8 +1031,55 @@ export async function loginClaude() {
 }
 
 export async function installClaude() {
-  const { runInTerminal } = await import("../app/run");
   await runInTerminal(installCommand(), tl("Pasang Claude Code"));
+}
+
+/** Keluar dari akun agen AI (Codex, Claude Code, Antigravity, BYOK, atau ACP). */
+export async function logoutAgent(targetAgent?: ActiveAgentId): Promise<boolean> {
+  const agent = targetAgent ?? agentNow();
+  const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
+  const ok = await confirmDialog(
+    tl("Keluar dari {name}?", { name: meta.name }),
+    agent === "byok"
+      ? tl("API key untuk profil {name} akan dihapus dari OS Keychain.", { name: meta.name })
+      : tl("Sesi aktif {name} akan dihentikan dan akun akan dikeluarkan.", { name: meta.name }),
+    tl("Keluar"),
+    true
+  );
+  if (!ok) return false;
+
+  const tabsForAgent = useAgentSessions.getState().tabs.filter((t) => t.agent === agent);
+  for (const t of tabsForAgent) {
+    if (t.chatRunning) {
+      try {
+        await api.agentClose(agent, t.key);
+      } catch {
+        /* abaikan */
+      }
+    }
+  }
+
+  try {
+    const cfg: Record<string, unknown> = agent === "acp" ? { command: getState().settings.acpCommand } : {};
+    const res = await api.agentLogout(agent, cfg);
+    useAgentSessions.setState((st) => ({
+      tabs: st.tabs.map((t) =>
+        t.agent === agent ? { ...t, chatRunning: false, chatSession: null, claudeModels: [] } : t
+      ),
+    }));
+    await detectAgent(agent);
+    if (agent === "byok") await refreshByokMeta();
+    if (!res.ok && res.fallbackTerminal) {
+      toast(res.message, "info");
+      await runInTerminal(shellExe(res.fallbackTerminal), tl("Keluar dari {name}", { name: meta.short }));
+      return false;
+    }
+    toast(res.message || tl("Berhasil keluar dari {name}.", { name: meta.name }), res.ok ? "success" : "error");
+    return res.ok;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
 }
 
 // ---------------- Kirim ----------------
@@ -1205,8 +1252,7 @@ export async function ensureConsent(): Promise<boolean> {
     okLabel: tl("Setuju"),
   });
   if (ok !== true) return false;
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeConsent: true });
+  A.updateSettings({ claudeConsent: true });
   return true;
 }
 
@@ -1270,7 +1316,7 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
   }
   if (!(await ensureConsent())) return false;
   const slashName = /^\/([A-Za-z][\w:-]*)(?:\s|$)/.exec(prompt.trim())?.[1];
-  const cliSlash = (agent === "claude" || agent === "gemini" || agent === "acp") && !!slashName && (slashName === "compact" || tab.claudeCommands.some((c) => c.name === slashName));
+  const cliSlash = (agent === "claude" || agent === "acp") && !!slashName && (slashName === "compact" || tab.claudeCommands.some((c) => c.name === slashName));
   const cwd = effectiveCwd(key);
   if (!cliSlash) {
     const { resolveMentions } = await import("./mentions");
@@ -1284,6 +1330,12 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
       };
     }
     if (tab.pendingNote) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Catatan dari editor"), body: tab.pendingNote }] };
+    const autoMemEnabled = cwd && getState().settings.memoryAutoInject?.[cwd] !== false;
+    const hasMemoryMention = /(^|\s)@memory(?=$|[\s.,;:!?)])/.test(prompt);
+    if (autoMemEnabled && !hasMemoryMention) {
+      const memCtx = await api.agentMemoryContext(cwd, { maxChars: 6000 }).catch(() => "");
+      if (memCtx) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Memori Proyek"), body: memCtx }] };
+    }
   }
   const { payload, summary } = cliSlash ? { payload: prompt.trim(), summary: "" } : buildPayload(prompt, o);
   if (getState().settings.claudeConfirm) {
@@ -1426,12 +1478,10 @@ export async function answerPermission(
   if (nextMode) {
     patchTab(key, { mode: nextMode });
     if (agent === "claude") {
-      const { updateSettings } = await import("../app/actions");
-      updateSettings({ claudeMode: nextMode });
+      A.updateSettings({ claudeMode: nextMode });
     } else {
-      const { updateSettings } = await import("../app/actions");
       const prefs = getState().settings.agentPrefs;
-      updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], mode: nextMode } } });
+      A.updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], mode: nextMode } } });
     }
   }
 }
@@ -1465,11 +1515,10 @@ export async function proposedEdit(input: Record<string, unknown>, toolName: str
 // ---------------- Model, mode, effort ----------------
 
 async function savePref(key: "model" | "effort" | "mode", value: string, agent: ActiveAgentId = agentNow()) {
-  const { updateSettings } = await import("../app/actions");
-  if (agent === "claude") updateSettings(key === "model" ? { claudeModel: value } : key === "effort" ? { claudeEffort: value } : { claudeMode: value as ClaudePermMode });
+  if (agent === "claude") A.updateSettings(key === "model" ? { claudeModel: value } : key === "effort" ? { claudeEffort: value } : { claudeMode: value as ClaudePermMode });
   else {
     const prefs = getState().settings.agentPrefs;
-    updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], [key]: value } } });
+    A.updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], [key]: value } } });
   }
 }
 
@@ -1504,20 +1553,17 @@ export async function setClaudeEffort(effort: string) {
 }
 
 export async function setClaudeUltracode(on: boolean) {
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeUltracode: on });
+  A.updateSettings({ claudeUltracode: on });
   await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { ultracode: on ? true : null } } }).catch(() => false);
 }
 
 export async function setClaudeFast(on: boolean) {
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeFast: on });
+  A.updateSettings({ claudeFast: on });
   await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { fastMode: on ? true : null } } }).catch(() => false);
 }
 
 export async function setClaudeThinking(on: boolean) {
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeThinking: on });
+  A.updateSettings({ claudeThinking: on });
   await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { alwaysThinkingEnabled: on ? null : false } } }).catch(() => false);
 }
 

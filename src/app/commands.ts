@@ -9,6 +9,9 @@ export { normalizeKeys, prettyKeys };
 import { getState, setState, activeTab, setLayout, toast } from "../state/store";
 import * as A from "./actions";
 import * as E from "./editorCommands";
+import * as claudeMod from "../claude/claude";
+import { fixAtCursor } from "../editor/fixWithAi";
+import { openInline } from "../editor/inlineClaude";
 import { isDebugging } from "../debug/state";
 import { openAgentInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
 import { tl } from "../i18n";
@@ -39,7 +42,45 @@ export function openPalette(initial = "") {
   setState({ palette: { open: true, initial } });
 }
 
-const claude = () => import("../claude/claude");
+/** Open the Call Hierarchy tree in the Outline sidebar for the symbol under cursor (or given symbol). */
+export function openCallHierarchyAtCursor(explicitSymbol?: string, explicitFilePath?: string | null) {
+  const s = getState();
+  const tab = activeTab(s);
+  const filePath = explicitFilePath !== undefined ? explicitFilePath : tab?.kind === "text" ? tab.id : null;
+  let sym = explicitSymbol?.trim() ?? "";
+
+  if (!sym && tab?.kind === "text") {
+    const view = docs.viewOf(s.focusedGroup);
+    if (view) {
+      const sel = view.state.selection.main;
+      if (!sel.empty && sel.to - sel.from <= 100) {
+        const picked = view.state.sliceDoc(sel.from, sel.to).trim();
+        if (/^[A-Za-z_]\w*$/.test(picked)) sym = picked;
+      }
+      if (!sym) {
+        const line = view.state.doc.lineAt(sel.head);
+        const col = sel.head - line.from;
+        const text = line.text;
+        let start = col;
+        let end = col;
+        while (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) start--;
+        while (end < text.length && /[A-Za-z0-9_]/.test(text[end])) end++;
+        const word = text.slice(start, end);
+        if (/^[A-Za-z_]\w*$/.test(word)) sym = word;
+      }
+    }
+  }
+
+  setState({
+    callHierarchy: {
+      symbol: sym,
+      filePath,
+      direction: s.callHierarchy?.direction ?? "incoming",
+    },
+  });
+  setLayout({ sidebar: true, sideView: "outline" });
+}
+
 const dbgm = () => import("../debug/debug");
 const debugging = () => isDebugging();
 
@@ -72,6 +113,14 @@ export const COMMANDS: Command[] = [
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },
   { id: "workspaceSymbol", label: tl("Pergi ke simbol di project…"), group: "Editor", keys: "Mod+T", run: () => openPalette("#"), when: hasRoot },
+  {
+    id: "callHierarchy",
+    label: tl("Call Hierarchy: tampilkan pemanggil & dipanggil"),
+    group: tl("Pergi"),
+    keys: "Shift+Alt+H",
+    run: () => openCallHierarchyAtCursor(),
+    when: hasRoot,
+  },
   { id: "undo", label: tl("Urungkan"), group: "Edit", shownKeys: "Mod+Z", run: () => E.editAction("undo") },
   { id: "redo", label: tl("Ulangi"), group: "Edit", shownKeys: "Mod+Shift+Z", run: () => E.editAction("redo") },
   { id: "cut", label: tl("Potong"), group: "Edit", shownKeys: "Mod+X", run: () => E.editAction("cut"), hidden: true },
@@ -171,13 +220,91 @@ export const COMMANDS: Command[] = [
   { id: "askClaude", label: tl("Agen AI: buka & fokus"), group: tl("Agen AI"), keys: isMac ? "Mod+Escape" : "Ctrl+Alt+I", run: focusClaude }, // Ctrl+Esc membuka menu Start di Windows
   { id: "askClaude2", label: tl("Tanya agen AI"), group: tl("Agen AI"), keys: "Mod+L", run: focusClaude, hidden: true },
   { id: "claudeHistory", label: tl("Agen AI: riwayat percakapan"), group: tl("Agen AI"), run: () => { focusClaude(); setState({ chatHistoryOpen: true }); } },
-  { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => void claude().then((m) => m.cycleClaudeMode()) },
-  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+.", run: () => import("../editor/fixWithAi").then((m) => m.fixAtCursor()), when: hasText },
-  { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => void claude().then((m) => m.explainSelection()), when: hasText },
+  { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => claudeMod.cycleClaudeMode() },
+  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+.", run: () => fixAtCursor(), when: hasText },
+  { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => claudeMod.explainSelection(), when: hasText },
   { id: "claudeTerm", label: tl("Agen AI di terminal"), group: tl("Agen AI"), run: () => openAgentInteractive() },
-  { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => void claude().then((m) => m.newConversation()) },
+  { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => claudeMod.newConversation() },
 
   { id: "settings", label: tl("Pengaturan"), group: tl("Umum"), keys: "Mod+,", run: () => A.openSettings() },
+  { id: "agentArena", label: tl("Agen AI: Buka Agent Arena"), group: tl("Agen AI"), run: () => A.openAgentArena() },
+  { id: "reviewMode", label: tl("Git: Buka Review Mode (Diff Branch)"), group: tl("Git"), run: () => A.openReviewMode() },
+  {
+    id: "devcontainerStart",
+    label: tl("Devcontainer: Buka di Container (.devcontainer)"),
+    group: tl("Terminal"),
+    run: () => {
+      const root = getState().root;
+      if (!root) return toast(tl("Buka folder project terlebih dahulu."), "info");
+      void api
+        .devcontainerStart(root)
+        .then(async (r) => {
+          toast(tl("Devcontainer aktif: {name} ({id})", { name: r.name, id: r.containerId.slice(0, 12) }), "success");
+          const T = await import("../terminal/terminals");
+          await T.newTerminal({
+            cwd: root,
+            title: `Devcontainer: ${r.name}`,
+            target: { kind: "devcontainer", containerId: r.containerId, workdir: r.workspaceFolder },
+          });
+        })
+        .catch((e) => toast(errMsg(e), "error"));
+    },
+  },
+  {
+    id: "devcontainerStop",
+    label: tl("Devcontainer: Hentikan Container"),
+    group: tl("Terminal"),
+    run: () => {
+      const root = getState().root;
+      if (!root) return toast(tl("Buka folder project terlebih dahulu."), "info");
+      void api
+        .devcontainerDetect(root)
+        .then(async (d) => {
+          if (!d.runningContainerId) return toast(tl("Tidak ada Devcontainer yang sedang berjalan."), "info");
+          await api.devcontainerStop(d.runningContainerId);
+          toast(tl("Devcontainer dihentikan."), "success");
+        })
+        .catch((e) => toast(errMsg(e), "error"));
+    },
+  },
+  {
+    id: "wslTerminal",
+    label: tl("WSL: Buka Terminal Distro"),
+    group: tl("Terminal"),
+    run: () => {
+      void api
+        .wslListDistros()
+        .then(async (distros) => {
+          if (!distros.length) return toast(tl("Tidak ada distro WSL yang terdeteksi."), "info");
+          let distro = distros[0];
+          if (distros.length > 1) {
+            getState().quickPick?.resolve(null);
+            const picked = await new Promise<number[] | null>((resolve) =>
+              setState({
+                quickPick: {
+                  items: distros.map((d) => ({ label: d })),
+                  canPickMany: false,
+                  title: tl("Pilih Distro WSL"),
+                  placeHolder: tl("Pilih Distro WSL"),
+                  resolve,
+                },
+              })
+            );
+            if (!picked?.length) return;
+            distro = distros[picked[0]];
+          }
+          const T = await import("../terminal/terminals");
+          await T.newTerminal({
+            cwd: getState().root ?? "",
+            title: `WSL: ${distro}`,
+            target: { kind: "wsl", distro },
+          });
+        })
+        .catch((e) => toast(errMsg(e), "error"));
+    },
+  },
+  { id: "securityCenter", label: tl("Pusat Keamanan & Kepercayaan"), group: tl("Umum"), run: () => A.openSecurityCenter() },
+  { id: "liveShare", label: tl("Live Share: mulai / gabung sesi kolaborasi"), group: tl("Umum"), run: () => setState({ liveShareOpen: true }) },
   { id: "cycleDesign", label: tl("Ganti ke desain berikutnya"), group: tl("Desain"), keys: isMac ? "Ctrl+Mod+T" : undefined, run: A.cycleDesign }, // Ctrl+Alt+T membuka terminal di GNOME
   ...DESIGNS.map((d) => ({ id: `design:${d.id}`, label: `Desain: ${d.name}`, group: tl("Desain"), run: () => A.setDesign(d.id) })),
   { id: "resetLayout", label: tl("Kembalikan tata letak desain ini"), group: tl("Desain"), run: A.resetLayout },
@@ -277,7 +404,7 @@ export function handleGlobalKey(e: KeyboardEvent) {
   if (document.querySelector(".kbd.is-recording")) return;
   if (!(e.metaKey || e.ctrlKey || e.altKey || /^F\d{1,2}$/.test(e.key))) return;
   const s = getState();
-  if (s.dialog || s.compare || s.snapshotOpen) return; // dialog menangani tombolnya sendiri
+  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen) return; // dialog menangani tombolnya sendiri
   const combo = comboOf(e);
   const el = e.target as HTMLElement | null;
   const inTerminal = !!el?.closest?.(".xterm");
@@ -330,7 +457,6 @@ export function runCommandSafely(cmd: Pick<Command, "id" | "label" | "run">) {
 export async function openInlineClaude() {
   const v = docs.viewOf(getState().focusedGroup);
   if (!v) return;
-  const { openInline } = await import("../editor/inlineClaude");
   openInline(v);
 }
 
