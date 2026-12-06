@@ -236,9 +236,35 @@ export function SecurityCenter() {
                         </div>
                         <div className="hint mono">{ext.id}</div>
                       </div>
-                      <button type="button" className={`btn btn-sm ${granted ? "" : "btn-primary"}`} onClick={() => void toggleExtensionTrust(ext.id, !granted)}>
-                        {granted ? tl("Cabut kepercayaan") : tl("Percayai")}
-                      </button>
+                      <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                        {granted &&
+                          (["filesystem", "network", "terminal", "env"] as const).map((cap) => {
+                            const caps = ext.capabilities ?? ["filesystem", "network", "terminal", "env"];
+                            const hasCap = caps.includes(cap);
+                            const label = cap === "filesystem" ? "FS" : cap === "network" ? "Net" : cap === "terminal" ? "Term" : "Env";
+                            return (
+                              <button
+                                key={cap}
+                                type="button"
+                                className={`chip ${hasCap ? "is-on" : ""}`}
+                                title={`${cap}: ${hasCap ? tl("diizinkan") : tl("diblokir")}`}
+                                onClick={async () => {
+                                  const nextCaps = hasCap ? caps.filter((c) => c !== cap) : [...caps, cap];
+                                  const curMap = getState().settings.extCapabilities ?? {};
+                                  const nextMap = { ...curMap, [ext.id.toLowerCase()]: nextCaps };
+                                  setState((s) => ({ settings: { ...s.settings, extCapabilities: nextMap } }));
+                                  await api.storeSave("settings", JSON.stringify(getState().settings));
+                                  await refresh();
+                                }}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        <button type="button" className={`btn btn-sm ${granted ? "" : "btn-primary"}`} onClick={() => void toggleExtensionTrust(ext.id, !granted)}>
+                          {granted ? tl("Cabut kepercayaan") : tl("Percayai")}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

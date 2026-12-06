@@ -39,6 +39,7 @@ import { codexClose, codexControl, codexLogout, codexOnce, codexOnceCancel, code
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
   callMcpTool,
+  installMcpFromGallery,
   killAllMcp,
   listAllMcpTools,
   listProjectRules,
@@ -79,6 +80,7 @@ import {
   type ProjectMemoryEntry,
   type SaveProjectMemoryInput,
 } from "./memory";
+import { installSkillPack, previewSkillPack, type SkillPackPreview } from "./skillPacks";
 import {
   deleteCustomSkillOrCommand,
   listSkillsAndCommands,
@@ -335,6 +337,7 @@ export {
   probeMcpServer,
   listAllMcpTools,
   callMcpTool,
+  installMcpFromGallery,
   mcpServersForAcp,
   listProjectRules,
   saveProjectRule,
@@ -365,5 +368,7 @@ export {
   queueSetPaused,
   queueClearCompleted,
   queueNotify,
+  previewSkillPack,
+  installSkillPack,
 };
-export type { AgentQueueTask, ArenaDiffResult, BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, CustomSkillEntry, FimRequest, FimResponse, MemoryCategory, ProjectMemoryEntry, SaveCustomSkillInput, SaveProjectMemoryInput, TodoItem, WorkspaceDiagnostic };
+export type { AgentQueueTask, ArenaDiffResult, BrowserBridge, BrowserCaptureResult, BrowserTelemetryResult, CustomSkillEntry, FimRequest, FimResponse, MemoryCategory, ProjectMemoryEntry, SaveCustomSkillInput, SaveProjectMemoryInput, SkillPackPreview, TodoItem, WorkspaceDiagnostic };

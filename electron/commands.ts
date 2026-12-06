@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import * as agents from "./agents";
 import * as CP from "./checkpoints";
+import * as CT from "./containers";
 import * as DB from "./db";
 import * as HTTP from "./http";
 import * as DK from "./docker";
@@ -161,7 +162,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_auto_commit_file: (a) => G.gitAutoCommitFile(a.projectDir, a.path, !!a.push),
 
     // Terminal & run
-    pty_spawn: (a, w) => pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env),
+    pty_spawn: (a, w) =>
+      a.target
+        ? pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env, a.target)
+        : pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env),
     pty_write: (a) => pty.ptyWrite(a.id, a.data),
     pty_resize: (a) => pty.ptyResize(a.id, a.cols, a.rows),
     pty_kill: (a) => pty.ptyKill(a.id),
@@ -189,6 +193,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     sync_pull_gist: (a, w) => SYNC.syncPullGist(ctxOf(w), String(a.gistId ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
     sync_push_git: (a, w) => SYNC.syncPushGit(ctxOf(w), String(a.repoUrl ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
     sync_pull_git: (a, w) => SYNC.syncPullGit(ctxOf(w), String(a.repoUrl ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    wsl_list_distros: () => CT.detectWslDistros(),
+    devcontainer_detect: (a) => CT.detectDevcontainer(String(a.root ?? "")),
+    devcontainer_start: (a, w) => CT.startDevcontainer(ctxOf(w), String(a.root ?? "")),
+    devcontainer_stop: (a) => CT.stopDevcontainer(String(a.containerId ?? "")),
 
     // Agen AI (Claude, Codex, Antigravity, ACP, BYOK)
     claude_detect: () => claude.claudeDetect(),
@@ -216,6 +224,9 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     agent_queue_pause: (a, w) => agents.queueSetPaused(ctxOf(w), String(a.workspace ?? ""), !!a.paused),
     agent_queue_clear: (a, w) => agents.queueClearCompleted(ctxOf(w), String(a.workspace ?? "")),
     agent_queue_notify: (a) => agents.queueNotify(String(a.title ?? ""), String(a.body ?? "")),
+    skill_pack_preview: (a) => agents.previewSkillPack(String(a.source ?? "")),
+    skill_pack_install: (a, w) => agents.installSkillPack(ctxOf(w), String(a.source ?? ""), a.opts as never),
+    mcp_gallery_install: (a, w) => agents.installMcpFromGallery(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts as never),
     agent_install: (a, w) => agents.agentInstall(ctxOf(w), a.agent),
     agent_uninstall: (a, w) => agents.agentUninstall(ctxOf(w), a.agent),
     agent_installed: (a, w) => agents.agentInstalled(ctxOf(w), a.agent),

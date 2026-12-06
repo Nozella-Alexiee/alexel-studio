@@ -433,6 +433,35 @@ export function isTrustedExtension(ctx: Ctx, extId: string): boolean {
   return trusted.some((t) => t.toLowerCase() === norm);
 }
 
+export type ExtCapability = "filesystem" | "network" | "terminal" | "env";
+export const ALL_EXT_CAPABILITIES: ExtCapability[] = ["filesystem", "network", "terminal", "env"];
+
+/** Peta izin kapabilitas per ekstensi dari settings.json. */
+export function readExtCapabilities(ctx: Ctx): Record<string, ExtCapability[]> {
+  const s = readSettingsJson(ctx);
+  const raw = s?.extCapabilities;
+  if (!raw || typeof raw !== "object") return {};
+  const valid = new Set<string>(ALL_EXT_CAPABILITIES);
+  const out: Record<string, ExtCapability[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(v)) continue;
+    out[k.toLowerCase()] = v.filter((c): c is ExtCapability => typeof c === "string" && valid.has(c));
+  }
+  return out;
+}
+
+/** Kapabilitas aktif untuk sebuah ekstensi: trusted default = penuh (4), untrusted = kosong. */
+export function getExtCapabilities(ctx: Ctx, extId: string): ExtCapability[] {
+  if (!isTrustedExtension(ctx, extId)) return [];
+  const map = readExtCapabilities(ctx);
+  const key = extId.toLowerCase();
+  return key in map ? map[key] : [...ALL_EXT_CAPABILITIES];
+}
+
+export function hasExtCapability(ctx: Ctx, extId: string, cap: ExtCapability): boolean {
+  return getExtCapabilities(ctx, extId).includes(cap);
+}
+
 /** Env git: prompt kredensial mati, ssh batch mode, lock opsional mati. */
 export function gitEnv(): NodeJS.ProcessEnv {
   return childEnv({

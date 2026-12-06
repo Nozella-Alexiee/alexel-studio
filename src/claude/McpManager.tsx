@@ -2,7 +2,8 @@ import { ArrowLeft, Check, Copy, FlaskConical, Globe, Loader2, Pencil, Play, Plu
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
-import { errMsg } from "../lib/ipc";
+import { api, errMsg } from "../lib/ipc";
+import { MCP_GALLERY } from "../agents/mcpGallery";
 import { confirmDialog, toast, useStore } from "../state/store";
 import {
   isUnwiredIpcError,
@@ -632,6 +633,116 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
               )}
             </section>
           )}
+        </div>
+      )}
+      <McpGalleryAndSkillPacks cwd={cwd} onInstalled={reload} />
+    </div>
+  );
+}
+
+function McpGalleryAndSkillPacks({ cwd, onInstalled }: { cwd: string | null | undefined; onInstalled: () => Promise<void> }) {
+  const [packSource, setPackSource] = useState("");
+  const [packPreview, setPackPreview] = useState<{ files: { rel: string; sha256: string }[]; warnings: string[] } | null>(null);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+
+  const installGallery = async (item: (typeof MCP_GALLERY)[number]) => {
+    const ok = await confirmDialog(
+      tl("Pasang MCP {name}?", { name: item.name }),
+      tl("Server MCP `{cmd}` akan ditambahkan ke konfigurasi global.", { cmd: [item.command, ...(item.args ?? [])].join(" ") }),
+      tl("Pasang")
+    );
+    if (!ok) return;
+    setInstallingId(item.id);
+    try {
+      const secretEnv: Record<string, string> = {};
+      for (const f of item.envFields) {
+        if (f.secret) {
+          const val = window.prompt(`${item.name} — ${f.label} (${f.key})`) ?? "";
+          if (f.required && !val.trim()) {
+            toast(tl("{label} wajib diisi.", { label: f.label }), "info");
+            setInstallingId(null);
+            return;
+          }
+          if (val.trim()) secretEnv[f.key] = val.trim();
+        }
+      }
+      await api.mcpGalleryInstall(cwd, {
+        id: item.id,
+        name: item.name,
+        transport: item.transport,
+        scope: "global",
+        command: item.command,
+        args: item.args,
+        url: item.url,
+        secretEnv,
+      });
+      await onInstalled();
+      toast(tl("MCP {name} berhasil dipasang.", { name: item.name }), "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setInstallingId(null);
+    }
+  };
+
+  return (
+    <div style={{ padding: "8px 10px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}>
+      <strong style={{ fontSize: 12 }}>{tl("Galeri MCP 1-Klik")}</strong>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 6 }}>
+        {MCP_GALLERY.map((item) => (
+          <div key={item.id} style={{ border: "1px solid var(--border)", borderRadius: 6, padding: 6, fontSize: 11, display: "flex", flexDirection: "column", gap: 4 }}>
+            <strong>{item.name}</strong>
+            <span className="hint" style={{ flex: 1 }}>{item.description}</span>
+            <button
+              type="button"
+              className="btn btn-xs"
+              disabled={installingId === item.id}
+              onClick={() => void installGallery(item)}
+            >
+              {installingId === item.id ? tl("Memasang…") : tl("Pasang")}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <strong style={{ fontSize: 12, marginTop: 4 }}>{tl("Skill Pack Manager")}</strong>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input
+          className="input"
+          aria-label={tl("Sumber Skill Pack (owner/repo atau folder lokal)")}
+          placeholder="owner/repo atau /path/to/pack"
+          value={packSource}
+          onChange={(e) => setPackSource(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn btn-xs"
+          disabled={!packSource.trim()}
+          onClick={() => void api.skillPackPreview(packSource).then(setPackPreview).catch((e) => toast(errMsg(e), "error"))}
+        >
+          {tl("Pratinjau")}
+        </button>
+        <button
+          type="button"
+          className="btn btn-xs btn-claude"
+          disabled={!packSource.trim()}
+          onClick={() =>
+            void api
+              .skillPackInstall(packSource, { scope: "global", root: cwd })
+              .then((r) => {
+                setPackPreview(null);
+                setPackSource("");
+                toast(tl("{n} skill berhasil dipasang.", { n: r.installed }), "success");
+              })
+              .catch((e) => toast(errMsg(e), "error"))
+          }
+        >
+          {tl("Pasang Global")}
+        </button>
+      </div>
+      {packPreview && (
+        <div className="hint" style={{ fontSize: 11 }}>
+          {packPreview.files.map((f) => `${f.rel} (${f.sha256.slice(0, 10)}…)`).join(", ") || tl("(tidak ada berkas)")}
         </div>
       )}
     </div>

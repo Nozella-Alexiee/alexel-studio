@@ -235,12 +235,15 @@ interface WireChange {
   text: string;
 }
 
-rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown> }) => {
+rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]> }) => {
   hc.root = p.root;
   hc.extraFolders = (p.folders ?? []).filter((f) => f && f !== p.root);
   hc.userData = p.userData;
   hc.settings = p.settings ?? {};
   hc.core = p.core ?? {};
+  if (p.capabilities) {
+    hc.capabilities = new Map(Object.entries(p.capabilities).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+  }
   hc.extensions.clear();
   hc.defaults = new Map(Object.entries(BUILTIN_DEFAULTS));
   for (const e of p.extensions) {
@@ -258,7 +261,25 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
 });
 rpc.requests.set("startup", async () => {
   await activateStartup();
-  return true;
+  return { ok: true };
+});
+rpc.requests.set("capabilities/update", (p: { capabilities: Record<string, string[]> }) => {
+  hc.capabilities = new Map(Object.entries(p.capabilities ?? {}).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+  return { ok: true };
+});
+rpc.requests.set("decorations/provide", async (p: { uri: string }) => {
+  const out: { badge?: string; tooltip?: string; color?: string }[] = [];
+  if (!hc.fileDecorationProviders?.size) return out;
+  const u = Uri.parse(p.uri);
+  for (const { provider } of hc.fileDecorationProviders.values()) {
+    try {
+      const res = await provider.provideFileDecoration?.(u, { isCancellationRequested: false, onCancellationRequested: new T.EventEmitter<void>().event });
+      if (res) out.push({ badge: res.badge, tooltip: res.tooltip, color: res.color?.id });
+    } catch {
+      /* abaikan error provider */
+    }
+  }
+  return out;
 });
 rpc.requests.set("activate", async (p: { id: string }) => {
   await activate(p.id, "ui");

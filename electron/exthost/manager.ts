@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
 import { getSecret, setSecret } from "../secrets";
-import { isTrustedExtension, type Ctx } from "../util";
+import { recordSecurityAudit } from "../security";
+import { getExtCapabilities, isTrustedExtension, type Ctx } from "../util";
 import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
@@ -158,6 +159,16 @@ export class ExtHostManager {
           if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""), this.winId);
           else if (w.op === "dispose") webviewDispose(w.id, this.winId);
         }
+        if (m.m === "security/capabilityDenied") {
+          const p = (m.p ?? {}) as { extId?: string; capability?: string };
+          recordSecurityAudit(this.ctx, {
+            category: "extension",
+            action: "extension.capability.denied",
+            target: String(p.extId ?? "unknown"),
+            decision: "denied",
+            detail: `Diblokir karena tidak memiliki izin '${String(p.capability ?? "")}'`,
+          });
+        }
         this.ctx.emit("exthost-event", { e: m.m, p: m.p });
         return;
       }
@@ -192,7 +203,11 @@ export class ExtHostManager {
       await this.stop();
       throw e;
     }
-    await rpc.request("init", { extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest })), root: o.root, folders: o.folders ?? [], userData: this.ctx.userData, settings: o.settings, core: o.core });
+    const capabilities: Record<string, string[]> = {};
+    for (const e of exts) {
+      capabilities[e.id.toLowerCase()] = getExtCapabilities(this.ctx, e.id);
+    }
+    await rpc.request("init", { extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest })), root: o.root, folders: o.folders ?? [], userData: this.ctx.userData, settings: o.settings, core: o.core, capabilities });
     void rpc.request("startup").catch(() => {});
     return { count: exts.length };
   }

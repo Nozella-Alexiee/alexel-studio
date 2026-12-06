@@ -64,6 +64,8 @@ export interface Settings {
   agentPrefs: Record<string, { model?: string; effort?: string; mode?: string }>;
   /** Perintah untuk "Agen ACP" kustom, mis. "my-agent --acp". */
   acpCommand: string;
+  /** Peta izin kapabilitas per ekstensi (filesystem, network, terminal, env). */
+  extCapabilities?: Record<string, ("filesystem" | "network" | "terminal" | "env")[]>;
   /** Toggle auto-inject Project Memory per workspace root (bawaan: aktif bila workspace dipercaya). */
   memoryAutoInject?: Record<string, boolean>;
   /** Shortcut buatan pengguna: id perintah → kombinasi ("" = dilepas). */
@@ -137,6 +139,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentPrefs: {},
   acpCommand: "",
   memoryAutoInject: {},
+  extCapabilities: {},
   keybindings: {},
   showResources: false,
   updateCheck: true,

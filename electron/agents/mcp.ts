@@ -8,6 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../fsOps";
+import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
 import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
 import { LineRpc } from "./rpc";
@@ -148,6 +149,58 @@ export function loadMcpServers(ctx: Ctx, root?: string | null): McpServerConfig[
   return [...map.values()];
 }
 
+function resolveServerEnv(ctx: Ctx | undefined, env?: Record<string, string>): Record<string, string> {
+  if (!env) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === "string" && v.startsWith("secret:") && ctx) {
+      const val = getSecret(ctx, v.slice(7));
+      if (val != null) out[k] = val;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export async function installMcpFromGallery(
+  ctx: Ctx,
+  root: string | null | undefined,
+  opts: {
+    id: string;
+    name: string;
+    transport: McpTransport;
+    scope: McpScope;
+    command?: string;
+    args?: string[];
+    url?: string;
+    env?: Record<string, string>;
+    secretEnv?: Record<string, string>;
+  }
+): Promise<McpServerConfig[]> {
+  const mergedEnv: Record<string, string> = { ...(opts.env ?? {}) };
+  for (const [k, v] of Object.entries(opts.secretEnv ?? {})) {
+    if (!v.trim()) continue;
+    const secretKey = `mcp:${opts.id}:${k}`;
+    setSecret(ctx, secretKey, v.trim());
+    mergedEnv[k] = `secret:${secretKey}`;
+  }
+  const existing = opts.scope === "project" ? (root ? loadProjectMcpServers(root, ctx) : []) : loadGlobalMcpServers(ctx);
+  const next = existing.filter((s) => s.id !== opts.id);
+  next.push({
+    id: opts.id,
+    name: opts.name,
+    transport: opts.transport,
+    enabled: true,
+    scope: opts.scope,
+    command: opts.command,
+    args: opts.args,
+    url: opts.url,
+    env: Object.keys(mergedEnv).length ? mergedEnv : undefined,
+  });
+  return opts.scope === "project" ? await saveProjectMcpServers(root ?? "", next, ctx) : await saveGlobalMcpServers(ctx, next);
+}
+
 export async function saveGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
   const servers = raw.map((s) => sanitizeMcpServer(s, "global")).filter((s): s is McpServerConfig => !!s);
   await writeAtomic(globalMcpPath(ctx), JSON.stringify({ servers }, null, 2) + "\n");
@@ -223,7 +276,7 @@ function resolveStdioCommand(command: string): string {
   return findExecutable(command) ?? command;
 }
 
-function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, onClose?: () => void): Promise<McpClientHandle> {
+function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   return new Promise((resolve, reject) => {
     const cmd = resolveStdioCommand(server.command!);
     const sp = spawnable(cmd, server.args ?? []);
@@ -232,7 +285,7 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
     try {
       child = spawn(sp.cmd, sp.args, {
         cwd,
-        env: childEnv(server.env ?? {}),
+        env: childEnv(resolveServerEnv(ctx, server.env)),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         windowsVerbatimArguments: sp.verbatim,
@@ -559,10 +612,10 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
   };
 }
 
-export function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void): Promise<McpClientHandle> {
+export function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   if (server.transport === "stdio") {
     if (!server.command) return Promise.reject(new Error("Perintah server stdio kosong."));
-    return connectStdioMcp(server, cwd, onClose);
+    return connectStdioMcp(server, cwd, onClose, ctx);
   }
   if (!server.url || !isValidHttpUrl(server.url)) return Promise.reject(new Error("URL server MCP tidak valid."));
   if (server.transport === "sse") return connectSseMcp(server, onClose);

@@ -121,6 +121,7 @@ export interface SecurityStatus {
     version: string;
     publisher: string;
     trusted: boolean;
+    capabilities?: ("filesystem" | "network" | "terminal" | "env")[];
   }[];
   mcp: {
     global: Record<string, unknown>[];
@@ -279,6 +280,12 @@ export const api = {
   syncPushGit: (repoUrl: string, passphrase?: string) => call<{ ok: boolean }>("sync_push_git", { repoUrl, passphrase: passphrase ?? null }),
   syncPullGit: (repoUrl: string, passphrase?: string) =>
     call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_pull_git", { repoUrl, passphrase: passphrase ?? null }),
+  wslListDistros: () => call<string[]>("wsl_list_distros"),
+  devcontainerDetect: (root: string) =>
+    call<{ found: boolean; configPath: string | null; config: Record<string, unknown> | null; runningContainerId: string | null }>("devcontainer_detect", { root }),
+  devcontainerStart: (root: string) =>
+    call<{ containerId: string; name: string; workspaceFolder: string }>("devcontainer_start", { root }),
+  devcontainerStop: (containerId: string) => call<boolean>("devcontainer_stop", { containerId }),
 
   settingsPath: () => call<string>("settings_path"),
   pathKinds: (paths: string[]) => call<("file" | "dir" | null)[]>("path_kinds", { paths }),
@@ -337,6 +344,12 @@ export const api = {
   agentQueuePause: (workspace: string, paused: boolean) => call<{ paused: boolean }>("agent_queue_pause", { workspace, paused }),
   agentQueueClear: (workspace: string) => call<unknown>("agent_queue_clear", { workspace }),
   agentQueueNotify: (title: string, body: string) => call<boolean>("agent_queue_notify", { title, body }),
+  skillPackPreview: (source: string) =>
+    call<{ source: string; files: { rel: string; sha256: string; bytes: number }[]; warnings: string[] }>("skill_pack_preview", { source }),
+  skillPackInstall: (source: string, opts: { scope: "global" | "project"; root?: string | null; packName?: string }) =>
+    call<{ installed: number; targetDir: string; files: { rel: string; sha256: string; bytes: number }[] }>("skill_pack_install", { source, opts }),
+  mcpGalleryInstall: (root: string | null | undefined, opts: { id: string; name: string; transport: "stdio" | "http"; scope: "global" | "project"; command?: string; args?: string[]; url?: string; env?: Record<string, string>; secretEnv?: Record<string, string> }) =>
+    call<unknown[]>("mcp_gallery_install", { root: root ?? null, opts }),
   agentInstall: (agent: string) => call<{ version: string; target: string; binary: string }>("agent_install", { agent }),
   agentUninstall: (agent: string) => call<void>("agent_uninstall", { agent }),
   agentInstalled: (agent: string) => call<{ version: string; target: string } | null>("agent_installed", { agent }),

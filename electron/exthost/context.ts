@@ -73,6 +73,10 @@ export interface HostCtx {
   customEditors: Map<string, { provider: Record<string, any>; ext: LoadedExt | null; make: (title: string, column: unknown) => Record<string, unknown> }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Panel webview yang hidup (id → penangan peristiwa dari renderer). */
   webviews: Map<number, { message: (m: unknown) => void; disposed: () => void; state: (s: { active: boolean; visible: boolean }) => void }>;
+  /** Peta kapabilitas per ekstensi (lowercase id -> set kapabilitas). */
+  capabilities?: Map<string, Set<string>>;
+  /** Provider dekorasi berkas di Explorer. */
+  fileDecorationProviders?: Map<number, { provider: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   events: {
     openDoc: EventEmitter<HostDocument>;
     closeDoc: EventEmitter<HostDocument>;
@@ -89,6 +93,16 @@ export interface HostCtx {
   activateByEvent(event: string): Promise<void>;
   log(ext: LoadedExt | null, line: string): void;
   positionOf(p: { l: number; c: number }): Position;
+}
+
+export function requireCapability(hc: HostCtx, ext: LoadedExt | null, cap: "filesystem" | "network" | "terminal" | "env"): void {
+  if (!ext || !hc.capabilities) return;
+  const allowed = hc.capabilities.get(ext.id.toLowerCase());
+  if (!allowed) return;
+  if (!allowed.has(cap)) {
+    hc.rpc.notify("security/capabilityDenied", { extId: ext.id, capability: cap });
+    throw new Error(`Permission denied: extension '${ext.id}' lacks '${cap}' capability.`);
+  }
 }
 
 export function newEvents(): HostCtx["events"] {

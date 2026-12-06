@@ -9,7 +9,7 @@ import { loadGlobalMcpServers, loadProjectMcpServers, type McpServerConfig } fro
 import { extList } from "./extensions";
 import { secretSummary } from "./secrets";
 import { updaterSecurityStatus } from "./updateFeed";
-import { isTrustedExtension, isTrustedWorkspace, readTrustedExts, readTrustedFolders, type Ctx } from "./util";
+import { getExtCapabilities, isTrustedExtension, isTrustedWorkspace, readTrustedExts, readTrustedFolders, type Ctx, type ExtCapability } from "./util";
 
 export type SecurityAuditCategory = "trust" | "extension" | "mcp" | "agent" | "updater" | "secret";
 export type SecurityAuditDecision = "allowed" | "denied" | "revoked" | "info";
@@ -43,6 +43,7 @@ export interface SecurityStatus {
     version: string;
     publisher: string;
     trusted: boolean;
+    capabilities: ExtCapability[];
   }[];
   mcp: {
     global: McpServerConfig[];
@@ -132,6 +133,7 @@ export function getSecurityStatus(ctx: Ctx, root?: string | null): SecurityStatu
       version: e.version,
       publisher: e.publisher || e.namespace || "",
       trusted: isTrustedExtension(ctx, e.id),
+      capabilities: getExtCapabilities(ctx, e.id),
     }));
 
   return {

@@ -248,4 +248,21 @@ describe("security audit regressions", () => {
     expect(() => killProcess(1.5, false)).toThrow();
     expect(() => killProcess(Number.NaN, false)).toThrow();
   });
+
+  it("enforces Phase 2-4 security invariants (sync redaction, memory secret rejection, container/GitHub arg validation)", async () => {
+    const { redactSyncData } = await import("./sync");
+    const cleaned = redactSyncData({ apiKey: "sk-123", token: "ghp_abc", ok: 1 });
+    expect(cleaned).toEqual({ ok: 1 });
+
+    const { containsSecretPattern } = await import("./agents/memory");
+    expect(containsSecretPattern("ghp_1234567890abcdefghijklmnop")).toBe(true);
+    expect(containsSecretPattern("Use Zustand for UI state")).toBe(false);
+
+    const { buildDockerExecPtyCommand, buildWslPtyCommand } = await import("./containers");
+    expect(() => buildDockerExecPtyCommand("--privileged")).toThrow();
+    expect(() => buildWslPtyCommand("Ubuntu;rm -rf /")).toThrow();
+
+    const { validatePrOrIssueNumber } = await import("./github");
+    expect(() => validatePrOrIssueNumber("--version")).toThrow();
+  });
 });

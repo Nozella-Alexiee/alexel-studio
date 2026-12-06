@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { IPty } from "node-pty";
 import { spawn } from "node:child_process";
+import { buildDockerExecPtyCommand, buildWslPtyCommand } from "./containers";
 import { childEnv, findExecutable, isWin, posixShell, refreshPath, type Ctx } from "./util";
 
 interface Session {
@@ -70,11 +71,32 @@ export function shellArgs(command?: string | null, win = isWin): string[] {
   return command?.trim() ? ["-l", "-c", command] : ["-l"];
 }
 
-export function ptySpawn(ctx: Ctx, cwd: string, cols: number, rows: number, command?: string | null, extraEnv?: Record<string, unknown> | null): number {
+export type PtyTarget =
+  | { kind: "wsl"; distro: string; cwd?: string }
+  | { kind: "container"; containerId: string; cwd?: string; user?: string };
+
+export function ptySpawn(
+  ctx: Ctx,
+  cwd: string,
+  cols: number,
+  rows: number,
+  command?: string | null,
+  extraEnv?: Record<string, unknown> | null,
+  target?: PtyTarget | null
+): number {
   const pty = loadPty();
   if (isWin) refreshPath(); // program yang baru dipasang harus langsung ketemu
-  const shell = defaultShell();
-  const args = shellArgs(command);
+  let shell = defaultShell();
+  let args = shellArgs(command);
+  if (target?.kind === "wsl") {
+    const cmd = buildWslPtyCommand(target.distro, target.cwd);
+    shell = findExecutable(cmd.file) ?? cmd.file;
+    args = cmd.args;
+  } else if (target?.kind === "container") {
+    const cmd = buildDockerExecPtyCommand(target.containerId, target.cwd, target.user);
+    shell = findExecutable(cmd.file) ?? cmd.file;
+    args = cmd.args;
+  }
   const dir = cwd && fs.existsSync(cwd) && fs.statSync(cwd).isDirectory() ? cwd : os.homedir();
   // Variabel tambahan (mis. env dari debug adapter): hanya nama valid & nilai string.
   const extra: Record<string, string> = {};
