@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v2.5.0-38BDF8?style=flat" alt="Rilis Terbaru" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v3.0.0-38BDF8?style=flat" alt="Rilis Terbaru" /></a>
   <a href="#unduh"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platform" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="Lisensi MIT" /></a>
 </p>
@@ -101,11 +101,9 @@ Dibangun di atas **Debug Adapter Protocol** dengan conditional breakpoint, call 
 
 ### Keterbatasan Saat Ini
 
-- Belum mendukung remote daemon LSP penuh (akses berkas, pencarian, & Git via SSH sudah didukung; remote LSP daemon direncanakan di v3.0.0)
-- Belum ada kolaborasi multiplayer real-time (direncanakan di v3.0.0; sinkronisasi pengaturan & skill terenkripsi via GitHub Gist / Private Git sudah tersedia)
-- Binary macOS dan Windows belum di-sign (unsigned)
+- Binary macOS dan Windows default-nya belum di-sign hingga sertifikat Apple Developer / Windows EV diisi di secret CI (`build/entitlements.mac.plist` dan hook signing sudah tersedia)
 - Bahasa antarmuka baru tersedia dalam Bahasa Inggris dan Bahasa Indonesia
-- API ekstensi masih parsial, sehingga sebagian ekstensi VS Code hanya berjalan sebagian
+- Sebagian kecil API ekstensi VS Code khusus masih terus diperluas di luar set paritas inti (`authentication`, `scm`, `comments`, `debug`, `semanticTokens`, `environmentVariableCollection`)
 
 ---
 

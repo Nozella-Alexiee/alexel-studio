@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v2.5.0-38BDF8?style=flat" alt="Latest Release" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v3.0.0-38BDF8?style=flat" alt="Latest Release" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platforms" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="MIT License" /></a>
 </p>
@@ -101,11 +101,9 @@ Built on the **Debug Adapter Protocol** with conditional breakpoints, call stack
 
 ### Known Limitations
 
-- No full remote development yet (remote file browsing, search, & Git via SSH are supported; remote LSP daemon is planned for v3.0.0)
-- No real-time multiplayer collaboration yet (planned for v3.0.0; encrypted Settings & Skills Sync via GitHub Gist / Private Git is supported)
-- macOS and Windows binaries are currently unsigned
+- macOS and Windows binaries are unsigned by default until Apple Developer / Windows EV certificates are configured in CI secrets (`build/entitlements.mac.plist` and signing hooks are included)
 - UI is available in English and Indonesian only
-- Extension API is partial, so some VS Code extensions only work partially
+- Some niche VS Code extension APIs are still expanding beyond the core parity set (`authentication`, `scm`, `comments`, `debug`, `semanticTokens`, `environmentVariableCollection`)
 
 ---
 

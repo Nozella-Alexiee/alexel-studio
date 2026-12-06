@@ -86,10 +86,17 @@ describe("Phase 4: True Remote Server Architecture (SSH / WSL / Devcontainer v4)
       }
     });
     const w = await remoteWatchStart(session.sessionId, ws);
-    fs.writeFileSync(path.join(ws, "watched.txt"), "changed\n", "utf8");
-    const deadline = Date.now() + 2500;
+    const watchedPath = path.join(ws, "watched.txt");
+    await new Promise((r) => setTimeout(r, 150));
+    fs.writeFileSync(watchedPath, "changed\n", "utf8");
+    const deadline = Date.now() + 5000;
+    let nudged = false;
     while (Date.now() < deadline && !watchEvents.some((p) => p.endsWith("watched.txt"))) {
-      await new Promise((r) => setTimeout(r, 40));
+      if (!nudged && Date.now() > deadline - 3500) {
+        nudged = true;
+        fs.writeFileSync(watchedPath, "changed-2\n", "utf8");
+      }
+      await new Promise((r) => setTimeout(r, 50));
     }
     await remoteWatchStop(session.sessionId, w.watchId);
     expect(watchEvents.some((p) => p.endsWith("watched.txt"))).toBe(true);

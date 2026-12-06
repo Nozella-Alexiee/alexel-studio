@@ -119,9 +119,11 @@ jobs:
   # Pemeriksaan akhir: semua installer harus ada di SATU rilis sebelum dipublikasikan.
   verify:
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Periksa berkas rilis
+      - name: Periksa berkas rilis & publikasikan sebagai latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
@@ -134,4 +136,5 @@ jobs:
           for f in Alexel-Studio-mac-arm64.dmg Alexel-Studio-mac-x64.dmg Alexel-Studio-mac-arm64.zip Alexel-Studio-mac-x64.zip Alexel-Studio-win-x64.exe Alexel-Studio-win-arm64.exe Alexel-Studio-linux-amd64.deb Alexel-Studio-linux-x86_64.AppImage Alexel-Studio-linux-x86_64.rpm latest-mac.yml latest.yml latest-linux.yml; do
             echo "$names" | grep -qx "$f" || { echo "::error::Berkas $f tidak ada di rilis $TAG"; exit 1; }
           done
-          echo "Semua berkas ada. Publikasikan dengan: gh release edit $TAG --draft=false --latest"
+          echo "Semua 12 berkas terverifikasi. Mempublikasikan $TAG sebagai Latest..."
+          gh release edit "$TAG" --draft=false --latest -R "$GITHUB_REPOSITORY"
