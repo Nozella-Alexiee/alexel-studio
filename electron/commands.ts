@@ -332,7 +332,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
     mcp_save_project: (a, w) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
     mcp_probe: (a) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null),
-    mcp_tools: (a, w) => agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: a.includeBuiltin !== false }),
+    mcp_tools: (a, w) =>
+      a.includeBuiltin !== undefined
+        ? agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: !!a.includeBuiltin })
+        : agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
     mcp_call_tool: (a, w) =>
       agents.callMcpTool(
         ctxOf(w),

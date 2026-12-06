@@ -2235,5 +2235,7 @@ export const EN: Record<string, string> = {
   "Ikuti": "Follow",
   "Tinjauan Diff AI Kolaboratif": "Collaborative AI Diff Review",
   "Setujui": "Approve",
+  "Tautan sesi Live Share": "Live Share session link",
+  "Tautan undangan Live Share": "Live Share invite link",
   "Keluar Sesi": "Leave Session",
 };

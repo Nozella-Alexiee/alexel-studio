@@ -122,6 +122,7 @@ export default function LiveShareModal() {
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", gap: 6 }}>
               <input
                 className="input"
+                aria-label={tl("Tautan sesi Live Share")}
                 style={{ flex: 1 }}
                 placeholder="alexel://liveshare/host:port/room?token=…"
                 value={joinInput}
@@ -137,7 +138,7 @@ export default function LiveShareModal() {
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {collab.joinUrl && (
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input className="input mono" style={{ flex: 1, fontSize: 11 }} readOnly value={collab.joinUrl} />
+                <input className="input mono" aria-label={tl("Tautan undangan Live Share")} style={{ flex: 1, fontSize: 11 }} readOnly value={collab.joinUrl} />
                 <button type="button" className="btn btn-sm" onClick={copyJoin}>
                   <Copy size={12} aria-hidden /> {tl("Salin")}
                 </button>

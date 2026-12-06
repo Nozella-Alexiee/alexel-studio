@@ -1,5 +1,6 @@
 # Alexel Studio v3.0.0 Major Update Roadmap
 
+> **Status**: All 6 v3.0.0 Phases implemented and verified on `feat/v3.0.0` (ready for release packaging & signing).
 > **Core Architecture Principle**: Hybrid (Local-First + Optional Cloud) — full offline local execution by default (Ollama/ONNX, SQLite FTS5, WebRTC P2P), with seamless optional BYOK cloud embeddings and self-hostable or managed Live Share relays.
 
 ---
