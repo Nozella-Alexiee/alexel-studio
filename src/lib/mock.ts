@@ -599,6 +599,8 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     mcp_prompts: () => ({ prompts: [], errors: [] }),
     mcp_get_prompt: () => ({ messages: [] }),
     mcp_builtin_status: () => ({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
+    remote_server_list: () => [],
+    remote_server_disconnect: () => false,
     project_overview: ({ root } = {}) => {
       adoptRoot(root);
       const by = new Map<string, { files: number; bytes: number }>();

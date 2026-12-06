@@ -476,6 +476,20 @@ export const api = {
   remoteGitDiff: (target: string, remoteRoot: string, relPath?: string, staged = false) =>
     call<string>("remote_git_diff", { target, remoteRoot, relPath: relPath ?? null, staged }),
   remoteGitBranches: (target: string, remoteRoot: string) => call<Branches>("remote_git_branches", { target, remoteRoot }),
+  // Remote Server v4 (multiplexed daemon over SSH / WSL / Devcontainer)
+  remoteServerConnect: (target: { kind: "ssh"; target: string } | { kind: "wsl"; distro: string } | { kind: "docker"; containerId: string }) =>
+    call<{ sessionId: string; info: { version: string; pid: number; platform: string; arch: string; nodeVersion: string; hostname: string; capabilities: string[] } }>("remote_server_connect", { target }),
+  remoteServerList: () =>
+    call<{ sessionId: string; target: Record<string, unknown>; info: { version: string; pid: number; platform: string; arch: string; hostname: string; capabilities: string[] }; connectedAt: number }[]>("remote_server_list"),
+  remoteServerDisconnect: (sessionId: string) => call<boolean>("remote_server_disconnect", { sessionId }),
+  remoteServerRpc: <T = unknown>(sessionId: string, method: string, params?: Record<string, unknown>) =>
+    call<T>("remote_server_rpc", { sessionId, method, params: params ?? null }),
+  remoteServerSpawn: (sessionId: string, opts: { kind: "lsp" | "dap" | "exthost" | "agent"; command: string; args?: string[]; cwd?: string; env?: Record<string, string> }) =>
+    call<{ channelId: string; kind: string; pid: number | null }>("remote_server_spawn", { sessionId, opts }),
+  remoteServerWrite: (sessionId: string, channelId: string, data: string) => call<{ ok: boolean }>("remote_server_write", { sessionId, channelId, data }),
+  remoteServerKill: (sessionId: string, channelId: string) => call<{ ok: boolean }>("remote_server_kill", { sessionId, channelId }),
+  remoteServerWatch: (sessionId: string, dir: string) => call<{ watchId: string; root: string; backend: string }>("remote_server_watch", { sessionId, dir }),
+  remoteServerUnwatch: (sessionId: string, watchId: string) => call<{ ok: boolean }>("remote_server_unwatch", { sessionId, watchId }),
   // Notebook (Jupyter)
   jupyterSpecs: (root: string, jupyter?: string | null) => call<{ default: string; specs: { name: string; display: string; language: string }[] }>("jupyter_specs", { root, jupyter }),
   jupyterStart: (root: string, name: string | null, jupyter?: string | null) => call<{ id: string; name: string }>("jupyter_start", { root, name, jupyter }),

@@ -17,6 +17,7 @@ import * as DK from "./docker";
 import * as BR from "./browser";
 import * as JP from "./jupyter";
 import * as RM from "./remote";
+import * as RS from "./remoteServer";
 import { detect as dbDetect, detectFull as dbDetectFull } from "./db/detect";
 import * as dap from "./dap";
 import { checkUpdate, repoSlug } from "./update";
@@ -477,6 +478,16 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     remote_git_status: (a) => RM.remoteGitStatus(String(a.target ?? ""), String(a.remoteRoot ?? "")),
     remote_git_diff: (a) => RM.remoteGitDiff(String(a.target ?? ""), String(a.remoteRoot ?? ""), typeof a.relPath === "string" ? a.relPath : undefined, !!a.staged),
     remote_git_branches: (a) => RM.remoteGitBranches(String(a.target ?? ""), String(a.remoteRoot ?? "")),
+    // True Remote Server Architecture v4 (multiplexed daemon over SSH / WSL / Docker)
+    remote_server_connect: (a, w) => RS.connectRemoteServer(ctxOf(w), a.target as never),
+    remote_server_list: () => RS.listRemoteServers(),
+    remote_server_disconnect: (a) => RS.disconnectRemoteServer(String(a.sessionId ?? "")),
+    remote_server_rpc: (a) => RS.remoteDaemonCall(String(a.sessionId ?? ""), String(a.method ?? ""), a.params ?? undefined),
+    remote_server_spawn: (a) => RS.remoteSpawnChannel(String(a.sessionId ?? ""), a.opts as never),
+    remote_server_write: (a) => RS.remoteChannelWrite(String(a.sessionId ?? ""), String(a.channelId ?? ""), String(a.data ?? "")),
+    remote_server_kill: (a) => RS.remoteChannelKill(String(a.sessionId ?? ""), String(a.channelId ?? "")),
+    remote_server_watch: (a) => RS.remoteWatchStart(String(a.sessionId ?? ""), String(a.dir ?? "")),
+    remote_server_unwatch: (a) => RS.remoteWatchStop(String(a.sessionId ?? ""), String(a.watchId ?? "")),
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root), a.jupyter ?? null, ctxOf(w)),
