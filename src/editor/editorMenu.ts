@@ -41,6 +41,7 @@ export function openEditorMenu(e: MouseEvent): boolean {
     { label: "", separator: true },
     { label: tl("Ke definisi"), keys: "F12", disabled: !lsp && !has("definition"), run: () => void import("../app/editorCommands").then((m) => m.definition()) },
     { label: tl("Cari semua referensi"), keys: prettyKeys("Shift+F12"), disabled: !lsp && !has("references"), run: () => void import("../app/editorCommands").then((m) => m.references()) },
+    { label: tl("Tampilkan Call Hierarchy"), keys: prettyKeys("Shift+Alt+H"), disabled: !path, run: () => void import("../app/commands").then((m) => m.openCallHierarchyAtCursor()) },
     { label: tl("Ganti nama simbol"), keys: "F2", disabled: !lsp && !has("rename"), run: () => void import("../app/editorCommands").then((m) => m.rename()) },
     { label: tl("Rapikan dokumen"), keys: prettyKeys("Shift+Alt+F"), disabled: !lsp && !has("formatting") && !(path && prettierParser(path)), run: () => void import("../app/editorCommands").then((m) => m.format()) },
     { label: "", separator: true },

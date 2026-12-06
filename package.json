@@ -131,7 +131,8 @@
       "node_modules/bundled-typescript/**",
       "dist-electron/exthost.cjs",
       "dist-electron/extractor.cjs",
-      "dist-electron/stdioWorker.cjs"
+      "dist-electron/stdioWorker.cjs",
+      "dist-electron/codebaseWorker.cjs"
     ],
     "afterPack": "scripts/electron/afterPack.mjs",
     "npmRebuild": false,

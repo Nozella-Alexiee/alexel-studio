@@ -98,6 +98,13 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
   await Promise.all(extraRoots.map((r) => loadDir(r).catch(() => {})));
   void api.previewRoot(root, extraRoots).catch(() => {});
   void api.watch(root, isSaver() ? 1500 : 300, extraRoots).catch((e) => console.warn(e));
+  // Warm worker-isolated SQLite FTS5 + AST index in background so Cmd+T & Call Hierarchy are instant.
+  void api
+    .codebaseIndexStats(root)
+    .then((st) => {
+      if (!st.indexed) return api.codebaseReindex(root);
+    })
+    .catch(() => {});
   // Workspace Trust: putuskan dulu sebelum target Run dari konfigurasi folder ditampilkan.
   await checkFolderTrust([root, ...extraRoots]).catch(() => {});
   void refreshGit();

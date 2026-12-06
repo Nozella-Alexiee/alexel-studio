@@ -42,6 +42,45 @@ export function openPalette(initial = "") {
   setState({ palette: { open: true, initial } });
 }
 
+/** Open the Call Hierarchy tree in the Outline sidebar for the symbol under cursor (or given symbol). */
+export function openCallHierarchyAtCursor(explicitSymbol?: string, explicitFilePath?: string | null) {
+  const s = getState();
+  const tab = activeTab(s);
+  const filePath = explicitFilePath !== undefined ? explicitFilePath : tab?.kind === "text" ? tab.id : null;
+  let sym = explicitSymbol?.trim() ?? "";
+
+  if (!sym && tab?.kind === "text") {
+    const view = docs.viewOf(s.focusedGroup);
+    if (view) {
+      const sel = view.state.selection.main;
+      if (!sel.empty && sel.to - sel.from <= 100) {
+        const picked = view.state.sliceDoc(sel.from, sel.to).trim();
+        if (/^[A-Za-z_]\w*$/.test(picked)) sym = picked;
+      }
+      if (!sym) {
+        const line = view.state.doc.lineAt(sel.head);
+        const col = sel.head - line.from;
+        const text = line.text;
+        let start = col;
+        let end = col;
+        while (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) start--;
+        while (end < text.length && /[A-Za-z0-9_]/.test(text[end])) end++;
+        const word = text.slice(start, end);
+        if (/^[A-Za-z_]\w*$/.test(word)) sym = word;
+      }
+    }
+  }
+
+  setState({
+    callHierarchy: {
+      symbol: sym,
+      filePath,
+      direction: s.callHierarchy?.direction ?? "incoming",
+    },
+  });
+  setLayout({ sidebar: true, sideView: "outline" });
+}
+
 const dbgm = () => import("../debug/debug");
 const debugging = () => isDebugging();
 
@@ -74,6 +113,14 @@ export const COMMANDS: Command[] = [
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },
   { id: "workspaceSymbol", label: tl("Pergi ke simbol di project…"), group: "Editor", keys: "Mod+T", run: () => openPalette("#"), when: hasRoot },
+  {
+    id: "callHierarchy",
+    label: tl("Call Hierarchy: tampilkan pemanggil & dipanggil"),
+    group: tl("Pergi"),
+    keys: "Shift+Alt+H",
+    run: () => openCallHierarchyAtCursor(),
+    when: hasRoot,
+  },
   { id: "undo", label: tl("Urungkan"), group: "Edit", shownKeys: "Mod+Z", run: () => E.editAction("undo") },
   { id: "redo", label: tl("Ulangi"), group: "Edit", shownKeys: "Mod+Shift+Z", run: () => E.editAction("redo") },
   { id: "cut", label: tl("Potong"), group: "Edit", shownKeys: "Mod+X", run: () => E.editAction("cut"), hidden: true },

@@ -2,7 +2,7 @@
 
 import path from "node:path";
 import type { AsyncSubscription } from "@parcel/watcher";
-import { invalidateCodebaseFile } from "./codebaseIndex";
+import { updateCodebaseFiles } from "./codebaseIndex";
 import type { Ctx } from "./util";
 
 const NOISY = ["/node_modules/", "/target/", "/.git/objects/", "/.git/logs/", "/dist/", "/dist-electron/", "/.next/", "/__pycache__/", "/.turbo/"];
@@ -48,7 +48,7 @@ export async function watchProject(ctx: Ctx, root: string, debounceMs: number, e
     timer = null;
     if (my !== slot.token) return;
     const changed = [...paths].slice(0, 500);
-    for (const p of changed) invalidateCodebaseFile(root, p);
+    if (changed.length) void updateCodebaseFiles(root, changed).catch(() => {});
     ctx.emit("fs-changed", { root, paths: changed, git });
     paths.clear();
     git = false;

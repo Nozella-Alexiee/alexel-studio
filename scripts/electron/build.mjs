@@ -10,8 +10,8 @@ const shared = {
   target: "node22",
   sourcemap: true,
   logLevel: "info",
-  // Driver database dimuat lazy dari node_modules (banyak dependensi opsional/dinamis).
-  external: ["electron", "node-pty", "@parcel/watcher", "pg", "pg-cursor", "mysql2", "mongodb", "ioredis"],
+  // Driver database & bundled-typescript dimuat lazy dari node_modules (termasuk asarUnpack).
+  external: ["electron", "node-pty", "@parcel/watcher", "bundled-typescript", "pg", "pg-cursor", "mysql2", "mongodb", "ioredis"],
 };
 
 export const entries = [
@@ -24,6 +24,8 @@ export const entries = [
   { entryPoints: ["electron/extractor.ts"], outfile: "dist-electron/extractor.cjs" },
   // Jembatan stdio untuk worker Node berbasis --stdio di utilityProcess.
   { entryPoints: ["electron/stdioWorker.ts"], outfile: "dist-electron/stdioWorker.cjs" },
+  // Worker terisolasi untuk indexing AST + SQLite FTS5 + Hybrid Embeddings.
+  { entryPoints: ["electron/codebaseWorker.ts"], outfile: "dist-electron/codebaseWorker.cjs" },
 ];
 
 export async function buildAll() {

@@ -558,8 +558,41 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       return out;
     },
     codebase_search: () => [],
-    codebase_index_stats: () => ({ indexed: true, files: files.size, symbols: 0, updatedAt: Date.now() }),
-    codebase_reindex: () => ({ files: files.size, symbols: 0, updatedAt: Date.now() }),
+    codebase_index_stats: () => ({
+      indexed: true,
+      files: files.size,
+      symbols: 0,
+      calls: 0,
+      embeddings: 0,
+      provider: "none",
+      model: "",
+      updatedAt: Date.now(),
+      backend: "sqlite-fts5",
+      workerIsolated: false,
+    }),
+    codebase_reindex: () => ({ files: files.size, symbols: 0, calls: 0, updatedAt: Date.now() }),
+    codebase_symbols: () => [],
+    codebase_call_hierarchy: ({ symbol = "" } = {}) => ({ symbol: String(symbol), definitions: [], incoming: [], outgoing: [] }),
+    codebase_embed_config_get: () => ({
+      provider: "none",
+      model: "",
+      baseUrl: "",
+      autoEmbed: false,
+      hasKey: false,
+      hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
+      persistentSecrets: false,
+    }),
+    codebase_embed_config_save: () => ({
+      provider: "none",
+      model: "",
+      baseUrl: "",
+      autoEmbed: false,
+      hasKey: false,
+      hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
+      persistentSecrets: false,
+    }),
+    codebase_embed_test: () => ({ ok: true, provider: "none", model: "", latencyMs: 1 }),
+    codebase_embed_sync: () => ({ embedded: 0, skipped: 0, total: files.size, provider: "none", model: "" }),
     project_overview: ({ root } = {}) => {
       adoptRoot(root);
       const by = new Map<string, { files: number; bytes: number }>();

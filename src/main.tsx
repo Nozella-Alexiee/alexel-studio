@@ -17,6 +17,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/components/github-review.css";
+import "./styles/components/codebase-intelligence.css";
 import "./styles/shells.css";
 import "./styles/penguin.css";
 

@@ -1,10 +1,11 @@
-// Outline: simbol berkas aktif (fungsi, kelas, tipe, judul). Klik untuk lompat; simbol di posisi kursor disorot.
+// Outline: simbol berkas aktif (fungsi, kelas, tipe, judul) + Call Hierarchy AST worker.
 
 import { useEffect, useMemo, useState } from "react";
 import * as docs from "../editor/documents";
 import { extractSymbols } from "../editor/symbols";
 import { activeTab, getState, useStore } from "../state/store";
 import { tl } from "../i18n";
+import { CallHierarchyView } from "./CallHierarchyView";
 
 export function useDocVersion(path?: string) {
   const [v, setV] = useState(0);
@@ -54,14 +55,38 @@ export function Outline() {
 }
 
 export default function OutlinePanel() {
+  const callHierarchyReq = useStore((s) => s.callHierarchy);
+  const [mode, setMode] = useState<"outline" | "calls">("outline");
+
+  useEffect(() => {
+    if (callHierarchyReq) setMode("calls");
+  }, [callHierarchyReq]);
+
   return (
     <>
-      <div className="side-head">
-        <span className="side-title">Outline</span>
+      <div className="side-head outline-head">
+        <div className="outline-tabs" role="tablist" aria-label="Outline & Call Hierarchy">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "outline"}
+            className={`outline-tab ${mode === "outline" ? "is-on" : ""}`}
+            onClick={() => setMode("outline")}
+          >
+            Outline
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "calls"}
+            className={`outline-tab ${mode === "calls" ? "is-on" : ""}`}
+            onClick={() => setMode("calls")}
+          >
+            Call Hierarchy
+          </button>
+        </div>
       </div>
-      <div className="side-scroll">
-        <Outline />
-      </div>
+      <div className="side-scroll">{mode === "outline" ? <Outline /> : <CallHierarchyView />}</div>
     </>
   );
 }

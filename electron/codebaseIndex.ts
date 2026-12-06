@@ -1,225 +1,434 @@
-// Indeks konteks `@codebase` lokal (100% offline, tanpa cloud vector DB):
-// - Memakai `walkFiles` (patuh `.gitignore` & `HEAVY_DIRS`)
-// - Mengecualikan berkas sensitif (`isSensitiveFilePath`) dan symlink keluar workspace (`isRealPathWithin`)
-// - Ekstraksi simbol ringan (fungsi, kelas, tipe, ekspor, heading) + peringkat BM25
+// Main-process facade for Worker-Isolated AST + SQLite FTS5 + Hybrid Codebase Intelligence.
+// Delegates heavy indexing, live incremental watcher updates, FTS5/hybrid search, workspace symbols,
+// and AST call-hierarchy queries to `codebaseWorker.cjs` via Electron.utilityProcess.fork().
+// Falls back cleanly to an in-process CodebaseStore when the bundled worker is absent (e.g. direct unit tests).
 
 import fs from "node:fs";
-import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { walkFiles } from "./search";
-import { isRealPathWithin, isSensitiveFilePath } from "./util";
+import { extractSymbols, parseFileAst, tokenizeCode, type CodeCallEdge, type CodeSymbol, type CodeSymbolKind, type ParsedFileAst } from "./codebaseAst";
+import {
+  CodebaseStore,
+  type CallHierarchyItem,
+  type CallHierarchyResult,
+  type CodebaseIndexStats,
+  type CodebaseSearchHit,
+  type EmbedWorkspaceResult,
+  type WorkspaceSymbolHit,
+} from "./codebaseDb";
+import {
+  DEFAULT_EMBEDDING_CONFIG,
+  EMBEDDING_DEFAULTS,
+  sanitizeEmbeddingConfig,
+  testEmbeddingConfig,
+  type EmbeddingConfig,
+  type EmbeddingProvider,
+  type EmbeddingRuntimeConfig,
+  type EmbeddingTestResult,
+} from "./codebaseEmbeddings";
+import { writeAtomic } from "./fsOps";
+import { getSecret, hasSecret, secretsPersistent, setSecret } from "./secrets";
+import type { Ctx } from "./util";
+import { forkIpcWorker, type IpcWorkerHandle } from "./worker";
 
-export interface CodeSymbol {
-  name: string;
-  kind: "function" | "class" | "interface" | "type" | "const" | "heading";
-  line: number;
-  signature: string;
+export {
+  extractSymbols,
+  parseFileAst,
+  tokenizeCode,
+  DEFAULT_EMBEDDING_CONFIG,
+  EMBEDDING_DEFAULTS,
+  sanitizeEmbeddingConfig,
+  type CodeCallEdge,
+  type CodeSymbol,
+  type CodeSymbolKind,
+  type ParsedFileAst,
+  type CallHierarchyItem,
+  type CallHierarchyResult,
+  type CodebaseIndexStats,
+  type CodebaseSearchHit,
+  type EmbedWorkspaceResult,
+  type WorkspaceSymbolHit,
+  type EmbeddingConfig,
+  type EmbeddingProvider,
+  type EmbeddingRuntimeConfig,
+  type EmbeddingTestResult,
+};
+
+export interface EmbeddingConfigView extends EmbeddingConfig {
+  hasKey: boolean;
+  hasKeyByProvider: Record<EmbeddingProvider, boolean>;
+  persistentSecrets: boolean;
 }
 
-export interface CodebaseSearchHit {
-  rel: string;
-  path: string;
-  score: number;
-  symbols: CodeSymbol[];
-  snippet: string;
+const EMBED_CONFIG_FILE = "codebase-embeddings.json";
+const embedSecretKey = (provider: EmbeddingProvider) => `codebase:embed:${provider}`;
+
+let customUserDataDir: string | null = null;
+let customWorkerScript: string | null = null;
+let worker: IpcWorkerHandle | null = null;
+let workerSeq = 0;
+let activeEmbedConfig: EmbeddingRuntimeConfig = { ...DEFAULT_EMBEDDING_CONFIG };
+let workerEmbedSynced = false;
+
+const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+const localStores = new Map<string, CodebaseStore>();
+const cachedStats = new Map<string, CodebaseIndexStats>();
+
+/** Resolve compiled worker script path (outside app.asar in packaged builds). */
+export function codebaseWorkerScriptPath(dir = __dirname): string {
+  if (customWorkerScript) return customWorkerScript;
+  return path.join(dir, "codebaseWorker.cjs").replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 }
 
-interface IndexedDoc {
-  abs: string;
-  rel: string;
-  mtimeMs: number;
-  symbols: CodeSymbol[];
-  tokens: Map<string, number>;
-  length: number;
-  lines: string[];
+/** Override worker script path (used by tests to verify real IPC worker execution). */
+export function setCodebaseWorkerScript(scriptPath: string | null): void {
+  stopCodebaseWorker();
+  customWorkerScript = scriptPath;
 }
 
-interface WorkspaceIndex {
-  root: string;
-  docs: Map<string, IndexedDoc>;
-  df: Map<string, number>;
-  avgDocLen: number;
-  updatedAt: number;
+/** Configure persistent cache directory for SQLite FTS5 indexes (default: userData/codebase-index). */
+export function setCodebaseUserData(userDataDir: string | null): void {
+  customUserDataDir = userDataDir;
 }
 
-const MAX_FILE_BYTES = 256 * 1024;
-const MAX_INDEX_FILES = 8000;
-const BM25_K1 = 1.5;
-const BM25_B = 0.75;
-
-const indexes = new Map<string, WorkspaceIndex>();
-
-/** Tokenisasi identifier: pecah camelCase & snake_case menjadi token huruf kecil. */
-export function tokenizeCode(text: string): string[] {
-  const expanded = text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_./\\:-]+/g, " ");
-  const raw = expanded.toLowerCase().match(/[a-z0-9]{2,}/g);
-  return raw ?? [];
+function cacheDir(): string {
+  if (customUserDataDir) return path.join(customUserDataDir, "codebase-index");
+  return path.join(os.tmpdir(), "alexel-codebase-index");
 }
 
-/** Ekstrak simbol utama (TS/JS, Python, Go, Rust, PHP, Java/C++, Markdown headings). */
-export function extractSymbols(text: string, ext: string): CodeSymbol[] {
-  const symbols: CodeSymbol[] = [];
-  const lines = text.split("\n");
-  const isMd = ext === ".md" || ext === ".mdx";
-  for (let i = 0; i < lines.length && symbols.length < 80; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    if (isMd) {
-      const hm = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-      if (hm) {
-        symbols.push({ name: hm[2].trim(), kind: "heading", line: i + 1, signature: trimmed.slice(0, 120) });
-      }
-      continue;
-    }
-    const fnMatch =
-      /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_]\w*)/.exec(trimmed) ||
-      /^(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/.exec(trimmed) ||
-      /^func\s+(?:\([^)]+\)\s*)?([A-Za-z_]\w*)/.exec(trimmed) ||
-      /^(?:async\s+)?def\s+([A-Za-z_]\w*)/.exec(trimmed);
-    if (fnMatch) {
-      symbols.push({ name: fnMatch[1], kind: "function", line: i + 1, signature: trimmed.slice(0, 120) });
-      continue;
-    }
-    const clsMatch = /^(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_]\w*)/.exec(trimmed) || /^(?:pub\s+)?struct\s+([A-Za-z_]\w*)/.exec(trimmed);
-    if (clsMatch) {
-      symbols.push({ name: clsMatch[1], kind: "class", line: i + 1, signature: trimmed.slice(0, 120) });
-      continue;
-    }
-    const ifaceMatch = /^(?:export\s+)?interface\s+([A-Za-z_]\w*)/.exec(trimmed);
-    if (ifaceMatch) {
-      symbols.push({ name: ifaceMatch[1], kind: "interface", line: i + 1, signature: trimmed.slice(0, 120) });
-      continue;
-    }
-    const typeMatch = /^(?:export\s+)?type\s+([A-Za-z_]\w*)\s*=/.exec(trimmed);
-    if (typeMatch) {
-      symbols.push({ name: typeMatch[1], kind: "type", line: i + 1, signature: trimmed.slice(0, 120) });
-      continue;
-    }
-    const constFnMatch = /^(?:export\s+)?const\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>/.exec(trimmed);
-    if (constFnMatch) {
-      symbols.push({ name: constFnMatch[1], kind: "const", line: i + 1, signature: trimmed.slice(0, 120) });
-    }
+function shouldUseWorker(): boolean {
+  const script = codebaseWorkerScriptPath();
+  return fs.existsSync(script);
+}
+
+function rejectAllPending(err: Error): void {
+  for (const [, p] of pending) {
+    clearTimeout(p.timer);
+    p.reject(err);
   }
-  return symbols;
+  pending.clear();
 }
 
-function buildDocStats(abs: string, rel: string, mtimeMs: number, content: string): IndexedDoc {
-  const ext = path.extname(rel).toLowerCase();
-  const symbols = extractSymbols(content, ext);
-  const symbolText = symbols.map((s) => `${s.name} ${s.name} ${s.signature}`).join(" ");
-  // Beri bobot lebih pada path & nama simbol dengan mengulang tokennya.
-  const combined = `${rel} ${rel} ${symbolText} ${content}`;
-  const allTokens = tokenizeCode(combined);
-  const tokens = new Map<string, number>();
-  for (const t of allTokens) tokens.set(t, (tokens.get(t) ?? 0) + 1);
+function resolveBundledTsPath(): string | undefined {
+  try {
+    return require.resolve("bundled-typescript").replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  } catch {
+    return undefined;
+  }
+}
+
+function ensureWorker(): IpcWorkerHandle {
+  if (worker && !worker.killed && worker.exitCode === null) return worker;
+  const script = codebaseWorkerScriptPath();
+  const tsPath = resolveBundledTsPath();
+  const handle = forkIpcWorker(script, [], {
+    serviceName: "Alexel Codebase Indexer",
+    ...(tsPath ? { env: { ALEXEL_BUNDLED_TS_PATH: tsPath } } : {}),
+  });
+  worker = handle;
+  workerEmbedSynced = false;
+
+  handle.onMessage((raw) => {
+    if (!raw || typeof raw !== "object") return;
+    const msg = raw as { id?: number; ok?: unknown; error?: string };
+    if (typeof msg.id !== "number") return;
+    const req = pending.get(msg.id);
+    if (!req) return;
+    pending.delete(msg.id);
+    clearTimeout(req.timer);
+    if (msg.error) req.reject(new Error(msg.error));
+    else req.resolve(msg.ok);
+  });
+
+  handle.onError((err) => {
+    if (worker === handle) worker = null;
+    rejectAllPending(err);
+  });
+
+  handle.onExit(() => {
+    if (worker === handle) worker = null;
+    rejectAllPending(new Error("Codebase indexer worker exited."));
+  });
+
+  return handle;
+}
+
+function sendWorkerRaw<T>(op: string, payload?: Record<string, unknown>, timeoutMs = 120_000): Promise<T> {
+  const handle = ensureWorker();
+  return new Promise<T>((resolve, reject) => {
+    const id = ++workerSeq;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`Codebase worker timeout on '${op}'.`));
+    }, timeoutMs);
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
+    handle.send({ id, op, payload });
+  });
+}
+
+async function callWorker<T>(op: string, payload?: Record<string, unknown>, timeoutMs = 120_000): Promise<T> {
+  if (!workerEmbedSynced && op !== "setEmbedConfig" && op !== "close") {
+    workerEmbedSynced = true;
+    await sendWorkerRaw("setEmbedConfig", { config: activeEmbedConfig }, 10_000).catch(() => {
+      workerEmbedSynced = false;
+    });
+  }
+  return sendWorkerRaw<T>(op, payload, timeoutMs);
+}
+
+function getLocalStore(root: string): CodebaseStore {
+  const norm = path.resolve(root);
+  const key = `${norm}\0${cacheDir()}`;
+  let store = localStores.get(key);
+  if (!store) {
+    store = new CodebaseStore(norm, cacheDir());
+    localStores.set(key, store);
+  }
+  return store;
+}
+
+/** Stop the background codebase worker and close any local fallback stores. */
+export function stopCodebaseWorker(): void {
+  if (worker) {
+    const h = worker;
+    worker = null;
+    workerEmbedSynced = false;
+    try {
+      h.send({ id: ++workerSeq, op: "close" });
+    } catch {
+      /* ignore */
+    }
+    setTimeout(() => {
+      try {
+        h.kill();
+      } catch {
+        /* ignore */
+      }
+    }, 30);
+    rejectAllPending(new Error("Codebase indexer stopped."));
+  }
+  for (const s of localStores.values()) s.close();
+  localStores.clear();
+  cachedStats.clear();
+}
+
+// ---------------- Embedding Config & Keychain ----------------
+
+function resolveApiKey(ctx: Ctx, provider: EmbeddingProvider): string | null {
+  if (provider === "none" || provider === "ollama" || provider === "onnx") return null;
+  const direct = getSecret(ctx, embedSecretKey(provider));
+  if (direct) return direct;
+  // Reuse existing BYOK API key for OpenAI or Gemini if user already stored it.
+  if (provider === "openai") return getSecret(ctx, "byok:openai");
+  if (provider === "gemini") return getSecret(ctx, "byok:gemini");
+  return null;
+}
+
+export function loadEmbeddingConfig(ctx: Ctx): EmbeddingConfig {
+  const p = path.join(ctx.userData, EMBED_CONFIG_FILE);
+  try {
+    const raw = JSON.parse(fs.readFileSync(p, "utf8")) as Partial<EmbeddingConfig>;
+    return sanitizeEmbeddingConfig(raw);
+  } catch {
+    return { ...DEFAULT_EMBEDDING_CONFIG };
+  }
+}
+
+export function getEmbeddingConfigView(ctx: Ctx): EmbeddingConfigView {
+  const cfg = loadEmbeddingConfig(ctx);
+  const hasKeyByProvider: Record<EmbeddingProvider, boolean> = {
+    none: false,
+    ollama: false,
+    onnx: false,
+    openai: hasSecret(ctx, embedSecretKey("openai")) || hasSecret(ctx, "byok:openai"),
+    voyage: hasSecret(ctx, embedSecretKey("voyage")),
+    gemini: hasSecret(ctx, embedSecretKey("gemini")) || hasSecret(ctx, "byok:gemini"),
+  };
   return {
-    abs,
-    rel,
-    mtimeMs,
-    symbols,
-    tokens,
-    length: allTokens.length || 1,
-    lines: content.split("\n"),
+    ...cfg,
+    hasKey: hasKeyByProvider[cfg.provider],
+    hasKeyByProvider,
+    persistentSecrets: secretsPersistent(),
   };
 }
 
-function rebuildDf(docs: Map<string, IndexedDoc>): { df: Map<string, number>; avgDocLen: number } {
-  const df = new Map<string, number>();
-  let totalLen = 0;
-  for (const doc of docs.values()) {
-    totalLen += doc.length;
-    for (const term of doc.tokens.keys()) {
-      df.set(term, (df.get(term) ?? 0) + 1);
-    }
+export async function syncEmbeddingConfigFromCtx(ctx: Ctx): Promise<EmbeddingRuntimeConfig> {
+  const cfg = loadEmbeddingConfig(ctx);
+  const apiKey = resolveApiKey(ctx, cfg.provider);
+  activeEmbedConfig = { ...cfg, apiKey };
+  workerEmbedSynced = false;
+  if (worker && !worker.killed && worker.exitCode === null) {
+    await sendWorkerRaw("setEmbedConfig", { config: activeEmbedConfig }, 10_000).catch(() => {});
+    workerEmbedSynced = true;
   }
-  return { df, avgDocLen: docs.size ? totalLen / docs.size : 1 };
+  return activeEmbedConfig;
 }
 
-export async function indexWorkspace(root: string, opts?: { force?: boolean }): Promise<{ files: number; symbols: number; updatedAt: number }> {
-  if (!root || !fs.existsSync(root)) return { files: 0, symbols: 0, updatedAt: Date.now() };
+export async function saveEmbeddingConfig(
+  ctx: Ctx,
+  input: Partial<EmbeddingConfig> & { apiKey?: string | null }
+): Promise<EmbeddingConfigView> {
+  const clean = sanitizeEmbeddingConfig(input);
+  await writeAtomic(path.join(ctx.userData, EMBED_CONFIG_FILE), JSON.stringify(clean, null, 2));
+  if (input.apiKey !== undefined && clean.provider !== "none" && clean.provider !== "ollama" && clean.provider !== "onnx") {
+    const trimmed = input.apiKey === null ? null : input.apiKey.trim();
+    if (trimmed === null || trimmed === "") {
+      setSecret(ctx, embedSecretKey(clean.provider), null);
+    } else {
+      setSecret(ctx, embedSecretKey(clean.provider), trimmed);
+    }
+  }
+  await syncEmbeddingConfigFromCtx(ctx);
+  return getEmbeddingConfigView(ctx);
+}
+
+export async function testEmbeddingConnection(
+  ctx: Ctx,
+  input?: Partial<EmbeddingConfig> & { apiKey?: string | null }
+): Promise<EmbeddingTestResult> {
+  const base = input ? sanitizeEmbeddingConfig(input) : loadEmbeddingConfig(ctx);
+  const explicitKey = typeof input?.apiKey === "string" && input.apiKey.trim() ? input.apiKey.trim() : null;
+  const apiKey = explicitKey ?? resolveApiKey(ctx, base.provider);
+  return testEmbeddingConfig({ ...base, apiKey });
+}
+
+// ---------------- Core Indexing & Query Operations ----------------
+
+export async function indexWorkspace(
+  root: string,
+  opts?: { force?: boolean; autoEmbed?: boolean }
+): Promise<{ files: number; symbols: number; calls: number; updatedAt: number }> {
+  if (!root || !fs.existsSync(root)) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
   const normRoot = path.resolve(root);
-  const existing = !opts?.force ? indexes.get(normRoot) : undefined;
-  const prevDocs = existing?.docs ?? new Map<string, IndexedDoc>();
-  const nextDocs = new Map<string, IndexedDoc>();
+  const autoEmbed = opts?.autoEmbed ?? activeEmbedConfig.autoEmbed;
 
-  const files = (await walkFiles(normRoot)).slice(0, MAX_INDEX_FILES);
-  for (const abs of files) {
-    const rel = path.relative(normRoot, abs).replace(/\\/g, "/");
-    if (!rel || isSensitiveFilePath(rel) || isSensitiveFilePath(abs)) continue;
-    if (!isRealPathWithin(normRoot, abs)) continue;
-    let st: fs.Stats;
-    try {
-      st = await fsp.lstat(abs);
-      if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_FILE_BYTES) continue;
-    } catch {
-      continue;
-    }
-    const prev = prevDocs.get(abs);
-    if (prev && prev.mtimeMs === st.mtimeMs) {
-      nextDocs.set(abs, prev);
-      continue;
-    }
-    try {
-      const buf = await fsp.readFile(abs);
-      if (buf.subarray(0, 4096).includes(0)) continue;
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(buf);
-      nextDocs.set(abs, buildDocStats(abs, rel, st.mtimeMs, content));
-    } catch {
-      /* abaikan berkas non-UTF8 / gagal baca */
-    }
+  if (shouldUseWorker()) {
+    const res = await callWorker<{ files: number; symbols: number; calls: number; updatedAt: number }>("index", {
+      root: normRoot,
+      cacheDir: cacheDir(),
+      force: !!opts?.force,
+      autoEmbed,
+    });
+    const prev = cachedStats.get(normRoot);
+    cachedStats.set(normRoot, {
+      indexed: true,
+      files: res.files,
+      symbols: res.symbols,
+      calls: res.calls,
+      embeddings: prev?.embeddings ?? 0,
+      provider: activeEmbedConfig.provider,
+      model: activeEmbedConfig.model,
+      updatedAt: res.updatedAt,
+      backend: "sqlite-fts5",
+      workerIsolated: true,
+      workerPid: worker?.pid,
+    });
+    return res;
   }
 
-  const { df, avgDocLen } = rebuildDf(nextDocs);
-  const updatedAt = Date.now();
-  indexes.set(normRoot, { root: normRoot, docs: nextDocs, df, avgDocLen, updatedAt });
-  let symbolCount = 0;
-  for (const d of nextDocs.values()) symbolCount += d.symbols.length;
-  return { files: nextDocs.size, symbols: symbolCount, updatedAt };
+  const store = getLocalStore(normRoot);
+  const res = await store.indexWorkspace({ force: opts?.force });
+  if (autoEmbed && activeEmbedConfig.provider !== "none") {
+    void store.embedWorkspace(activeEmbedConfig).catch(() => {});
+  }
+  cachedStats.set(normRoot, { ...store.getStats(activeEmbedConfig), workerIsolated: false });
+  return res;
 }
 
+/** Live incremental update for file-watcher batches (re-indexes changed files, removes deleted ones). */
+export async function updateCodebaseFiles(root: string, filePaths: string[]): Promise<{ updated: number; removed: number }> {
+  if (!root || !filePaths.length) return { updated: 0, removed: 0 };
+  const normRoot = path.resolve(root);
+
+  if (shouldUseWorker()) {
+    const res = await callWorker<{ updated: number; removed: number }>("updateFiles", {
+      root: normRoot,
+      cacheDir: cacheDir(),
+      paths: filePaths,
+    });
+    // Refresh cached stats lazily in background.
+    void getCodebaseIndexStatsAsync(normRoot).catch(() => {});
+    return res;
+  }
+
+  const store = getLocalStore(normRoot);
+  const res = await store.updateFiles(filePaths);
+  cachedStats.set(normRoot, { ...store.getStats(activeEmbedConfig), workerIsolated: false });
+  return res;
+}
+
+/** Remove a single file from the index (synchronous local removal + async worker dispatch). */
 export function invalidateCodebaseFile(root: string, filePath: string): void {
-  const idx = indexes.get(path.resolve(root));
-  if (!idx) return;
-  const abs = path.resolve(filePath);
-  if (idx.docs.delete(abs)) {
-    const { df, avgDocLen } = rebuildDf(idx.docs);
-    idx.df = df;
-    idx.avgDocLen = avgDocLen;
+  if (!root || !filePath) return;
+  const normRoot = path.resolve(root);
+  if (shouldUseWorker()) {
+    const prev = cachedStats.get(normRoot);
+    if (prev && prev.files > 0) {
+      cachedStats.set(normRoot, { ...prev, files: prev.files - 1 });
+    }
+    void callWorker("removeFile", { root: normRoot, cacheDir: cacheDir(), filePath }).catch(() => {});
+    return;
   }
+  const store = getLocalStore(normRoot);
+  store.removeFile(filePath);
+  cachedStats.set(normRoot, { ...store.getStats(activeEmbedConfig), workerIsolated: false });
 }
 
-export function getCodebaseIndexStats(root: string): { indexed: boolean; files: number; symbols: number; updatedAt: number | null } {
-  const idx = indexes.get(path.resolve(root));
-  if (!idx) return { indexed: false, files: 0, symbols: 0, updatedAt: null };
-  let symbols = 0;
-  for (const d of idx.docs.values()) symbols += d.symbols.length;
-  return { indexed: true, files: idx.docs.size, symbols, updatedAt: idx.updatedAt };
-}
-
-function buildSnippet(doc: IndexedDoc, queryTerms: string[], maxChars: number): string {
-  if (!doc.lines.length) return "";
-  let bestLine = 0;
-  let bestHits = -1;
-  for (let i = 0; i < doc.lines.length; i++) {
-    const lower = doc.lines[i].toLowerCase();
-    let hits = 0;
-    for (const q of queryTerms) if (lower.includes(q)) hits++;
-    if (hits > bestHits) {
-      bestHits = hits;
-      bestLine = i;
+/** Synchronous stats accessor (backward-compatible with existing tests). */
+export function getCodebaseIndexStats(root: string): CodebaseIndexStats {
+  if (!root) {
+    return {
+      indexed: false,
+      files: 0,
+      symbols: 0,
+      calls: 0,
+      embeddings: 0,
+      provider: activeEmbedConfig.provider,
+      model: activeEmbedConfig.model,
+      updatedAt: null,
+      backend: "sqlite-fts5",
+      workerIsolated: shouldUseWorker(),
+    };
+  }
+  const normRoot = path.resolve(root);
+  if (!shouldUseWorker()) {
+    const key = `${normRoot}\0${cacheDir()}`;
+    const store = localStores.get(key);
+    if (store) {
+      const s = { ...store.getStats(activeEmbedConfig), workerIsolated: false };
+      cachedStats.set(normRoot, s);
+      return s;
     }
   }
-  const start = Math.max(0, bestLine - 3);
-  const end = Math.min(doc.lines.length, bestLine + 12);
-  let out = doc.lines
-    .slice(start, end)
-    .map((l, idx) => `${start + idx + 1}: ${l}`)
-    .join("\n");
-  if (out.length > maxChars) out = out.slice(0, maxChars) + "\n…";
-  return out;
+  return (
+    cachedStats.get(normRoot) ?? {
+      indexed: false,
+      files: 0,
+      symbols: 0,
+      calls: 0,
+      embeddings: 0,
+      provider: activeEmbedConfig.provider,
+      model: activeEmbedConfig.model,
+      updatedAt: null,
+      backend: "sqlite-fts5",
+      workerIsolated: shouldUseWorker(),
+    }
+  );
+}
+
+/** Authoritative async stats query (reads live SQLite counts from worker). */
+export async function getCodebaseIndexStatsAsync(root: string): Promise<CodebaseIndexStats> {
+  if (!root || !fs.existsSync(root)) return getCodebaseIndexStats("");
+  const normRoot = path.resolve(root);
+  if (shouldUseWorker()) {
+    const stats = await callWorker<CodebaseIndexStats>("stats", { root: normRoot, cacheDir: cacheDir() });
+    cachedStats.set(normRoot, stats);
+    return stats;
+  }
+  const store = getLocalStore(normRoot);
+  const stats = { ...store.getStats(activeEmbedConfig), workerIsolated: false };
+  cachedStats.set(normRoot, stats);
+  return stats;
 }
 
 export async function searchCodebase(
@@ -229,47 +438,94 @@ export async function searchCodebase(
 ): Promise<CodebaseSearchHit[]> {
   if (!root || !fs.existsSync(root)) return [];
   const normRoot = path.resolve(root);
-  if (!indexes.has(normRoot)) {
-    await indexWorkspace(normRoot);
+  if (shouldUseWorker()) {
+    return callWorker<CodebaseSearchHit[]>("search", {
+      root: normRoot,
+      cacheDir: cacheDir(),
+      query,
+      limit: opts?.limit,
+      maxSnippetChars: opts?.maxSnippetChars,
+    });
   }
-  const idx = indexes.get(normRoot);
-  if (!idx || !idx.docs.size) return [];
-
-  const qTerms = [...new Set(tokenizeCode(query))];
-  const limit = Math.max(1, Math.min(20, opts?.limit ?? 8));
-  const maxSnippetChars = opts?.maxSnippetChars ?? 1400;
-
-  if (!qTerms.length) {
-    return [...idx.docs.values()].slice(0, limit).map((d) => ({
-      rel: d.rel,
-      path: d.abs,
-      score: 1,
-      symbols: d.symbols.slice(0, 12),
-      snippet: buildSnippet(d, [], maxSnippetChars),
-    }));
+  const store = getLocalStore(normRoot);
+  if (!store.getStats(activeEmbedConfig).indexed) {
+    await store.indexWorkspace();
   }
+  return store.search(query, {
+    limit: opts?.limit,
+    maxSnippetChars: opts?.maxSnippetChars,
+    embedConfig: activeEmbedConfig,
+  });
+}
 
-  const N = idx.docs.size;
-  const scored: { doc: IndexedDoc; score: number }[] = [];
-  for (const doc of idx.docs.values()) {
-    let score = 0;
-    for (const term of qTerms) {
-      const tf = doc.tokens.get(term) ?? 0;
-      if (!tf) continue;
-      const df = idx.df.get(term) ?? 0;
-      const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
-      const num = tf * (BM25_K1 + 1);
-      const den = tf + BM25_K1 * (1 - BM25_B + BM25_B * (doc.length / idx.avgDocLen));
-      score += idf * (num / den);
-    }
-    if (score > 0) scored.push({ doc, score });
+export async function searchWorkspaceSymbols(root: string, query: string, limit = 120): Promise<WorkspaceSymbolHit[]> {
+  if (!root || !fs.existsSync(root)) return [];
+  const normRoot = path.resolve(root);
+  if (shouldUseWorker()) {
+    return callWorker<WorkspaceSymbolHit[]>("symbols", {
+      root: normRoot,
+      cacheDir: cacheDir(),
+      query,
+      limit,
+    });
   }
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit).map(({ doc, score }) => ({
-    rel: doc.rel,
-    path: doc.abs,
-    score: Number(score.toFixed(3)),
-    symbols: doc.symbols.slice(0, 12),
-    snippet: buildSnippet(doc, qTerms, maxSnippetChars),
-  }));
+  const store = getLocalStore(normRoot);
+  if (!store.getStats(activeEmbedConfig).indexed) {
+    await store.indexWorkspace();
+  }
+  return store.searchWorkspaceSymbols(query, limit);
+}
+
+export async function getCallHierarchy(
+  root: string,
+  symbol: string,
+  filePath?: string | null,
+  maxDepth = 1
+): Promise<CallHierarchyResult> {
+  if (!root || !fs.existsSync(root) || !symbol.trim()) {
+    return { symbol: symbol.trim(), definitions: [], incoming: [], outgoing: [] };
+  }
+  const normRoot = path.resolve(root);
+  if (shouldUseWorker()) {
+    return callWorker<CallHierarchyResult>("callHierarchy", {
+      root: normRoot,
+      cacheDir: cacheDir(),
+      symbol,
+      filePath: filePath ?? null,
+      maxDepth,
+    });
+  }
+  const store = getLocalStore(normRoot);
+  if (!store.getStats(activeEmbedConfig).indexed) {
+    await store.indexWorkspace();
+  }
+  return store.getCallHierarchy(symbol, filePath, maxDepth);
+}
+
+export async function embedCodebaseWorkspace(
+  ctx: Ctx,
+  root: string,
+  opts?: { maxFiles?: number }
+): Promise<EmbedWorkspaceResult> {
+  await syncEmbeddingConfigFromCtx(ctx);
+  if (!root || !fs.existsSync(root)) {
+    return { embedded: 0, skipped: 0, total: 0, provider: activeEmbedConfig.provider, model: activeEmbedConfig.model };
+  }
+  const normRoot = path.resolve(root);
+  if (shouldUseWorker()) {
+    const res = await callWorker<EmbedWorkspaceResult>(
+      "embedWorkspace",
+      { root: normRoot, cacheDir: cacheDir(), maxFiles: opts?.maxFiles },
+      300_000
+    );
+    void getCodebaseIndexStatsAsync(normRoot).catch(() => {});
+    return res;
+  }
+  const store = getLocalStore(normRoot);
+  if (!store.getStats(activeEmbedConfig).indexed) {
+    await store.indexWorkspace();
+  }
+  const res = await store.embedWorkspace(activeEmbedConfig, { maxFiles: opts?.maxFiles });
+  cachedStats.set(normRoot, { ...store.getStats(activeEmbedConfig), workerIsolated: false });
+  return res;
 }

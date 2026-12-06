@@ -171,9 +171,33 @@ export const api = {
   todos: (root: string) => call<TodoItem[]>("scan_todos", { root }),
   overview: (root: string) => call<ProjectOverview>("project_overview", { root }),
   codebaseSearch: (root: string, query: string, opts?: { limit?: number; maxSnippetChars?: number }) =>
-    call<{ rel: string; path: string; score: number; symbols: { name: string; kind: string; line: number; signature: string }[]; snippet: string }[]>("codebase_search", { root, query, opts: opts ?? null }),
-  codebaseIndexStats: (root: string) => call<{ indexed: boolean; files: number; symbols: number; updatedAt: number | null }>("codebase_index_stats", { root }),
-  codebaseReindex: (root: string) => call<{ files: number; symbols: number; updatedAt: number }>("codebase_reindex", { root }),
+    call<
+      {
+        rel: string;
+        path: string;
+        score: number;
+        symbols: { name: string; kind: string; line: number; signature: string }[];
+        snippet: string;
+        mode?: "hybrid" | "bm25";
+      }[]
+    >("codebase_search", { root, query, opts: opts ?? null }),
+  codebaseIndexStats: (root: string) => call<CodebaseIndexStats>("codebase_index_stats", { root }),
+  codebaseReindex: (root: string) => call<{ files: number; symbols: number; calls: number; updatedAt: number }>("codebase_reindex", { root }),
+  codebaseSymbols: (root: string, query: string, limit = 120) => call<WorkspaceSymbolHit[]>("codebase_symbols", { root, query, limit }),
+  codebaseCallHierarchy: (root: string, symbol: string, filePath?: string | null, maxDepth = 1) =>
+    call<CallHierarchyResult>("codebase_call_hierarchy", { root, symbol, filePath: filePath ?? null, maxDepth }),
+  codebaseEmbedConfigGet: () => call<EmbeddingConfigView>("codebase_embed_config_get"),
+  codebaseEmbedConfigSave: (config: { provider: EmbeddingProvider; model?: string; baseUrl?: string; autoEmbed?: boolean; apiKey?: string | null }) =>
+    call<EmbeddingConfigView>("codebase_embed_config_save", { config }),
+  codebaseEmbedTest: (config?: { provider: EmbeddingProvider; model?: string; baseUrl?: string; apiKey?: string | null }) =>
+    call<{ ok: boolean; provider: EmbeddingProvider; model: string; dims?: number; latencyMs: number; error?: string }>("codebase_embed_test", {
+      config: config ?? null,
+    }),
+  codebaseEmbedSync: (root: string, opts?: { maxFiles?: number }) =>
+    call<{ embedded: number; skipped: number; total: number; provider: EmbeddingProvider; model: string; error?: string }>("codebase_embed_sync", {
+      root,
+      opts: opts ?? null,
+    }),
 
   // Git
   gitStatus: (projectDir: string) => call<GitStatus>("git_status", { projectDir }),
@@ -591,4 +615,62 @@ export interface DockerImage {
   tag: string;
   size: string;
   created: string;
+}
+
+export type EmbeddingProvider = "none" | "ollama" | "onnx" | "openai" | "voyage" | "gemini";
+
+export interface EmbeddingConfigView {
+  provider: EmbeddingProvider;
+  model: string;
+  baseUrl: string;
+  autoEmbed: boolean;
+  hasKey: boolean;
+  hasKeyByProvider: Record<EmbeddingProvider, boolean>;
+  persistentSecrets: boolean;
+}
+
+export interface CodebaseIndexStats {
+  indexed: boolean;
+  files: number;
+  symbols: number;
+  calls: number;
+  embeddings: number;
+  provider: EmbeddingProvider;
+  model: string;
+  updatedAt: number | null;
+  backend: "sqlite-fts5";
+  workerIsolated?: boolean;
+  workerPid?: number;
+}
+
+export interface WorkspaceSymbolHit {
+  name: string;
+  kind: string;
+  rel: string;
+  path: string;
+  line: number;
+  endLine: number;
+  col: number;
+  signature: string;
+  container?: string;
+  exported?: boolean;
+}
+
+export interface CallHierarchyItem {
+  name: string;
+  kind: string;
+  rel: string;
+  path: string;
+  line: number;
+  callSiteLine: number;
+  signature: string;
+  container?: string;
+  children?: CallHierarchyItem[];
+}
+
+export interface CallHierarchyResult {
+  symbol: string;
+  definitions: WorkspaceSymbolHit[];
+  incoming: CallHierarchyItem[];
+  outgoing: CallHierarchyItem[];
 }

@@ -421,6 +421,7 @@ interface State {
   inlineClaudeBusy: boolean;
   penguinTip: number;
   prReview: { number: number; title: string; diffText: string; repo?: string } | null;
+  callHierarchy: { symbol: string; filePath?: string | null; direction?: "incoming" | "outgoing" } | null;
 }
 
 export const useStore = create<State>(() => ({
@@ -482,6 +483,7 @@ export const useStore = create<State>(() => ({
   inlineClaudeBusy: false,
   penguinTip: 0,
   prReview: null,
+  callHierarchy: null,
 }));
 
 export const getState = useStore.getState;

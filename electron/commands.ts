@@ -114,8 +114,20 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     scan_todos: (a) => S.scanTodos(a.root),
     project_overview: (a) => S.projectOverview(a.root),
     codebase_search: (a) => CI.searchCodebase(String(a.root ?? ""), String(a.query ?? ""), a.opts ?? undefined),
-    codebase_index_stats: (a) => CI.getCodebaseIndexStats(String(a.root ?? "")),
+    codebase_index_stats: (a) => CI.getCodebaseIndexStatsAsync(String(a.root ?? "")),
     codebase_reindex: (a) => CI.indexWorkspace(String(a.root ?? ""), { force: true }),
+    codebase_symbols: (a) => CI.searchWorkspaceSymbols(String(a.root ?? ""), String(a.query ?? ""), Number(a.limit) || 120),
+    codebase_call_hierarchy: (a) =>
+      CI.getCallHierarchy(
+        String(a.root ?? ""),
+        String(a.symbol ?? ""),
+        typeof a.filePath === "string" ? a.filePath : null,
+        Number(a.maxDepth) || 1
+      ),
+    codebase_embed_config_get: (_a, w) => CI.getEmbeddingConfigView(ctxOf(w)),
+    codebase_embed_config_save: (a, w) => CI.saveEmbeddingConfig(ctxOf(w), (a.config ?? {}) as Record<string, unknown>),
+    codebase_embed_test: (a, w) => CI.testEmbeddingConnection(ctxOf(w), a.config ? (a.config as Record<string, unknown>) : undefined),
+    codebase_embed_sync: (a, w) => CI.embedCodebaseWorkspace(ctxOf(w), String(a.root ?? ""), a.opts ?? undefined),
 
     // Git
     git_status: (a) => G.gitStatus(a.projectDir),
