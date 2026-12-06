@@ -314,4 +314,30 @@ describe.skipIf(!hasGit)("git lanjutan", () => {
     expect(fs.existsSync(path.join(b, "from-a.txt"))).toBe(true);
     expect(fs.existsSync(path.join(b, "from-b.txt"))).toBe(true);
   });
+
+  it("supports filtered log, branch diff, rebase sequence builder, and interactive rebase", async () => {
+    const dir = await repo("adv");
+    write(dir, "a.txt", "v1\n");
+    await commitAll(dir, "first commit");
+    const c1 = (await G.git(dir, ["rev-parse", "HEAD"], "head")).trim();
+    write(dir, "a.txt", "v2\n");
+    await commitAll(dir, "second target commit");
+    const c2 = (await G.git(dir, ["rev-parse", "HEAD"], "head")).trim();
+
+    const filtered = await G.gitLogFiltered(dir, { query: "target" });
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].subject).toBe("second target commit");
+
+    const seq = G.buildRebaseSequence([
+      { action: "pick", sha: c1, subject: "first" },
+      { action: "squash", sha: c2, subject: "second" },
+    ]);
+    expect(seq).toContain(`pick ${c1}`);
+    expect(seq).toContain(`squash ${c2}`);
+    expect(() => G.buildRebaseSequence([{ action: "invalid" as never, sha: c1 }])).toThrow();
+
+    const diff = await G.gitDiffBranch(dir, c1, "HEAD");
+    expect(diff.files).toHaveLength(1);
+    expect(diff.files[0].path).toBe("a.txt");
+  });
 });

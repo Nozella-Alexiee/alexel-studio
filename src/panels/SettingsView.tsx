@@ -6,10 +6,10 @@ import * as A from "../app/actions";
 import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
-import { confirmDialog, isSaver, toastOnError, useStore, type Settings } from "../state/store";
+import { confirmDialog, isSaver, toast, toastOnError, useStore, type Settings } from "../state/store";
 import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
 import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
-import { isMac } from "../lib/ipc";
+import { api, errMsg, isMac } from "../lib/ipc";
 import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
 import { tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
@@ -610,6 +610,8 @@ export default function SettingsView() {
         </Row>
       </section>
 
+      <SyncAndGitHubSettings />
+
       <section className="set-section" id="set-profiles">
         <h2>{tl("Profil")}</h2>
         <Profiles />
@@ -627,5 +629,153 @@ export default function SettingsView() {
         </button>
       </section>
     </div>
+  );
+}
+
+function SyncAndGitHubSettings() {
+  const [ghUser, setGhUser] = useState<string | null>(null);
+  const [pat, setPat] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [gistId, setGistId] = useState("");
+  const [gitUrl, setGitUrl] = useState("");
+
+  useEffect(() => {
+    void api.ghStatus().then((st) => setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null)).catch(() => {});
+  }, []);
+
+  const refreshGh = async () => {
+    const st = await api.ghStatus().catch(() => null);
+    setGhUser(st?.authenticated ? st.user?.login ?? "authenticated" : null);
+  };
+
+  return (
+    <section className="set-section" id="set-sync">
+      <h2>{tl("Akun GitHub & Sinkronisasi")}</h2>
+      <Row label={tl("Akun GitHub")} hint={tl("Masuk via GitHub CLI atau PAT terenkripsi di OS Keychain untuk PR, Issues, Clone, & Gist Sync.")}>
+        {ghUser ? (
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <span className="tone-success-fg">@{ghUser}</span>
+            <button type="button" className="btn btn-sm" onClick={() => void api.ghLogout().then(refreshGh)}>
+              {tl("Keluar")}
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void api.ghLoginWeb().then(refreshGh).catch((e) => toast(errMsg(e), "error"))}
+            >
+              {tl("Masuk via Browser")}
+            </button>
+            <input
+              type="password"
+              className="input"
+              aria-label={tl("Personal Access Token GitHub")}
+              placeholder="PAT (ghp_...)"
+              value={pat}
+              onChange={(e) => setPat(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void api.ghLoginToken(pat).then(() => { setPat(""); return refreshGh(); }).catch((e) => toast(errMsg(e), "error"))}
+            >
+              {tl("Simpan PAT")}
+            </button>
+          </div>
+        )}
+      </Row>
+      <Row label={tl("Passphrase Enkripsi (AES-256-GCM)")} hint={tl("Opsional (direkomendasikan). Semua API key & secrets.json selalu dikecualikan dari sync.")}>
+        <input
+          type="password"
+          className="input"
+          aria-label={tl("Passphrase enkripsi sync")}
+          placeholder={tl("Passphrase opsional…")}
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+        />
+      </Row>
+      <Row label={tl("GitHub Gist Sync")} hint={tl("Simpan atau pulihkan pengaturan & skill global ke Gist pribadi.")}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <input
+            className="input"
+            aria-label={tl("GitHub Gist ID")}
+            placeholder={tl("Gist ID (kosong = buat baru)")}
+            value={gistId}
+            onChange={(e) => setGistId(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void api
+                .syncPushGist(gistId || undefined, passphrase || undefined)
+                .then((r) => {
+                  setGistId(r.gistId);
+                  toast(tl("Sync ke Gist berhasil: {id}", { id: r.gistId }), "success");
+                })
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Push Gist")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!gistId.trim()}
+            onClick={() =>
+              void api
+                .syncPullGist(gistId, passphrase || undefined)
+                .then((r) => toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success"))
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Pull Gist")}
+          </button>
+        </div>
+      </Row>
+      <Row label={tl("Private Git Repo Sync")} hint={tl("Sinkronkan ke repositori Git pribadi (https:// atau ssh://).")}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <input
+            className="input"
+            aria-label={tl("URL repo Git sync")}
+            placeholder="https://github.com/user/dotfiles.git"
+            value={gitUrl}
+            onChange={(e) => setGitUrl(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!gitUrl.trim()}
+            onClick={() => void api.syncPushGit(gitUrl, passphrase || undefined).then(() => toast(tl("Push Git sync berhasil"), "success")).catch((e) => toast(errMsg(e), "error"))}
+          >
+            {tl("Push Git")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!gitUrl.trim()}
+            onClick={() => void api.syncPullGit(gitUrl, passphrase || undefined).then(() => toast(tl("Pull Git sync berhasil"), "success")).catch((e) => toast(errMsg(e), "error"))}
+          >
+            {tl("Pull Git")}
+          </button>
+        </div>
+      </Row>
+      <Row label={tl("Ekspor Bundle JSON")}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() =>
+            void api
+              .syncExport(passphrase || undefined)
+              .then((txt) => navigator.clipboard?.writeText(txt).then(() => toast(tl("Bundle sync disalin ke clipboard"), "success")))
+              .catch((e) => toast(errMsg(e), "error"))
+          }
+        >
+          {tl("Salin Bundle Sync")}
+        </button>
+      </Row>
+    </section>
   );
 }

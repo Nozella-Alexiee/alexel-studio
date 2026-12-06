@@ -181,6 +181,7 @@ export const COMMANDS: Command[] = [
 
   { id: "settings", label: tl("Pengaturan"), group: tl("Umum"), keys: "Mod+,", run: () => A.openSettings() },
   { id: "agentArena", label: tl("Agen AI: Buka Agent Arena"), group: tl("Agen AI"), run: () => A.openAgentArena() },
+  { id: "reviewMode", label: tl("Git: Buka Review Mode (Diff Branch)"), group: tl("Git"), run: () => A.openReviewMode() },
   { id: "securityCenter", label: tl("Pusat Keamanan & Kepercayaan"), group: tl("Umum"), run: () => A.openSecurityCenter() },
   { id: "cycleDesign", label: tl("Ganti ke desain berikutnya"), group: tl("Desain"), keys: isMac ? "Ctrl+Mod+T" : undefined, run: A.cycleDesign }, // Ctrl+Alt+T membuka terminal di GNOME
   ...DESIGNS.map((d) => ({ id: `design:${d.id}`, label: `Desain: ${d.name}`, group: tl("Desain"), run: () => A.setDesign(d.id) })),

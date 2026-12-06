@@ -2,6 +2,7 @@
 // Prompt kredensial dimatikan dan semua perintah punya batas waktu.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { gitEnv, isRealPathWithin, isWithin, resolveRealPath, runCapture, type Captured, type Ctx } from "./util";
 
@@ -147,13 +148,14 @@ export async function gitCommit(dir: string, message: string, amend: boolean): P
   return (await git(dir, ["rev-parse", "--short", "HEAD"], "rev-parse")).trim();
 }
 
-export async function gitPush(dir: string): Promise<string> {
+export async function gitPush(dir: string, extraEnv?: NodeJS.ProcessEnv): Promise<string> {
   const hasUpstream = await git(dir, ["rev-parse", "--abbrev-ref", "@{u}"], "upstream").then(
     () => true,
     () => false
   );
+  const env = extraEnv ? { ...gitEnv(), ...extraEnv } : gitEnv();
   let r: Captured;
-  if (hasUpstream) r = await runCapture("git", ["push"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+  if (hasUpstream) r = await runCapture("git", ["push"], { cwd: dir, env, timeoutMs: NETWORK });
   else {
     const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
     if (!branch || branch === "HEAD") throw new Error("Push gagal: HEAD terlepas (detached HEAD).");
@@ -169,9 +171,10 @@ export async function gitPush(dir: string): Promise<string> {
 
 export type PullStrategy = "ff-only" | "rebase" | "merge";
 
-export async function gitPull(dir: string, strategy: PullStrategy = "ff-only"): Promise<string> {
+export async function gitPull(dir: string, strategy: PullStrategy = "ff-only", extraEnv?: NodeJS.ProcessEnv): Promise<string> {
   const args = strategy === "rebase" ? ["pull", "--rebase"] : strategy === "merge" ? ["pull", "--no-rebase", "--no-edit"] : ["pull", "--ff-only"];
-  const r = await runCapture("git", args, { cwd: dir, env: strategy === "ff-only" ? gitEnv() : noEditor(), timeoutMs: NETWORK });
+  const baseEnv = strategy === "ff-only" ? gitEnv() : noEditor();
+  const r = await runCapture("git", args, { cwd: dir, env: extraEnv ? { ...baseEnv, ...extraEnv } : baseEnv, timeoutMs: NETWORK });
   if (!r.success && strategy === "ff-only") {
     const out = (r.stderr.trim() || r.stdout.trim());
     if (/not possible to fast-forward|diverging branches|non-fast-forward/i.test(out)) {
@@ -638,4 +641,137 @@ export async function gitShowCommit(dir: string, sha: string): Promise<{ text: s
   const truncated = text.length > 400_000;
   if (truncated) text = text.slice(0, 400_000);
   return { text, truncated };
+}
+
+// ---------------- Phase 3.4: Advanced Git (Branch Diff, Filtered Log, Interactive Rebase) ----------------
+
+export interface BranchDiffFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  patch: string;
+}
+
+export async function gitDiffBranch(
+  dir: string,
+  baseRef: string,
+  headRef = "HEAD"
+): Promise<{ baseRef: string; headRef: string; files: BranchDiffFile[] }> {
+  if (!validRef(baseRef) || !validRef(headRef)) throw new Error("Nama branch/ref tidak valid.");
+  const numstat = await git(dir, ["diff", "--numstat", `${baseRef}...${headRef}`], "git diff numstat", 20_000).catch(() => "");
+  const files: BranchDiffFile[] = [];
+  for (const line of numstat.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [a, d, ...rest] = line.split("\t");
+    const filePath = rest.join("\t").trim();
+    if (!filePath) continue;
+    const patch = await git(dir, ["diff", "--no-color", `${baseRef}...${headRef}`, "--", filePath], "git diff file", 15_000).catch(() => "");
+    files.push({
+      path: filePath,
+      additions: a === "-" ? 0 : Number(a) || 0,
+      deletions: d === "-" ? 0 : Number(d) || 0,
+      patch: patch.slice(0, 80_000),
+    });
+    if (files.length >= 100) break;
+  }
+  return { baseRef, headRef, files };
+}
+
+export async function gitLogFiltered(
+  dir: string,
+  opts: { limit?: number; all?: boolean; author?: string; branch?: string; filePath?: string; query?: string }
+): Promise<{ sha: string; short: string; subject: string; author: string; time_s: number; refs: string; parents: string[] }[]> {
+  const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
+  const args = ["log", `--max-count=${limit}`, "--date=unix", "--format=%H%x00%h%x00%s%x00%an%x00%at%x00%D%x00%P"];
+  if (opts.all) args.push("--all");
+  else if (opts.branch && validRef(opts.branch)) args.push(opts.branch);
+  if (opts.author?.trim()) args.push(`--author=${opts.author.trim()}`);
+  if (opts.query?.trim()) args.push(`--grep=${opts.query.trim()}`, "-i");
+  if (opts.filePath?.trim()) args.push("--", opts.filePath.trim());
+  const r = await runCapture("git", args, { cwd: dir, env: gitEnv(), timeoutMs: 20_000 });
+  if (!r.success) return [];
+  const out: { sha: string; short: string; subject: string; author: string; time_s: number; refs: string; parents: string[] }[] = [];
+  for (const line of r.stdout.split(/\r?\n/)) {
+    if (!line) continue;
+    const [sha, short, subject, author, timeStr, refs, parentsStr] = line.split("\0");
+    if (!sha) continue;
+    out.push({
+      sha,
+      short: short || sha.slice(0, 7),
+      subject: subject ?? "",
+      author: author ?? "",
+      time_s: Number(timeStr) || 0,
+      refs: refs ?? "",
+      parents: parentsStr ? parentsStr.split(" ").filter(Boolean) : [],
+    });
+  }
+  return out;
+}
+
+export type RebaseAction = "pick" | "reword" | "edit" | "squash" | "fixup" | "drop";
+const VALID_REBASE_ACTIONS = new Set<RebaseAction>(["pick", "reword", "edit", "squash", "fixup", "drop"]);
+
+export interface RebasePlanEntry {
+  action: RebaseAction;
+  sha: string;
+  subject?: string;
+}
+
+export function buildRebaseSequence(entries: RebasePlanEntry[]): string {
+  if (!entries.length) throw new Error("Daftar commit rebase tidak boleh kosong.");
+  const lines: string[] = [];
+  for (const e of entries) {
+    if (!VALID_REBASE_ACTIONS.has(e.action)) throw new Error(`Aksi rebase tidak valid: ${e.action}`);
+    if (!validSha(e.sha)) throw new Error(`SHA commit tidak valid: ${e.sha}`);
+    const subj = (e.subject ?? "").replace(/[\r\n]/g, " ").trim();
+    lines.push(`${e.action} ${e.sha}${subj ? ` ${subj}` : ""}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+export async function gitRebasePlan(dir: string, onto: string): Promise<{ sha: string; short: string; subject: string; author: string }[]> {
+  if (!validRef(onto)) throw new Error("Ref target rebase tidak valid.");
+  const out = await git(dir, ["log", "--reverse", "--format=%H%x00%h%x00%s%x00%an", `${onto}..HEAD`], "rebase plan", 15_000);
+  return out
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, short, subject, author] = line.split("\0");
+      return { sha, short, subject: subject ?? "", author: author ?? "" };
+    });
+}
+
+export async function gitInteractiveRebase(
+  dir: string,
+  onto: string,
+  entries: RebasePlanEntry[]
+): Promise<OpResult> {
+  if (!validRef(onto)) throw new Error("Ref target rebase tidak valid.");
+  const seqText = buildRebaseSequence(entries);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-rebase-"));
+  const seqFile = path.join(tmpDir, "todo");
+  const editorScript = path.join(tmpDir, "seq-editor.cjs");
+  fs.writeFileSync(seqFile, seqText, { encoding: "utf8", mode: 0o600 });
+  fs.writeFileSync(
+    editorScript,
+    `const fs = require("fs"); fs.copyFileSync(${JSON.stringify(seqFile)}, process.argv[2]);\n`,
+    { encoding: "utf8", mode: 0o700 }
+  );
+  try {
+    const r = await runCapture("git", ["rebase", "-i", onto], {
+      cwd: dir,
+      env: {
+        ...noEditor(),
+        GIT_SEQUENCE_EDITOR: `${JSON.stringify(process.execPath)} ${JSON.stringify(editorScript)}`,
+      },
+      timeoutMs: 60_000,
+    });
+    const output = (r.stdout + r.stderr).trim();
+    if (r.success) return { ok: true, conflicts: false, output };
+    const conf = await runCapture("git", ["diff", "--name-only", "--diff-filter=U"], { cwd: dir, env: gitEnv() });
+    if (conf.stdout.trim() || /CONFLICT/i.test(output)) return { ok: false, conflicts: true, output };
+    throw new Error(`Interactive rebase gagal: ${output}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }

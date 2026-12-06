@@ -204,6 +204,14 @@ export const api = {
   gitApplyPatch: (projectDir: string, patch: string, cached: boolean, reverse = false) => call<void>("git_apply_patch", { projectDir, patch, cached, reverse }),
   gitBlame: (path: string) => call<BlameInfo | null>("git_blame", { path }),
   gitShowCommit: (projectDir: string, sha: string) => call<{ text: string; truncated: boolean }>("git_show_commit", { projectDir, sha }),
+  gitDiffBranch: (projectDir: string, baseRef: string, headRef = "HEAD") =>
+    call<{ baseRef: string; headRef: string; files: { path: string; additions: number; deletions: number; patch: string }[] }>("git_diff_branch", { projectDir, baseRef, headRef }),
+  gitLogFiltered: (projectDir: string, opts: { limit?: number; all?: boolean; author?: string; branch?: string; filePath?: string; query?: string }) =>
+    call<Commit[]>("git_log_filtered", { projectDir, opts }),
+  gitRebasePlan: (projectDir: string, onto: string) =>
+    call<{ sha: string; short: string; subject: string; author: string }[]>("git_rebase_plan", { projectDir, onto }),
+  gitInteractiveRebase: (projectDir: string, onto: string, entries: { action: "pick" | "reword" | "edit" | "squash" | "fixup" | "drop"; sha: string; subject?: string }[]) =>
+    call<GitOpResult>("git_interactive_rebase", { projectDir, onto, entries }),
   gitBranches: (projectDir: string) => call<Branches>("git_branches", { projectDir }),
   gitCheckout: (projectDir: string, branch: string, create = false, start: string | null = null) => call<void>("git_checkout", { projectDir, branch, create, start }),
   gitInit: (projectDir: string) => call<void>("git_init", { projectDir }),
@@ -222,6 +230,55 @@ export const api = {
   // Run
   commandForFile: (filePath: string, projectDir?: string | null) => call<RunTarget>("command_for_file", { filePath, projectDir: projectDir ?? null }),
   runTargets: (projectDir: string) => call<RunTarget[]>("detect_run_targets", { projectDir }),
+  testDetect: (root: string) => call<{ framework: "vitest" | "jest" | "pytest" | "go" | "cargo"; label: string; configPath?: string }[]>("test_detect", { root }),
+  testRun: (root: string, opts?: { framework?: string; filePath?: string; testName?: string }) =>
+    call<{
+      framework: string;
+      passed: number;
+      failed: number;
+      skipped: number;
+      durationMs: number;
+      cases: { name: string; file?: string; line?: number; status: "passed" | "failed" | "skipped"; durationMs?: number; error?: string; stack?: string }[];
+      rawOutput: string;
+      cancelled?: boolean;
+    }>("test_run", { root, opts: opts ?? null }),
+  testCancel: (root: string) => call<boolean>("test_cancel", { root }),
+  testLastFailures: (root: string) =>
+    call<{ framework: string; updatedAt: number; cases: { name: string; file?: string; line?: number; status: string; error?: string; stack?: string }[] } | null>("test_last_failures", { root }),
+  ghStatus: (dir?: string | null) =>
+    call<{
+      authenticated: boolean;
+      method: "gh" | "token" | null;
+      ghInstalled: boolean;
+      user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null;
+      repo: { nameWithOwner: string; url: string; defaultBranch: string } | null;
+    }>("gh_status", { dir: dir ?? null }),
+  ghLoginWeb: (clientId?: string) => call<{ authenticated: boolean; method: "gh" | "token" | null; ghInstalled: boolean; user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null; repo: null }>("gh_login_web", { clientId: clientId ?? null }),
+  ghLoginToken: (token: string) => call<{ authenticated: boolean; method: "gh" | "token" | null; ghInstalled: boolean; user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null; repo: null }>("gh_login_token", { token }),
+  ghLogout: () => call<{ authenticated: boolean; method: null; ghInstalled: boolean; user: null; repo: null }>("gh_logout"),
+  ghReposList: (query?: string) =>
+    call<{ nameWithOwner: string; description: string | null; isPrivate: boolean; url: string; cloneUrl: string; defaultBranch: string; updatedAt: string }[]>("gh_repos_list", { query: query ?? null }),
+  ghCloneRepo: (repoOrUrl: string, parentDir: string) => call<{ path: string }>("gh_clone_repo", { repoOrUrl, parentDir }),
+  ghPrList: (dir: string, state?: string) =>
+    call<{ number: number; title: string; state: string; author: string; headRefName: string; baseRefName: string; url: string; isDraft?: boolean; updatedAt: string; body?: string }[]>("gh_pr_list", { dir, state: state ?? "open" }),
+  ghPrView: (dir: string, num: number | string) =>
+    call<{ number: number; title: string; state: string; author: string; headRefName: string; baseRefName: string; url: string; isDraft?: boolean; updatedAt: string; body?: string }>("gh_pr_view", { dir, num }),
+  ghPrDiff: (dir: string, num: number | string) => call<string>("gh_pr_diff", { dir, num }),
+  ghPrCreate: (dir: string, input: { title: string; body?: string; base?: string; head?: string; draft?: boolean }) =>
+    call<{ url: string; number?: number }>("gh_pr_create", { dir, input }),
+  ghIssueList: (dir: string, state?: string) =>
+    call<{ number: number; title: string; state: string; author: string; url: string; labels: string[]; updatedAt: string; body?: string }[]>("gh_issue_list", { dir, state: state ?? "open" }),
+  ghIssueView: (dir: string, num: number | string) =>
+    call<{ number: number; title: string; state: string; author: string; url: string; labels: string[]; updatedAt: string; body?: string }>("gh_issue_view", { dir, num }),
+  syncExport: (passphrase?: string) => call<string>("sync_export", { passphrase: passphrase ?? null }),
+  syncImport: (payloadText: string, passphrase?: string) =>
+    call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_import", { payloadText, passphrase: passphrase ?? null }),
+  syncPushGist: (gistId?: string, passphrase?: string) => call<{ gistId: string; url: string }>("sync_push_gist", { gistId: gistId ?? null, passphrase: passphrase ?? null }),
+  syncPullGist: (gistId: string, passphrase?: string) =>
+    call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_pull_gist", { gistId, passphrase: passphrase ?? null }),
+  syncPushGit: (repoUrl: string, passphrase?: string) => call<{ ok: boolean }>("sync_push_git", { repoUrl, passphrase: passphrase ?? null }),
+  syncPullGit: (repoUrl: string, passphrase?: string) =>
+    call<{ settingsApplied: boolean; skillsRestored: number; commandsRestored: number }>("sync_pull_git", { repoUrl, passphrase: passphrase ?? null }),
 
   settingsPath: () => call<string>("settings_path"),
   pathKinds: (paths: string[]) => call<("file" | "dir" | null)[]>("path_kinds", { paths }),
@@ -341,6 +398,12 @@ export const api = {
   remoteForwardAdd: (opts: { hostId: string; localPort: number; remoteHost?: string; remotePort: number }) =>
     call<{ id: string; hostId: string; localPort: number; remoteHost: string; remotePort: number; status: "active" | "error"; error?: string }>("remote_forward_add", opts),
   remoteForwardRemove: (id: string) => call<{ ok: boolean; removed: boolean }>("remote_forward_remove", { id }),
+  remoteSearch: (target: string, remoteRoot: string, query: string, opts?: { caseSensitive?: boolean; regex?: boolean; maxResults?: number }) =>
+    call<SearchResult>("remote_search", { target, remoteRoot, query, opts: opts ?? null }),
+  remoteGitStatus: (target: string, remoteRoot: string) => call<GitStatus>("remote_git_status", { target, remoteRoot }),
+  remoteGitDiff: (target: string, remoteRoot: string, relPath?: string, staged = false) =>
+    call<string>("remote_git_diff", { target, remoteRoot, relPath: relPath ?? null, staged }),
+  remoteGitBranches: (target: string, remoteRoot: string) => call<Branches>("remote_git_branches", { target, remoteRoot }),
   // Notebook (Jupyter)
   jupyterSpecs: (root: string, jupyter?: string | null) => call<{ default: string; specs: { name: string; display: string; language: string }[] }>("jupyter_specs", { root, jupyter }),
   jupyterStart: (root: string, name: string | null, jupyter?: string | null) => call<{ id: string; name: string }>("jupyter_start", { root, name, jupyter }),

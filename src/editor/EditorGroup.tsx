@@ -27,6 +27,7 @@ const HttpTab = lazy(() => import("../http/HttpTab"));
 const EnvTab = lazy(() => import("../env/EnvTab"));
 const BrowserTab = lazy(() => import("../browser/BrowserTab"));
 const AgentArena = lazy(() => import("../panels/AgentArena"));
+const ReviewMode = lazy(() => import("../panels/ReviewMode"));
 const NotebookView = lazy(() => import("../notebook/NotebookView"));
 const EnvBar = lazy(() => import("../env/EnvBar").then((m) => ({ default: m.EnvBar })));
 const HttpBar = lazy(() => import("../http/HttpBar").then((m) => ({ default: m.HttpBar })));
@@ -456,6 +457,16 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <WebviewTab tabId={tab.id} />
+        </Suspense>
+        {drop.overlay}
+      </div>
+    );
+  }
+  if (tab.kind === "review") {
+    return (
+      <div className="editor-body" {...drop.props}>
+        <Suspense fallback={null}>
+          <ReviewMode />
         </Suspense>
         {drop.overlay}
       </div>

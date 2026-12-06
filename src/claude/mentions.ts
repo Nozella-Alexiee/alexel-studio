@@ -9,7 +9,7 @@ import { isInside, join, normalizePath, relative } from "../lib/paths";
 import { getState } from "../state/store";
 
 export interface ContextMention {
-  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser" | "codebase" | "memory";
+  id: "problems" | "terminal" | "git-diff" | "git-log" | "open-editors" | "db" | "browser" | "codebase" | "memory" | "test-fail" | "pr" | "issue";
   label: string;
   hint: string;
 }
@@ -17,6 +17,9 @@ export interface ContextMention {
 export const MENTIONS: ContextMention[] = [
   { id: "codebase", label: "@codebase", hint: tl("Cari berkas & simbol paling relevan di workspace secara lokal (BM25)") },
   { id: "memory", label: "@memory", hint: tl("Memori proyek persisten (.alexel/memory/)") },
+  { id: "test-fail", label: "@test-fail", hint: tl("Kegagalan test terakhir & stack trace untuk diperbaiki AI") },
+  { id: "pr", label: "@pr", hint: tl("Ringkasan Pull Request GitHub terbaru (atau @pr#123)") },
+  { id: "issue", label: "@issue", hint: tl("Daftar Issue GitHub terbuka (atau @issue#123)") },
   { id: "problems", label: "@problems", hint: tl("Error & peringatan di panel Masalah") },
   { id: "terminal", label: "@terminal", hint: tl("Output terakhir terminal aktif") },
   { id: "git-diff", label: "@git-diff", hint: tl("Perubahan yang belum di-commit") },
@@ -27,7 +30,7 @@ export const MENTIONS: ContextMention[] = [
 ];
 
 const BUILTIN_IDS = new Set<string>(MENTIONS.map((m) => m.id));
-const MENTION_RE = /(^|\s)@(codebase|memory|problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
+const MENTION_RE = /(^|\s)@(codebase|memory|test-fail|pr|issue|problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
 const PATH_MENTION_RE = /(^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g;
 
 /** Mention konteks bawaan di pesan, urut & tanpa duplikat. */
@@ -267,6 +270,51 @@ export async function resolveMentions(prompt: string, opts?: { cwd?: string }): 
         label: tl("Memori Proyek (@memory)"),
         body: mem || tl("(belum ada memori proyek atau workspace belum dipercaya)"),
       });
+    } else if (id === "test-fail") {
+      const tf = root ? await api.testLastFailures(root).catch(() => null) : null;
+      if (!tf || !tf.cases.length) {
+        out.push({ label: tl("Kegagalan Test (@test-fail)"), body: tl("(belum ada test gagal yang tercatat)") });
+      } else {
+        const txt = tf.cases
+          .slice(0, 12)
+          .map((c) => `### ${c.name}${c.file ? ` (${relative(root, c.file)}${c.line ? `:${c.line}` : ""})` : ""}\n\`\`\`\n${(c.stack || c.error || "failed").slice(0, 2000)}\n\`\`\``)
+          .join("\n\n");
+        out.push({ label: tl("Kegagalan Test ({fw}) (@test-fail)", { fw: tf.framework }), body: txt });
+      }
+    } else if (id === "pr") {
+      const numMatch = /@pr#(\d+)/.exec(prompt);
+      if (root && numMatch) {
+        const pr = await api.ghPrView(root, numMatch[1]).catch(() => null);
+        out.push({
+          label: `GitHub PR #${numMatch[1]} (@pr)`,
+          body: pr ? `#${pr.number} ${pr.title} (${pr.headRefName} → ${pr.baseRefName})\n${pr.body ?? ""}` : tl("(PR tidak ditemukan)"),
+        });
+      } else {
+        const list = root ? await api.ghPrList(root, "open").catch(() => []) : [];
+        out.push({
+          label: tl("Pull Request GitHub (@pr)"),
+          body: list.length
+            ? list.slice(0, 10).map((p) => `- #${p.number} ${p.title} (${p.headRefName} → ${p.baseRefName}) @${p.author}`).join("\n")
+            : tl("(tidak ada PR terbuka atau belum terhubung ke GitHub)"),
+        });
+      }
+    } else if (id === "issue") {
+      const numMatch = /@issue#(\d+)/.exec(prompt);
+      if (root && numMatch) {
+        const iss = await api.ghIssueView(root, numMatch[1]).catch(() => null);
+        out.push({
+          label: `GitHub Issue #${numMatch[1]} (@issue)`,
+          body: iss ? `#${iss.number} ${iss.title}\n${iss.body ?? ""}` : tl("(Issue tidak ditemukan)"),
+        });
+      } else {
+        const list = root ? await api.ghIssueList(root, "open").catch(() => []) : [];
+        out.push({
+          label: tl("Issues GitHub (@issue)"),
+          body: list.length
+            ? list.slice(0, 10).map((i) => `- #${i.number} ${i.title} (${i.state}) @${i.author}`).join("\n")
+            : tl("(tidak ada Issue terbuka atau belum terhubung ke GitHub)"),
+        });
+      }
     } else {
       const tabs = Object.values(s.tabs).filter((t) => t.kind === "text");
       out.push({ label: tl("Berkas yang sedang terbuka (@open-editors)"), body: tabs.map((t) => `- ${relative(root, t.id)}${t.dirty ? ` ${tl("(belum disimpan)")}` : ""}`).join("\n") || tl("(tidak ada)") });

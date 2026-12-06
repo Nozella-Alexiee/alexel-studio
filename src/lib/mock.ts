@@ -636,6 +636,10 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       if (i >= 0) stashes.splice(i, 1);
     },
     git_branches: () => ({ current: "main", local: ["main", "fitur/tema"] }),
+    git_diff_branch: () => ({ baseRef: "main", headRef: "HEAD", files: [] }),
+    git_log_filtered: () => commits,
+    git_rebase_plan: () => [],
+    git_interactive_rebase: () => ({ ok: true, conflicts: false, output: "Rebase selesai (pratinjau)." }),
     git_remote_branches: () => ["origin/main"],
     git_branch_delete: () => undefined,
     git_branch_rename: () => undefined,
@@ -751,6 +755,10 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { id: "cargo:run", label: "cargo run", command: "cargo run", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
       { id: "cargo:test", label: "cargo test", command: "cargo test", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
     ],
+    test_detect: () => [{ framework: "vitest", label: "Vitest", configPath: "vite.config.ts" }],
+    test_run: () => ({ framework: "vitest", passed: 0, failed: 0, skipped: 0, durationMs: 0, cases: [], rawOutput: "" }),
+    test_cancel: () => false,
+    test_last_failures: () => null,
 
     // Agents & Claude
     claude_detect: () => ({ installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0 (Claude Code) — pratinjau", error: null, loggedIn: true, plan: "pro" }),
@@ -1040,6 +1048,24 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     arena_pick_winner: () => ({ ok: true, conflicts: false, output: "Merged (preview)", cleanedLosers: [] }),
     arena_cleanup: () => true,
     arena_list: () => [],
+    gh_status: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
+    gh_login_web: () => ({ authenticated: true, method: "gh", ghInstalled: true, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
+    gh_login_token: () => ({ authenticated: true, method: "token", ghInstalled: false, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
+    gh_logout: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
+    gh_repos_list: () => [],
+    gh_clone_repo: ({ parentDir }) => ({ path: String(parentDir ?? "/tmp") }),
+    gh_pr_list: () => [],
+    gh_pr_view: () => ({ number: 1, title: "Demo PR", state: "open", author: "demo", headRefName: "feat", baseRefName: "main", url: "", updatedAt: new Date().toISOString() }),
+    gh_pr_diff: () => "",
+    gh_pr_create: () => ({ url: "https://github.com/demo/repo/pull/1", number: 1 }),
+    gh_issue_list: () => [],
+    gh_issue_view: () => ({ number: 1, title: "Demo Issue", state: "open", author: "demo", url: "", labels: [], updatedAt: new Date().toISOString() }),
+    sync_export: () => JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), settings: {}, profiles: null, skills: [], commands: [] }),
+    sync_import: () => ({ settingsApplied: true, skillsRestored: 0, commandsRestored: 0 }),
+    sync_push_gist: () => ({ gistId: "0123456789abcdef", url: "https://gist.github.com/0123456789abcdef" }),
+    sync_pull_gist: () => ({ settingsApplied: true, skillsRestored: 0, commandsRestored: 0 }),
+    sync_push_git: () => ({ ok: true }),
+    sync_pull_git: () => ({ settingsApplied: true, skillsRestored: 0, commandsRestored: 0 }),
     agent_queue_list: () => ({ paused: false, tasks: [] }),
     agent_queue_enqueue: ({ item }) => ({ id: (item as { id?: string })?.id ?? "q-demo" }),
     agent_queue_update: () => null,
@@ -1337,6 +1363,10 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       const removed = sshForwards.length < before;
       return { ok: removed, removed };
     },
+    remote_search: () => ({ matches: [], files_searched: 0, truncated: false }),
+    remote_git_status: () => ({ is_repo: false, root: "", branch: "", upstream: null, ahead: 0, behind: 0, files: [] }),
+    remote_git_diff: () => "",
+    remote_git_branches: () => ({ current: "", local: [] }),
 
     // Browser (@browser)
     browser_create: ({ url }) => {

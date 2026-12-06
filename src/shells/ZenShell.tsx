@@ -72,9 +72,9 @@ export default function ZenShell() {
   const l = useFitLayout(0);
   const hasVisibleRightViews = useHasVisibleRightExtContainers(false);
   const sideContainers = useSidebarContainers();
-  const hasTests = useTests((s) => s.controllers.length > 0);
-  const tab = useStore((s) => activeTab(s));
   const root = useStore((s) => s.root);
+  const hasTests = useTests((s) => s.controllers.length > 0) || Boolean(root);
+  const tab = useStore((s) => activeTab(s));
   const git = useStore((s) => s.git);
   const split = useStore((s) => s.groups.length > 1);
   const penguin = usePenguinVariant();

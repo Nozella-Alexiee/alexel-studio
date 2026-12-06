@@ -500,4 +500,180 @@ export function closeMaster(target: string) {
   void runCapture(bin, [...opts.slice(0, -1), "-O", "exit", opts[opts.length - 1]], { timeoutMs: 5000 }).catch(() => {});
 }
 
+// ---------------- Remote SSH v3: Remote Search & Remote Git ----------------
+
+export interface RemoteSearchMatch {
+  path: string;
+  rel: string;
+  line: number;
+  col: number;
+  len: number;
+  text: string;
+}
+
+export interface RemoteSearchResult {
+  matches: RemoteSearchMatch[];
+  files_searched: number;
+  truncated: boolean;
+}
+
+export function parseRemoteRgJson(stdout: string, remoteRoot: string, maxResults = 500): RemoteSearchResult {
+  const matches: RemoteSearchMatch[] = [];
+  const files = new Set<string>();
+  let truncated = false;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trim().startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(line) as {
+        type?: string;
+        data?: {
+          path?: { text?: string };
+          lines?: { text?: string };
+          line_number?: number;
+          submatches?: { start?: number; end?: number }[];
+        };
+      };
+      if (ev.type !== "match" || !ev.data) continue;
+      const rel = (ev.data.path?.text ?? "").replace(/^\.\//, "");
+      if (!rel) continue;
+      files.add(rel);
+      if (matches.length >= maxResults) {
+        truncated = true;
+        break;
+      }
+      const sub = ev.data.submatches?.[0];
+      const col = (sub?.start ?? 0) + 1;
+      const len = Math.max(1, (sub?.end ?? 0) - (sub?.start ?? 0));
+      matches.push({
+        path: path.posix.join(remoteRoot, rel),
+        rel,
+        line: ev.data.line_number ?? 1,
+        col,
+        len,
+        text: (ev.data.lines?.text ?? "").replace(/\r?\n$/, "").slice(0, 300),
+      });
+    } catch {
+      /* abaikan baris non-JSON */
+    }
+  }
+  return { matches, files_searched: files.size, truncated };
+}
+
+export function parseRemoteGrepOutput(stdout: string, remoteRoot: string, query: string, maxResults = 500): RemoteSearchResult {
+  const matches: RemoteSearchMatch[] = [];
+  const files = new Set<string>();
+  let truncated = false;
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^([^:]+):(\d+):(.*)$/.exec(line);
+    if (!m) continue;
+    const rel = m[1].replace(/^\.\//, "");
+    files.add(rel);
+    if (matches.length >= maxResults) {
+      truncated = true;
+      break;
+    }
+    matches.push({
+      path: path.posix.join(remoteRoot, rel),
+      rel,
+      line: Number(m[2]) || 1,
+      col: 1,
+      len: Math.max(1, query.length),
+      text: m[3].slice(0, 300),
+    });
+  }
+  return { matches, files_searched: files.size, truncated };
+}
+
+export async function remoteSearch(
+  target: string,
+  remoteRoot: string,
+  query: string,
+  opts?: { caseSensitive?: boolean; regex?: boolean; maxResults?: number }
+): Promise<RemoteSearchResult> {
+  if (!validTarget(target)) throw new Error("Host tidak valid.");
+  if (!query) return { matches: [], files_searched: 0, truncated: false };
+  const maxResults = Math.max(1, Math.min(2000, opts?.maxResults ?? 500));
+  const rgFlags = ["--json", "--max-count", "50", ...(opts?.caseSensitive ? ["-s"] : ["-i"]), ...(opts?.regex ? [] : ["-F"])];
+  const grepFlags = ["-rn", ...(opts?.caseSensitive ? [] : ["-i"]), ...(opts?.regex ? ["-E"] : ["-F"])];
+  const cmd = `cd -- ${sq(remoteRoot)} && if command -v rg >/dev/null 2>&1; then rg ${rgFlags.join(" ")} -- ${sq(query)} . || true; else grep ${grepFlags.join(" ")} --exclude-dir=.git --exclude-dir=node_modules -- ${sq(query)} . || true; fi`;
+  const out = await ssh(target, cmd, { timeoutMs: 45_000 });
+  if (out.trimStart().startsWith("{")) return parseRemoteRgJson(out, remoteRoot, maxResults);
+  return parseRemoteGrepOutput(out, remoteRoot, query, maxResults);
+}
+
+export function parseRemoteGitStatus(stdout: string, remoteRoot: string) {
+  let branch = "HEAD";
+  let upstream: string | null = null;
+  let ahead = 0;
+  let behind = 0;
+  const files: { path: string; xy: string; staged: boolean; unstaged: boolean; untracked: boolean; conflicted: boolean }[] = [];
+
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith("# branch.head ")) branch = line.slice(14).trim() || "HEAD";
+    else if (line.startsWith("# branch.upstream ")) upstream = line.slice(18).trim() || null;
+    else if (line.startsWith("# branch.ab ")) {
+      const m = /\+(\d+)\s+-(\d+)/.exec(line);
+      if (m) {
+        ahead = Number(m[1]);
+        behind = Number(m[2]);
+      }
+    } else if (line.startsWith("1 ") || line.startsWith("2 ")) {
+      const parts = line.split(" ");
+      const xy = parts[1] ?? "..";
+      const filePath = line.startsWith("2 ") ? parts.slice(9).join(" ").split("\t")[0] : parts.slice(8).join(" ");
+      files.push({
+        path: filePath,
+        xy,
+        staged: xy[0] !== ".",
+        unstaged: xy[1] !== ".",
+        untracked: false,
+        conflicted: false,
+      });
+    } else if (line.startsWith("u ")) {
+      const parts = line.split(" ");
+      files.push({ path: parts.slice(10).join(" "), xy: parts[1] ?? "UU", staged: false, unstaged: true, untracked: false, conflicted: true });
+    } else if (line.startsWith("? ")) {
+      files.push({ path: line.slice(2), xy: "??", staged: false, unstaged: false, untracked: true, conflicted: false });
+    }
+  }
+  return { is_repo: true, root: remoteRoot, branch, upstream, ahead, behind, files };
+}
+
+export function parseRemoteGitBranches(stdout: string): { current: string; local: string[] } {
+  let current = "";
+  const local: string[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    const [head, name] = t.split("|");
+    if (!name) continue;
+    local.push(name);
+    if (head === "*") current = name;
+  }
+  return { current: current || local[0] || "", local };
+}
+
+export async function remoteGitStatus(target: string, remoteRoot: string) {
+  if (!validTarget(target)) throw new Error("Host tidak valid.");
+  try {
+    const out = await ssh(target, `git -c core.fsmonitor=false -C ${sq(remoteRoot)} status --porcelain=v2 --branch`);
+    return parseRemoteGitStatus(out, remoteRoot);
+  } catch {
+    return { is_repo: false, root: remoteRoot, branch: "", upstream: null, ahead: 0, behind: 0, files: [] };
+  }
+}
+
+export async function remoteGitDiff(target: string, remoteRoot: string, relPath?: string, staged = false): Promise<string> {
+  if (!validTarget(target)) throw new Error("Host tidak valid.");
+  const stagedFlag = staged ? " --cached" : "";
+  const pathArg = relPath ? ` -- ${sq(relPath)}` : "";
+  return await ssh(target, `git -c core.fsmonitor=false -C ${sq(remoteRoot)} diff${stagedFlag}${pathArg}`);
+}
+
+export async function remoteGitBranches(target: string, remoteRoot: string): Promise<{ current: string; local: string[] }> {
+  if (!validTarget(target)) throw new Error("Host tidak valid.");
+  const out = await ssh(target, `git -c core.fsmonitor=false -C ${sq(remoteRoot)} branch --format=%(HEAD)|%(refname:short)`);
+  return parseRemoteGitBranches(out);
+}
+
 export const _test = { mirrorMtimes, forwards };

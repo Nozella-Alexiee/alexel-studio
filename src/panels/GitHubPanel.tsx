@@ -1,0 +1,301 @@
+import { ExternalLink, FolderGit2, GitPullRequest, KeyRound, LogIn, LogOut, Plus, RefreshCw, Sparkles, CircleDot } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import * as A from "../app/actions";
+import { IconButton } from "../components/ui";
+import { tl } from "../i18n";
+import { api, errMsg, on, openExternal, pickFolder } from "../lib/ipc";
+import { setTabDraft, useAgentSessions } from "../claude/claude";
+import { confirmDialog, setLayout, toast, useStore } from "../state/store";
+
+type GhTab = "prs" | "issues" | "repos";
+
+export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num: number, title: string, diffText: string) => void }) {
+  const root = useStore((s) => s.root);
+  const [status, setStatus] = useState<{
+    authenticated: boolean;
+    method: "gh" | "token" | null;
+    ghInstalled: boolean;
+    user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null;
+    repo: { nameWithOwner: string; url: string; defaultBranch: string } | null;
+  } | null>(null);
+  const [tab, setTab] = useState<GhTab>("prs");
+  const [prs, setPrs] = useState<{ number: number; title: string; state: string; author: string; headRefName: string; baseRefName: string; url: string }[]>([]);
+  const [issues, setIssues] = useState<{ number: number; title: string; state: string; author: string; url: string; labels: string[] }[]>([]);
+  const [repos, setRepos] = useState<{ nameWithOwner: string; description: string | null; isPrivate: boolean; url: string; defaultBranch: string }[]>([]);
+  const [repoQuery, setRepoQuery] = useState("");
+  const [patInput, setPatInput] = useState("");
+  const [showPat, setShowPat] = useState(false);
+  const [deviceCode, setDeviceCode] = useState<{ userCode: string; verificationUri: string } | null>(null);
+  const [showCreatePr, setShowCreatePr] = useState(false);
+  const [prTitle, setPrTitle] = useState("");
+  const [prBody, setPrBody] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const st = await api.ghStatus(root);
+      setStatus(st);
+      if (root && st.repo) {
+        const [p, i] = await Promise.all([
+          api.ghPrList(root, "open").catch(() => []),
+          api.ghIssueList(root, "open").catch(() => []),
+        ]);
+        setPrs(p);
+        setIssues(i);
+      }
+      if (st.authenticated) {
+        const r = await api.ghReposList(repoQuery).catch(() => []);
+        setRepos(r);
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [root, repoQuery]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const u = on<{ userCode: string; verificationUri: string }>("github-auth-code", (p) => {
+      setDeviceCode(p);
+    });
+    return () => {
+      void u.then((fn) => fn());
+    };
+  }, []);
+
+  const loginWeb = async () => {
+    try {
+      const st = await api.ghLoginWeb();
+      setDeviceCode(null);
+      setStatus(st);
+      toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      await refresh();
+    } catch (e) {
+      setDeviceCode(null);
+      toast(errMsg(e), "error");
+      setShowPat(true);
+    }
+  };
+
+  const loginPat = async () => {
+    if (!patInput.trim()) return;
+    try {
+      const st = await api.ghLoginToken(patInput.trim());
+      setPatInput("");
+      setShowPat(false);
+      setStatus(st);
+      toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      await refresh();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const logout = async () => {
+    const ok = await confirmDialog(
+      tl("Keluar dari akun GitHub?"),
+      tl("Token GitHub di OS Keychain dan sesi gh CLI akan dihapus."),
+      tl("Keluar"),
+      true
+    );
+    if (!ok) return;
+    const st = await api.ghLogout();
+    setStatus(st);
+    setRepos([]);
+    toast(tl("Berhasil keluar dari akun GitHub."), "info");
+  };
+
+  const cloneRepo = async (slug: string) => {
+    const parent = await pickFolder();
+    if (!parent) return;
+    try {
+      const res = await api.ghCloneRepo(slug, parent);
+      toast(tl("Berhasil clone ke {path}", { path: res.path }), "success");
+      await A.openProject(res.path);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const createPr = async () => {
+    if (!root || !prTitle.trim()) return;
+    try {
+      const res = await api.ghPrCreate(root, { title: prTitle.trim(), body: prBody.trim() });
+      setShowCreatePr(false);
+      setPrTitle("");
+      setPrBody("");
+      toast(tl("Pull Request dibuat: {url}", { url: res.url }), "success");
+      await refresh();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const sendToAi = (mention: string) => {
+    const key = useAgentSessions.getState().activeTabKey;
+    setTabDraft(key, { draftText: tl("Tolong tinjau dan bantu kerjakan {mention}", { mention }) });
+    setLayout({ right: true, rightView: "claude" });
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8 }}>
+      <div style={{ border: "1px solid var(--border)", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {status?.authenticated && status.user ? (
+            <>
+              {status.user.avatarUrl && (
+                <img src={status.user.avatarUrl} alt={status.user.login} width={22} height={22} style={{ borderRadius: "50%" }} />
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 12 }}>@{status.user.login}</div>
+                <div className="hint" style={{ fontSize: 11 }}>{status.method === "gh" ? "GitHub CLI" : "OS Keychain PAT"}</div>
+              </div>
+              <IconButton label={tl("Muat ulang GitHub")} onClick={() => void refresh()}>
+                <RefreshCw size={12} />
+              </IconButton>
+              <IconButton label={tl("Keluar dari GitHub")} onClick={() => void logout()}>
+                <LogOut size={12} />
+              </IconButton>
+            </>
+          ) : (
+            <>
+              <div style={{ flex: 1, fontSize: 12 }}>{tl("Belum masuk ke akun GitHub")}</div>
+              <button type="button" className="btn btn-xs btn-claude" onClick={() => void loginWeb()}>
+                <LogIn size={11} aria-hidden /> {tl("Masuk via Browser")}
+              </button>
+              <IconButton label={tl("Masuk dengan Personal Access Token")} onClick={() => setShowPat((v) => !v)}>
+                <KeyRound size={12} />
+              </IconButton>
+            </>
+          )}
+        </div>
+
+        {deviceCode && (
+          <div style={{ background: "var(--bg-elev)", padding: 6, borderRadius: 4, fontSize: 11 }}>
+            {tl("Masukkan kode di browser")}: <strong className="mono">{deviceCode.userCode}</strong>{" "}
+            <button type="button" className="btn btn-xs" onClick={() => void navigator.clipboard?.writeText(deviceCode.userCode)}>
+              {tl("Salin")}
+            </button>
+          </div>
+        )}
+
+        {showPat && !status?.authenticated && (
+          <div style={{ display: "flex", gap: 4 }}>
+            <input
+              type="password"
+              className="input"
+              aria-label={tl("GitHub Personal Access Token")}
+              placeholder="ghp_... / github_pat_..."
+              value={patInput}
+              onChange={(e) => setPatInput(e.target.value)}
+            />
+            <button type="button" className="btn btn-xs btn-claude" onClick={() => void loginPat()}>
+              {tl("Simpan")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: "flex", gap: 4 }}>
+        <button type="button" className={`chip ${tab === "prs" ? "is-on" : ""}`} onClick={() => setTab("prs")}>
+          <GitPullRequest size={11} aria-hidden /> PR ({prs.length})
+        </button>
+        <button type="button" className={`chip ${tab === "issues" ? "is-on" : ""}`} onClick={() => setTab("issues")}>
+          <CircleDot size={11} aria-hidden /> Issues ({issues.length})
+        </button>
+        <button type="button" className={`chip ${tab === "repos" ? "is-on" : ""}`} onClick={() => setTab("repos")}>
+          <FolderGit2 size={11} aria-hidden /> Repos ({repos.length})
+        </button>
+      </div>
+
+      {loading && <div className="hint" style={{ fontSize: 11 }}>{tl("Memuat…")}</div>}
+
+      {tab === "prs" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {root && (
+            <button type="button" className="btn btn-xs" onClick={() => setShowCreatePr((v) => !v)}>
+              <Plus size={11} aria-hidden /> {tl("Buat Pull Request")}
+            </button>
+          )}
+          {showCreatePr && (
+            <div style={{ display: "grid", gap: 4 }}>
+              <input className="input" aria-label={tl("Judul PR")} placeholder={tl("Judul PR…")} value={prTitle} onChange={(e) => setPrTitle(e.target.value)} />
+              <textarea className="input" rows={2} aria-label={tl("Deskripsi PR")} placeholder={tl("Deskripsi singkat…")} value={prBody} onChange={(e) => setPrBody(e.target.value)} />
+              <button type="button" className="btn btn-xs btn-claude" onClick={() => void createPr()}>{tl("Kirim PR")}</button>
+            </div>
+          )}
+          {prs.map((p) => (
+            <div key={p.number} style={{ border: "1px solid var(--border)", borderRadius: 5, padding: 6, fontSize: 12 }}>
+              <div style={{ fontWeight: 600 }}>#{p.number} {p.title}</div>
+              <div className="hint" style={{ fontSize: 11 }}>{p.headRefName} → {p.baseRefName} · @{p.author}</div>
+              <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+                {onOpenPrReview && root && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => void api.ghPrDiff(root, p.number).then((d) => onOpenPrReview(p.number, p.title, d)).catch((e) => toast(errMsg(e), "error"))}
+                  >
+                    {tl("Review")}
+                  </button>
+                )}
+                <button type="button" className="btn btn-xs" onClick={() => sendToAi(`@pr#${p.number}`)}>
+                  <Sparkles size={10} aria-hidden /> AI
+                </button>
+                <IconButton label={tl("Buka di browser")} onClick={() => void openExternal(p.url)}>
+                  <ExternalLink size={11} />
+                </IconButton>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "issues" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {issues.map((i) => (
+            <div key={i.number} style={{ border: "1px solid var(--border)", borderRadius: 5, padding: 6, fontSize: 12 }}>
+              <div style={{ fontWeight: 600 }}>#{i.number} {i.title}</div>
+              <div className="hint" style={{ fontSize: 11 }}>@{i.author}{i.labels.length ? ` · ${i.labels.join(", ")}` : ""}</div>
+              <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+                <button type="button" className="btn btn-xs" onClick={() => sendToAi(`@issue#${i.number}`)}>
+                  <Sparkles size={10} aria-hidden /> AI
+                </button>
+                <IconButton label={tl("Buka di browser")} onClick={() => void openExternal(i.url)}>
+                  <ExternalLink size={11} />
+                </IconButton>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "repos" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <input
+            className="input"
+            aria-label={tl("Cari repositori GitHub")}
+            placeholder={tl("Filter repositori…")}
+            value={repoQuery}
+            onChange={(e) => setRepoQuery(e.target.value)}
+          />
+          {repos.map((r) => (
+            <div key={r.nameWithOwner} style={{ border: "1px solid var(--border)", borderRadius: 5, padding: 6, fontSize: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <strong style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{r.nameWithOwner}</strong>
+                <button type="button" className="btn btn-xs btn-claude" onClick={() => void cloneRepo(r.nameWithOwner)}>
+                  {tl("Clone")}
+                </button>
+              </div>
+              {r.description && <div className="hint" style={{ fontSize: 11 }}>{r.description}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

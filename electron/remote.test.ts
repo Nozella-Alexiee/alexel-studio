@@ -9,6 +9,10 @@ import {
   buildPushCommand,
   fromMirror,
   mirrorPath,
+  parseRemoteGitBranches,
+  parseRemoteGitStatus,
+  parseRemoteGrepOutput,
+  parseRemoteRgJson,
   parseSshConfig,
   parseTarget,
   remoteForwardCleanupAll,
@@ -113,5 +117,31 @@ describe("remote ssh", () => {
     expect(remoteForwardList()).toEqual([]);
     expect(await remoteForwardRemove({ id: "missing" })).toEqual({ removed: false });
     remoteForwardCleanupAll();
+  });
+
+  it("parses remote rg --json, grep, git status v2, and git branch output", () => {
+    const rgOut = JSON.stringify({
+      type: "match",
+      data: { path: { text: "./src/app.ts" }, line_number: 12, lines: { text: "const x = 1;\n" }, submatches: [{ start: 6, end: 7 }] },
+    });
+    const rgRes = parseRemoteRgJson(rgOut, "/srv/proj");
+    expect(rgRes.matches[0]).toEqual({ path: "/srv/proj/src/app.ts", rel: "src/app.ts", line: 12, col: 7, len: 1, text: "const x = 1;" });
+
+    const grepRes = parseRemoteGrepOutput("./src/a.ts:5:hello world\n", "/srv/proj", "hello");
+    expect(grepRes.matches[0].line).toBe(5);
+    expect(grepRes.matches[0].rel).toBe("src/a.ts");
+
+    const st = parseRemoteGitStatus(
+      "# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b src/index.ts\n? new.txt\n",
+      "/srv/proj"
+    );
+    expect(st.branch).toBe("main");
+    expect(st.ahead).toBe(2);
+    expect(st.behind).toBe(1);
+    expect(st.files).toHaveLength(2);
+    expect(st.files[1].untracked).toBe(true);
+
+    const br = parseRemoteGitBranches("*|main\n |feat/ssh\n");
+    expect(br).toEqual({ current: "main", local: ["main", "feat/ssh"] });
   });
 });

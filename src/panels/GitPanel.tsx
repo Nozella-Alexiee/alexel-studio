@@ -1,5 +1,5 @@
 import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GitBranch, Minus, MoreHorizontal, Plus, RefreshCw, Sparkles, Undo2 } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import * as G from "../app/gitOps";
 import { activeSessionTab, agentNow, ensureConsent, useAgentSessions } from "../claude/claude";
@@ -91,6 +91,8 @@ export function applyUnifiedDiff(base: string, diff: string): string | null {
   return out.join("\n") + (wantTrail ? "\n" : "");
 }
 
+const GitHubPanel = lazy(() => import("./GitHubPanel"));
+
 const MAX_RENDER = 300;
 let savedHistoryOpen = true;
 
@@ -108,6 +110,7 @@ export default function GitPanel() {
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [op, setOp] = useState<{ op: GitOp | null; conflicts: number }>({ op: null, conflicts: 0 });
   const [rev, setRev] = useState(0);
+  const [subTab, setSubTab] = useState<"changes" | "github">("changes");
   const [docVisible, setDocVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
 
   useEffect(() => {
@@ -368,6 +371,8 @@ export default function GitPanel() {
       { label: tl("Merge branch ke {branch}…", { branch: git.branch || "HEAD" }), run: () => void G.mergeBranch().finally(bump) },
       { label: tl("Rebase ke…"), run: () => void G.rebaseBranch().finally(bump) },
       { separator: true, label: "" },
+      { label: tl("Buka Review Mode (Diff Branch)"), run: () => A.openReviewMode() },
+      { separator: true, label: "" },
       { label: tl("Stash perubahan…"), disabled: !git.files.length, run: () => void G.stashChanges().finally(bump) },
       { label: tl("Terapkan stash terakhir (pop)"), disabled: !stashes.length, run: () => void G.popLatestStash().finally(bump) },
       { separator: true, label: "" },
@@ -441,6 +446,25 @@ export default function GitPanel() {
 
   return (
     <div className="git-panel">
+      <div style={{ display: "flex", gap: 4, padding: "4px 8px 0" }}>
+        <button type="button" className={`chip ${subTab === "changes" ? "is-on" : ""}`} onClick={() => setSubTab("changes")}>
+          {tl("Git")}
+        </button>
+        <button type="button" className={`chip ${subTab === "github" ? "is-on" : ""}`} onClick={() => setSubTab("github")}>
+          GitHub
+        </button>
+        <button type="button" className="chip" onClick={() => A.openReviewMode()}>
+          {tl("Review")}
+        </button>
+      </div>
+      {subTab === "github" ? (
+        <div className="side-scroll">
+          <Suspense fallback={<div className="hint pad-x">{tl("Memuat GitHub…")}</div>}>
+            <GitHubPanel onOpenPrReview={() => A.openReviewMode()} />
+          </Suspense>
+        </div>
+      ) : (
+        <>
       <div className="git-branch">
         <button className="btn btn-ghost git-branch-btn" onClick={(e) => void branchMenu(e)} aria-label={tl("Ganti branch")}>
           <GitBranch size={14} />
@@ -596,6 +620,8 @@ export default function GitPanel() {
           onRefresh={bump}
         />
       )}
+        </>
+      )}
     </div>
   );
 }
@@ -630,7 +656,12 @@ function GraphCell({ row, width, head }: { row?: GraphRow; width: number; head: 
 }
 
 function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: boolean; onToggle: () => void; onRefresh: () => void }) {
-  const rows = React.useMemo(() => (open ? layoutGraph(log) : []), [log, open]);
+  const [filter, setFilter] = useState("");
+  const shown = React.useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? log.filter((c) => c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.refs.toLowerCase().includes(q)) : log;
+  }, [log, filter]);
+  const rows = React.useMemo(() => (open ? layoutGraph(shown) : []), [shown, open]);
   const width = Math.min(8, Math.max(1, ...rows.map((r) => r.width)));
   return (
     <section className="git-section">
@@ -639,27 +670,37 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
         <span>{tl("Riwayat")}</span>
       </button>
       {open && (
-        <ol className="git-log git-graph">
-          {log.map((c, i) => {
-            const refs = [...new Set(c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 ")))];
-            return (
-              <li key={`${c.sha}-${i}`}>
-                <button
-                  className="git-commit-row"
-                  title={`${c.short} · ${c.author}\n${c.subject}`}
-                  onClick={() => openCommit(c.sha, c.subject)}
-                  onContextMenu={(e) =>
-                    openMenu(e, [
-                      { label: tl("Lihat commit"), run: () => openCommit(c.sha, c.subject) },
-                      { label: tl("Cherry-pick"), run: () => void G.cherryPick(c.sha, c.subject).finally(onRefresh) },
-                      { label: tl("Revert"), run: () => void G.revertCommit(c.sha, c.subject).finally(onRefresh) },
-                      { label: tl("Branch dari sini…"), run: () => void G.createBranch(c.sha).finally(onRefresh) },
-                      { label: tl("Tag di sini…"), run: () => void G.createTag(c.sha).finally(onRefresh) },
-                      { label: tl("Salin sha"), run: () => void navigator.clipboard.writeText(c.sha) },
-                    ])
-                  }
-                >
-                  <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !log.some((x) => /HEAD/.test(x.refs)))} />
+        <>
+          <div style={{ padding: "4px 8px" }}>
+            <input
+              className="input"
+              aria-label={tl("Filter riwayat commit")}
+              placeholder={tl("Filter pesan, author, atau branch…")}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </div>
+          <ol className="git-log git-graph">
+            {shown.map((c, i) => {
+              const refs = [...new Set(c.refs.split(", ").filter(Boolean).map((r) => r.replace(/^HEAD -> /, "").replace(/^tag: /, "🏷 ")))];
+              return (
+                <li key={`${c.sha}-${i}`}>
+                  <button
+                    className="git-commit-row"
+                    title={`${c.short} · ${c.author}\n${c.subject}`}
+                    onClick={() => openCommit(c.sha, c.subject)}
+                    onContextMenu={(e) =>
+                      openMenu(e, [
+                        { label: tl("Lihat commit"), run: () => openCommit(c.sha, c.subject) },
+                        { label: tl("Cherry-pick"), run: () => void G.cherryPick(c.sha, c.subject).finally(onRefresh) },
+                        { label: tl("Revert"), run: () => void G.revertCommit(c.sha, c.subject).finally(onRefresh) },
+                        { label: tl("Branch dari sini…"), run: () => void G.createBranch(c.sha).finally(onRefresh) },
+                        { label: tl("Tag di sini…"), run: () => void G.createTag(c.sha).finally(onRefresh) },
+                        { label: tl("Salin sha"), run: () => void navigator.clipboard.writeText(c.sha) },
+                      ])
+                    }
+                  >
+                    <GraphCell row={rows[i]} width={width} head={/HEAD/.test(c.refs) || (i === 0 && !shown.some((x) => /HEAD/.test(x.refs)))} />
                   {refs.map((r, ri) => (
                     <span key={`${r}-${ri}`} className="git-ref">{r}</span>
                   ))}
@@ -670,6 +711,7 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
             );
           })}
         </ol>
+        </>
       )}
     </section>
   );

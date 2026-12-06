@@ -387,6 +387,14 @@ export function openAgentArena(group = getState().focusedGroup) {
   addTabToGroup(id, ensureGroup(group));
 }
 
+export function openReviewMode(group = getState().focusedGroup) {
+  const id = "nozel:review";
+  if (!getState().tabs[id]) {
+    setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: tl("Review Mode"), kind: "review", dirty: false, lang: "", preview: "code" } } }));
+  }
+  addTabToGroup(id, ensureGroup(group));
+}
+
 export const WELCOME_TAB = "nozel:welcome";
 
 /** Halaman Selamat datang sebagai tab (seperti Help → Welcome di VS Code). */

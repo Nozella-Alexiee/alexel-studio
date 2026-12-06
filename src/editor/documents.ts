@@ -37,6 +37,7 @@ import { indentGuides } from "./indentGuides";
 import { stickyScroll } from "./stickyScroll";
 import { hunkMenu } from "./gitHunks";
 import { gitGutter, refreshGitGutter } from "./gitGutter";
+import { testGutter } from "./testGutter";
 import { languageFor } from "./languages";
 import { closeLspDocument, lspFor, setDocOpenChecker } from "./lsp";
 import { inlineClaude } from "./inlineClaude";
@@ -237,6 +238,15 @@ function baseExtensions(doc: Doc, group: number): Extension {
     lintComp.of(doc.lsp ? [] : lezerLinter(doc, saver)),
     lspComp.of(doc.lsp && group === doc.lspGroup ? doc.lsp : []),
     gitGutter(() => doc.head, (view, line, ev) => (typeof doc.head === "string" ? hunkMenu(view, doc.path, doc.head, line, ev) : false)),
+    testGutter(() => doc.path, (filePath, testName) => {
+      const root = getState().root;
+      if (!root) return;
+      void import("../lib/ipc").then(({ api, errMsg }) =>
+        api.testRun(root, { filePath, testName }).then((res) => {
+          toast(`${testName}: ${res.passed} lulus, ${res.failed} gagal`, res.failed ? "error" : "success");
+        }).catch((e) => toast(errMsg(e), "error"))
+      );
+    }),
     blameComp.of(blameExtension(doc.path)),
     langComp.of(doc.language ?? []),
     reviewComp.of(reviewExts.get(doc.path) ?? []),

@@ -25,6 +25,7 @@ import * as claude from "./claude";
 import * as X from "./extensions";
 import * as F from "./fsOps";
 import * as G from "./git";
+import * as GH from "./github";
 import * as H from "./history";
 import * as lsp from "./lsp";
 import * as preview from "./preview";
@@ -32,10 +33,12 @@ import * as pty from "./pty";
 import * as runner from "./runner";
 import * as S from "./search";
 import { clearSecurityAudit, getSecurityStatus, recordSecurityAudit, type SecurityAuditInput } from "./security";
+import * as SYNC from "./sync";
 import * as store from "./store";
 import { discoverProjects } from "./projects";
 import * as sys from "./system";
 import { gitEnv, runCapture, type Ctx } from "./util";
+import * as TR from "./testRunner";
 import * as watcher from "./watcher";
 
 type A = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -120,8 +123,8 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_unstage: (a) => G.gitUnstage(a.projectDir, a.paths),
     git_discard: (a, w) => G.gitDiscard(ctxOf(w), a.projectDir, a.paths, a.untracked),
     git_commit: (a) => G.gitCommit(a.projectDir, a.message, !!a.amend),
-    git_push: (a) => G.gitPush(a.projectDir),
-    git_pull: (a) => G.gitPull(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
+    git_push: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPush(a.projectDir, env)),
+    git_pull: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPull(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined, env)),
     git_pull_safe: (a) => G.gitPullSafe(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
     git_log: (a) => G.gitLog(a.projectDir, a.limit ?? 50, !!a.all),
     git_stash_list: (a) => G.gitStashList(a.projectDir),
@@ -145,6 +148,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_apply_patch: (a) => G.gitApplyPatch(a.projectDir, String(a.patch ?? ""), !!a.cached, !!a.reverse),
     git_blame: (a) => G.gitBlame(String(a.path ?? "")),
     git_show_commit: (a) => G.gitShowCommit(a.projectDir, String(a.sha ?? "")),
+    git_diff_branch: (a) => G.gitDiffBranch(String(a.projectDir ?? ""), String(a.baseRef ?? "main"), typeof a.headRef === "string" ? a.headRef : "HEAD"),
+    git_log_filtered: (a) => G.gitLogFiltered(String(a.projectDir ?? ""), a.opts ?? {}),
+    git_rebase_plan: (a) => G.gitRebasePlan(String(a.projectDir ?? ""), String(a.onto ?? "HEAD~5")),
+    git_interactive_rebase: (a) => G.gitInteractiveRebase(String(a.projectDir ?? ""), String(a.onto ?? "HEAD~5"), a.entries ?? []),
     git_branches: (a) => G.gitBranches(a.projectDir),
     git_checkout: (a) => G.gitCheckout(a.projectDir, a.branch, !!a.create, a.start ? String(a.start) : null),
     git_init: (a) => G.gitInit(a.projectDir),
@@ -160,6 +167,28 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     pty_kill: (a) => pty.ptyKill(a.id),
     command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
     detect_run_targets: (a) => runner.detectTargets(a.projectDir),
+    test_detect: (a) => TR.detectTestFrameworks(String(a.root ?? "")),
+    test_run: (a, w) => TR.runBuiltInTests(ctxOf(w), String(a.root ?? ""), a.opts ?? undefined),
+    test_cancel: (a) => TR.cancelBuiltInTests(String(a.root ?? "")),
+    test_last_failures: (a) => TR.getLastTestFailures(String(a.root ?? "")),
+    gh_status: (a, w) => GH.ghAuthStatus(ctxOf(w), typeof a.dir === "string" ? a.dir : null),
+    gh_login_web: (a, w) => GH.ghLoginWeb(ctxOf(w), typeof a.clientId === "string" ? a.clientId : undefined),
+    gh_login_token: (a, w) => GH.ghLoginToken(ctxOf(w), String(a.token ?? "")),
+    gh_logout: (_a, w) => GH.ghLogout(ctxOf(w)),
+    gh_repos_list: (a, w) => GH.ghReposList(ctxOf(w), typeof a.query === "string" ? a.query : undefined),
+    gh_clone_repo: (a, w) => GH.ghCloneRepo(ctxOf(w), String(a.repoOrUrl ?? ""), String(a.parentDir ?? "")),
+    gh_pr_list: (a, w) => GH.ghPrList(ctxOf(w), String(a.dir ?? ""), typeof a.state === "string" ? a.state : undefined),
+    gh_pr_view: (a, w) => GH.ghPrView(ctxOf(w), String(a.dir ?? ""), a.num),
+    gh_pr_diff: (a, w) => GH.ghPrDiff(ctxOf(w), String(a.dir ?? ""), a.num),
+    gh_pr_create: (a, w) => GH.ghPrCreate(ctxOf(w), String(a.dir ?? ""), a.input as never),
+    gh_issue_list: (a, w) => GH.ghIssueList(ctxOf(w), String(a.dir ?? ""), typeof a.state === "string" ? a.state : undefined),
+    gh_issue_view: (a, w) => GH.ghIssueView(ctxOf(w), String(a.dir ?? ""), a.num),
+    sync_export: (a, w) => SYNC.syncExportBundle(ctxOf(w), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_import: (a, w) => SYNC.syncImportBundle(ctxOf(w), String(a.payloadText ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_push_gist: (a, w) => SYNC.syncPushGist(ctxOf(w), { gistId: typeof a.gistId === "string" ? a.gistId : undefined, passphrase: typeof a.passphrase === "string" ? a.passphrase : undefined }),
+    sync_pull_gist: (a, w) => SYNC.syncPullGist(ctxOf(w), String(a.gistId ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_push_git: (a, w) => SYNC.syncPushGit(ctxOf(w), String(a.repoUrl ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
+    sync_pull_git: (a, w) => SYNC.syncPullGit(ctxOf(w), String(a.repoUrl ?? ""), typeof a.passphrase === "string" ? a.passphrase : undefined),
 
     // Agen AI (Claude, Codex, Antigravity, ACP, BYOK)
     claude_detect: () => claude.claudeDetect(),
@@ -387,6 +416,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       const r = await RM.remoteForwardRemove({ id: String(a.id ?? "") });
       return { ok: r.removed, removed: r.removed };
     },
+    remote_search: (a) => RM.remoteSearch(String(a.target ?? ""), String(a.remoteRoot ?? ""), String(a.query ?? ""), a.opts ?? undefined),
+    remote_git_status: (a) => RM.remoteGitStatus(String(a.target ?? ""), String(a.remoteRoot ?? "")),
+    remote_git_diff: (a) => RM.remoteGitDiff(String(a.target ?? ""), String(a.remoteRoot ?? ""), typeof a.relPath === "string" ? a.relPath : undefined, !!a.staged),
+    remote_git_branches: (a) => RM.remoteGitBranches(String(a.target ?? ""), String(a.remoteRoot ?? "")),
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root), a.jupyter ?? null, ctxOf(w)),

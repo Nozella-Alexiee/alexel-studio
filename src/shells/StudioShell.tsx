@@ -28,7 +28,7 @@ export default function StudioShell() {
 
   const sideContainers = useSidebarContainers();
   const hasVisibleRightViews = useHasVisibleRightExtContainers(false);
-  const hasTests = useTests((s) => s.controllers.length > 0);
+  const hasTests = useTests((s) => s.controllers.length > 0) || Boolean(root);
   const items: [string, ReactNode, string, () => void, boolean, number?][] = [
     ["files", <Files size={22} strokeWidth={1.6} />, `Explorer (${prettyKeys("Mod+Shift+E")})`, () => A.toggleSidebar("files"), l.sidebar && l.sideView === "files"],
     ["search", <Search size={22} strokeWidth={1.6} />, `Cari (${prettyKeys("Mod+Shift+F")})`, () => A.toggleSidebar("search"), l.sidebar && l.sideView === "search"],
