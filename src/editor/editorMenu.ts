@@ -3,11 +3,13 @@
 import { LSPPlugin } from "@codemirror/lsp-client";
 import type { EditorView } from "@codemirror/view";
 import { prettyKeys } from "../app/commands";
+import { explainSelection } from "../claude/claude";
 import { openMenu, type MenuItem } from "../components/Overlays";
 import { call } from "../lib/ipc";
 import { viewOf } from "./documents";
 import { tl } from "../i18n";
 import { fixAtCursor, problemsAtCursor } from "./fixWithAi";
+import { openInline } from "./inlineClaude";
 import { prettierParser } from "./prettierFormat";
 import { hostProviders } from "../exthost/features";
 import { activeTab } from "../state/store";
@@ -34,8 +36,8 @@ export function openEditorMenu(e: MouseEvent): boolean {
   const fixable = problemsAtCursor(view).length > 0;
   const items: MenuItem[] = [
     ...(fixable ? [{ label: tl("Perbaiki dengan AI"), keys: prettyKeys("Mod+."), run: () => void fixAtCursor() }] : []),
-    { label: hasSel ? tl("Ubah seleksi dengan AI…") : tl("Ubah baris ini dengan AI…"), keys: prettyKeys("Mod+K"), run: () => void import("./inlineClaude").then((m) => m.openInline(view)) },
-    { label: hasSel ? tl("Tanya agen AI tentang seleksi") : tl("Tanya agen AI tentang berkas ini"), keys: prettyKeys("Mod+L"), run: () => void import("../claude/claude").then((m) => m.explainSelection()) },
+    { label: hasSel ? tl("Ubah seleksi dengan AI…") : tl("Ubah baris ini dengan AI…"), keys: prettyKeys("Mod+K"), run: () => void openInline(view) },
+    { label: hasSel ? tl("Tanya agen AI tentang seleksi") : tl("Tanya agen AI tentang berkas ini"), keys: prettyKeys("Mod+L"), run: () => void explainSelection() },
     { label: "", separator: true },
     { label: tl("Ke definisi"), keys: "F12", disabled: !lsp && !has("definition"), run: () => void import("../app/editorCommands").then((m) => m.definition()) },
     { label: tl("Cari semua referensi"), keys: prettyKeys("Shift+F12"), disabled: !lsp && !has("references"), run: () => void import("../app/editorCommands").then((m) => m.references()) },

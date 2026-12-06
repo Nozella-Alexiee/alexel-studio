@@ -601,6 +601,15 @@ export default function SettingsView() {
         </Row>
       </section>
 
+      <section className="set-section" id="set-security">
+        <h2>{tl("Keamanan & Kepercayaan")}</h2>
+        <Row label={tl("Pusat Keamanan & Kepercayaan")} hint={tl("Kelola folder terpercaya, ekstensi berkode, cakupan server MCP, integritas pembaruan, keychain OS, dan log audit izin.")}>
+          <button className="btn btn-sm" onClick={A.openSecurityCenter}>
+            {tl("Buka Pusat Keamanan")}
+          </button>
+        </Row>
+      </section>
+
       <section className="set-section" id="set-profiles">
         <h2>{tl("Profil")}</h2>
         <Profiles />

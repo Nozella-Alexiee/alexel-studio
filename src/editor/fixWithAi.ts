@@ -4,6 +4,7 @@
 
 import { forEachDiagnostic, type Action } from "@codemirror/lint";
 import type { EditorView } from "@codemirror/view";
+import { fixProblemWithAgent } from "../claude/claude";
 import { tl } from "../i18n";
 import { activeTab, getState, toast, type Problem } from "../state/store";
 import * as docs from "./documents";
@@ -24,7 +25,6 @@ export function problemsAtCursor(view: EditorView): Problem[] {
 
 export async function fixProblem(path: string, p: Problem) {
   if (!docs.currentText(path)) await docs.openDocument(path).catch(() => null);
-  const { fixProblemWithAgent } = await import("../claude/claude");
   await fixProblemWithAgent(path, p);
 }
 

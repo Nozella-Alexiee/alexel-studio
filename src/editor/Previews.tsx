@@ -5,6 +5,8 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { Minus, Plus, RotateCcw, Maximize2, ExternalLink, RefreshCw } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import * as A from "../app/actions";
+import { runTarget } from "../app/run";
 import { api, errMsg, isNative, openExternal, previewUrl } from "../lib/ipc";
 import { dirname, isInside, localImageSrc, normalizePath } from "../lib/paths";
 import { formatBytes } from "../lib/format";
@@ -71,7 +73,7 @@ export function MarkdownPreview({ path }: { path: string }) {
     } else if (href && !/^[a-z][\w+.-]*:/i.test(href.replace(/^[A-Za-z]:[\\/]/, ""))) {
       // Tautan relatif ke berkas lain (skema lain seperti file:/javascript: diabaikan).
       const target = normalizePath(localImageSrc(href, dirname(path)));
-      void import("../app/actions").then((m) => m.openFile(target));
+      void A.openFile(target);
     }
   };
 
@@ -97,7 +99,7 @@ export function HtmlPreview({ path }: { path: string }) {
         <IconButton label={tl("Muat ulang")} onClick={() => setNonce((n) => n + 1)}>
           <RefreshCw size={13} />
         </IconButton>
-        <IconButton label={tl("Buka di browser")} onClick={() => void api.commandForFile(path).then(async (t) => (await import("../app/run")).runTarget(t)).catch((e) => toast(errMsg(e), "error"))}>
+        <IconButton label={tl("Buka di browser")} onClick={() => void api.commandForFile(path).then((t) => runTarget(t)).catch((e) => toast(errMsg(e), "error"))}>
           <ExternalLink size={13} />
         </IconButton>
       </div>

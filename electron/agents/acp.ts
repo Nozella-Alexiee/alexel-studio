@@ -1,11 +1,12 @@
 // Agent Client Protocol (ACP): standar terbuka agen ↔ editor (JSON-RPC 2.0 per baris di stdio).
 // Dipakai Gemini CLI dan agen ACP kustom. Event diterjemahkan ke format chat panel (stream-json Claude).
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "../util";
+import { captureNodeWorker, spawnNodeStdioWorker, type StdioProcessLike } from "../worker";
 import type { AgentStatus } from "./index";
 import { installedAgent } from "./install";
 import { mcpServersForAcp } from "./mcp";
@@ -17,6 +18,8 @@ interface Launch {
   cmd: string;
   args: string[];
   env: NodeJS.ProcessEnv;
+  /** Skrip JS paket npm yang dijalankan lewat utilityProcess tanpa ELECTRON_RUN_AS_NODE. */
+  nodeScript?: string;
   shell?: boolean;
   /** Windows .cmd lewat cmd.exe: argumen sudah di-quote sendiri. */
   verbatim?: boolean;
@@ -31,8 +34,7 @@ export function launchFor(ctx: Ctx, agent: Agent, command?: string): Launch | nu
   if (agent === "gemini") {
     const inst = installedAgent(ctx, "gemini");
     if (inst) {
-      const env = { ...childEnv(), ELECTRON_RUN_AS_NODE: "1" };
-      return { cmd: process.execPath, args: [inst.binary, "--experimental-acp"], env, probe: { cmd: process.execPath, args: [inst.binary] }, source: "extension", display: inst.binary };
+      return { cmd: inst.binary, nodeScript: inst.binary, args: ["--experimental-acp"], env: childEnv(), probe: { cmd: inst.binary, args: [] }, source: "extension", display: inst.binary };
     }
     const p = findExecutable("gemini");
     if (p) {
@@ -58,7 +60,9 @@ export async function acpStatus(ctx: Ctx, agent: Agent, command?: string): Promi
   if (!l) return { installed: false, error: agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : null };
   if (agent === "acp") return { installed: true, path: l.display, version: null, loggedIn: null, source: "system", error: null };
   const probe = l.probe ?? { cmd: l.cmd, args: [] };
-  const v = await runCapture(probe.cmd, [...probe.args, "--version"], { timeoutMs: 20_000, env: l.env }).catch(() => null);
+  const v = l.nodeScript
+    ? await captureNodeWorker(l.nodeScript, ["--version"], { timeoutMs: 20_000, serviceName: "Alexel Gemini Probe" }).catch(() => null)
+    : await runCapture(probe.cmd, [...probe.args, "--version"], { timeoutMs: 20_000, env: l.env }).catch(() => null);
   if (!v?.success) return { installed: false, path: l.display, source: l.source, error: `Gemini ditemukan tapi gagal jalan${v?.stderr ? `: ${v.stderr.trim().slice(0, 200)}` : "."}` };
   return { installed: true, path: l.display, version: v.stdout.trim().split("\n").pop() ?? null, loggedIn: geminiLoggedIn(), source: l.source, error: null };
 }
@@ -99,7 +103,7 @@ interface AcpCatalog {
 
 interface Session {
   ctx: Ctx;
-  child: ChildProcess;
+  child: StdioProcessLike;
   rpc: LineRpc;
   agent: Agent;
   cfg: { cwd: string; model: string | null; mode: string | null; command: string | null };
@@ -210,7 +214,9 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   const l = launchFor(ctx, agent, command);
   if (!l) throw new Error(agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : "Gemini belum terpasang.");
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
-  const child = spawn(l.cmd, l.args, { cwd, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+  const child: StdioProcessLike = l.nodeScript
+    ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd, serviceName: "Alexel Gemini ACP" })
+    : spawn(l.cmd, l.args, { cwd, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, defaultModel: null, defaultMode: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
   sessions.set(key, s);
@@ -468,7 +474,9 @@ export function killAllAcp() {
 export async function acpLogin(ctx: Ctx, agent: Agent, command?: string): Promise<string> {
   const l = launchFor(ctx, agent, command);
   if (!l) throw new Error("Agen belum terpasang.");
-  const child = spawn(l.cmd, l.args, { cwd: os.homedir(), env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+  const child: StdioProcessLike = l.nodeScript
+    ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd: os.homedir(), serviceName: "Alexel Gemini Login" })
+    : spawn(l.cmd, l.args, { cwd: os.homedir(), env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   const rpc = new LineRpc(child, { onNotify: () => {}, onRequest: (id) => rpc.respondError(id, "Tidak didukung.") }, true);
   try {
     const init = await rpc.request<{ authMethods?: { id: string; name: string }[] }>("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
@@ -488,7 +496,9 @@ export async function acpOnce(ctx: Ctx, agent: Agent, runId: string, cwd: string
   const l = launchFor(ctx, agent, command);
   if (!l) throw new Error(agent === "acp" ? "Isi perintah agen ACP di Pengaturan → Agen AI." : "Gemini belum terpasang.");
   const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
-  const child = spawn(l.cmd, l.args, { cwd: dir, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+  const child: StdioProcessLike = l.nodeScript
+    ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd: dir, serviceName: "Alexel Gemini ACP" })
+    : spawn(l.cmd, l.args, { cwd: dir, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   let text = "";
   let stderr = "";
   child.stderr?.on("data", (b: Buffer) => {

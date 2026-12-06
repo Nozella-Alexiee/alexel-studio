@@ -4,7 +4,7 @@
 // dijalankan dan target Run dari berkas konfigurasi folder disembunyikan. Folder yang dipercaya
 // juga mempercayai sub-foldernya.
 
-import { call } from "../lib/ipc";
+import { api, call } from "../lib/ipc";
 import { isInside, join } from "../lib/paths";
 import { ask, getState, setState } from "../state/store";
 import { tl } from "../i18n";
@@ -51,13 +51,18 @@ export async function checkFolderTrust(dirs: string[]): Promise<void> {
   });
   if (r === "trust") return trustFolders(untrusted);
   setState({ restricted: true });
+  void api.securityAuditRecord({ category: "trust", action: "workspace_restricted", target: untrusted.join(", "), decision: "denied" }).catch(() => {});
 }
 
 export function trustFolders(dirs: string[]) {
   const cur = getState().settings.trustedFolders;
-  A.updateSettings({ trustedFolders: [...cur, ...dirs.filter((d) => !cur.includes(d))] });
+  const added = dirs.filter((d) => !cur.includes(d));
+  A.updateSettings({ trustedFolders: [...cur, ...added] });
   setState({ restricted: false });
   void A.refreshRunTargets();
+  for (const d of added) {
+    void api.securityAuditRecord({ category: "trust", action: "trust_workspace", target: d, decision: "allowed" }).catch(() => {});
+  }
 }
 
 /** Dari status bar: percayai semua folder workspace yang terbuka. */

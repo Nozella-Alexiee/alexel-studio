@@ -2,8 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const files = new Set<string>();
 const ipc = vi.hoisted(() => ({ pathKinds: vi.fn(), appInfo: vi.fn() }));
-vi.mock("../lib/ipc", () => ({ api: ipc, isWindows: false }));
-vi.mock("../state/store", () => ({ getState: () => ({ root: "/proj" }) }));
+vi.mock("../lib/ipc", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/ipc")>();
+  return { ...actual, api: ipc, isWindows: false };
+});
+vi.mock("../state/store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../state/store")>();
+  return { ...actual, getState: () => ({ ...actual.getState(), root: "/proj" }) };
+});
 
 const { candidates, resolveLocation } = await import("../terminal/links");
 

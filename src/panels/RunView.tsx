@@ -2,6 +2,7 @@
 
 import { ChevronRight, Circle, Play, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import * as A from "../app/actions";
 import { runActiveFile, runTarget } from "../app/run";
 import { IconButton } from "../components/ui";
 import { autoConfig, addWatch, launchJsonConfigs, loadVars, removeAllBreakpoints, removeWatch, selectFrame, setBreakpoints, startDebug, type LaunchConfig } from "../debug/debug";
@@ -181,7 +182,7 @@ export default function RunView() {
           {bpList.map((b) => (
             <div key={`${b.path}:${b.line}`} className="dbg-bp">
               <Circle size={9} className={b.verified === false ? "is-unverified" : ""} fill="currentColor" aria-hidden />
-              <button className="dbg-bp-loc" onClick={() => void import("../app/actions").then((A) => A.openFile(b.path, { line: b.line }))}>
+              <button className="dbg-bp-loc" onClick={() => void A.openFile(b.path, { line: b.line })}>
                 {basename(b.path)}
                 <span className="hint">:{b.line}</span>
                 {root && <span className="dbg-bp-dir">{relative(root, b.path).split("/").slice(0, -1).join("/")}</span>}

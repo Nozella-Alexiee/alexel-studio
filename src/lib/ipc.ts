@@ -100,6 +100,46 @@ export async function on<T>(event: string, cb: (payload: T) => void): Promise<()
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+export interface SecurityAuditEntry {
+  id: string;
+  ts: number;
+  category: "trust" | "extension" | "mcp" | "agent" | "updater" | "secret";
+  action: string;
+  target: string;
+  decision: "allowed" | "denied" | "revoked" | "info";
+  detail?: string;
+}
+
+export interface SecurityStatus {
+  trustedFolders: string[];
+  trustedExts: string[];
+  currentRoot: string | null;
+  currentRootTrusted: boolean;
+  installedCodeExts: {
+    id: string;
+    name: string;
+    version: string;
+    publisher: string;
+    trusted: boolean;
+  }[];
+  mcp: {
+    global: Record<string, unknown>[];
+    project: Record<string, unknown>[];
+    projectTrusted: boolean;
+    projectHasFile: boolean;
+  };
+  updater: {
+    sha512: boolean;
+    ed25519Configured: boolean;
+    pubKeyFingerprint: string | null;
+  };
+  keychain: {
+    persistent: boolean;
+    count: number;
+  };
+  auditLog: SecurityAuditEntry[];
+}
+
 export const api = {
   // Berkas
   listDir: (dirPath: string) => call<FileEntry[]>("list_dir", { dirPath }),
@@ -330,6 +370,11 @@ export const api = {
   power: () => call<PowerStatus>("power_status"),
   ports: () => call<ListeningPort[]>("list_ports"),
   kill: (pid: number, force = false) => call<void>("kill_process", { pid, force }),
+  // Security & Trust Center
+  securityStatus: (root?: string | null) => call<SecurityStatus>("security_status", { root: root ?? null }),
+  securityAuditRecord: (entry: { category: SecurityAuditEntry["category"]; action: string; target: string; decision: SecurityAuditEntry["decision"]; detail?: string }) =>
+    call<SecurityAuditEntry>("security_audit_record", entry),
+  securityAuditClear: () => call<void>("security_audit_clear"),
 
   // Penyimpanan
   storeLoad: (key: string) => call<string | null>("store_load", { key }),

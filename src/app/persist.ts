@@ -1,8 +1,10 @@
 // Simpan & pulihkan pengaturan dan sesi (folder, tab, layout per desain).
 
+import * as A from "./actions";
+import { applyKeybindings } from "./commands";
 import { applyDesign, DESIGNS } from "../design/designs";
 import { api, bridge } from "../lib/ipc";
-import { DEFAULT_LAYOUTS, DEFAULT_SETTINGS, getState, isFileTab, setState, toast, type Group, type Layout, type Settings } from "../state/store";
+import { DEFAULT_LAYOUTS, DEFAULT_SETTINGS, getState, isFileTab, setLayoutPersistHook, setState, toast, type Group, type Layout, type Settings } from "../state/store";
 import { tl } from "../i18n";
 
 interface SessionFile {
@@ -39,11 +41,17 @@ export function persistSession() {
   }, 500);
 }
 
-export function persistSettings() {
+setLayoutPersistHook(persistSession);
+
+export function persistSettings(immediate = false): Promise<void> {
   clearTimeout(settingsTimer);
+  if (immediate) {
+    return api.storeSave("settings", JSON.stringify(getState().settings)).catch(() => {});
+  }
   settingsTimer = window.setTimeout(() => {
     void api.storeSave("settings", JSON.stringify(getState().settings)).catch(() => {});
   }, 300);
+  return Promise.resolve();
 }
 
 function parse<T>(s: string | null): T | null {
@@ -145,19 +153,18 @@ export function restoreAll(): Promise<void> {
       setLanguage(settings.language);
       return;
     }
-    void import("./commands").then((m) => m.applyKeybindings(settings.keybindings));
+    applyKeybindings(settings.keybindings);
     applyDesign(settings.design, settings.accent);
-    void import("./actions").then((m) => m.syncTrafficLights());
+    A.syncTrafficLights();
 
     if (session?.root && !bridge?.noRestore) {
-      const { openProject } = await import("./actions");
       try {
         // session.json bisa rusak/diedit tangan: tab yang bukan string dibuang supaya pemulihan tidak berhenti di tengah.
         const groups: Group[] = (Array.isArray(session.groups) ? session.groups : []).map((g) => ({
           tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string") : [],
           active: typeof g?.active === "string" ? g.active : null,
         }));
-        await openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
+        await A.openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
       } catch {
         /* folder sudah tidak ada */
       }
@@ -170,8 +177,8 @@ export function restoreAll(): Promise<void> {
 
 let settingsFile: string | null = null;
 void api
-  .settingsPath()
-  .then((p) => (settingsFile = p))
+  .settingsPath?.()
+  ?.then((p) => (settingsFile = p))
   .catch(() => {});
 
 /** settings.json disimpan dari editor: terapkan isinya (nilai tidak valid diganti bawaan). */
@@ -183,7 +190,6 @@ export async function settingsFileSaved(path: string) {
     return;
   }
   const next = sanitizeSettings({ ...raw, claudeConsent: raw.claudeConsent ?? getState().settings.claudeConsent, language: raw.language ?? getState().settings.language });
-  const { updateSettings } = await import("./actions");
-  updateSettings(next);
+  A.updateSettings(next);
   toast(tl("Pengaturan dari settings.json diterapkan."), "success");
 }

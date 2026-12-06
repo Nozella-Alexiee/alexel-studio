@@ -6,6 +6,8 @@ import { LSPClient, LSPPlugin, Workspace, jumpToDefinition, languageServerExtens
 import type { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import DOMPurify from "dompurify";
+import * as A from "../app/actions";
+import * as docs from "./documents";
 import { call, isNative, on } from "../lib/ipc";
 import { extname, isInside } from "../lib/paths";
 import { getState, setProblemsFrom, type Problem } from "../state/store";
@@ -146,9 +148,7 @@ export class NozelWorkspace extends Workspace {
   }
   async displayFile(uri: string): Promise<EditorView | null> {
     const path = uriToPath(uri);
-    const A = await import("../app/actions");
     if (!(await A.openFile(path))) return null;
-    const docs = await import("./documents");
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => requestAnimationFrame(r));
       const g = getState().focusedGroup;

@@ -2,10 +2,11 @@
 // berkas aktif. Hasil ditulis ke .alexel/http/<berkas>.http lalu dibuka; tidak ada yang dikirim otomatis.
 
 import { openFile } from "../app/actions";
+import { agentNow, ensureConsent } from "../claude/claude";
 import * as docs from "../editor/documents";
 import { api, errMsg } from "../lib/ipc";
 import { basename, join, relative } from "../lib/paths";
-import { activeTab, ask, getState, toast } from "../state/store";
+import { activeTab, ask, getState, stickyToast, toast } from "../state/store";
 import { tl } from "../i18n";
 import { extractCode } from "../db/ai";
 import { envValues } from "./state";
@@ -18,7 +19,6 @@ export async function requestsFromCode() {
   const sel = docs.selectionText(group).trim();
   const code = (sel || docs.currentText(tab.id) || "").slice(0, 30_000);
   if (!code.trim()) return toast(tl("Berkas kosong."));
-  const { ensureConsent, agentNow } = await import("../claude/claude");
   if (!(await ensureConsent())) return;
   const host = envValues().host ?? envValues().baseUrl ?? "http://localhost:3000";
   const prompt = [
@@ -34,7 +34,7 @@ export async function requestsFromCode() {
     "```",
   ].join("\n");
   if (getState().settings.claudeConfirm && !(await ask({ kind: "confirm", title: tl("Kirim kode ke agen AI?"), message: tl("Kode berikut dikirim untuk membuat request API."), detail: prompt, okLabel: tl("Kirim") }))) return;
-  const done = (await import("../state/store")).stickyToast(tl("AI sedang membuat request dari {name}…", { name: tab.name }));
+  const done = stickyToast(tl("AI sedang membuat request dari {name}…", { name: tab.name }));
   try {
     const out = extractCode(await api.agentOnce(agentNow(), `http-${Date.now().toString(36)}`, root, prompt));
     if (!/^\s*(@|###|#|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|https?:)/m.test(out)) throw new Error(tl("Agen tidak mengembalikan request yang valid."));

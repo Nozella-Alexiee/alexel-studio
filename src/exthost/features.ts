@@ -5,8 +5,9 @@ import { snippet, type Completion, type CompletionContext, type CompletionResult
 import { forceLinting, linter, type Diagnostic } from "@codemirror/lint";
 import { EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, hoverTooltip, type DecorationSet } from "@codemirror/view";
+import * as A from "../app/actions";
 import * as docs from "../editor/documents";
-import { fileUri } from "../editor/lsp";
+import { fileUri, uriToPath } from "../editor/lsp";
 import { convertSnippetBody } from "../extensions/registry";
 import { globMatch } from "../lib/glob";
 import { renderRemoteMarkdown } from "../lib/markdown";
@@ -284,8 +285,6 @@ export function hostFeatures(doc: { path: string }): Extension {
 type Loc = { uri: string; range: JRange; selection?: JRange };
 
 async function openLocation(l: Loc) {
-  const { uriToPath } = await import("../editor/lsp");
-  const A = await import("../app/actions");
   const r = l.selection ?? l.range;
   await A.openFile(uriToPath(l.uri), { line: r.s.l + 1, col: r.s.c + 1 });
 }

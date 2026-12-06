@@ -3,9 +3,11 @@
 import { COMMANDS, openPalette } from "../app/commands";
 import * as A from "../app/actions";
 import * as E from "../app/editorCommands";
+import { runTarget, toggleTerminal } from "../app/run";
 import { clearOutput, logOutput, useOutput } from "../app/output";
 import * as docs from "../editor/documents";
 import { uriToPath } from "../editor/lsp";
+import { convertSnippetBody } from "../extensions/registry";
 import { openExternal } from "../lib/ipc";
 import { ask, getState, promptDialog, setLayout, setProblemsFrom, setState, stickyToast, toast, type Problem } from "../state/store";
 import { tl } from "../i18n";
@@ -85,7 +87,7 @@ async function builtinCommand(command: string, args: Any[]): Promise<unknown> {
       return A.toggleSidebar("search");
     case "workbench.action.terminal.toggleTerminal":
     case "workbench.action.terminal.new":
-      return (await import("../app/run")).toggleTerminal();
+      return toggleTerminal();
     case "workbench.extensions.installExtension": {
       const id = String(first ?? "");
       const [ns, ...rest] = id.split(".");
@@ -161,7 +163,6 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
       const v = g === undefined ? null : docs.viewOf(g);
       if (!v) return false;
       const { snippet } = await import("@codemirror/autocomplete");
-      const { convertSnippetBody } = await import("../extensions/registry");
       const at = (pos: { l: number; c: number }) => Math.min(v.state.doc.line(Math.min(pos.l + 1, v.state.doc.lines)).from + pos.c, v.state.doc.length);
       const from = p.range ? at(p.range.s) : v.state.selection.main.from;
       const to = p.range ? at(p.range.e) : v.state.selection.main.to;
@@ -179,7 +180,6 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
       return null;
     }
     case "ui/runTask": {
-      const { runTarget } = await import("../app/run");
       await runTarget({ id: `ext-task:${p.label}`, label: String(p.label), command: String(p.command), cwd: String(p.cwd), kind: "task", detail: tl("Task ekstensi") });
       return null;
     }

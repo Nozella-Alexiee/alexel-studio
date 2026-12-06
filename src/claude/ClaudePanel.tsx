@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import * as A from "../app/actions";
 import { openAgentInteractive } from "../app/run";
 import { agentAccent, agentAccentRgb, agentInfo, AGENTS, resolveByokBrand, type ByokBrand } from "../agents/registry";
 import { AgentIcon } from "../components/AgentIcon";
@@ -233,7 +234,7 @@ function Setup({
             </button>
           </>
         ) : (
-          <button className="btn btn-claude btn-sm" onClick={() => void import("../app/actions").then((m) => m.toggleSidebar("ext"))}>
+          <button className="btn btn-claude btn-sm" onClick={() => A.toggleSidebar("ext")}>
             <Puzzle size={13} /> {tl("Pasang dari Ekstensi")}
           </button>
         )}
@@ -448,7 +449,7 @@ function AgentPicker({
                 className="ag-picker-foot-btn"
                 onClick={() => {
                   setOpen(false);
-                  void import("../app/actions").then((m) => m.toggleSidebar("ext"));
+                  A.toggleSidebar("ext");
                 }}
               >
                 <Puzzle size={12} aria-hidden />

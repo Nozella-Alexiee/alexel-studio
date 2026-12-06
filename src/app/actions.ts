@@ -1,9 +1,11 @@
 // Aksi tingkat aplikasi: project, tree, tab, simpan, berkas, git, desain.
 // Semua aksi membaca state terbaru lewat getState() — tidak ada closure basi.
 
-import { hostNotify } from "../exthost/client";
+import { hostCall, hostNotify, hostRunning } from "../exthost/client";
 import { applyDesign, DESIGNS, type DesignId } from "../design/designs";
 import * as docs from "../editor/documents";
+import { stopAllLsp } from "../editor/lsp";
+import { applySavedIconTheme, applySavedTheme, reapplyExtensions } from "../extensions/registry";
 import { languageFor } from "../editor/languages";
 import { api, call, errMsg, isDemo, openExternal, pickFile, pickFolder, pickSavePath, setTrafficLights, setWindowTitle } from "../lib/ipc";
 import { parseJsonc } from "../extensions/theme";
@@ -30,8 +32,10 @@ import {
   type Tab,
 } from "../state/store";
 import type { RunTarget } from "../lib/types";
-import { persistSession, persistSettings } from "./persist";
-import { isFolderTrusted } from "./workspaceTrust";
+import { applyKeybindings } from "./commands";
+import { selectAgent } from "../claude/claude";
+import { persistSession, persistSettings, settingsFileSaved } from "./persist";
+import { checkFolderTrust, isFolderTrusted } from "./workspaceTrust";
 import { isMac, setTitlebarOverlay } from "../lib/ipc";
 import { tl } from "../i18n";
 
@@ -57,7 +61,7 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
   if (prev && prev !== root) {
     const ok = await closeAllTabs();
     if (!ok) return;
-    void import("../editor/lsp").then((m) => m.stopAllLsp());
+    stopAllLsp();
     void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
   }
   const switching = prev !== root;
@@ -95,7 +99,7 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
   void api.previewRoot(root, extraRoots).catch(() => {});
   void api.watch(root, isSaver() ? 1500 : 300, extraRoots).catch((e) => console.warn(e));
   // Workspace Trust: putuskan dulu sebelum target Run dari konfigurasi folder ditampilkan.
-  await import("./workspaceTrust").then((t) => t.checkFolderTrust([root, ...extraRoots])).catch(() => {});
+  await checkFolderTrust([root, ...extraRoots]).catch(() => {});
   void refreshGit();
   void refreshRunTargets();
   void import("../panels/todoData").then((m) => m.refreshTodos());
@@ -139,7 +143,7 @@ export async function addWorkspaceFolder(dir?: string | null) {
   setState((st) => ({ extraRoots: [...st.extraRoots, d], expanded: { ...st.expanded, [d]: true } }));
   await loadDir(d).catch(() => {});
   rewatch();
-  void import("./workspaceTrust").then((t) => t.checkFolderTrust([d]));
+  void checkFolderTrust([d]);
 }
 
 export function removeWorkspaceFolder(dir: string) {
@@ -214,7 +218,7 @@ export async function closeProject() {
   const prevChatKey = prevState.chatKey;
   if (!(await closeAllTabs())) return;
   void api.agentClose(prevAgent, prevChatKey).catch(() => {});
-  void import("../editor/lsp").then((m) => m.stopAllLsp());
+  stopAllLsp();
   void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
   clearAllProblems();
   void api.unwatch().catch(() => {});
@@ -343,6 +347,14 @@ async function createTab(path: string, opts: { quiet?: boolean; preview?: Tab["p
     }
     return false;
   }
+}
+
+export function openSecurityCenter() {
+  setState({ securityCenterOpen: true });
+}
+
+export function closeSecurityCenter() {
+  setState({ securityCenterOpen: false });
 }
 
 export function openSettings(group = getState().focusedGroup, section?: string) {
@@ -654,7 +666,7 @@ export function enqueueGitAutoCommit(repoRoot: string, path: string, push: boole
 
 export function afterSave(path: string, quiet?: boolean) {
   if (!quiet) toast(tl("{name} tersimpan", { name: basename(path) }), "success");
-  void import("./persist").then((m) => m.settingsFileSaved(path));
+  void settingsFileSaved(path);
   // Salinan berkas Remote SSH → unggah ke server.
   if (/[\\/]remote[\\/]/.test(path))
     void api
@@ -900,7 +912,6 @@ export async function refreshRunTargets() {
     // Mode terbatas: target dari berkas konfigurasi folder (run.json, tasks.json, launch.json) disembunyikan.
     const t = (await api.runTargets(root)).filter((x) => !getState().restricted || !["config", "task", "launch"].includes(x.kind));
     // Task dari ekstensi (vscode.tasks.registerTaskProvider), bila extension host berjalan.
-    const { hostCall, hostRunning } = await import("../exthost/client");
     const ext = hostRunning() && !getState().restricted ? await hostCall<{ id: string; label: string; source: string; command: string; cwd: string }[]>("tasks/list").catch(() => []) : [];
     const extTargets: RunTarget[] = ext.map((x) => ({ id: `ext:${x.id}`, label: x.source ? `${x.label} (${x.source})` : x.label, command: x.command, cwd: x.cwd, kind: "task", detail: tl("Task ekstensi") }));
     if (getState().root === root) setState({ runTargets: [...t, ...extTargets] });
@@ -957,7 +968,7 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   if (!opts.agentSwitched && patch.agent !== undefined && patch.agent !== prev.agent) {
     const { agent, ...rest } = patch;
     if (Object.keys(rest).length) updateSettings(rest);
-    void import("../claude/claude").then((m) => m.selectAgent(agent));
+    void selectAgent(agent);
     return;
   }
   const next = { ...prev, ...patch };
@@ -968,12 +979,13 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
     applyDesign(next.design, next.accent);
     syncTrafficLights();
   }
-  if (patch.design !== undefined || "extTheme" in patch) void import("../extensions/registry").then((m) => m.applySavedTheme());
-  if ("iconTheme" in patch) void import("../extensions/registry").then((m) => m.applySavedIconTheme());
-  if ("disabledExts" in patch) void import("../extensions/registry").then((m) => m.reapplyExtensions());
+  if (patch.design !== undefined || "extTheme" in patch) void applySavedTheme();
+  if ("iconTheme" in patch) void applySavedIconTheme();
+  if ("disabledExts" in patch) void reapplyExtensions();
   if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
-  if ("keybindings" in patch) void import("./commands").then((m) => m.applyKeybindings(next.keybindings));
-  persistSettings();
+  if ("keybindings" in patch) applyKeybindings(next.keybindings);
+  const immediate = "trustedFolders" in patch || "trustedExts" in patch;
+  void persistSettings(immediate);
 }
 
 /** Posisikan tombol jendela macOS di tengah title bar desain aktif. */

@@ -3,6 +3,8 @@
 // yang bisa berjalan paralel di latar belakang.
 
 import { create } from "zustand";
+import * as A from "../app/actions";
+import { runInTerminal, shellExe } from "../app/run";
 import { agentAccent, agentAccentRgb, agentInfo, type AgentInfo, type AgentMode, type ByokBrand } from "../agents/registry";
 import * as docs from "../editor/documents";
 import { tl } from "../i18n";
@@ -93,9 +95,10 @@ export interface AgentSessionTab {
 let tabCounter = 1;
 
 function globalChoiceFor(agent: ActiveAgentId): { model: string; effort: string; mode: string } {
-  const st = getState().settings;
+  const st = getState()?.settings;
+  if (!st) return { model: "default", effort: "auto", mode: "default" };
   if (agent === "claude") return { model: st.claudeModel, effort: st.claudeEffort, mode: st.claudeMode };
-  const p = st.agentPrefs[agent] ?? {};
+  const p = st.agentPrefs?.[agent] ?? {};
   return { model: p.model ?? "default", effort: p.effort ?? "auto", mode: p.mode ?? agentMeta(agent).caps.modes[0]?.id ?? "default" };
 }
 
@@ -161,9 +164,9 @@ interface AgentSessionsStore {
   modelsRefreshing: boolean;
 }
 
-const initialKey = getState().chatKey;
+const initialKey = getState()?.chatKey ?? "c0";
 export const useAgentSessions = create<AgentSessionsStore>(() => ({
-  tabs: [makeTab({ key: initialKey, agent: getState().settings.agent as ActiveAgentId })],
+  tabs: [makeTab({ key: initialKey, agent: (getState()?.settings?.agent ?? "claude") as ActiveAgentId })],
   activeTabKey: initialKey,
   byokProfileId: null,
   byokProfileName: null,
@@ -176,8 +179,8 @@ export const useAgentSessions = create<AgentSessionsStore>(() => ({
 sessionsReady = true;
 
 let syncingStore = false;
-let lastObservedRoot = getState().root;
-let lastObservedAgent: string = getState().settings.agent;
+let lastObservedRoot = getState()?.root ?? null;
+let lastObservedAgent: string = getState()?.settings?.agent ?? "claude";
 
 function findTab(key: string): AgentSessionTab | undefined {
   return useAgentSessions.getState().tabs.find((t) => t.key === key);
@@ -955,8 +958,7 @@ export async function selectAgent(agent: ActiveAgentId) {
   syncMainStoreFromTab(nextTab);
   lastObservedAgent = agent;
   if (agent !== "byok") {
-    const { updateSettings } = await import("../app/actions");
-    updateSettings({ agent }, { agentSwitched: true });
+    A.updateSettings({ agent }, { agentSwitched: true });
   }
   await detectAgent(agent);
   if (agent === "byok") {
@@ -973,8 +975,7 @@ export async function refreshByokSession(opts: { profileId?: string; resetModel?
   if (opts.resetModel) {
     const prefs = getState().settings.agentPrefs;
     if (prefs.byok?.model && prefs.byok.model !== "default") {
-      const { updateSettings } = await import("../app/actions");
-      updateSettings({ agentPrefs: { ...prefs, byok: { ...prefs.byok, model: "default" } } });
+      A.updateSettings({ agentPrefs: { ...prefs, byok: { ...prefs.byok, model: "default" } } });
     }
     useAgentSessions.setState((st) => ({ modelsByAgent: { ...st.modelsByAgent, byok: [] } }));
   }
@@ -1013,7 +1014,6 @@ export async function loginClaude() {
   const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
   const info = getState().agentStatus[agent] ?? (agent === "claude" ? getState().claude : null);
   if (!info?.path) return toast(tl("{name} belum terpasang.", { name: meta.name }));
-  const { runInTerminal, shellExe } = await import("../app/run");
   const key = await runInTerminal(`${shellExe(info.path)} ${LOGIN_ARGS[agent]}`.trim(), tl("Masuk ke {name}", { name: meta.short }));
   const unsub = useStore.subscribe((s) => {
     const t = s.terminals.find((x) => x.key === key);
@@ -1031,7 +1031,6 @@ export async function loginClaude() {
 }
 
 export async function installClaude() {
-  const { runInTerminal } = await import("../app/run");
   await runInTerminal(installCommand(), tl("Pasang Claude Code"));
 }
 
@@ -1205,8 +1204,7 @@ export async function ensureConsent(): Promise<boolean> {
     okLabel: tl("Setuju"),
   });
   if (ok !== true) return false;
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeConsent: true });
+  A.updateSettings({ claudeConsent: true });
   return true;
 }
 
@@ -1426,12 +1424,10 @@ export async function answerPermission(
   if (nextMode) {
     patchTab(key, { mode: nextMode });
     if (agent === "claude") {
-      const { updateSettings } = await import("../app/actions");
-      updateSettings({ claudeMode: nextMode });
+      A.updateSettings({ claudeMode: nextMode });
     } else {
-      const { updateSettings } = await import("../app/actions");
       const prefs = getState().settings.agentPrefs;
-      updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], mode: nextMode } } });
+      A.updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], mode: nextMode } } });
     }
   }
 }
@@ -1465,11 +1461,10 @@ export async function proposedEdit(input: Record<string, unknown>, toolName: str
 // ---------------- Model, mode, effort ----------------
 
 async function savePref(key: "model" | "effort" | "mode", value: string, agent: ActiveAgentId = agentNow()) {
-  const { updateSettings } = await import("../app/actions");
-  if (agent === "claude") updateSettings(key === "model" ? { claudeModel: value } : key === "effort" ? { claudeEffort: value } : { claudeMode: value as ClaudePermMode });
+  if (agent === "claude") A.updateSettings(key === "model" ? { claudeModel: value } : key === "effort" ? { claudeEffort: value } : { claudeMode: value as ClaudePermMode });
   else {
     const prefs = getState().settings.agentPrefs;
-    updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], [key]: value } } });
+    A.updateSettings({ agentPrefs: { ...prefs, [agent]: { ...prefs[agent], [key]: value } } });
   }
 }
 
@@ -1504,20 +1499,17 @@ export async function setClaudeEffort(effort: string) {
 }
 
 export async function setClaudeUltracode(on: boolean) {
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeUltracode: on });
+  A.updateSettings({ claudeUltracode: on });
   await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { ultracode: on ? true : null } } }).catch(() => false);
 }
 
 export async function setClaudeFast(on: boolean) {
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeFast: on });
+  A.updateSettings({ claudeFast: on });
   await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { fastMode: on ? true : null } } }).catch(() => false);
 }
 
 export async function setClaudeThinking(on: boolean) {
-  const { updateSettings } = await import("../app/actions");
-  updateSettings({ claudeThinking: on });
+  A.updateSettings({ claudeThinking: on });
   await api.agentControl("claude", activeSessionTab().key, { type: "control_request", request: { subtype: "apply_flag_settings", settings: { alwaysThinkingEnabled: on ? null : false } } }).catch(() => false);
 }
 

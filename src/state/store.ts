@@ -406,6 +406,7 @@ interface State {
   toasts: Toast[];
   dialog: DialogRequest | null;
   snapshotOpen: boolean;
+  securityCenterOpen: boolean;
   historyFor: string | null;
   compare: CompareRequest | null;
   penguinFlash: { mood: PenguinMood; until: number } | null;
@@ -466,6 +467,7 @@ export const useStore = create<State>(() => ({
   toasts: [],
   dialog: null,
   snapshotOpen: false,
+  securityCenterOpen: false,
   historyFor: null,
   compare: null,
   penguinFlash: null,
@@ -478,10 +480,15 @@ export const setState = useStore.setState;
 
 export const useLayout = () => useStore((s) => s.layouts[s.settings.design]);
 
+let layoutPersistHook: (() => void) | null = null;
+export function setLayoutPersistHook(fn: () => void) {
+  layoutPersistHook = fn;
+}
+
 export function setLayout(patch: Partial<Layout>) {
   setState((s) => ({ layouts: { ...s.layouts, [s.settings.design]: { ...s.layouts[s.settings.design], ...patch } } }));
   // Lebar sidebar/panel yang digeser disimpan per desain (persistSession ditunda sendiri).
-  void import("../app/persist").then((m) => m.persistSession()).catch(() => {});
+  layoutPersistHook?.();
 }
 
 export function currentLayout(): Layout {

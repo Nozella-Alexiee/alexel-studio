@@ -8,6 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../fsOps";
+import { recordSecurityAudit } from "../security";
 import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
 import { LineRpc } from "./rpc";
 
@@ -151,14 +152,34 @@ export async function saveGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfi
   const servers = raw.map((s) => sanitizeMcpServer(s, "global")).filter((s): s is McpServerConfig => !!s);
   await writeAtomic(globalMcpPath(ctx), JSON.stringify({ servers }, null, 2) + "\n");
   closePooledScope("global");
+  try {
+    recordSecurityAudit(ctx, { category: "mcp", action: "save_global_mcp", target: `${servers.length} server`, decision: "allowed" });
+  } catch {
+    /* abaikan jika userData tidak tersedia di uji minimal */
+  }
   return servers;
 }
 
-export async function saveProjectMcpServers(root: string, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
+export async function saveProjectMcpServers(root: string, raw: Partial<McpServerConfig>[], ctx?: Ctx): Promise<McpServerConfig[]> {
   if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
+  if (ctx && !isTrustedWorkspace(ctx, root)) {
+    try {
+      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
+    } catch {
+      /* abaikan */
+    }
+    throw new Error("Folder workspace belum dipercaya untuk menyimpan konfigurasi MCP proyek.");
+  }
   const servers = raw.map((s) => sanitizeMcpServer(s, "project")).filter((s): s is McpServerConfig => !!s);
   await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
   closePooledScope("project", path.resolve(root));
+  if (ctx) {
+    try {
+      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "allowed", detail: `${servers.length} server` });
+    } catch {
+      /* abaikan */
+    }
+  }
   return servers;
 }
 

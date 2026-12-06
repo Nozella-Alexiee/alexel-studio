@@ -36,7 +36,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Draft otomatis dari CI."
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Draft otomatis dari CI. Unduh melalui https://alexel-studio.netlify.app/ atau halaman Releases."
           fi
 
   build:
@@ -85,6 +85,28 @@ jobs:
         run: npx electron-builder ${{ matrix.target }} --publish always -c.publish.provider=github -c.publish.releaseType=draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tanda tangan Ed25519 feed pembaruan (opsional)
+        shell: bash
+        env:
+          ALEXEL_UPDATE_PRIVATE_KEY: ${{ secrets.ALEXEL_UPDATE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$ALEXEL_UPDATE_PRIVATE_KEY" ]; then
+            echo "ALEXEL_UPDATE_PRIVATE_KEY belum diset; melewati penandatanganan Ed25519 feed pembaruan."
+            exit 0
+          fi
+          shopt -s nullglob
+          feeds=(release/latest*.yml)
+          if [ ${#feeds[@]} -eq 0 ]; then
+            echo "Tidak ada berkas release/latest*.yml untuk ditandatangani."
+            exit 0
+          fi
+          node scripts/sign-release.mjs "${feeds[@]}"
+          sigs=(release/latest*.yml.sig)
+          if [ ${#sigs[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${sigs[@]}" --clobber -R "$GITHUB_REPOSITORY"
+          fi
 
   # Pemeriksaan akhir: semua installer harus ada di SATU rilis sebelum dipublikasikan.
   verify:

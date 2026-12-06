@@ -1,6 +1,7 @@
 // Sisi renderer extension host: memulai/menghentikan host, memanggil host, dan menerima
 // permintaan & peristiwa UI dari host (lihat handlers.ts).
 
+import * as A from "../app/actions";
 import { call, isNative, on } from "../lib/ipc";
 import { getState, useStore } from "../state/store";
 import { clearHostUi, handleEvent, handleRequest } from "./handlers";
@@ -76,7 +77,7 @@ export async function startHost(): Promise<void> {
       useExtHost.setState({ running: true, count: r.count });
       startSync();
       // Task dari ekstensi baru tersedia setelah ekstensinya aktif.
-      setTimeout(() => void import("../app/actions").then((A) => A.refreshRunTargets()), 4000);
+      setTimeout(() => void A.refreshRunTargets(), 4000);
     }
   } catch (e) {
     console.warn("Extension host gagal dimulai", e);

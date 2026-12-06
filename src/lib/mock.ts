@@ -328,6 +328,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
   ];
   let mcpProject: Record<string, unknown>[] = [];
+  let securityAudit: { id: string; ts: number; category: string; action: string; target: string; decision: string; detail?: string }[] = [
+    { id: "demo-audit-1", ts: Date.now() - 60_000, category: "trust", action: "trust_workspace", target: ROOT, decision: "allowed", detail: "Mode pratinjau" },
+  ];
 
   // Worktree mock state
   const worktrees: { path: string; head: string; branch: string | null; isMain: boolean }[] = [];
@@ -1345,6 +1348,49 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     kill_process: () => undefined,
     app_info: () => ({ version: "1.5.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
+    security_status: ({ root }) => {
+      let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
+      try {
+        settings = JSON.parse(localStorage.getItem("nozel-demo:settings") || "{}");
+      } catch {
+        /* abaikan */
+      }
+      const trustedFolders = Array.isArray(settings.trustedFolders) ? settings.trustedFolders : [ROOT];
+      const trustedExts = Array.isArray(settings.trustedExts) ? settings.trustedExts : [];
+      const cur = typeof root === "string" ? root : activeRoot;
+      return {
+        trustedFolders,
+        trustedExts,
+        currentRoot: cur,
+        currentRootTrusted: !!cur && trustedFolders.some((f) => cur === f || cur.startsWith(f + "/")),
+        installedCodeExts: [],
+        mcp: {
+          global: mcpGlobal,
+          project: mcpProject,
+          projectTrusted: !!cur && trustedFolders.some((f) => cur === f || cur.startsWith(f + "/")),
+          projectHasFile: mcpProject.length > 0,
+        },
+        updater: { sha512: true, ed25519Configured: false, pubKeyFingerprint: null },
+        keychain: { persistent: true, count: httpSecrets.size + 1 },
+        auditLog: securityAudit,
+      };
+    },
+    security_audit_record: ({ category = "trust", action = "event", target = "-", decision = "info", detail }) => {
+      const entry = {
+        id: `demo-${Date.now().toString(36)}`,
+        ts: Date.now(),
+        category: String(category),
+        action: String(action),
+        target: String(target),
+        decision: String(decision),
+        ...(detail ? { detail: String(detail) } : {}),
+      };
+      securityAudit = [entry, ...securityAudit].slice(0, 200);
+      return entry;
+    },
+    security_audit_clear: () => {
+      securityAudit = [];
+    },
     app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "1.5.0", latest: "1.5.0", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),

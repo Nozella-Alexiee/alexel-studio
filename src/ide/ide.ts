@@ -1,6 +1,7 @@
 // Integrasi IDE untuk agen (sisi renderer): menjawab tool MCP dari CLI (seleksi, berkas terbuka, diagnostik,
 // buka berkas, diff untuk disetujui) dan mengirim notifikasi seleksi. Server & lockfile ada di electron/ide.ts.
 
+import * as A from "../app/actions";
 import * as docs from "../editor/documents";
 import { fileUri, uriToPath } from "../editor/lsp";
 import { api, call, isNative, on } from "../lib/ipc";
@@ -8,19 +9,13 @@ import { basename, isInside, normalizePath, uiPath } from "../lib/paths";
 import { getState, setState, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
 import { vscodeLanguageId } from "../exthost/lang";
+import { ideActive, ideEnv, setIdeInfo, type IdeInfo } from "./env";
+
+export { ideActive, ideEnv };
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-interface IdeInfo {
-  port: number;
-  token: string;
-}
-let info: IdeInfo | null = null;
 let wired = false;
-
-export const ideActive = () => !!info;
-/** Variabel lingkungan untuk terminal: `claude` di dalamnya otomatis tersambung ke editor. */
-export const ideEnv = (): Record<string, string> => (info && getState().settings.ideIntegration ? { CLAUDE_CODE_SSE_PORT: String(info.port), ENABLE_IDE_INTEGRATION: "true" } : {});
 
 type Text = { type: "text"; text: string };
 const text = (v: unknown): Text[] => [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }];
@@ -94,7 +89,6 @@ export async function handleIdeTool(tool: string, args: Any, reqId?: number): Pr
     }
     case "openFile": {
       const path = String(args.filePath);
-      const A = await import("../app/actions");
       if (!(await A.openFile(path, { preview: args.preview ? "code" : undefined }))) throw new Error(`Tidak bisa membuka ${path}`);
       if (typeof args.startText === "string" && args.startText) {
         await new Promise((r) => setTimeout(r, 120));
@@ -170,10 +164,10 @@ export async function startIde() {
   const s = getState();
   if (!s.root || !s.settings.ideIntegration) return;
   try {
-    info = await call<IdeInfo>("ide_start", { root: s.root, folders: s.extraRoots });
+    setIdeInfo(await call<IdeInfo>("ide_start", { root: s.root, folders: s.extraRoots }));
   } catch (e) {
     console.warn("Server IDE gagal dimulai", e);
-    info = null;
+    setIdeInfo(null);
   }
 }
 
@@ -211,7 +205,7 @@ export function bootIde() {
       enabled = st.settings.ideIntegration;
       if (enabled) void startIde();
       else {
-        info = null;
+        setIdeInfo(null);
         void call("ide_stop").catch(() => {});
       }
     }

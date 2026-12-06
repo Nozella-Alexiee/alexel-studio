@@ -24,8 +24,17 @@ import { Uri } from "./uri";
 process.env.VSCODE_NLS_CONFIG = JSON.stringify({ locale: "en", availableLanguages: {}, _languagePackSupport: false });
 process.env.VSCODE_PID = String(process.pid);
 
+const parentPort = (process as NodeJS.Process & {
+  parentPort?: {
+    postMessage: (m: unknown) => void;
+    on: (e: string, cb: (ev: { data: unknown }) => void) => void;
+    start?: () => void;
+  };
+}).parentPort;
+
 const send = (m: Msg) => {
-  if (process.send) process.send(m);
+  if (parentPort) parentPort.postMessage(m);
+  else if (process.send) process.send(m);
 };
 const rpc = new Rpc(send);
 
@@ -588,6 +597,11 @@ rpc.requests.set("shutdown", async () => {
   return true;
 });
 
-process.on("message", (m: Msg) => rpc.receive(m));
-process.on("disconnect", () => process.exit(0));
+if (parentPort) {
+  parentPort.on("message", (ev) => rpc.receive(ev.data as Msg));
+  parentPort.start?.();
+} else {
+  process.on("message", (m: Msg) => rpc.receive(m));
+  process.on("disconnect", () => process.exit(0));
+}
 rpc.notify("ready", { pid: process.pid });

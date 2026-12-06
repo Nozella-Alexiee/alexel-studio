@@ -403,10 +403,21 @@ function readSettingsJson(ctx: Ctx): Record<string, unknown> | null {
   }
 }
 
+/** Daftar folder terpercaya dari userData/settings.json. */
+export function readTrustedFolders(ctx: Ctx): string[] {
+  const s = readSettingsJson(ctx);
+  return Array.isArray(s?.trustedFolders) ? s.trustedFolders.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+}
+
+/** Daftar ekstensi berkode terpercaya dari userData/settings.json. */
+export function readTrustedExts(ctx: Ctx): string[] {
+  const s = readSettingsJson(ctx);
+  return Array.isArray(s?.trustedExts) ? s.trustedExts.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+}
+
 /** Periksa apakah folder workspace dipercaya di userData/settings.json (otoritatif di main process). */
 export function isTrustedWorkspace(ctx: Ctx, root: string): boolean {
-  const s = readSettingsJson(ctx);
-  const trusted = Array.isArray(s?.trustedFolders) ? s.trustedFolders.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+  const trusted = readTrustedFolders(ctx);
   if (!trusted.length) return false;
   const r = resolveRealPath(root);
   return trusted.some((t) => {
@@ -417,8 +428,7 @@ export function isTrustedWorkspace(ctx: Ctx, root: string): boolean {
 
 /** Periksa apakah ekstensi kode dipercaya pengguna di userData/settings.json. */
 export function isTrustedExtension(ctx: Ctx, extId: string): boolean {
-  const s = readSettingsJson(ctx);
-  const trusted = Array.isArray(s?.trustedExts) ? s.trustedExts.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+  const trusted = readTrustedExts(ctx);
   const norm = extId.toLowerCase();
   return trusted.some((t) => t.toLowerCase() === norm);
 }

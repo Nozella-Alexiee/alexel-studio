@@ -4,6 +4,8 @@
 
 import { AlertTriangle, ArrowLeft, ArrowRight, Bug, Camera, ExternalLink, Globe, Loader2, MousePointerClick, RotateCw, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { insertIntoComposer } from "../claude/claude";
+import { focusComposer } from "../claude/Composer";
 import { IconButton } from "../components/ui";
 import { api, errMsg, openExternal } from "../lib/ipc";
 import { setLayout, toast } from "../state/store";
@@ -108,7 +110,6 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
   };
   const sendToAi = async () => {
     setLayout({ right: true, rightView: "claude" });
-    const [{ insertIntoComposer }, { focusComposer }] = await Promise.all([import("../claude/claude"), import("../claude/Composer")]);
     insertIntoComposer("@browser ");
     requestAnimationFrame(() => focusComposer());
   };

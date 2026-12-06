@@ -2,12 +2,12 @@
 // ke renderer (dan jawabannya), serta panggilan dari renderer ke host.
 
 import { createHash } from "node:crypto";
-import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
 import { getSecret, setSecret } from "../secrets";
-import { childEnv, killTree, type Ctx } from "../util";
+import { isTrustedExtension, type Ctx } from "../util";
+import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
 import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml, webviewSessionSecret } from "./webviews";
@@ -88,7 +88,7 @@ export const stopExtHost = (winId?: number) => {
 };
 
 export class ExtHostManager {
-  private child: ChildProcess | null = null;
+  private child: IpcWorkerHandle | null = null;
   private rpc: Rpc | null = null;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private seq = 0;
@@ -120,23 +120,32 @@ export class ExtHostManager {
 
   private async doStart(o: HostStart): Promise<{ count: number }> {
     await this.stop();
-    const exts = runnableExtensions(this.ctx, o.trusted, o.disabled);
+    const hasDiskSettings = !!this.ctx.userData && fs.existsSync(path.join(this.ctx.userData, "settings.json"));
+    const trusted = hasDiskSettings ? o.trusted.filter((id) => isTrustedExtension(this.ctx, id)) : o.trusted;
+    const exts = runnableExtensions(this.ctx, trusted, o.disabled);
     if (!exts.length) return { count: 0 };
     if (!fs.existsSync(this.script)) throw new Error("Extension host tidak ditemukan di build ini.");
     this.stopping = false;
-    const child = fork(this.script, [], { env: childEnv({ ELECTRON_RUN_AS_NODE: "1", NOZEL_WEBVIEW_SECRET: webviewSessionSecret(), ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}), ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}), ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}) }), // "advanced" = structured clone: pesan webview boleh berisi ArrayBuffer/typed array (mis. Cap'n Proto di Codex).
-      serialization: "advanced", stdio: ["ignore", "pipe", "pipe", "ipc"], cwd: o.root && fs.existsSync(o.root) ? o.root : undefined, windowsHide: true,
-      // POSIX: grup proses sendiri supaya server bahasa/CLI yang dijalankan ekstensi ikut berhenti bersama host.
-      detached: process.platform !== "win32" });
+    const child = forkIpcWorker(this.script, [], {
+      env: {
+        NOZEL_WEBVIEW_SECRET: webviewSessionSecret(),
+        ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}),
+        ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}),
+        ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}),
+      },
+      cwd: o.root && fs.existsSync(o.root) ? o.root : undefined,
+      serviceName: "Alexel Extension Host",
+    });
     this.child = child;
     // Gagal fork, atau send() setelah kanal IPC putus: tanpa listener, event "error" menjatuhkan main process.
-    child.on("error", (e) => this.ctx.emit("exthost-event", { e: "ui/output", p: { channel: "Extension Host", text: `${e.message}\n` } }));
+    child.onError((e) => this.ctx.emit("exthost-event", { e: "ui/output", p: { channel: "Extension Host", text: `${e.message}\n` } }));
     const rpc = new Rpc((m) => child.send(m));
     this.rpc = rpc;
     rpc.fallback = (m, p) => this.toUi(m, p);
     let ready!: () => void;
     const readyP = new Promise<void>((r) => (ready = r));
-    child.on("message", (m: Msg) => {
+    child.onMessage((raw) => {
+      const m = raw as Msg;
       if (m.t === "evt") {
         if (m.m === "ready") return ready();
         if (m.m === "ui/webview") {
@@ -166,7 +175,7 @@ export class ExtHostManager {
       errBuf = (errBuf + d.toString("utf8")).slice(-4000);
       this.ctx.emit("exthost-event", { e: "ui/output", p: { channel: "Extension Host", text: d.toString("utf8") } });
     });
-    child.on("exit", (code) => {
+    child.onExit((code) => {
       rpc.failAll("Extension host berhenti");
       // Host lama bisa baru keluar setelah host pengganti dimulai: jangan sentuh milik host baru.
       if (this.child !== child) return;
@@ -204,43 +213,18 @@ export class ExtHostManager {
     } catch {
       /* langsung dimatikan */
     }
-    // Seluruh grup proses (POSIX): kirim SIGTERM, tunggu grace timeout, lalu eskalasi SIGKILL bila belum berhenti.
-    if (process.platform !== "win32" && child.pid) {
-      const pid = child.pid;
-      const waitExit =
-        child.exitCode !== null || child.signalCode !== null
-          ? Promise.resolve(true)
-          : new Promise<boolean>((res) => {
-              const t = setTimeout(() => {
-                child.off("exit", done);
-                child.off("close", done);
-                res(false);
-              }, 2000);
-              const done = () => {
-                clearTimeout(t);
-                res(true);
-              };
-              child.once("exit", done);
-              child.once("close", done);
+    const waitExit =
+      child.exitCode !== null || child.killed
+        ? Promise.resolve(true)
+        : new Promise<boolean>((res) => {
+            const t = setTimeout(() => res(false), 1500);
+            child.onceExit(() => {
+              clearTimeout(t);
+              res(true);
             });
-      try {
-        process.kill(-pid, "SIGTERM");
-      } catch {
-        /* grup sudah tidak ada */
-        return;
-      }
-      const exited = await waitExit;
-      if (!exited) {
-        try {
-          process.kill(-pid, "SIGKILL");
-        } catch {
-          /* grup sudah mati */
-        }
-        killTree(child);
-      }
-      return;
-    }
-    killTree(child);
+          });
+    child.kill();
+    await waitExit;
   }
 
   call(m: string, p?: unknown): Promise<unknown> {

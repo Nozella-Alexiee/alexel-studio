@@ -1,8 +1,8 @@
 // JSON-RPC per baris (newline-delimited) di stdin/stdout sebuah proses agen.
 // Dipakai Codex app-server dan agen ACP.
 
-import type { ChildProcess } from "node:child_process";
 import readline from "node:readline";
+import type { StdioProcessLike } from "../worker";
 
 type Id = number | string;
 
@@ -18,7 +18,7 @@ export class LineRpc {
   closed = false;
 
   constructor(
-    private child: ChildProcess,
+    private child: StdioProcessLike,
     private h: RpcHandlers,
     /** ACP memakai "jsonrpc": "2.0"; Codex tidak memerlukannya. */
     private jsonrpc = false

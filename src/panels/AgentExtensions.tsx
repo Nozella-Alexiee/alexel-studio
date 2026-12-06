@@ -3,6 +3,8 @@
 
 import { CheckCircle2, Download, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import * as A from "../app/actions";
+import { runInTerminal } from "../app/run";
 import { AGENTS, agentInfo, type AgentId } from "../agents/registry";
 import { detectAgent, selectAgent } from "../claude/claude";
 import { ActiveAgentIcon, AgentIcon } from "../components/AgentIcon";
@@ -27,7 +29,6 @@ export async function installAgent(agent: AgentId) {
   const info = agentInfo(agent);
   if (agent === "codex" && isWindows) {
     toast(tl("Codex untuk Windows belum ada di Open VSX. Pasang lewat terminal: npm install -g @openai/codex"), "info");
-    const { runInTerminal } = await import("../app/run");
     await runInTerminal("npm install -g @openai/codex", tl("Pasang {name}", { name: "Codex" }));
     return;
   }
@@ -105,7 +106,7 @@ function AgentCard({ id }: { id: AgentId }) {
             <Download size={12} /> {tl("Pasang")}
           </button>
         ) : (
-          <button className="btn btn-sm" onClick={() => void import("../app/actions").then((m) => m.openSettings(undefined, "agents"))}>
+          <button className="btn btn-sm" onClick={() => A.openSettings(undefined, "agents")}>
             {tl("Atur")}
           </button>
         )}

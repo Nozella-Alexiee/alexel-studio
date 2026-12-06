@@ -1,7 +1,7 @@
 // Bagian murni dari pembaruan dalam aplikasi: baca feed `latest*.yml` buatan electron-builder dan
 // pilih berkas pemasang yang cocok dengan OS/arsitektur. Terpisah dari updater.ts supaya bisa diuji.
 
-import { verify } from "node:crypto";
+import { createHash, verify } from "node:crypto";
 
 export interface FeedFile {
   url: string;
@@ -98,4 +98,16 @@ export function verifyFeedSignature(rawFeed: string, signatureBase64: string, pu
   } catch {
     return false;
   }
+}
+
+export const updatePubKey = () => process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
+
+/** Status verifikasi tanda tangan pembaruan (SHA-512 selalu aktif, Ed25519 bila kunci publik diset). */
+export function updaterSecurityStatus(): { sha512: boolean; ed25519Configured: boolean; pubKeyFingerprint: string | null } {
+  const pubKey = updatePubKey();
+  return {
+    sha512: true,
+    ed25519Configured: !!pubKey,
+    pubKeyFingerprint: pubKey ? createHash("sha256").update(pubKey).digest("hex").slice(0, 16) : null,
+  };
 }

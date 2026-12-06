@@ -2,6 +2,8 @@ import { Columns2, Loader2, Play, Plus, RotateCw, Sparkles, Square, Trash2, X, T
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useRef, useState } from "react";
 import { openShell } from "../app/run";
+import { agentOnceCall } from "../claude/agentIpc";
+import { agentNow, ensureConsent, explainTerminal, useAgentSessions } from "../claude/claude";
 import { Empty, IconButton } from "../components/ui";
 import { errMsg, isMac, platform } from "../lib/ipc";
 import { getState, setState, toast, useStore } from "../state/store";
@@ -103,10 +105,6 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
     const runId = `term-ai-${Date.now().toString(36)}`;
     runIdRef.current = runId;
     try {
-      const [{ agentNow, ensureConsent, useAgentSessions }, { agentOnceCall }] = await Promise.all([
-        import("../claude/claude"),
-        import("../claude/agentIpc"),
-      ]);
       if (!(await ensureConsent())) {
         setAiBusy(false);
         runIdRef.current = null;
@@ -216,7 +214,7 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
                   <Square size={12} />
                 </IconButton>
               )}
-              <IconButton label={tl("Minta agen AI menjelaskan output ini")} onClick={() => void import("../claude/claude").then((m) => m.explainTerminal(sess.key))}>
+              <IconButton label={tl("Minta agen AI menjelaskan output ini")} onClick={() => void explainTerminal(sess.key)}>
                 <ActiveAgentIcon size={15} />
               </IconButton>
               <IconButton label={tl("Bersihkan")} onClick={() => T.clearTerminal(sess.key)}>
@@ -302,7 +300,7 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
             style={{ borderRadius: 999, gap: 5 }}
             onClick={() => {
               setDismissedFp((cur) => ({ ...cur, [sess.key]: errorFp! }));
-              void import("../claude/claude").then((m) => m.explainTerminal(sess.key));
+              void explainTerminal(sess.key);
             }}
           >
             <Sparkles size={12} aria-hidden /> {tl("Perbaiki Error dengan AI")}

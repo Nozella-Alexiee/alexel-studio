@@ -2,6 +2,8 @@
 // alur DAP (initialize → launch → breakpoint → configurationDone), berhenti/step/lanjut,
 // variabel, watch, debug console, dan sesi anak (js-debug startDebugging).
 
+import * as A from "../app/actions";
+import { runInTerminal } from "../app/run";
 import * as docs from "../editor/documents";
 import { api, errMsg, isWindows } from "../lib/ipc";
 import { basename, dirname, isInside, join, relative } from "../lib/paths";
@@ -97,7 +99,7 @@ export async function launchJsonConfigs(report = false): Promise<LaunchConfig[]>
   const warn = (msg: string) => {
     if (!report) return;
     consoleLine("err", `launch.json: ${msg}`);
-    toast(`launch.json: ${msg}`, "error", { label: tl("Buka launch.json"), run: () => void import("../app/actions").then((m) => m.openLaunchJson()) });
+    toast(`launch.json: ${msg}`, "error", { label: tl("Buka launch.json"), run: () => void A.openLaunchJson() });
   };
   let j: { configurations?: LaunchConfig[] };
   try {
@@ -159,7 +161,6 @@ async function ensureAdapter(kind: Kind): Promise<boolean> {
   }
   const what = kind === "python" ? "debugpy" : kind === "go" ? "Delve (dlv)" : "lldb-dap";
   if (st.install && (await confirmDialog(tl("{name} belum terpasang", { name: what }), `${tl("Pasang lewat terminal dengan perintah:")}\n${st.install}`, tl("Buka terminal")))) {
-    const { runInTerminal } = await import("../app/run");
     await runInTerminal(st.install, tl("Pasang {name}", { name: what }));
   }
   return false;
@@ -280,7 +281,6 @@ function wire(c: DapClient, isRoot: boolean) {
   };
   c.onReverse = async (command, args) => {
     if (command === "runInTerminal") {
-      const { runInTerminal } = await import("../app/run");
       const q = (a: string) => (isWindows ? `'${a.replace(/'/g, "''")}'` : `'${a.replace(/'/g, "'\\''")}'`);
       const argv = (args.args ?? []) as string[];
       // cwd dan env dari adapter (js-debug `console: integratedTerminal`) ikut diteruskan ke proses.
@@ -324,8 +324,7 @@ export async function selectFrame(f: Frame) {
   if (!c) return;
   setDbg({ frameId: f.id, stoppedAt: f.path ? { path: f.path, line: f.line } : null });
   if (f.path) {
-    const { openFile } = await import("../app/actions");
-    await openFile(f.path, { line: f.line, col: f.col });
+    await A.openFile(f.path, { line: f.line, col: f.col });
     showDebugLine(f.path, f.line);
   }
   const sc = await c.request<{ scopes?: { name: string; variablesReference: number; expensive?: boolean }[] }>("scopes", { frameId: f.id }).catch(() => ({ scopes: [] }));

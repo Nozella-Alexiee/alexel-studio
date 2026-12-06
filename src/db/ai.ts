@@ -3,6 +3,7 @@
 // selalu ditampilkan dulu, tidak pernah dijalankan otomatis.
 
 import type { DbKind } from "../../electron/db/types";
+import { agentNow, ensureConsent } from "../claude/claude";
 import { api, errMsg } from "../lib/ipc";
 import { ask, getState, toast } from "../state/store";
 import { tl } from "../i18n";
@@ -31,7 +32,6 @@ export function cancelAi() {
 }
 
 async function runAgent(prompt: string, title: string): Promise<string | null> {
-  const { ensureConsent, agentNow } = await import("../claude/claude");
   if (!(await ensureConsent())) return null;
   if (getState().settings.claudeConfirm && !(await ask({ kind: "confirm", title, message: tl("Teks berikut dikirim ke agen AI (skema saja, tanpa data)."), detail: prompt, okLabel: tl("Kirim") }))) return null;
   const runId = `db-${Date.now().toString(36)}`;

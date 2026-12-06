@@ -2,6 +2,7 @@ import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GitBranc
 import React, { useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import * as G from "../app/gitOps";
+import { activeSessionTab, agentNow, ensureConsent, useAgentSessions } from "../claude/claude";
 import { layoutGraph, type GraphRow } from "../lib/gitGraph";
 import { openCommit } from "./CommitView";
 import { refreshHeads } from "../editor/documents";
@@ -123,7 +124,6 @@ export default function GitPanel() {
       setWriting(null);
       return;
     }
-    const { ensureConsent, agentNow, activeSessionTab, useAgentSessions } = await import("../claude/claude");
     if (!(await ensureConsent())) return;
     const C = await import("../app/commitMessage");
     const runId = `commit-${Date.now().toString(36)}`;

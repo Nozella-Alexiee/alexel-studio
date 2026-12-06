@@ -1,10 +1,8 @@
 name: Halaman unduh
 
-# Menerbitkan folder site/ ke GitHub Pages setiap kali isinya berubah di main (bisa juga manual).
+# Netlify (netlify.toml -> https://alexel-studio.netlify.app/) adalah deploy otomatis utama untuk folder site/.
+# Workflow GitHub Pages ini dipertahankan hanya sebagai fallback manual (workflow_dispatch) agar tidak memicu kegagalan deploy di push main.
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

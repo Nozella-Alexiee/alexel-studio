@@ -22,6 +22,8 @@ export const entries = [
   { entryPoints: ["electron/exthost/host.ts"], outfile: "dist-electron/exthost.cjs" },
   // Pengekstrak vsix besar (proses anak).
   { entryPoints: ["electron/extractor.ts"], outfile: "dist-electron/extractor.cjs" },
+  // Jembatan stdio untuk worker Node berbasis --stdio di utilityProcess.
+  { entryPoints: ["electron/stdioWorker.ts"], outfile: "dist-electron/stdioWorker.cjs" },
 ];
 
 export async function buildAll() {

@@ -9,6 +9,9 @@ export { normalizeKeys, prettyKeys };
 import { getState, setState, activeTab, setLayout, toast } from "../state/store";
 import * as A from "./actions";
 import * as E from "./editorCommands";
+import * as claudeMod from "../claude/claude";
+import { fixAtCursor } from "../editor/fixWithAi";
+import { openInline } from "../editor/inlineClaude";
 import { isDebugging } from "../debug/state";
 import { openAgentInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
 import { tl } from "../i18n";
@@ -39,7 +42,6 @@ export function openPalette(initial = "") {
   setState({ palette: { open: true, initial } });
 }
 
-const claude = () => import("../claude/claude");
 const dbgm = () => import("../debug/debug");
 const debugging = () => isDebugging();
 
@@ -171,13 +173,14 @@ export const COMMANDS: Command[] = [
   { id: "askClaude", label: tl("Agen AI: buka & fokus"), group: tl("Agen AI"), keys: isMac ? "Mod+Escape" : "Ctrl+Alt+I", run: focusClaude }, // Ctrl+Esc membuka menu Start di Windows
   { id: "askClaude2", label: tl("Tanya agen AI"), group: tl("Agen AI"), keys: "Mod+L", run: focusClaude, hidden: true },
   { id: "claudeHistory", label: tl("Agen AI: riwayat percakapan"), group: tl("Agen AI"), run: () => { focusClaude(); setState({ chatHistoryOpen: true }); } },
-  { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => void claude().then((m) => m.cycleClaudeMode()) },
-  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+.", run: () => import("../editor/fixWithAi").then((m) => m.fixAtCursor()), when: hasText },
-  { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => void claude().then((m) => m.explainSelection()), when: hasText },
+  { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => claudeMod.cycleClaudeMode() },
+  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+.", run: () => fixAtCursor(), when: hasText },
+  { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => claudeMod.explainSelection(), when: hasText },
   { id: "claudeTerm", label: tl("Agen AI di terminal"), group: tl("Agen AI"), run: () => openAgentInteractive() },
-  { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => void claude().then((m) => m.newConversation()) },
+  { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => claudeMod.newConversation() },
 
   { id: "settings", label: tl("Pengaturan"), group: tl("Umum"), keys: "Mod+,", run: () => A.openSettings() },
+  { id: "securityCenter", label: tl("Pusat Keamanan & Kepercayaan"), group: tl("Umum"), run: () => A.openSecurityCenter() },
   { id: "cycleDesign", label: tl("Ganti ke desain berikutnya"), group: tl("Desain"), keys: isMac ? "Ctrl+Mod+T" : undefined, run: A.cycleDesign }, // Ctrl+Alt+T membuka terminal di GNOME
   ...DESIGNS.map((d) => ({ id: `design:${d.id}`, label: `Desain: ${d.name}`, group: tl("Desain"), run: () => A.setDesign(d.id) })),
   { id: "resetLayout", label: tl("Kembalikan tata letak desain ini"), group: tl("Desain"), run: A.resetLayout },
@@ -277,7 +280,7 @@ export function handleGlobalKey(e: KeyboardEvent) {
   if (document.querySelector(".kbd.is-recording")) return;
   if (!(e.metaKey || e.ctrlKey || e.altKey || /^F\d{1,2}$/.test(e.key))) return;
   const s = getState();
-  if (s.dialog || s.compare || s.snapshotOpen) return; // dialog menangani tombolnya sendiri
+  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen) return; // dialog menangani tombolnya sendiri
   const combo = comboOf(e);
   const el = e.target as HTMLElement | null;
   const inTerminal = !!el?.closest?.(".xterm");
@@ -330,7 +333,6 @@ export function runCommandSafely(cmd: Pick<Command, "id" | "label" | "run">) {
 export async function openInlineClaude() {
   const v = docs.viewOf(getState().focusedGroup);
   if (!v) return;
-  const { openInline } = await import("../editor/inlineClaude");
   openInline(v);
 }
 

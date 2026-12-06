@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { app, shell } from "electron";
-import { feedName, parseFeed, pickInstaller, safeName, verifyFeedSignature, type UpdateKind } from "./updateFeed";
+import { feedName, parseFeed, pickInstaller, safeName, updatePubKey, updaterSecurityStatus, verifyFeedSignature, type UpdateKind } from "./updateFeed";
 import { newerThan, repoSlug } from "./update";
 import type { Ctx } from "./util";
 
@@ -58,7 +58,7 @@ async function latestRelease(repo: string): Promise<{ tag: string; url: string; 
   return { tag: j.tag_name, url: j.html_url, assets: (j.assets ?? []).map((a) => ({ name: a.name, url: a.browser_download_url })) };
 }
 
-const updatePubKey = () => process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
+export { updaterSecurityStatus };
 
 /** Unduh feed latest*.yml: wajib HTTP 200 (halaman galat 404/HTML jangan dianggap feed kosong). */
 async function fetchFeed(url: string, sigUrl?: string) {

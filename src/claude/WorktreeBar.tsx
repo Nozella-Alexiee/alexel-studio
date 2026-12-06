@@ -1,6 +1,6 @@
 import { ArrowLeftRight, Check, Eye, FileDiff, GitBranch, GitMerge, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import { openFile } from "../app/actions";
+import { openFile, refreshGit } from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
@@ -65,10 +65,10 @@ export function WorktreeBar({ tabKey, worktree, running }: { tabKey: string; wor
         setMerged(true);
         setDiff(null);
         toast(tl("Worktree {branch} berhasil digabungkan.", { branch: worktree.branch }), "success");
-        void import("../app/actions").then((m) => (m as { refreshGit?: () => Promise<void> }).refreshGit?.()).catch(() => {});
+        void refreshGit().catch(() => {});
       } else if (r.conflicts) {
         toast(tl("Merge memiliki konflik. Selesaikan konflik di editor atau panel Git."), "error");
-        void import("../app/actions").then((m) => (m as { refreshGit?: () => Promise<void> }).refreshGit?.()).catch(() => {});
+        void refreshGit().catch(() => {});
       }
     } catch (e) {
       toast(errMsg(e), "error");

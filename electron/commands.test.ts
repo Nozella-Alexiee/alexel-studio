@@ -195,7 +195,7 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     cmds.mcp_call_tool({ serverId: "s1", toolName: "ping", args: { a: 1 }, cwd: "/ws" }, win2);
     expect(mocks.agents.loadMcpServers).toHaveBeenCalledWith(ctx2, "/ws");
     expect(mocks.agents.saveGlobalMcpServers).toHaveBeenCalledWith(ctx2, [{ id: "s1" }]);
-    expect(mocks.agents.saveProjectMcpServers).toHaveBeenCalledWith("/ws", [{ id: "s2" }]);
+    expect(mocks.agents.saveProjectMcpServers).toHaveBeenCalledWith("/ws", [{ id: "s2" }], ctx2);
     expect(mocks.agents.probeMcpServer).toHaveBeenCalledWith({ id: "s1" }, "/ws");
     expect(mocks.agents.listAllMcpTools).toHaveBeenCalledWith(ctx2, "/ws");
     expect(mocks.agents.callMcpTool).toHaveBeenCalledWith(ctx2, "s1", "ping", { a: 1 }, "/ws");

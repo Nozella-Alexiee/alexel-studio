@@ -10,6 +10,7 @@ import { api } from "../lib/ipc";
 import { CHIPS, checkUpdates, fmtDl, lookupExtensions, searchExtensions, type Chip, type Result, type SortBy, type Update } from "../extensions/market";
 import { cmpVersion, useExtensions, type InstalledExt } from "../extensions/registry";
 import { errMsg, isNative } from "../lib/ipc";
+import { afterFirstPaint } from "../lib/idle";
 import { toast, useStore } from "../state/store";
 import { AgentExtensions } from "./AgentExtensions";
 import { CompatBadge, useCompat } from "./CompatBadge";
@@ -306,18 +307,21 @@ export default function ExtensionsPanel() {
     return () => clearTimeout(t);
   }, [query, chip.category, sortBy, home, view]);
 
-  // Pembaruan: cek saat tab Terpasang dibuka (paling sering tiap 10 menit).
+  // Pembaruan: cek setelah first paint saat tab Terpasang dibuka (paling sering tiap 10 menit).
   useEffect(() => {
     if (!isNative || view !== "installed" || Date.now() - lastUpdateCheck < 10 * 60_000) return;
-    lastUpdateCheck = Date.now();
-    checkUpdates()
-      .then((u) => {
-        lastUpdates = u;
-        setUpdates(u);
-      })
-      .catch(() => {
-        lastUpdateCheck = 0;
-      });
+    return afterFirstPaint(() => {
+      if (Date.now() - lastUpdateCheck < 10 * 60_000) return;
+      lastUpdateCheck = Date.now();
+      checkUpdates()
+        .then((u) => {
+          lastUpdates = u;
+          setUpdates(u);
+        })
+        .catch(() => {
+          lastUpdateCheck = 0;
+        });
+    }, 2000);
   }, [view]);
 
   if (!isNative) return <Empty icon={<Puzzle size={24} />} title={tl("Ekstensi")}>{tl("Pasang tema & snippet dari Open VSX di aplikasi desktop Alexel Studio.")}</Empty>;

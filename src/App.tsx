@@ -2,6 +2,8 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import * as A from "./app/actions";
 import { handleGlobalKey } from "./app/commands";
+import * as docs from "./editor/documents";
+import { loadExtensions } from "./extensions/registry";
 import { restoreAll, whenRestored } from "./app/persist";
 import { detectAgent, detectClaude } from "./claude/claude";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -9,9 +11,9 @@ import { designById } from "./design/designs";
 import { ContextMenuHost, DialogHost, Toasts } from "./components/Overlays";
 import { TourHost } from "./components/Tour";
 import { api, call, cancelWindowClose, confirmWindowClose, isDemo, on, pathForFile } from "./lib/ipc";
+import { afterFirstPaint, markFirstPaint } from "./lib/idle";
 import { CommandPalette } from "./panels/CommandPalette";
 import { QuickPickHost } from "./panels/QuickPick";
-import { IdeDiffHost } from "./panels/IdeDiff";
 import { ask, getState, isSaver, setState, useStore } from "./state/store";
 import { tl } from "./i18n";
 
@@ -22,18 +24,26 @@ const StudioShell = lazy(() => import("./shells/StudioShell"));
 const CommitViewHost = lazy(() => import("./panels/CommitView").then((m) => ({ default: m.CommitViewHost })));
 const CompareModal = lazy(() => import("./panels/compare").then((m) => ({ default: m.CompareModal })));
 const SnapshotDialog = lazy(() => import("./panels/SnapshotDialog").then((m) => ({ default: m.SnapshotDialog })));
+const SecurityCenter = lazy(() => import("./panels/SecurityCenter").then((m) => ({ default: m.SecurityCenter })));
+const IdeDiffHost = lazy(() => import("./panels/IdeDiff").then((m) => ({ default: m.IdeDiffHost })));
 
 let booted = false;
 
 function useBackgroundTasks() {
   useEffect(() => {
+    const cancelPaint = afterFirstPaint(() => {
+      markFirstPaint();
+    }, 500);
     // StrictMode menjalankan effect dua kali di dev; pemulihan sesi cukup sekali.
     if (!booted) {
       booted = true;
       void restoreAll().then(() => {
-        void import("./extensions/registry").then((m) => m.loadExtensions()).then(() => import("./exthost/boot")).then((b) => b.bootExtHost());
-        void import("./ide/ide").then((m) => m.bootIde());
-        void detectAgent(getState().settings.agent);
+        afterFirstPaint(() => {
+          void loadExtensions().then(() => import("./exthost/boot")).then((b) => b.bootExtHost());
+          void import("./ide/ide").then((m) => m.bootIde());
+          void detectAgent(getState().settings.agent);
+          if (getState().settings.agent !== "claude") void detectClaude();
+        }, 1200);
         // Cek pembaruan sekali sehari (bisa dimatikan di Pengaturan).
         try {
           const last = Number(localStorage.getItem("as.updateChecked") || 0);
@@ -44,15 +54,7 @@ function useBackgroundTasks() {
         } catch {
           /* localStorage tidak tersedia */
         }
-        if (getState().settings.agent !== "claude") void detectClaude();
       });
-      // Muat semua shell di latar supaya ganti desain pertama kali tidak berkedip.
-      setTimeout(() => {
-        void import("./shells/AuroraShell");
-        void import("./shells/ZenShell");
-        void import("./shells/ControlShell");
-        void import("./shells/StudioShell");
-      }, 1500);
     }
 
     window.addEventListener("keydown", handleGlobalKey, true);
@@ -90,17 +92,19 @@ function useBackgroundTasks() {
       const saver = isSaver();
       document.documentElement.dataset.power = saver ? "saver" : "normal";
       if (saver !== prevSaver) {
-        void import("./editor/documents").then((d) => d.applyEditorSettings());
+        docs.applyEditorSettings();
         const root = getState().root;
         if (root) void api.watch(root, saver ? 1500 : 300, getState().extraRoots).catch(() => {});
       }
       powerTimer = window.setTimeout(pollPower, saver ? 120_000 : 60_000);
     };
-    void pollPower();
+    const cancelPower = afterFirstPaint(() => {
+      void pollPower();
+    }, 1000);
     // Simpan otomatis "saat pindah": tab lain dibuka atau jendela kehilangan fokus.
     const saveDirty = (only?: string | null) => {
       if (getState().settings.autoSave !== "focus") return;
-      for (const t of Object.values(getState().tabs)) if (t.dirty && t.kind === "text" && (!only || t.id === only)) void import("./editor/documents").then((d) => d.saveDocument(t.id, { quiet: true }));
+      for (const t of Object.values(getState().tabs)) if (t.dirty && t.kind === "text" && (!only || t.id === only)) void docs.saveDocument(t.id, { quiet: true });
     };
     const onBlur = () => saveDirty();
     window.addEventListener("blur", onBlur);
@@ -172,6 +176,8 @@ function useBackgroundTasks() {
     };
 
     return () => {
+      cancelPaint();
+      cancelPower();
       window.removeEventListener("keydown", handleGlobalKey, true);
       window.removeEventListener("contextmenu", onCtx);
       window.removeEventListener("blur", onBlur);
@@ -189,6 +195,8 @@ export default function App() {
   const design = useStore((s) => s.settings.design);
   const compare = useStore((s) => !!s.compare);
   const snapshot = useStore((s) => s.snapshotOpen);
+  const securityCenter = useStore((s) => s.securityCenterOpen);
+  const ideDiff = useStore((s) => !!s.ideDiff);
   const shell = designById(design).shell;
   const Shell = shell === "studio" ? StudioShell : shell === "zen" ? ZenShell : shell === "control" ? ControlShell : AuroraShell;
   const [demoDismissed, setDemoDismissed] = useState(false);
@@ -218,15 +226,16 @@ export default function App() {
       )}
       <CommandPalette />
       <QuickPickHost />
-      <IdeDiffHost />
       <DialogHost />
       <ContextMenuHost />
       <Toasts />
       <TourHost />
       <Suspense fallback={null}>
+        {ideDiff && <IdeDiffHost />}
         {compare && <CompareModal />}
         <CommitViewHost />
         {snapshot && <SnapshotDialog />}
+        {securityCenter && <SecurityCenter />}
       </Suspense>
     </>
   );

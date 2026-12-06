@@ -30,6 +30,7 @@ import * as preview from "./preview";
 import * as pty from "./pty";
 import * as runner from "./runner";
 import * as S from "./search";
+import { clearSecurityAudit, getSecurityStatus, recordSecurityAudit, type SecurityAuditInput } from "./security";
 import * as store from "./store";
 import { discoverProjects } from "./projects";
 import * as sys from "./system";
@@ -229,7 +230,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     // MCP Servers & Project Rules
     mcp_list: (a, w) => agents.loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
     mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
-    mcp_save_project: (a) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : []),
+    mcp_save_project: (a, w) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
     mcp_probe: (a) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null),
     mcp_tools: (a, w) => agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
     mcp_call_tool: (a, w) =>
@@ -495,6 +496,19 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     update_prepare: (_a, w) => updatePrepare(ctxOf(w)),
     update_apply: () => updateApply(),
     app_repo: () => repoSlug(),
+    security_status: (a, w) => getSecurityStatus(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    security_audit_record: (a, w) =>
+      recordSecurityAudit(ctxOf(w), {
+        category: String(a.category ?? "trust") as SecurityAuditInput["category"],
+        action: String(a.action ?? ""),
+        target: String(a.target ?? ""),
+        decision: String(a.decision ?? "info") as SecurityAuditInput["decision"],
+        detail: typeof a.detail === "string" ? a.detail : undefined,
+      }),
+    security_audit_clear: (_a, w) => {
+      clearSecurityAudit(ctxOf(w));
+      return null;
+    },
     app_info: () => ({ version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, arch: process.arch, osBuild: process.platform === "win32" ? os.release().split(".")[2] : undefined, home: os.homedir() }),
     /** Aksi jendela untuk menu bar di dalam jendela (Windows/Linux). */
     window_action: (a, win) => {

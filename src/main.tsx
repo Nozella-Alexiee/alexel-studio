@@ -1,8 +1,11 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import * as actions from "./app/actions";
 import { applyDesign, cachedDesign } from "./design/designs";
+import * as docs from "./editor/documents";
 import { platform } from "./lib/ipc";
+import * as store from "./state/store";
 import "@fontsource-variable/nunito";
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/space-grotesk";
@@ -18,8 +21,8 @@ import "./styles/penguin.css";
 
 // Handle debug untuk pengujian di mode dev saja (tidak ikut build produksi).
 if (import.meta.env.DEV) {
-  void Promise.all([import("./editor/documents"), import("./app/actions"), import("./state/store"), import("@codemirror/lsp-client"), import("@codemirror/autocomplete"), import("./terminal/terminals")]).then(
-    ([docs, actions, store, lspClient, autocomplete, terminals]) => {
+  void Promise.all([import("@codemirror/lsp-client"), import("@codemirror/autocomplete"), import("./terminal/terminals")]).then(
+    ([lspClient, autocomplete, terminals]) => {
       (window as unknown as { __nozel: unknown }).__nozel = { docs, actions, store, lspClient, autocomplete, terminals };
     }
   );

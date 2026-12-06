@@ -3,7 +3,7 @@
 
 import { Boxes, Bug, ChevronDown, Database, FlaskConical, ListTree, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
-import { useState, type ReactNode } from "react";
+import { Suspense, lazy, useState, type ReactNode } from "react";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile } from "../app/run";
@@ -15,7 +15,7 @@ import { PreviewToggle } from "../editor/EditorGroup";
 import { IconButton, Kbd } from "../components/ui";
 import { basename, relative } from "../lib/paths";
 import { PanelContent, PanelTabs } from "../panels/BottomPanel";
-import { Outline } from "../panels/OutlinePanel";
+const Outline = lazy(() => import("../panels/OutlinePanel").then((m) => ({ default: m.Outline })));
 import { FileTree } from "../panels/Explorer";
 import { activeTab, isFileTab, setLayout, useStore, type SideView } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
@@ -167,7 +167,9 @@ export default function ZenShell() {
                       <OpenFiles />
                     </Section>
                     <Section title={tl("Ringkasan")}>
-                      <Outline />
+                      <Suspense fallback={null}>
+                        <Outline />
+                      </Suspense>
                     </Section>
                     <Section title={tl("Berkas")} defaultOpen={!!root}>
                       <FileTree />

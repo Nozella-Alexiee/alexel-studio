@@ -18,7 +18,7 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="README.id.md">Bahasa Indonesia</a> ·
-  <a href="https://alexel-studio.vercel.app/">Website</a> ·
+  <a href="https://alexel-studio.netlify.app/">Website</a> ·
   <a href="#download">Download</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="docs/AGENTS.md">Agent Protocols</a>
@@ -223,7 +223,7 @@ alexel-studio/
 ├── electron/       # Electron main process (agents, DAP, LSP, PTY, git, runner)
 ├── public/         # Static public assets
 ├── scripts/        # Build and release helper scripts
-├── site/           # Product website (alexel-studio.vercel.app)
+├── site/           # Product website (alexel-studio.netlify.app)
 ├── src/            # Renderer process (React 18, CodeMirror 6, Zustand)
 ├── package.json
 └── vite.config.ts
