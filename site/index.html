@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alexel Studio — the code editor that works with you</title>
-<meta name="description" content="Free, open source code editor with AI agents you approve, plus a built-in database client, HTTP client, Docker panel, notebooks, browser tab, and Remote SSH.">
-<meta property="og:title" content="Alexel Studio">
-<meta property="og:description" content="AI agents you approve, plus database, API, Docker, notebooks, and a browser — in one light editor.">
+<title>Alexel Studio v3.0.0 — the code editor that works with you</title>
+<meta name="description" content="Free, open source, local-first code editor with AI agents you approve, Worker-Isolated AST + SQLite FTS5, Remote Server v4, CRDT Live Share, database &amp; HTTP clients, Docker, notebooks, and a built-in browser.">
+<meta property="og:title" content="Alexel Studio v3.0.0">
+<meta property="og:description" content="AI agents you approve, Worker-Isolated AST, Remote Server v4, CRDT Live Share, plus database, API, Docker, notebooks, and a browser — in one light editor.">
 <meta property="og:image" content="https://alexel-studio.netlify.app/img/designs/antartika.jpg">
 <meta property="og:url" content="https://alexel-studio.netlify.app/">
 <link rel="canonical" href="https://alexel-studio.netlify.app/">
@@ -32,14 +32,19 @@ button{font:inherit;color:inherit}
 .wrap{max-width:1180px;margin:0 auto;padding:0 20px}
 #snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 main,header,footer{position:relative;z-index:1}
-header{position:sticky;top:0;z-index:20}
+header{position:sticky;top:0;z-index:30}
+
+/* scroll reveal */
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .55s cubic-bezier(.2,.8,.2,1),transform .55s cubic-bezier(.2,.8,.2,1)}
+.reveal.in{opacity:1;transform:none}
 
 /* tombol & stiker */
-.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border:2px solid var(--ink);border-radius:14px;background:var(--paper);font-weight:700;font-size:16px;text-decoration:none;cursor:pointer;box-shadow:var(--shadow);transition:transform .12s,box-shadow .12s,background .3s}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:13px 22px;border:2px solid var(--ink);border-radius:14px;background:var(--paper);font-weight:700;font-size:16px;text-decoration:none;cursor:pointer;box-shadow:var(--shadow);transition:transform .12s,box-shadow .12s,background .3s;white-space:nowrap}
 .btn:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink)}
 .btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--ink)}
 .btn-main{background:var(--accent);color:var(--ink)}
-.btn-sm{padding:8px 14px;font-size:14px;border-radius:11px;box-shadow:var(--shadow-sm)}
+.btn-ice{background:var(--ice);color:var(--ink)}
+.btn-sm{padding:8px 13px;font-size:14px;border-radius:11px;box-shadow:var(--shadow-sm)}
 .btn-sm:hover{box-shadow:3px 3px 0 var(--ink)}
 .btn[hidden]{display:none}
 .sticker{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border:2px solid var(--ink);border-radius:999px;background:var(--paper);font-weight:700;font-size:13px;box-shadow:var(--shadow-sm);transform:rotate(-2deg)}
@@ -51,34 +56,46 @@ header{position:sticky;top:0;z-index:20}
 @keyframes draw{to{stroke-dashoffset:0}}
 
 /* nav */
-nav.top{background:color-mix(in srgb,var(--snow) 88%,transparent);backdrop-filter:saturate(1.3) blur(8px);border-bottom:2px solid transparent;transition:border-color .2s}
+nav.top{background:color-mix(in srgb,var(--snow) 90%,transparent);backdrop-filter:saturate(1.3) blur(10px);border-bottom:2px solid transparent;transition:border-color .2s}
 nav.top.scrolled{border-bottom-color:var(--ink)}
-nav .bar{display:flex;align-items:center;gap:22px;height:68px}
+nav .bar{display:flex;align-items:center;gap:18px;height:68px}
 .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;text-decoration:none;letter-spacing:-.02em;white-space:nowrap}
 .logo svg{width:34px;height:34px}
-nav .links{display:flex;gap:20px;margin-left:12px}
-nav .links a{text-decoration:none;font-weight:500;color:var(--ink2)}
+nav .links{display:flex;gap:18px;margin-left:10px}
+nav .links a{text-decoration:none;font-weight:600;font-size:15px;color:var(--ink2);transition:color .15s}
 nav .links a:hover{color:var(--ink)}
-nav .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+nav .right{margin-left:auto;display:flex;align-items:center;gap:9px}
 .lang{display:flex;border:2px solid var(--ink);border-radius:10px;overflow:hidden;font-size:13px;font-weight:700}
 .lang button{border:0;background:var(--paper);padding:6px 10px;cursor:pointer}
 .lang button[aria-pressed=true]{background:var(--ink);color:var(--snow)}
-.icon-link{display:inline-flex;padding:6px}
-@media (max-width:860px){nav .links{display:none}}
-@media (max-width:420px){.icon-link{display:none}nav .bar{gap:10px}.logo{font-size:17px}.logo svg{width:28px;height:28px}.lang button{padding:5px 8px}}
+.icon-link{display:inline-flex;padding:6px;border-radius:9px}
+.icon-link:hover{background:rgba(19,33,61,.08)}
+.nav-founder{display:inline-flex}
+.menu-btn{display:none;align-items:center;justify-content:center;width:38px;height:38px;border:2px solid var(--ink);border-radius:10px;background:var(--paper);box-shadow:var(--shadow-sm);cursor:pointer}
+.menu-btn:active{transform:translate(2px,2px);box-shadow:none}
+.mob-drawer{display:none;border-bottom:2px solid var(--ink);background:var(--paper);padding:14px 20px 18px;box-shadow:0 8px 24px rgba(19,33,61,.12)}
+.mob-drawer.open{display:block;animation:fade .2s}
+.mob-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.mob-links a{padding:10px 12px;border:2px solid var(--ink);border-radius:11px;text-decoration:none;font-weight:700;font-size:14.5px;background:var(--snow);text-align:center}
+.mob-links a:hover{background:var(--ice)}
+.mob-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mob-actions .btn{flex:1}
+@media (max-width:1040px){nav .links{display:none}.menu-btn{display:inline-flex}}
+@media (max-width:640px){.nav-founder{display:none}.icon-link{display:none}}
+@media (max-width:440px){nav .bar{gap:8px}.logo{font-size:17px}.logo svg{width:28px;height:28px}.lang button{padding:5px 8px}.btn-nav-dl{padding:7px 11px;font-size:13px}}
 
 /* hero */
-.hero{padding:48px 0 40px}
+.hero{padding:44px 0 34px}
 .hero .grid{display:grid;grid-template-columns:1.05fr .95fr;gap:36px;align-items:center}
 .hero .grid>*{min-width:0}
 .stage{width:100%}
-h1{font-size:clamp(42px,6.4vw,78px);line-height:.98;letter-spacing:-.035em;font-weight:800;margin:18px 0 20px}
-.lead{font-size:clamp(17px,1.6vw,20px);color:var(--ink2);max-width:34em;margin:0 0 28px}
-.cta-row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
-.cta-note{font-size:14px;color:var(--mute);margin-top:16px}
-.stage{display:flex;flex-direction:column;align-items:center;gap:16px}
-.stage-top{position:relative;width:100%;height:330px}
-.nozi-wrap{position:absolute;left:50%;top:0;width:270px;transform:translateX(-50%);cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;z-index:2}
+h1{font-size:clamp(40px,6.2vw,76px);line-height:.98;letter-spacing:-.035em;font-weight:800;margin:16px 0 18px}
+.lead{font-size:clamp(16.5px,1.55vw,19.5px);color:var(--ink2);max-width:34em;margin:0 0 26px}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.cta-note{font-size:14px;color:var(--mute);margin-top:14px}
+.stage{display:flex;flex-direction:column;align-items:center;gap:14px}
+.stage-top{position:relative;width:100%;height:316px}
+.nozi-wrap{position:absolute;left:50%;top:0;width:262px;transform:translateX(-50%);cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;z-index:2}
 .nozi-wrap svg{width:100%;height:auto;overflow:visible}
 #nozi .body-g{transform-origin:60px 132px;transform-box:view-box}
 #nozi.jump .body-g{animation:jump .7s cubic-bezier(.3,1.6,.5,1)}
@@ -95,20 +112,20 @@ h1{font-size:clamp(42px,6.4vw,78px);line-height:.98;letter-spacing:-.035em;font-
 #nozi.happy .eyes-happy,#nozi.sad .eyes-sad{display:inline}
 #nozi .hat{transition:fill .4s}
 #eyeL,#eyeR{transition:transform .08s linear}
-.floe{position:absolute;left:50%;top:268px;width:420px;max-width:100%;transform:translateX(-50%);animation:bob 5s ease-in-out infinite}
+.floe{position:absolute;left:50%;top:258px;width:410px;max-width:100%;transform:translateX(-50%);animation:bob 5s ease-in-out infinite}
 @keyframes bob{50%{transform:translate(-50%,5px) rotate(.6deg)}}
-.bubble{position:absolute;left:calc(50% + 100px);top:24px;max-width:230px;background:var(--paper);border:2px solid var(--ink);border-radius:16px 16px 16px 4px;padding:10px 14px;font-weight:600;font-size:15px;line-height:1.35;box-shadow:var(--shadow-sm);transform-origin:0 100%;transition:transform .25s cubic-bezier(.3,1.5,.5,1),opacity .2s;z-index:3}
+.bubble{position:absolute;left:calc(50% + 96px);top:20px;max-width:230px;background:var(--paper);border:2px solid var(--ink);border-radius:16px 16px 16px 4px;padding:10px 14px;font-weight:600;font-size:15px;line-height:1.35;box-shadow:var(--shadow-sm);transform-origin:0 100%;transition:transform .25s cubic-bezier(.3,1.5,.5,1),opacity .2s;z-index:3}
 .bubble.hide{transform:scale(.6);opacity:0}
 .agents{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;z-index:3;max-width:540px}
 .agents button{border:2px solid var(--ink);background:var(--paper);border-radius:999px;padding:4px 11px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;gap:6px}
 .agents button i{width:9px;height:9px;border-radius:50%}
 .agents button[aria-pressed=true]{background:var(--ink);color:var(--snow)}
-.diff{width:100%;max-width:520px;overflow:hidden;transform:rotate(-.6deg)}
+.diff{width:100%;max-width:520px;overflow:hidden;transform:rotate(-.5deg)}
 .diff-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:2px solid var(--ink);background:var(--night);color:#d6e2f5;font-size:14px}
 .diff-head b{color:#fff}
 .agent-dot{width:10px;height:10px;border-radius:50%;background:var(--hat,#d97757);flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--hat,#d97757) 30%,transparent)}
 .diff-file{margin-left:auto;font-family:var(--mono);font-size:12px;color:#8aa0c4}
-.diff pre{margin:0;padding:12px 0;font:13px/1.65 var(--mono);background:#0f1a2e;color:#c9d6ee;overflow-x:auto}
+.diff pre{margin:0;padding:12px 0;font:13px/1.65 var(--mono);background:#0f1a2e;color:#c9d6ee;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .diff .ln{display:block;padding:0 14px;white-space:pre}
 .diff .add{background:rgba(31,157,107,.2);color:#b7f0d6}
 .diff .add::before{content:"+ ";color:#4fd59b}
@@ -121,19 +138,44 @@ h1{font-size:clamp(42px,6.4vw,78px);line-height:.98;letter-spacing:-.035em;font-
 .diff-foot{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:2px solid var(--ink);flex-wrap:wrap}
 .diff-foot .msg{font-size:14px;font-weight:600;margin-right:auto;display:flex;align-items:center;gap:8px}
 .allow{background:var(--ok);color:#fff}
-@media (max-width:960px){.hero .grid{grid-template-columns:1fr}}
-@media (max-width:560px){.bubble{left:auto;right:0;top:-6px;max-width:160px;font-size:14px}.nozi-wrap{width:200px}.floe{width:320px;top:200px}.stage-top{height:250px}}
+@media (max-width:960px){.hero{padding:26px 0 24px}.hero .grid{grid-template-columns:1fr;gap:24px}}
+@media (max-width:560px){.hero{padding:18px 0 20px}h1{margin:12px 0 12px}.lead{margin:0 0 18px}.bubble{left:auto;right:0;top:-4px;max-width:165px;font-size:13.5px}.nozi-wrap{width:190px}.floe{width:300px;top:186px}.stage-top{height:232px}.diff{transform:none}.diff pre{font-size:11.5px;line-height:1.55}}
+
+/* stats strip */
+.stats-wrap{padding:10px 0 54px}
+.stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.stat{padding:18px 20px;display:flex;flex-direction:column;gap:4px;transition:transform .16s}
+.stat:hover{transform:translateY(-3px)}
+.stat strong{font-size:clamp(28px,3.2vw,38px);line-height:1;letter-spacing:-.03em;color:var(--ink);display:flex;align-items:baseline;gap:6px}
+.stat strong em{font-style:normal;font-size:13px;font-family:var(--mono);padding:2px 8px;border-radius:999px;background:var(--snow);border:1.5px solid var(--ink);color:var(--ice2)}
+.stat span{font-size:14px;font-weight:600;color:var(--ink2);line-height:1.35}
+@media (max-width:860px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
 
 /* section */
-section{padding:84px 0}
+section{padding:80px 0}
 .kicker{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--ice2);letter-spacing:.04em;text-transform:uppercase}
-h2{font-size:clamp(32px,4.4vw,54px);line-height:1.02;letter-spacing:-.03em;font-weight:800;margin:10px 0 14px}
-.sub{font-size:18px;color:var(--ink2);max-width:40em;margin:0 0 36px}
-.night{background:var(--night);color:#e4ecf8;position:relative;padding:110px 0}
+h2{font-size:clamp(30px,4.2vw,52px);line-height:1.03;letter-spacing:-.03em;font-weight:800;margin:10px 0 14px}
+.sub{font-size:18px;color:var(--ink2);max-width:42em;margin:0 0 32px}
+.night{background:var(--night);color:#e4ecf8;position:relative;padding:106px 0}
 .night .sub{color:#9fb2d1}.night .kicker{color:var(--ice)}
 .night .card{background:var(--night2);border-color:#2b4170;box-shadow:4px 4px 0 #000}
 .wave{position:absolute;left:0;right:0;height:34px;width:100%;color:var(--snow)}
 .wave.top{top:-1px}.wave.bot{bottom:-1px;transform:scaleY(-1)}
+
+/* v3.0.0 6-pillar showcase */
+.v3-sec{padding:32px 0 84px}
+.pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.pillar{padding:22px;display:flex;flex-direction:column;gap:12px;transition:transform .16s,box-shadow .16s;position:relative}
+.pillar:hover{transform:translate(-2px,-3px);box-shadow:6px 7px 0 var(--ink)}
+.pillar-top{display:flex;align-items:center;gap:12px}
+.pillar-ic{width:42px;height:42px;border-radius:12px;border:2px solid var(--ink);display:grid;place-items:center;flex:none;box-shadow:var(--shadow-sm)}
+.pillar-phase{font:600 11.5px var(--mono);color:var(--ice2);text-transform:uppercase;letter-spacing:.04em}
+.pillar h3{margin:2px 0 0;font-size:20px;line-height:1.18;letter-spacing:-.015em}
+.pillar p{margin:0;color:var(--ink2);font-size:15px;line-height:1.5;flex:1}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.tag{font:600 11.5px var(--mono);padding:3px 9px;border-radius:999px;background:var(--snow);border:1.5px solid var(--line);color:var(--ink)}
+@media (max-width:980px){.pillars{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.pillars{grid-template-columns:1fr}}
 
 /* demo alat */
 .tools{display:grid;grid-template-columns:300px minmax(0,1fr);gap:26px;align-items:start}
@@ -189,13 +231,13 @@ table.res tr{animation:row .35s both}
 
 /* screenshot & desain */
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
-.chip{border:2px solid var(--ink);background:var(--paper);border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;cursor:pointer;box-shadow:var(--shadow-sm);display:inline-flex;align-items:center;gap:8px}
+.chip{border:2px solid var(--ink);background:var(--paper);border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;cursor:pointer;box-shadow:var(--shadow-sm);display:inline-flex;align-items:center;gap:8px;transition:transform .1s,background .15s}
 .chip:active{transform:translate(2px,2px);box-shadow:none}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--snow)}
 .chip i{width:14px;height:14px;border-radius:5px;border:1.5px solid var(--ink);display:inline-block}
 .shot-frame{padding:10px}
-.shot-frame img{border-radius:10px;border:2px solid var(--ink);width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;background:#dde8f3;transition:opacity .25s}
-.shot-frame img.swap{opacity:.25}
+.shot-frame img{border-radius:10px;border:2px solid var(--ink);width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;background:#101c33;transition:opacity .18s}
+.shot-frame img.swap{opacity:.65}
 .shot-cap{display:flex;gap:12px;align-items:baseline;padding:12px 6px 2px;flex-wrap:wrap}
 .shot-cap b{font-size:18px}.shot-cap span{color:var(--ink2)}
 
@@ -207,10 +249,36 @@ table.res tr{animation:row .35s both}
 .honest li{display:grid;grid-template-columns:22px 1fr;gap:8px;line-height:1.45}
 .honest li svg{margin-top:3px}
 .honest .meh{background:#fff8ef}
-@media (max-width:860px){.honest{grid-template-columns:1fr}.tools{grid-template-columns:1fr}.tool-list{flex-direction:row;overflow-x:auto;padding:2px 2px 8px}.tool-btn{min-width:210px}}
+@media (max-width:860px){
+  .honest{grid-template-columns:1fr}
+  .tools{grid-template-columns:1fr;gap:18px}
+  .tool-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .tool-btn{padding:10px 11px;gap:10px;border-color:rgba(108,196,255,.16);background:rgba(255,255,255,.03)}
+  .tool-btn .ic{width:32px;height:32px}
+  .tool-btn b{font-size:14.5px}
+  .tool-btn small{display:none}
+  .ct{grid-template-columns:auto 1fr;gap:8px}
+  .ct .port{grid-column:2}
+}
+
+/* about founder */
+.founder-card{display:grid;grid-template-columns:280px minmax(0,1fr);gap:28px;padding:28px;align-items:center;background:linear-gradient(135deg,#fff 0%,#f5faff 100%);overflow:hidden;position:relative}
+.founder-visual{display:flex;flex-direction:column;align-items:center;gap:12px}
+.founder-arch{width:210px;height:220px;border-radius:110px 110px 22px 22px;background:linear-gradient(180deg,#8cd0ff 0%,#6cc4ff 55%,#dbeeff 100%);border:2.5px solid var(--ink);box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:12px 12px 0;position:relative;overflow:hidden}
+.founder-arch svg{width:154px;height:auto;margin-bottom:-6px}
+.founder-origin{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;border:2px solid var(--ink);background:var(--paper);font:700 12.5px var(--mono);box-shadow:var(--shadow-sm)}
+.founder-body{min-width:0}
+.founder-body h3{margin:6px 0 4px;font-size:clamp(26px,3.2vw,34px);line-height:1.1;letter-spacing:-.025em;overflow-wrap:anywhere}
+.founder-role{font:600 14.5px var(--mono);color:var(--ice2);margin:0 0 14px;overflow-wrap:anywhere}
+.founder-story{margin:0 0 18px;color:var(--ink2);font-size:16.5px;line-height:1.6;max-width:46em}
+.founder-facts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
+.founder-facts span{font:600 12.5px var(--mono);padding:4px 10px;border-radius:999px;background:var(--snow);border:1.5px solid var(--ink);color:var(--ink);max-width:100%}
+.founder-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.founder-actions .btn{white-space:normal;text-align:center;max-width:100%}
+@media (max-width:820px){.founder-card{grid-template-columns:minmax(0,1fr);padding:20px;text-align:left}.founder-visual{flex-direction:row;align-items:center;justify-content:flex-start;gap:14px}.founder-arch{width:96px;height:102px;border-radius:52px 52px 14px 14px}.founder-arch svg{width:76px}.founder-actions .btn{width:100%;padding:12px 16px;font-size:15px}}
 
 /* unduh */
-.dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:56px}
+.dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:52px}
 .os{padding:22px;position:relative;transition:transform .2s}
 .os.mine{transform:translateY(-8px) rotate(-.8deg);background:#fff6ea}
 .os h3{margin:0 0 4px;font-size:24px}
@@ -227,7 +295,8 @@ table.res tr{animation:row .35s both}
 .copy{display:flex;align-items:center;gap:8px;margin-top:10px;background:var(--snow);border:1.5px dashed var(--line);border-radius:10px;padding:6px 6px 6px 10px}
 .copy code{font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .copy button{border:1.5px solid var(--ink);background:var(--paper);border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;cursor:pointer}
-.dl-note{margin-top:26px;color:var(--ink2);font-size:15px}
+.dl-note{margin-top:24px;color:var(--ink2);font-size:15px}
+.dl-note code{font-family:var(--mono);font-size:13.5px;background:var(--paper);border:1.5px solid var(--line);border-radius:6px;padding:1px 6px}
 @media (max-width:900px){.dl{grid-template-columns:minmax(0,1fr);gap:34px}.os.mine{transform:none}}
 
 /* FAQ */
@@ -242,15 +311,17 @@ table.res tr{animation:row .35s both}
 /* footer */
 .big-cta{padding:44px;display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;background:var(--accent);transition:background .3s}
 .big-cta h2{margin:0}
+.big-cta-btns{display:flex;gap:12px;flex-wrap:wrap}
 @media (max-width:760px){.big-cta{grid-template-columns:1fr;padding:28px}}
-footer{padding:56px 0 40px;border-top:2px solid var(--ink);background:var(--paper)}
+footer{padding:56px 0 64px;border-top:2px solid var(--ink);background:var(--paper)}
 footer .row{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
 footer .links{display:flex;gap:18px;flex-wrap:wrap;margin-left:auto}
 footer .links a{text-decoration:none;font-weight:600;color:var(--ink2)}
-footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
+footer .links a:hover{color:var(--ink)}
+footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 
 :focus-visible{outline:3px solid var(--ice2);outline-offset:3px;border-radius:6px}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.squig path{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.squig path{stroke-dashoffset:0}.reveal{opacity:1!important;transform:none!important}}
 </style>
 </head>
 <body>
@@ -259,17 +330,19 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <symbol id="nozi-mini" viewBox="0 0 120 140">
-      <ellipse cx="45" cy="128" rx="10" ry="5" fill="#ff9a3c"/><ellipse cx="75" cy="128" rx="10" ry="5" fill="#ff9a3c"/>
-      <ellipse cx="60" cy="78" rx="40" ry="52" fill="#2a4170"/><ellipse cx="60" cy="90" rx="27" ry="37" fill="#f4f8ff"/>
+      <ellipse cx="45" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/><ellipse cx="75" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/>
+      <ellipse cx="60" cy="78" rx="40" ry="52" fill="#2a4170" stroke="#13213d" stroke-width="2.5"/><ellipse cx="60" cy="90" rx="27" ry="37" fill="#f4f8ff"/>
       <path d="M60 40C40 40 33 54 36 66c4 10 16 8 24 4 8 4 20 6 24-4 3-12-4-26-24-26Z" fill="#f4f8ff"/>
-      <path d="M26 44c2-26 66-26 68 0-14-8-54-8-68 0Z" fill="#6cc4ff"/><rect x="24" y="40" width="72" height="9" rx="4.5" fill="#e9f6ff"/><circle cx="60" cy="17" r="7" fill="#e9f6ff"/>
-      <circle cx="42" cy="66" r="4.5" fill="#ff8fa3" opacity=".6"/><circle cx="78" cy="66" r="4.5" fill="#ff8fa3" opacity=".6"/>
+      <path d="M26 44c2-26 66-26 68 0-14-8-54-8-68 0Z" fill="#6cc4ff" stroke="#13213d" stroke-width="2.2"/><rect x="24" y="40" width="72" height="9" rx="4.5" fill="#e9f6ff" stroke="#13213d" stroke-width="2"/><circle cx="60" cy="17" r="7" fill="#e9f6ff" stroke="#13213d" stroke-width="2.2"/>
+      <circle cx="42" cy="66" r="4.5" fill="#ff8fa3" opacity=".65"/><circle cx="78" cy="66" r="4.5" fill="#ff8fa3" opacity=".65"/>
       <circle cx="49" cy="56" r="5" fill="#0d1526"/><circle cx="71" cy="56" r="5" fill="#0d1526"/><circle cx="50.8" cy="54.2" r="1.7" fill="#fff"/><circle cx="72.8" cy="54.2" r="1.7" fill="#fff"/>
-      <path d="M51 64q9 12 18 0-9-5-18 0Z" fill="#ff9a3c"/>
+      <path d="M51 64q9 12 18 0-9-5-18 0Z" fill="#ff9a3c" stroke="#13213d" stroke-width="1.6"/>
     </symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 5h5v5m0-5-9 9M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
   </defs>
 </svg>
 
@@ -278,16 +351,33 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
   <div class="wrap bar">
     <a class="logo" href="#top"><svg aria-hidden="true"><use href="#nozi-mini"/></svg>alexel studio</a>
     <div class="links">
+      <a href="#v3" data-en="v3.0.0" data-id="v3.0.0">v3.0.0</a>
       <a href="#tools" data-en="Tools" data-id="Fitur">Tools</a>
       <a href="#designs" data-en="Designs" data-id="Desain">Designs</a>
-      <a href="#status" data-en="Status" data-id="Status">Status</a>
+      <a href="#founder" data-en="Founder" data-id="Pengembang">Founder</a>
       <a href="#download" data-en="Download" data-id="Unduh">Download</a>
       <a href="#faq">FAQ</a>
     </div>
     <div class="right">
       <div class="lang" role="group" aria-label="Language"><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="id" aria-pressed="false">ID</button></div>
-      <a class="icon-link" href="https://github.com/Nozella-Alexiee/alexel-studio" aria-label="GitHub"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
-      <a class="btn btn-main btn-sm" href="#download" data-en="Download" data-id="Unduh">Download</a>
+      <a class="btn btn-sm nav-founder" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder" data-id="Tentang Founder">About Founder</span><svg width="14" height="14" aria-hidden="true"><use href="#i-ext"/></svg></a>
+      <a class="icon-link" href="https://github.com/Nozella-Alexiee/alexel-studio" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+      <a class="btn btn-main btn-sm btn-nav-dl" href="#download" data-en="Download" data-id="Unduh">Download</a>
+      <button type="button" class="menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false" aria-controls="mobDrawer"><svg width="20" height="20" aria-hidden="true"><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+  <div class="mob-drawer" id="mobDrawer">
+    <div class="mob-links">
+      <a href="#v3" data-en="What's new v3.0.0" data-id="Baru di v3.0.0">What's new v3.0.0</a>
+      <a href="#tools" data-en="Tools" data-id="Fitur">Tools</a>
+      <a href="#designs" data-en="Designs" data-id="Desain">Designs</a>
+      <a href="#status" data-en="Status" data-id="Status">Status</a>
+      <a href="#founder" data-en="Founder" data-id="Pengembang">Founder</a>
+      <a href="#faq">FAQ</a>
+    </div>
+    <div class="mob-actions">
+      <a class="btn btn-sm btn-ice" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder" data-id="Tentang Founder">About Founder</span><svg width="14" height="14" aria-hidden="true"><use href="#i-ext"/></svg></a>
+      <a class="btn btn-sm" href="https://github.com/Nozella-Alexiee/alexel-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </div>
 </nav>
@@ -297,14 +387,14 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
 <section class="hero">
   <div class="wrap grid">
     <div>
-      <span class="sticker"><i></i><span data-en="v3.0.0 · free &amp; open source" data-id="v3.0.0 · gratis &amp; open source">v3.0.0 · free &amp; open source</span></span>
+      <span class="sticker"><i></i><span data-en="v3.0.0 · Major Release · Open Source" data-id="v3.0.0 · Rilis Besar · Open Source">v3.0.0 · Major Release · Open Source</span></span>
       <h1 id="h1"></h1>
-      <p class="lead" data-en="Your AI agent of choice, a database client, an API client, Docker, notebooks, and a browser — in one lightweight editor. You stay in control: every change an agent proposes waits for your approval." data-id="Agen AI pilihan Anda, klien database, klien API, Docker, notebook, dan browser — dalam satu editor yang ringan. Kendali tetap di tangan Anda: setiap perubahan dari agen menunggu persetujuan Anda."></p>
+      <p class="lead" data-en="Your AI agent of choice, worker-isolated AST search, Remote Server v4, CRDT Live Share, database &amp; API clients, Docker, notebooks, and a browser — in one lightweight editor where every agent change waits for your approval." data-id="Agen AI pilihan Anda, pencarian AST terisolasi, Remote Server v4, CRDT Live Share, klien database &amp; API, Docker, notebook, dan browser — dalam satu editor ringan di mana setiap perubahan agen menunggu persetujuan Anda."></p>
       <div class="cta-row">
         <a class="btn btn-main" id="ctaMain" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span id="ctaLabel">Download</span></a>
-        <a class="btn" href="#tools" data-en="Explore features" data-id="Lihat fitur">Explore features</a>
+        <a class="btn" href="#v3" data-en="See what's new in v3.0.0" data-id="Lihat pembaruan v3.0.0">See what's new in v3.0.0</a>
       </div>
-      <p class="cta-note" data-en="Available for macOS, Windows, and Linux. No account required, and no data leaves your machine unless you ask an AI agent." data-id="Tersedia untuk macOS, Windows, dan Linux. Tanpa akun, dan tidak ada data yang dikirim kecuali Anda meminta agen AI."></p>
+      <p class="cta-note" data-en="Available for macOS, Windows, and Linux. Local-first, no account required, and zero telemetry." data-id="Tersedia untuk macOS, Windows, dan Linux. Local-first, tanpa akun, dan tanpa telemetri."></p>
     </div>
 
     <div class="stage">
@@ -313,19 +403,19 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
       <div class="nozi-wrap" id="noziWrap" role="button" tabindex="0" aria-label="Nozi">
         <svg id="nozi" viewBox="0 0 120 140" aria-hidden="true">
           <g class="body-g">
-            <ellipse cx="45" cy="128" rx="10" ry="5" fill="#ff9a3c"/><ellipse cx="75" cy="128" rx="10" ry="5" fill="#ff9a3c"/>
-            <g class="wing-l"><ellipse cx="22" cy="86" rx="9" ry="24" fill="#22345c" transform="rotate(22 22 86)"/></g>
-            <g class="wing-r"><ellipse cx="98" cy="86" rx="9" ry="24" fill="#22345c" transform="rotate(-22 98 86)"/></g>
-            <ellipse cx="60" cy="78" rx="40" ry="52" fill="#2a4170"/>
+            <ellipse cx="45" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/><ellipse cx="75" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/>
+            <g class="wing-l"><ellipse cx="22" cy="86" rx="9" ry="24" fill="#22345c" stroke="#13213d" stroke-width="2" transform="rotate(22 22 86)"/></g>
+            <g class="wing-r"><ellipse cx="98" cy="86" rx="9" ry="24" fill="#22345c" stroke="#13213d" stroke-width="2" transform="rotate(-22 98 86)"/></g>
+            <ellipse cx="60" cy="78" rx="40" ry="52" fill="#2a4170" stroke="#13213d" stroke-width="2.4"/>
             <ellipse cx="60" cy="90" rx="27" ry="37" fill="#f4f8ff"/>
             <path d="M60 40C40 40 33 54 36 66c4 10 16 8 24 4 8 4 20 6 24-4 3-12-4-26-24-26Z" fill="#f4f8ff"/>
-            <path class="hat" id="hat" d="M26 44c2-26 66-26 68 0-14-8-54-8-68 0Z" fill="#d97757"/>
-            <rect x="24" y="40" width="72" height="9" rx="4.5" fill="#e9f6ff"/><circle cx="60" cy="17" r="7" fill="#e9f6ff"/>
-            <circle cx="42" cy="66" r="4.5" fill="#ff8fa3" opacity=".6"/><circle cx="78" cy="66" r="4.5" fill="#ff8fa3" opacity=".6"/>
+            <path class="hat" id="hat" d="M26 44c2-26 66-26 68 0-14-8-54-8-68 0Z" fill="#d97757" stroke="#13213d" stroke-width="2.2"/>
+            <rect x="24" y="40" width="72" height="9" rx="4.5" fill="#e9f6ff" stroke="#13213d" stroke-width="2"/><circle cx="60" cy="17" r="7" fill="#e9f6ff" stroke="#13213d" stroke-width="2.2"/>
+            <circle cx="42" cy="66" r="4.5" fill="#ff8fa3" opacity=".65"/><circle cx="78" cy="66" r="4.5" fill="#ff8fa3" opacity=".65"/>
             <g class="eyes-open"><g id="eyeL"><circle cx="49" cy="56" r="5" fill="#0d1526"/><circle cx="50.8" cy="54.2" r="1.7" fill="#fff"/></g><g id="eyeR"><circle cx="71" cy="56" r="5" fill="#0d1526"/><circle cx="72.8" cy="54.2" r="1.7" fill="#fff"/></g></g>
             <g class="eyes-happy"><path d="M44 57q5-6 10 0M66 57q5-6 10 0" stroke="#0d1526" stroke-width="2.6" fill="none" stroke-linecap="round"/></g>
             <g class="eyes-sad"><path d="M44 55q5 4 10 0M66 55q5 4 10 0" stroke="#0d1526" stroke-width="2.6" fill="none" stroke-linecap="round"/></g>
-            <path d="M51 64q9 12 18 0-9-5-18 0Z" fill="#ff9a3c"/>
+            <path d="M51 64q9 12 18 0-9-5-18 0Z" fill="#ff9a3c" stroke="#13213d" stroke-width="1.6"/>
             <path d="M53 66q7 4 14 0" stroke="#c96a1c" stroke-width="1.4" stroke-linecap="round" fill="none"/>
           </g>
         </svg>
@@ -347,13 +437,34 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:60em}
   </div>
 </section>
 
+<div class="stats-wrap">
+  <div class="wrap">
+    <div class="stats-grid reveal">
+      <div class="card stat"><strong>6 <em>v3.0.0</em></strong><span data-en="Major architecture pillars shipped" data-id="Pilar arsitektur utama dirilis">Major architecture pillars shipped</span></div>
+      <div class="card stat"><strong>6+ <em>AI &amp; MCP</em></strong><span data-en="AI agents, BYOK, Ollama &amp; built-in MCP" data-id="Agen AI, BYOK, Ollama &amp; MCP bawaan">AI agents, BYOK, Ollama &amp; built-in MCP</span></div>
+      <div class="card stat"><strong>8 <em>WCAG AA</em></strong><span data-en="Adaptive layouts &amp; designs in EN / ID" data-id="Tata letak &amp; desain adaptif EN / ID">Adaptive layouts &amp; designs in EN / ID</span></div>
+      <div class="card stat"><strong>100% <em>MIT</em></strong><span data-en="Free, open source &amp; local-first" data-id="Gratis, open source &amp; local-first">Free, open source &amp; local-first</span></div>
+    </div>
+  </div>
+</div>
+
+<section class="v3-sec" id="v3">
+  <div class="wrap">
+    <span class="kicker" data-en="Major Update · v3.0.0" data-id="Pembaruan Besar · v3.0.0"></span>
+    <h2 data-en="Six new pillars under the hood." data-id="Enam pilar baru di balik layar."></h2>
+    <p class="sub" data-en="Built hybrid local-first with optional cloud: fast SQLite FTS5 indexing, test-gated autonomous agents, true remote daemons, WebRTC Live Share, and sandboxed extensions." data-id="Dibangun hybrid local-first dengan opsi cloud: indeks SQLite FTS5 cepat, agen otonom ber-Test-Gate, daemon remote penuh, Live Share WebRTC, dan ekstensi ber-sandbox."></p>
+    <div class="chips" id="v3Filters" role="group" aria-label="Filter pillars"></div>
+    <div class="pillars" id="v3Grid"></div>
+  </div>
+</section>
+
 <section class="night" id="tools">
   <svg class="wave top" viewBox="0 0 1200 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1200v12c-60 14-120 14-180 4s-120-10-180 0-120 12-180 2-120-12-180-2-120 12-180 4S60 8 0 18Z" fill="currentColor"/></svg>
   <div class="wrap">
     <span class="kicker" data-en="One window" data-id="Satu jendela"></span>
     <h2 data-en="Six tools, one window." data-id="Enam alat, satu jendela."></h2>
     <p class="sub" data-en="The tools you usually open in separate apps are built right into the editor. Try them — each demo works the way it does in the app." data-id="Alat yang biasanya dibuka di aplikasi terpisah kini tersedia langsung di editor. Silakan coba — setiap demo bekerja seperti di aplikasinya."></p>
-    <div class="tools">
+    <div class="tools reveal">
       <div class="tool-list" role="tablist" aria-label="Tools" id="toolList"></div>
       <div class="card demo">
         <div class="demo-head"><span class="dots"><i></i><i></i><i></i></span><span id="demoTitle"></span></div>
@@ -406,7 +517,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     <h2 data-en="Straight from the app." data-id="Langsung dari aplikasinya."></h2>
     <p class="sub" data-en="Captured from Alexel Studio connected to a real PostgreSQL database, HTTP server, and Python kernel." data-id="Diambil dari Alexel Studio yang terhubung ke database PostgreSQL, server HTTP, dan kernel Python sungguhan."></p>
     <div class="chips" id="shotTabs" role="group" aria-label="Screenshots"></div>
-    <div class="card shot-frame"><img id="shotImg" src="img/db.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="shotTitle"></b><span id="shotDesc"></span></div></div>
+    <div class="card shot-frame reveal"><img id="shotImg" src="img/db.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="shotTitle"></b><span id="shotDesc"></span></div></div>
   </div>
 </section>
 
@@ -416,7 +527,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     <h2 data-en="More than a theme." data-id="Lebih dari sekadar tema."></h2>
     <p class="sub" data-en="Each design changes the layout, not just the colours. Choose one to preview it." data-id="Setiap desain mengubah tata letak, bukan hanya warna. Pilih salah satu untuk melihat pratinjaunya."></p>
     <div class="chips" id="designTabs" role="group" aria-label="Designs"></div>
-    <div class="card shot-frame"><img id="designImg" src="img/designs/antartika.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="designName"></b><span id="designDesc"></span></div></div>
+    <div class="card shot-frame reveal"><img id="designImg" src="img/designs/antartika.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="designName"></b><span id="designDesc"></span></div></div>
   </div>
 </section>
 
@@ -424,9 +535,39 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   <div class="wrap">
     <span class="kicker" data-en="Feature status" data-id="Status fitur"></span>
     <h2 data-en="What's ready today, and what we're still building." data-id="Yang sudah tersedia, dan yang sedang kami kerjakan."></h2>
-    <div class="honest">
+    <div class="honest reveal">
       <div class="card"><h3><svg width="22" height="22" style="color:var(--ok)" aria-hidden="true"><use href="#i-check"/></svg><span data-en="Available now" data-id="Sudah tersedia"></span></h3><ul id="aheadList"></ul></div>
       <div class="card meh"><h3><svg width="22" height="22" style="color:var(--beak2)" aria-hidden="true"><use href="#i-dot"/></svg><span data-en="In progress" data-id="Sedang dikerjakan"></span></h3><ul id="behindList"></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="founder" style="padding-top:16px">
+  <div class="wrap">
+    <span class="kicker" data-en="About the Founder" data-id="Tentang Pengembang"></span>
+    <h2 data-en="Built in the open, from Indonesia." data-id="Dibangun terbuka, dari Indonesia."></h2>
+    <div class="card founder-card reveal">
+      <div class="founder-visual">
+        <div class="founder-arch" aria-hidden="true">
+          <svg viewBox="0 0 120 140"><use href="#nozi-mini"/></svg>
+        </div>
+        <span class="founder-origin">🇮🇩 Gresik, ID</span>
+      </div>
+      <div class="founder-body">
+        <span class="sticker"><i></i><span data-en="Creator &amp; Founder" data-id="Pembuat &amp; Founder">Creator &amp; Founder</span></span>
+        <h3>Alexander <span style="font-weight:500;font-size:.62em;color:var(--ink2)">(Ahmad Zulfikri Alexander Disyin)</span></h3>
+        <p class="founder-role" data-en="Software Engineering Student (XII RPL) · Indie Builder · @Nozella-Alexiee" data-id="Siswa Rekayasa Perangkat Lunak (XII RPL) · Pengembang Independen · @Nozella-Alexiee"></p>
+        <p class="founder-story" data-en="Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where databases, APIs, Docker, notebooks, remote servers, and AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase." data-id="Alexel Studio lahir dari misi pribadi untuk menghadirkan editor kode desktop open-source yang ringan, tempat database, API, Docker, notebook, remote server, dan agen AI menyatu rapi dalam satu jendela — tanpa langganan, tanpa lock-in, dan kendali penuh tetap di tangan developer."></p>
+        <div class="founder-facts">
+          <span data-en="Open Source MIT" data-id="Open Source MIT"></span>
+          <span data-en="Local-First Philosophy" data-id="Filosofi Local-First"></span>
+          <span data-en="Built in Gresik, East Java" data-id="Dibuat di Gresik, Jawa Timur"></span>
+        </div>
+        <div class="founder-actions">
+          <a class="btn btn-main" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder · nozel.my.id" data-id="Tentang Founder · nozel.my.id"></span><svg width="16" height="16" aria-hidden="true"><use href="#i-ext"/></svg></a>
+          <a class="btn" href="https://github.com/Nozella-Alexiee" target="_blank" rel="noopener noreferrer">GitHub @Nozella-Alexiee</a>
+        </div>
+      </div>
     </div>
   </div>
 </section>
@@ -436,7 +577,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     <span class="kicker" data-en="Download · v3.0.0" data-id="Unduh · v3.0.0"></span>
     <h2 data-en="Download for free." data-id="Unduh gratis."></h2>
     <p class="sub" id="dlSub"></p>
-    <div class="dl">
+    <div class="dl reveal">
       <div class="card os" data-os="mac"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda"></span>
         <h3>macOS</h3><p data-en="macOS 12 or newer" data-id="macOS 12 atau lebih baru"></p>
         <div class="files"><a class="file" data-file="Alexel-Studio-mac-arm64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Apple Silicon<span class="x">.dmg</span></a><a class="file" data-file="Alexel-Studio-mac-x64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Intel<span class="x">.dmg</span></a></div>
@@ -451,7 +592,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
         <div class="copy"><code>sudo apt install ./Alexel-Studio-linux-amd64.deb</code><button type="button" id="copyDeb" data-en="Copy" data-id="Salin"></button></div>
       </div>
     </div>
-    <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-256 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-256."></span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" data-en="All releases →" data-id="Semua rilis →"></a></p>
+    <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-256 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-256."></span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="All releases →" data-id="Semua rilis →"></a></p>
     <p class="dl-note"><span data-en="macOS: if Gatekeeper blocks the app, run" data-id="macOS: jika Gatekeeper memblokir aplikasi, jalankan"></span> <code>xattr -cr "/Applications/Alexel Studio.app"</code> <span data-en="or right-click → Open. Windows: SmartScreen → More info → Run anyway." data-id="atau klik kanan → Open. Windows: SmartScreen → More info → Run anyway."></span></p>
   </div>
 </section>
@@ -460,12 +601,20 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   <div class="wrap">
     <span class="kicker">FAQ</span>
     <h2 data-en="Frequently asked questions" data-id="Pertanyaan yang sering diajukan"></h2>
-    <div class="faq" id="faqList"></div>
+    <div class="faq reveal" id="faqList"></div>
   </div>
 </section>
 
 <section style="padding-top:0">
-  <div class="wrap"><div class="card big-cta"><h2 data-en="Start building today." data-id="Mulai sekarang, gratis."></h2><a class="btn" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Download Alexel Studio" data-id="Unduh Alexel Studio"></span></a></div></div>
+  <div class="wrap">
+    <div class="card big-cta reveal">
+      <h2 data-en="Start building with v3.0.0 today." data-id="Mulai berkarya dengan v3.0.0 hari ini."></h2>
+      <div class="big-cta-btns">
+        <a class="btn" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Download Alexel Studio" data-id="Unduh Alexel Studio"></span></a>
+        <a class="btn" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder" data-id="Tentang Founder"></span><svg width="15" height="15" aria-hidden="true"><use href="#i-ext"/></svg></a>
+      </div>
+    </div>
+  </div>
 </section>
 </main>
 
@@ -474,12 +623,13 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     <div class="row">
       <a class="logo" href="#top"><svg aria-hidden="true"><use href="#nozi-mini"/></svg>alexel studio</a>
       <div class="links">
-        <a href="https://github.com/Nozella-Alexiee/alexel-studio">GitHub</a>
-        <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" data-en="Releases" data-id="Rilis"></a>
-        <a href="https://github.com/Nozella-Alexiee/alexel-studio/blob/main/SECURITY.md" data-en="Security" data-id="Keamanan"></a>
+        <a href="https://nozel.my.id" target="_blank" rel="noopener noreferrer" data-en="About Founder (nozel.my.id)" data-id="Tentang Founder (nozel.my.id)"></a>
+        <a href="https://github.com/Nozella-Alexiee/alexel-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="Releases" data-id="Rilis"></a>
+        <a href="https://github.com/Nozella-Alexiee/alexel-studio/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-en="Security" data-id="Keamanan"></a>
       </div>
     </div>
-    <small data-en="Made in Indonesia. All product names and trademarks belong to their respective owners. Alexel Studio is an independent project and is not affiliated with or endorsed by them." data-id="Dibuat di Indonesia. Seluruh nama produk dan merek dagang adalah milik pemiliknya masing-masing. Alexel Studio adalah proyek independen dan tidak berafiliasi dengan atau didukung oleh mereka."></small>
+    <small data-en="Made in Indonesia by Alexander (Ahmad Zulfikri Alexander Disyin). All product names and trademarks belong to their respective owners. Alexel Studio is an independent open-source project and is not affiliated with or endorsed by them." data-id="Dibuat di Indonesia oleh Alexander (Ahmad Zulfikri Alexander Disyin). Seluruh nama produk dan merek dagang adalah milik pemiliknya masing-masing. Alexel Studio adalah proyek open-source independen dan tidak berafiliasi dengan atau didukung oleh mereka."></small>
   </div>
 </footer>
 
@@ -509,14 +659,33 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   }
   $$(".lang button").forEach((b) => b.addEventListener("click", () => { lang = b.dataset.lang; try { localStorage.setItem("alexel.lang", lang); } catch {} applyLang(); }));
 
-  const nav = $("#nav");
+  /* nav scroll + mobile drawer */
+  const nav = $("#nav"), menuBtn = $("#menuBtn"), mobDrawer = $("#mobDrawer");
   addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 10), { passive: true });
+  const closeDrawer = () => { mobDrawer.classList.remove("open"); menuBtn.setAttribute("aria-expanded", "false"); };
+  menuBtn.addEventListener("click", () => {
+    const next = !mobDrawer.classList.contains("open");
+    mobDrawer.classList.toggle("open", next);
+    menuBtn.setAttribute("aria-expanded", String(next));
+  });
+  $$("a", mobDrawer).forEach((a) => a.addEventListener("click", closeDrawer));
+  addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+
+  /* scroll reveal */
+  const reveals = $$(".reveal");
+  if (reduce || !("IntersectionObserver" in window)) {
+    reveals.forEach((el) => el.classList.add("in"));
+  } else {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }
+    }, { threshold: 0.08, rootMargin: "0px 0px -30px 0px" });
+    reveals.forEach((el) => io.observe(el));
+  }
 
   /* salju */
   const cv = $("#snow"), cx = cv.getContext("2d");
   let flakes = [], W = 0, H = 0, running = !reduce && !document.hidden;
   const dpr = Math.min(2, devicePixelRatio || 1);
-  // Ukuran dari clientWidth (bukan innerWidth): kanvas tidak boleh ikut melebarkan halaman di ponsel.
   const size = () => { W = cv.width = document.documentElement.clientWidth * dpr; H = cv.height = innerHeight * dpr; };
   size(); addEventListener("resize", size);
   for (let i = 0; i < Math.min(70, Math.round(innerWidth / 18)); i++) flakes.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.6, s: 0.15 + Math.random() * 0.5, w: Math.random() * 6.28 });
@@ -551,17 +720,17 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   }, { passive: true });
   if (!reduce) (function blink() { setTimeout(() => { nozi.classList.add("blink"); setTimeout(() => nozi.classList.remove("blink"), 130); blink(); }, 2400 + Math.random() * 3000); })();
   const LINES = [
+    ["Welcome to v3.0.0! Six major pillars just landed.", "Selamat datang di v3.0.0! Enam pilar besar baru saja hadir."],
     ["Every change is reviewed before it touches your files.", "Setiap perubahan ditinjau sebelum menyentuh berkas Anda."],
-    ["Try the interactive demos below.", "Silakan coba demo interaktif di bawah."],
-    ["Database passwords are stored encrypted.", "Password database disimpan dalam keadaan terenkripsi."],
+    ["Try CRDT Live Share & Remote Server v4 inside v3.0.0!", "Coba CRDT Live Share & Remote Server v4 di v3.0.0!"],
+    ["Database passwords stay encrypted in your OS keychain.", "Password database tetap terenkripsi di keychain OS Anda."],
     ["Pick an AI agent above to change my beanie.", "Pilih agen AI di atas untuk mengganti kupluk saya."],
-    ["Checkpoints let you undo any agent change.", "Checkpoint memungkinkan setiap perubahan agen dibatalkan."],
   ];
   let li = 0;
   const poke = () => { jump(); setMood("happy", 1200); say(...LINES[li++ % LINES.length]); };
   wrap.addEventListener("click", poke);
   wrap.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); poke(); } });
-  setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi. Pick an AI agent, then review the change it proposes.", "Halo, saya Nozi. Pilih agen AI, lalu tinjau perubahan yang diusulkan.", 5200); }, 700);
+  setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi! Welcome to v3.0.0 — pick an AI agent and review its diff.", "Halo, saya Nozi! Selamat datang di v3.0.0 — pilih agen AI dan tinjau diff-nya.", 5200); }, 700);
 
   /* agen & diff */
   const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Antigravity", "#3b82f6"], ["BYOK / Ollama", "#8b5cf6"], ["ACP Custom", "#4285f4"], ["Cline", "#6cc4ff"]];
@@ -605,6 +774,74 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     for (let i = 0; i < 26; i++) flakes.push({ x: (r.left + r.width * Math.random()) / innerWidth, y: r.top / innerHeight, r: 2 + Math.random() * 3, s: -2.4 - Math.random() * 3, w: Math.random() * 6, tmp: 1, c: cols[i % 4] });
   }
 
+  /* 6 Pilar v3.0.0 */
+  const V3_CATS = [
+    ["all", ["All 6 Pillars", "Semua 6 Pilar"]],
+    ["ai", ["AI & Codebase", "AI & Codebase"]],
+    ["remote", ["Remote & Live Share", "Remote & Live Share"]],
+    ["core", ["Security & Core", "Keamanan & Core"]],
+  ];
+  const PILLARS = [
+    {
+      cat: "ai", phase: "Phase 2", bg: "#dff1ff",
+      icon: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/>',
+      en: ["Worker-Isolated AST & Hybrid Search", "Persistent SQLite FTS5 + AST symbol call-graph running in an isolated worker, with local Ollama/ONNX or BYOK embeddings, Cmd+T Workspace Symbols, and Call Hierarchy."],
+      id: ["AST Worker & Hybrid Codebase Intelligence", "SQLite FTS5 persisten + call-graph AST di proses worker terisolasi, Hybrid Embeddings lokal (Ollama/ONNX) atau BYOK, Cmd+T Simbol Workspace, dan Call Hierarchy."],
+      tags: ["SQLite FTS5", "Ollama / ONNX", "Cmd+T"],
+    },
+    {
+      cat: "ai", phase: "Phase 3", bg: "#fff1de",
+      icon: '<path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/>',
+      en: ["Orchestrator v2, Test-Gate & Full MCP", "Run autonomous agents in isolated Git Worktrees with automatic Test-Gate (Vitest, Jest, Pytest, Go, Cargo) before merge, plus full MCP tools, resources, prompts & built-in IDE MCP server."],
+      id: ["Orchestrator v2, Test-Gate & MCP Penuh", "Jalankan agen otonom di Git Worktree terisolasi dengan Test-Gate otomatis (Vitest, Jest, Pytest, Go, Cargo) sebelum merge, plus MCP tools/resources/prompts & server MCP IDE bawaan."],
+      tags: ["Git Worktree", "Test-Gate", "IDE MCP"],
+    },
+    {
+      cat: "remote", phase: "Phase 4", bg: "#e2f7ee",
+      icon: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9l3 2.5L7 14m5 0h5"/>',
+      en: ["True Remote Server Architecture v4", "Multiplexed remote daemon deployed over SSH, WSL, or Docker containers — running remote LSP, DAP, Extension Host, file watcher, and AI agents natively on the target host."],
+      id: ["Arsitektur Remote Server v4 Penuh", "Daemon remote termultipleks lewat SSH, WSL, atau container Docker — menjalankan LSP, DAP, Extension Host, file watcher, dan agen AI secara native di host tujuan."],
+      tags: ["SSH / WSL", "Docker", "Remote LSP"],
+    },
+    {
+      cat: "remote", phase: "Phase 6", bg: "#f3e8ff",
+      icon: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0m-2 0a5 5 0 0 1 10 0"/>',
+      en: ["Real-Time CRDT Live Share (WebRTC P2P)", "Collaborate in real time with multi-cursor presence, follow-mode, shared read/write terminals, and collaborative AI diff voting over direct WebRTC P2P or self-hosted relay."],
+      id: ["Live Share CRDT Real-Time (WebRTC P2P)", "Kolaborasi langsung dengan multi-kursor, mode ikuti (follow-mode), terminal baca/tulis bersama, dan voting diff AI kolaboratif lewat WebRTC P2P atau relay self-host."],
+      tags: ["CRDT", "WebRTC P2P", "Follow-Mode"],
+    },
+    {
+      cat: "core", phase: "Phase 5", bg: "#ffe8ec",
+      icon: '<path d="M12 3 4 7v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7l-8-4Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/>',
+      en: ["VS Code ExtHost Parity & Node Sandboxing", "Expanded vscode.authentication (OS Keychain + GitHub), scm, comments, debug providers & semantic tokens — backed by per-extension Node module capability sandboxing."],
+      id: ["Paritas ExtHost VS Code & Sandboxing Node", "Dukungan vscode.authentication (Keychain OS + GitHub), scm, comments, debug provider & semantic tokens — diamankan sandboxing kapabilitas modul Node per ekstensi."],
+      tags: ["Open VSX", "Capability Sandbox", "Keychain"],
+    },
+    {
+      cat: "core", phase: "Phase 1", bg: "#e8f2ff",
+      icon: '<path d="M9 5H5v14h4M15 5h4v14h-4M12 4v16"/>',
+      en: ["Unified Diff Review & Security Center", "Syntax-highlighted Side-by-Side and Unified @codemirror/merge diffs across Review Mode, Agent Arena, and GitHub PR Review, plus Ed25519 signed updates & Electron Fuses."],
+      id: ["Review Diff Terpadu & Pusat Keamanan", "Diff Side-by-Side & Unified @codemirror/merge di Review Mode, Agent Arena, dan GitHub PR Review, dilengkapi pembaruan bertanda tangan Ed25519 & Electron Fuses."],
+      tags: ["Side-by-Side Diff", "PR Review", "Electron Fuses"],
+    },
+  ];
+  let v3Cat = "all";
+  function renderV3() {
+    const f = $("#v3Filters"); f.innerHTML = "";
+    V3_CATS.forEach(([id, label]) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "chip";
+      b.textContent = T(...label); b.setAttribute("aria-pressed", String(v3Cat === id));
+      b.addEventListener("click", () => { v3Cat = id; renderV3(); });
+      f.append(b);
+    });
+    const list = v3Cat === "all" ? PILLARS : PILLARS.filter((p) => p.cat === v3Cat);
+    $("#v3Grid").innerHTML = list.map((p) => {
+      const [title, desc] = lang === "id" ? p.id : p.en;
+      return `<article class="card pillar"><div class="pillar-top"><span class="pillar-ic" style="background:${p.bg}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg></span><div><div class="pillar-phase">${p.phase}</div><h3>${title}</h3></div></div><p>${desc}</p><div class="tags">${p.tags.map((t) => `<span class="tag">${t}</span>`).join("")}</div></article>`;
+    }).join("");
+  }
+  rerender.push(renderV3);
+
   /* demo alat */
   const TOOLS = [
     { id: "db", title: "queries.sql", icon: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', en: ["Database", "PostgreSQL, MySQL, SQLite, MongoDB, and Redis, with Ask Your Data."], idn: ["Database", "PostgreSQL, MySQL, SQLite, MongoDB, dan Redis, termasuk fitur Tanya Data."] },
@@ -612,7 +849,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     { id: "docker", title: "Docker", icon: '<path d="M3 13h18l-1 3a7 7 0 0 1-7 5H9a6 6 0 0 1-6-6v-2ZM6 9h3v3H6zm4 0h3v3h-3zm4 0h3v3h-3zm-4-4h3v3h-3z"/>', en: ["Docker & .env", "Containers, compose, logs, and a safe .env editor."], idn: ["Docker & .env", "Container, compose, log, serta editor .env yang aman."] },
     { id: "nb", title: "analysis.ipynb", icon: '<path d="M5 4h11l3 3v13H5zM9 16v-3m3 3V10m3 6v-5"/>', en: ["Notebooks", "Jupyter notebooks with a local kernel."], idn: ["Notebook", "Notebook Jupyter dengan kernel lokal."] },
     { id: "browser", title: "localhost:5173", icon: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>', en: ["Browser tab", "Preview your dev server at any device size, with DevTools."], idn: ["Tab browser", "Pratinjau dev server, ukuran perangkat, dan DevTools."] },
-    { id: "ssh", title: "ssh deploy@kedai", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>', en: ["Remote SSH", "Browse and edit server files with your own SSH keys."], idn: ["Remote SSH", "Jelajahi dan edit berkas server dengan kunci SSH Anda."] },
+    { id: "ssh", title: "ssh deploy@kedai", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>', en: ["Remote v4", "SSH, WSL & Docker daemon with remote LSP, DAP & terminal."], idn: ["Remote v4", "Daemon SSH, WSL & Docker dengan remote LSP, DAP & terminal."] },
   ];
   const list = $("#toolList");
   TOOLS.forEach((t, i) => {
@@ -624,7 +861,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   $("#demoTitle").textContent = TOOLS[0].title;
   rerender.push(() => $$(".tool-btn").forEach((b, i) => { const [n, d] = TOOLS[i][lang === "id" ? "idn" : "en"]; $("b", b).textContent = n; $("small", b).textContent = d; }));
 
-  // database: AI menyusun query lalu menjalankannya
+  // database
   const SQL = `<span class="k">SELECT</span> c.name, <span class="f">SUM</span>(oi.qty * p.price) <span class="k">AS</span> total
 <span class="k">FROM</span> customers c
 <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id
@@ -690,13 +927,13 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     $("#devices").append(b);
   });
 
-  // ssh
+  // ssh / remote v4
   const term = $("#term");
-  const termIdle = () => { if (!term.dataset.done) term.innerHTML = `<span class="c"># ${T("uses your ~/.ssh/config, agent, and SSH keys", "menggunakan ~/.ssh/config, agent, dan kunci SSH Anda")}</span>`; };
+  const termIdle = () => { if (!term.dataset.done) term.innerHTML = `<span class="c"># ${T("multiplexed remote daemon over SSH, WSL, or Docker", "daemon remote termultipleks lewat SSH, WSL, atau Docker")}</span>`; };
   rerender.push(termIdle);
   $("#sshGo").addEventListener("click", async () => {
     if (term.dataset.busy) return; term.dataset.busy = "1"; term.dataset.done = "1"; term.innerHTML = "";
-    const STEPS = [["p", "$ "], ["", "ssh deploy@kedai.example\n", 1], ["h", "✓ connected · Linux · /home/deploy\n"], ["p", "$ "], ["", "ls app/\n", 1], ["", "main.py  requirements.txt  static/  templates/\n"], ["h", T("✓ main.py opened in the editor; every save is uploaded to the server.\n", "✓ main.py terbuka di editor; setiap penyimpanan langsung diunggah ke server.\n")]];
+    const STEPS = [["p", "$ "], ["", "ssh deploy@kedai.example\n", 1], ["h", "✓ remote daemon v4 ready · Linux · remote LSP + watcher active\n"], ["p", "$ "], ["", "ls app/\n", 1], ["", "main.py  requirements.txt  static/  templates/\n"], ["h", T("✓ main.py opened with remote Pyright LSP & live diagnostics.\n", "✓ main.py terbuka dengan remote Pyright LSP & diagnostik live.\n")]];
     for (const [k, t, typed] of STEPS) {
       const s = document.createElement("span"); if (k) s.className = k; term.append(s);
       if (!typed || reduce) { s.textContent = t; await wait(250); continue; }
@@ -705,8 +942,16 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     delete term.dataset.busy;
   });
 
-  /* screenshot */
-  function swap(img, src) { if (img.getAttribute("src") === src) return; img.classList.add("swap"); const n = new Image(); n.onload = () => { img.src = src; img.classList.remove("swap"); }; n.src = src; }
+  /* screenshot + preload */
+  const imgCache = new Map();
+  function preload(src) { if (imgCache.has(src)) return imgCache.get(src); const i = new Image(); i.src = src; imgCache.set(src, i); return i; }
+  function swap(img, src) {
+    if (img.getAttribute("src") === src) return;
+    const n = preload(src);
+    if (n.complete && n.naturalWidth) { img.src = src; img.classList.remove("swap"); return; }
+    img.classList.add("swap");
+    n.onload = () => { img.src = src; img.classList.remove("swap"); };
+  }
   const SHOTS = [
     { img: "img/db.jpg", en: ["Database", "A .sql file run with Mod+Enter against PostgreSQL; results in the bottom panel."], id: ["Database", "Query dari berkas .sql dijalankan ke PostgreSQL dengan Mod+Enter; hasilnya tampil di panel bawah."] },
     { img: "img/er.jpg", en: ["ER diagram", "Generated from the actual foreign keys and exportable as SVG."], id: ["Diagram ER", "Dibuat dari foreign key yang sebenarnya dan dapat diekspor sebagai SVG."] },
@@ -721,7 +966,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   }
   rerender.push(renderShots);
 
-  /* desain: halaman meminjam aksen desain yang dipilih */
+  /* desain */
   const DESIGNS = [
     ["antartika", "Antartika", "#6cc4ff", "#0b1220", ["Dark ice blue with the Nozi mascot and orange accents.", "Nuansa gelap biru es dengan maskot Nozi dan aksen oranye."]],
     ["studio", "Studio", "#3794ff", "#1f1f1f", ["A classic IDE layout with the agent panel on the right.", "Tata letak IDE klasik dengan panel agen di sisi kanan."]],
@@ -739,6 +984,10 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     const d = DESIGNS[design]; $("#designName").textContent = d[1]; $("#designDesc").textContent = T(...d[4]); $("#designImg").alt = `${d[1]} — ${T(...d[4])}`;
   }
   rerender.push(renderDesigns);
+  (window.requestIdleCallback || ((fn) => setTimeout(fn, 900)))(() => {
+    SHOTS.forEach((s) => preload(s.img));
+    DESIGNS.forEach(([id]) => preload(`img/designs/${id}.jpg`));
+  });
 
   /* perbandingan jujur */
   const AHEAD = [
@@ -762,16 +1011,15 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     [["Is Alexel Studio free?", "Yes. It's open source, needs no account, and has no paid plan. AI agents use your own subscription or API key with each provider."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source, tanpa akun, dan tanpa paket berbayar. Agen AI menggunakan langganan atau API key Anda sendiri di masing-masing penyedia."]],
     [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Agents only receive table and column names, and only when you ask."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Agen hanya menerima nama tabel dan kolom, itu pun hanya ketika Anda memintanya."]],
     [["Which AI agents are supported?", "Claude Code, Codex, Antigravity, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) with MCP servers, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity, agen apa pun yang mendukung ACP, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) lengkap dengan server MCP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
-    [["Can I install extensions?", "Yes, from Open VSX. Themes, language packs, tree views, webviews, tests, and debuggers run in the extension host; extensions that rely on unsupported APIs may only partly work."], ["Apakah saya bisa memasang ekstensi?", "Bisa, dari Open VSX. Tema, paket bahasa, tree view, webview, test, dan debugger berjalan di extension host; ekstensi yang memerlukan API yang belum didukung mungkin hanya berfungsi sebagian."]],
+    [["Can I install extensions?", "Yes, from Open VSX. Themes, language packs, tree views, webviews, tests, and debuggers run in the extension host with per-extension capability sandboxing."], ["Apakah saya bisa memasang ekstensi?", "Bisa, dari Open VSX. Tema, paket bahasa, tree view, webview, test, dan debugger berjalan di extension host lengkap dengan sandboxing kapabilitas per ekstensi."]],
     [["Do I need Jupyter or Docker installed?", "Only for those features. Everything else works without them; notebooks still open and edit, and Alexel Studio shows how to install what's missing."], ["Apakah Jupyter atau Docker wajib dipasang?", "Hanya untuk fitur terkait. Tanpa keduanya, fitur lain tetap berjalan normal; notebook tetap dapat dibuka dan diedit, dan Alexel Studio akan menampilkan panduan pemasangan."]],
-    [["Does it work offline?", "Yes. Everything runs locally except AI agents and the extension catalog."], ["Apakah bisa digunakan secara offline?", "Bisa. Semua fitur berjalan lokal, kecuali agen AI dan katalog ekstensi."]],
+    [["Does it work offline?", "Yes. Everything runs locally except cloud AI agents and the extension catalog — even AST codebase search and Ollama embeddings work offline."], ["Apakah bisa digunakan secara offline?", "Bisa. Semua fitur berjalan lokal kecuali agen AI cloud dan katalog ekstensi — bahkan pencarian AST codebase dan embedding Ollama bekerja penuh secara offline."]],
   ];
   rerender.push(() => { const open = $$("#faqList details").map((d) => d.open); $("#faqList").innerHTML = FAQ.map((f, i) => { const [q, a] = T(f[0], f[1]); return `<details${open[i] ? " open" : ""}><summary>${q}</summary><p>${a}</p></details>`; }).join(""); });
 
   /* unduh: tebak OS, tandai kartunya */
   const ua = navigator.userAgent, plat = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
   const os = /iphone|ipad|android/i.test(ua) ? null : /mac/.test(plat) || /Mac OS X/.test(ua) ? "mac" : /win/.test(plat) || /Windows/.test(ua) ? "win" : /linux|x11/.test(plat) || /Linux/.test(ua) ? "linux" : null;
-  // Safari tidak memberi arsitektur; hampir semua Mac baru Apple Silicon.
   let arm = /arm|aarch64/i.test(ua) || (os === "mac" && !navigator.userAgentData);
   const url = (f) => `${REPO}/releases/latest/download/${f}`;
   $$(".file").forEach((a) => (a.href = url(a.dataset.file)));
