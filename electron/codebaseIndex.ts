@@ -188,7 +188,7 @@ function getLocalStore(root: string): CodebaseStore {
 }
 
 /** Stop the background codebase worker and close any local fallback stores. */
-export function stopCodebaseWorker(): void {
+export function stopCodebaseWorker(forceImmediate = false): void {
   if (worker) {
     const h = worker;
     worker = null;
@@ -198,13 +198,15 @@ export function stopCodebaseWorker(): void {
     } catch {
       /* ignore */
     }
-    setTimeout(() => {
+    const doKill = () => {
       try {
         h.kill();
       } catch {
         /* ignore */
       }
-    }, 30);
+    };
+    if (forceImmediate) doKill();
+    else setTimeout(doKill, 30);
     rejectAllPending(new Error("Codebase indexer stopped."));
   }
   for (const s of localStores.values()) s.close();

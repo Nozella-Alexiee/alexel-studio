@@ -601,6 +601,14 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     mcp_builtin_status: () => ({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
     remote_server_list: () => [],
     remote_server_disconnect: () => false,
+    liveshare_host_start: () => ({
+      roomId: "demo-room",
+      token: "demo-token",
+      relayUrl: "ws://127.0.0.1:0",
+      joinUrl: "alexel://liveshare/127.0.0.1:0/demo-room?token=demo-token",
+      iceServers: [],
+      peers: [],
+    }),
     liveshare_host_status: () => null,
     liveshare_host_stop: () => false,
     project_overview: ({ root } = {}) => {
@@ -1120,6 +1128,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     }),
     arena_cancel: () => true,
     arena_diff: ({ agent }) => ({ agent: String(agent ?? "claude"), branch: `alexel/arena-${String(agent ?? "claude")}`, dirty: [], committed: [], stat: "", patch: "", hasChanges: false }),
+    arena_test_gate: () => ({ status: "passed", framework: "vitest", passed: 1, failed: 0, skipped: 0, durationMs: 42, summary: "1 passed (preview)", rawOutput: "" }),
     arena_pick_winner: () => ({ ok: true, conflicts: false, output: "Merged (preview)", cleanedLosers: [] }),
     arena_cleanup: () => true,
     arena_list: () => [],

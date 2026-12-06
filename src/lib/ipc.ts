@@ -235,7 +235,7 @@ export const api = {
     call<Commit[]>("git_log_filtered", { projectDir, opts }),
   gitRebasePlan: (projectDir: string, onto: string) =>
     call<{ sha: string; short: string; subject: string; author: string }[]>("git_rebase_plan", { projectDir, onto }),
-  gitInteractiveRebase: (projectDir: string, onto: string, entries: { action: "pick" | "reword" | "edit" | "squash" | "fixup" | "drop"; sha: string; subject?: string }[]) =>
+  gitInteractiveRebase: (projectDir: string, onto: string, entries: { action: "pick" | "reword" | "edit" | "squash" | "fixup" | "drop"; sha: string; subject?: string; message?: string }[]) =>
     call<GitOpResult>("git_interactive_rebase", { projectDir, onto, entries }),
   gitBranches: (projectDir: string) => call<Branches>("git_branches", { projectDir }),
   gitCheckout: (projectDir: string, branch: string, create = false, start: string | null = null) => call<void>("git_checkout", { projectDir, branch, create, start }),

@@ -159,8 +159,16 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
       proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
     }
   } else if (def!.bundled) {
-    // Jalankan dengan utilityProcess bawaan Electron supaya tidak bergantung Node milik pengguna.
-    proc = spawnNodeStdioWorker(bundledPath("typescript-language-server/lib/cli.mjs"), ["--stdio"], { cwd, serviceName: "Alexel LSP (TypeScript)" });
+    // Prefer system `node` so typescript-language-server's child_process.fork(tsserver.js) inherits
+    // a real Node executable (packaged Electron disables RunAsNode via fuses).
+    const tsLspEntry = bundledPath("typescript-language-server/lib/cli.mjs");
+    const sysNode = whichBin("node");
+    if (sysNode) {
+      const sp = spawnable(sysNode, [tsLspEntry, "--stdio"]);
+      proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+    } else {
+      proc = spawnNodeStdioWorker(tsLspEntry, ["--stdio"], { cwd, serviceName: "Alexel LSP (TypeScript)" });
+    }
   } else {
     const p = def!.bin ? whichBin(def!.bin) : null;
     if (!p) throw new Error(`${def!.name} belum terpasang. Pasang dengan: ${def!.install}`);

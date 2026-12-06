@@ -404,7 +404,7 @@ export function handleGlobalKey(e: KeyboardEvent) {
   if (document.querySelector(".kbd.is-recording")) return;
   if (!(e.metaKey || e.ctrlKey || e.altKey || /^F\d{1,2}$/.test(e.key))) return;
   const s = getState();
-  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen) return; // dialog menangani tombolnya sendiri
+  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen || s.liveShareOpen) return; // dialog menangani tombolnya sendiri
   const combo = comboOf(e);
   const el = e.target as HTMLElement | null;
   const inTerminal = !!el?.closest?.(".xterm");

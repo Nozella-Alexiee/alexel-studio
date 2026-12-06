@@ -15,6 +15,7 @@ import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
 import { remoteForwardCleanupAll } from "./remote";
 import { stopAllRemoteServers } from "./remoteServer";
 import { stopLiveShareHost } from "./liveShare";
+import { stopAllBuiltInTests } from "./testRunner";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -45,7 +46,7 @@ const CSP = [
   // ekstensi (GitHub, shields.io, …). Hanya gambar; skrip & koneksi tetap 'self'.
   "img-src 'self' data: blob: nozelpreview: nozelext: https:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' ws: wss:",
   "frame-src nozelpreview: nozelweb:",
   "worker-src 'self' blob:",
   "object-src 'none'",
@@ -217,11 +218,18 @@ if (SMOKE && process.env.NOZEL_SMOKE_SHOTS) {
   };
 }
 
+const APP_URL = new URL(APP_ORIGIN);
 function isTrustedSender(url: string): boolean {
   try {
     const u = new URL(url);
-    if (u.origin === APP_ORIGIN) return true;
-    if (DEV_URL && !app.isPackaged) return u.origin === new URL(DEV_URL).origin;
+    // Custom scheme `app://` is non-special in Node's WHATWG URL parser, so `u.origin` is `"null"`.
+    if (u.protocol === APP_URL.protocol && u.host === APP_URL.host && u.port === APP_URL.port && !u.username && !u.password) {
+      return true;
+    }
+    if (DEV_URL && !app.isPackaged) {
+      const dev = new URL(DEV_URL);
+      return u.origin !== "null" && u.origin === dev.origin;
+    }
     return false;
   } catch {
     return false;
@@ -521,7 +529,7 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     if (!w.isDestroyed()) w.show();
   });
   w.on("close", (e) => {
-    if (wCtx.allowClose) return;
+    if (wCtx.allowClose || w.webContents.isLoading()) return;
     // Renderer yang memutuskan: tanya simpan berkas & hentikan proses dulu.
     e.preventDefault();
     wCtx.ctx.emit("window-close-requested", {});
@@ -635,15 +643,16 @@ function stopAllProcesses() {
   void stopBuiltinMcpHttpServer().catch(() => {});
   killAllDap();
   killAllLsp();
-  stopExtHost();
+  stopExtHost(undefined, true);
   stopIde();
   remoteForwardCleanupAll();
   stopAllRemoteServers();
   void stopLiveShareHost().catch(() => {});
   void closeAllDb();
   stopAllJupyter();
+  stopAllBuiltInTests();
   destroyAllBrowsers(); // WebContentsView tab browser tidak ikut hancur saat jendela ditutup
-  stopCodebaseWorker();
+  stopCodebaseWorker(true);
   void unwatchAll();
 }
 

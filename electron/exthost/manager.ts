@@ -75,15 +75,15 @@ export const hostManager = (ctx: Ctx): ExtHostManager => {
   else m.setCtx(ctx);
   return m;
 };
-export const stopExtHost = (winId?: number) => {
+export const stopExtHost = (winId?: number, forceImmediate = false) => {
   if (winId === undefined) {
-    for (const m of managers.values()) void m.stop();
+    for (const m of managers.values()) void m.stop(forceImmediate);
     managers.clear();
   } else {
     const m = managers.get(winId);
     if (m) {
       managers.delete(winId);
-      void m.stop();
+      void m.stop(forceImmediate);
     }
   }
 };
@@ -212,7 +212,7 @@ export class ExtHostManager {
     return { count: exts.length };
   }
 
-  async stop(): Promise<void> {
+  async stop(forceImmediate = false): Promise<void> {
     const child = this.child;
     const rpc = this.rpc;
     this.stopping = true;
@@ -223,6 +223,14 @@ export class ExtHostManager {
     webviewClear(this.winId);
     for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
     this.pending.clear();
+    if (forceImmediate) {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     try {
       await rpc?.request("shutdown", undefined, 3000);
     } catch {

@@ -188,7 +188,7 @@ export async function startOrchestratorRun(
 
   const wt = await createAgentWorktree(ctx, opts.repoDir, opts.label || `orch-${opts.agent}`);
   const id = `orch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const sessionKey = `orch:${id}`;
+  const sessionKey = id;
 
   const run: OrchestratorRun = {
     id,

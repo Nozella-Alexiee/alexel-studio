@@ -334,14 +334,52 @@ export default function GitPanel() {
         </div>
       );
     }
-    return <Empty title={tl("Buka folder dulu")} />;
+    return (
+      <div className="git-panel">
+        <div style={{ display: "flex", gap: 4, padding: "4px 8px 0" }}>
+          <button type="button" className={`chip ${subTab === "changes" ? "is-on" : ""}`} onClick={() => setSubTab("changes")}>
+            {tl("Git")}
+          </button>
+          <button type="button" className={`chip ${subTab === "github" ? "is-on" : ""}`} onClick={() => setSubTab("github")}>
+            GitHub
+          </button>
+        </div>
+        {subTab === "github" ? (
+          <div className="side-scroll">
+            <Suspense fallback={<div className="hint pad-x">{tl("Memuat GitHub…")}</div>}>
+              <GitHubPanel onOpenPrReview={(num, title, diffText) => A.openReviewMode(undefined, { number: num, title, diffText })} />
+            </Suspense>
+          </div>
+        ) : (
+          <Empty title={tl("Buka folder dulu")} />
+        )}
+      </div>
+    );
   }
   if (!git) return <div className="pad"><Spinner /></div>;
   if (!git.is_repo) {
     return (
-      <Empty icon={<GitBranch size={26} />} title={tl("Bukan repository git")} action={<button className="btn btn-primary" onClick={() => void run("init", () => api.gitInit(root), tl("Repo dibuat"))}>{tl("Inisialisasi git")}</button>}>
-        {tl("Folder ini belum memakai git.")}
-      </Empty>
+      <div className="git-panel">
+        <div style={{ display: "flex", gap: 4, padding: "4px 8px 0" }}>
+          <button type="button" className={`chip ${subTab === "changes" ? "is-on" : ""}`} onClick={() => setSubTab("changes")}>
+            {tl("Git")}
+          </button>
+          <button type="button" className={`chip ${subTab === "github" ? "is-on" : ""}`} onClick={() => setSubTab("github")}>
+            GitHub
+          </button>
+        </div>
+        {subTab === "github" ? (
+          <div className="side-scroll">
+            <Suspense fallback={<div className="hint pad-x">{tl("Memuat GitHub…")}</div>}>
+              <GitHubPanel onOpenPrReview={(num, title, diffText) => A.openReviewMode(undefined, { number: num, title, diffText })} />
+            </Suspense>
+          </div>
+        ) : (
+          <Empty icon={<GitBranch size={26} />} title={tl("Bukan repository git")} action={<button className="btn btn-primary" onClick={() => void run("init", () => api.gitInit(root), tl("Repo dibuat"))}>{tl("Inisialisasi git")}</button>}>
+            {tl("Folder ini belum memakai git.")}
+          </Empty>
+        )}
+      </div>
     );
   }
 

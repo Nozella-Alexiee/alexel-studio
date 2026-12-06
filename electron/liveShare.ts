@@ -396,6 +396,7 @@ export class LiveShareRelayServer {
       for (const p of room.peers.values()) {
         try {
           p.ws.close(1001, "Server stopped");
+          p.ws.terminate();
         } catch {
           /* ignore */
         }

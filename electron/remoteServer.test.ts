@@ -36,9 +36,17 @@ function makeCtx(userData: string): Ctx {
   };
 }
 
-afterEach(() => {
+afterEach(async () => {
   stopAllRemoteServers();
-  while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
+  if (process.platform === "win32") await new Promise((r) => setTimeout(r, 150));
+  while (temps.length) {
+    const dir = temps.pop()!;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 });
+    } catch {
+      /* ignore Windows handle release race in temp dir */
+    }
+  }
 });
 
 describe("Phase 4: True Remote Server Architecture (SSH / WSL / Devcontainer v4)", () => {

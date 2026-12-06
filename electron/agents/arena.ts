@@ -128,7 +128,7 @@ function arenaAgentMode(agent: AgentId, override?: string): string {
     for (const agent of uniqueAgents) {
       const wt = await createAgentWorktree(ctx, opts.repoDir, `arena-${agent}`);
       createdWorktrees.push(wt);
-      const sessionKey = `arena:${runId}:${agent}`;
+      const sessionKey = `${runId}-${agent}`;
       contenders[agent] = {
         agent,
         sessionKey,

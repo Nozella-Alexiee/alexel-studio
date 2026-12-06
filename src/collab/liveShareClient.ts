@@ -260,7 +260,7 @@ export function connectLiveShare(opts: {
     if (ws === sock) {
       cleanupRtc();
       ws = null;
-      useCollabStore.setState({ connected: false, transport: "disconnected", peers: [], followingPeerId: null });
+      useCollabStore.setState({ connected: false, transport: "disconnected", role: null, peers: [], followingPeerId: null });
     }
   };
 }
@@ -290,7 +290,14 @@ export function disconnectLiveShare() {
 }
 
 export function sendPresence(file: string | null, line?: number, col?: number) {
-  broadcastData({ t: "presence.update", file, line, col });
+  const selfPeerId = useCollabStore.getState().selfPeerId;
+  broadcastData({
+    t: "presence.update",
+    ...(selfPeerId ? { peer: { peerId: selfPeerId, file, line, col } } : {}),
+    file,
+    line,
+    col,
+  });
 }
 
 export function setFollowPeer(peerId: string | null) {

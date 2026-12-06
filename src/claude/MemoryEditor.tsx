@@ -4,7 +4,7 @@ import * as A from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
-import { setState, toast, useStore } from "../state/store";
+import { toast, useStore } from "../state/store";
 
 type Category = "architecture" | "convention" | "preference" | "decision";
 
@@ -111,11 +111,7 @@ export function MemoryEditor({ onClose }: { onClose: () => void }) {
               type="checkbox"
               style={{ marginTop: 2, flexShrink: 0 }}
               checked={autoInject}
-              onChange={(e) =>
-                setState((s) => ({
-                  settings: { ...s.settings, memoryAutoInject: { ...autoMap, [root]: e.target.checked } },
-                }))
-              }
+              onChange={(e) => A.updateSettings({ memoryAutoInject: { ...autoMap, [root]: e.target.checked } })}
             />
             <span style={{ lineHeight: 1.35 }}>{tl("Suntikkan ringkasan memori otomatis ke prompt (maks 6 KB)")}</span>
           </label>

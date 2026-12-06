@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { childEnv, isRealPathWithin, isTrustedWorkspace, killTree, type Ctx } from "./util";
+import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, killTree, spawnable, type Ctx } from "./util";
 
 export type TestFramework = "vitest" | "jest" | "pytest" | "go" | "cargo";
 
@@ -37,6 +37,7 @@ export interface TestRunResult {
 }
 
 const activeRuns = new Map<string, ChildProcess>();
+const cancelledRuns = new WeakSet<ChildProcess>();
 const lastFailuresByRoot = new Map<string, { framework: TestFramework; updatedAt: number; cases: TestCaseResult[] }>();
 
 function readPkgJson(root: string): Record<string, unknown> | null {
@@ -278,7 +279,14 @@ function buildCommand(
     const args = ["-m", "pytest", "-v"];
     if (relFile) args.push(relFile);
     if (testName) args.push("-k", testName);
-    return { cmd: "python3", args };
+    if (process.platform === "win32") {
+      const py = findExecutable("python");
+      if (py && !/\\WindowsApps\\python\.exe$/i.test(py)) return { cmd: py, args };
+      const pyLauncher = findExecutable("py");
+      if (pyLauncher) return { cmd: pyLauncher, args: ["-3", ...args] };
+      return { cmd: "python", args };
+    }
+    return { cmd: findExecutable("python3") ?? "python3", args };
   }
   if (framework === "go") {
     const args = ["test", "-json", "./..."];
@@ -312,11 +320,13 @@ export async function runBuiltInTests(
   }
 
   return await new Promise<TestRunResult>((resolve, reject) => {
-    const child = spawn(cmd, args, {
+    const sp = spawnable(findExecutable(cmd) ?? cmd, args);
+    const child = spawn(sp.cmd, sp.args, {
       cwd: root,
       env: { ...childEnv(), CI: "true" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      windowsVerbatimArguments: sp.verbatim,
     });
     activeRuns.set(root, child);
     let stdout = "";
@@ -334,7 +344,7 @@ export async function runBuiltInTests(
     });
     child.on("close", (_code, signal) => {
       activeRuns.delete(root);
-      if (signal === "SIGTERM" || signal === "SIGKILL") cancelled = true;
+      if (signal === "SIGTERM" || signal === "SIGKILL" || cancelledRuns.has(child)) cancelled = true;
       const rawOutput = `${stdout}\n${stderr}`.trim();
       let result: TestRunResult;
       if (framework === "vitest" || framework === "jest") {
@@ -371,9 +381,18 @@ export async function runBuiltInTests(
 export function cancelBuiltInTests(root: string): boolean {
   const child = activeRuns.get(root);
   if (!child) return false;
+  cancelledRuns.add(child);
   killTree(child);
   activeRuns.delete(root);
   return true;
+}
+
+export function stopAllBuiltInTests(): void {
+  for (const [root, child] of activeRuns) {
+    cancelledRuns.add(child);
+    killTree(child);
+    activeRuns.delete(root);
+  }
 }
 
 export function getLastTestFailures(root: string): { framework: TestFramework; updatedAt: number; cases: TestCaseResult[] } | null {

@@ -133,6 +133,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
 
     // Git
     git_status: (a) => G.gitStatus(a.projectDir),
+    git_has_head: (a) => G.gitHasHead(a.projectDir),
     git_clone: (a) => G.gitClone(String(a.url ?? ""), String(a.parent ?? "")),
     git_stage: (a) => G.gitStage(a.projectDir, a.paths),
     git_unstage: (a) => G.gitUnstage(a.projectDir, a.paths),

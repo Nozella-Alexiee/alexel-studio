@@ -419,6 +419,7 @@ export async function startBuiltinMcpHttpServer(
     close: () =>
       new Promise<void>((resolve) => {
         activeServer = null;
+        server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };

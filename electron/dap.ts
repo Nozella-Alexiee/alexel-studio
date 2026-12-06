@@ -169,7 +169,7 @@ function connectTcp(ctx: Ctx, s: DapSession, port: number, tries = 40): Promise<
         s.conn = { write: (x) => sock.write(x), close: () => sock.destroy() };
         sock.on("data", (c: Buffer) => onData(ctx, s, c));
         sock.on("close", () => {
-          if (sessions.get(s.key) === s && !s.proc) {
+          if (sessions.get(s.key) === s && !s.proc && !s.worker) {
             sessions.delete(s.key);
             ctx.emit("dap-exit", { id: s.id, code: 0, stderr: "" });
           }

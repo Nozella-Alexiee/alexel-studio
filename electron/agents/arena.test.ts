@@ -56,7 +56,7 @@ describe("Agent Arena worktree lifecycle", () => {
     expect(res.ok).toBe(true);
     expect(res.conflicts).toBe(false);
     expect(res.cleanedLosers).toEqual(["codex"]);
-    expect(fs.readFileSync(path.join(repo, "app.txt"), "utf8")).toBe("claude solution\n");
+    expect(fs.readFileSync(path.join(repo, "app.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("claude solution\n");
     expect(fs.existsSync(wtCodex.path)).toBe(false);
     expect(fs.existsSync(wtClaude.path)).toBe(false);
   });

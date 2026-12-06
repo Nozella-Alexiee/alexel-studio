@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, GitCommitVertical, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "./Overlays";
 import { IconButton } from "./ui";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
@@ -30,6 +31,13 @@ export function InteractiveRebaseModal({
   const [items, setItems] = useState<PlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useFocusTrap(boxRef, () => {
+    if (!running) onCloseRef.current();
+  }, true);
 
   useEffect(() => {
     let alive = true;
@@ -49,7 +57,7 @@ export function InteractiveRebaseModal({
       .catch((e) => {
         if (!alive) return;
         toast(errMsg(e), "error");
-        onClose();
+        onCloseRef.current();
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -57,7 +65,7 @@ export function InteractiveRebaseModal({
     return () => {
       alive = false;
     };
-  }, [repo, onto, onClose]);
+  }, [repo, onto]);
 
   const move = (idx: number, delta: -1 | 1) => {
     const nextIdx = idx + delta;
@@ -99,7 +107,7 @@ export function InteractiveRebaseModal({
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="rebase-title" style={{ width: "min(620px, 94vw)", maxHeight: "82vh", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div ref={boxRef} className="dialog" role="dialog" aria-modal="true" aria-labelledby="rebase-title" style={{ width: "min(620px, 94vw)", maxHeight: "82vh", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <GitCommitVertical size={16} aria-hidden />
           <h2 id="rebase-title" className="dialog-title" style={{ margin: 0, flex: 1 }}>

@@ -45,8 +45,14 @@ export function buildRemoteDaemonTransport(target: RemoteTransportTarget): { cmd
   const bootstrapCode = `eval(Buffer.from("${b64}","base64").toString("utf8"))`;
 
   if (target.kind === "local") {
+    let cmd = process.execPath;
+    if (process.versions.electron) {
+      const node = findExecutable("node");
+      if (!node) throw new Error("Node.js tidak ditemukan di PATH untuk menjalankan remote daemon lokal.");
+      cmd = node;
+    }
     return {
-      cmd: process.execPath,
+      cmd,
       args: ["-e", bootstrapCode],
       cwd: target.cwd,
     };
@@ -148,6 +154,7 @@ export async function connectRemoteServer(
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
+  child.stdin?.on("error", () => {});
 
   const sessionId = `rs-${randomUUID().slice(0, 10)}`;
   const session: RemoteSession = {

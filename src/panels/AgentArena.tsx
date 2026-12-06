@@ -127,11 +127,13 @@ export default function AgentArena() {
   };
 
   const runTestGate = async (agent: AgentId) => {
-    if (!runId) return;
-    setContenders((cur) => ({ ...cur, [agent]: { ...cur[agent], testing: true } }));
+    const currentRunId = runId;
+    if (!currentRunId) return;
+    setContenders((cur) => (cur[agent] ? { ...cur, [agent]: { ...cur[agent], testing: true } } : cur));
     try {
-      const report = await api.arenaTestGate(runId, agent);
-      setContenders((cur) => ({ ...cur, [agent]: { ...cur[agent], testing: false, testGate: report } }));
+      const report = await api.arenaTestGate(currentRunId, agent);
+      if (runIdRef.current !== currentRunId) return;
+      setContenders((cur) => (cur[agent] ? { ...cur, [agent]: { ...cur[agent], testing: false, testGate: report } } : cur));
       toast(
         report.status === "passed"
           ? tl("Test-Gate lulus: {summary}", { summary: report.summary })
@@ -141,7 +143,8 @@ export default function AgentArena() {
         report.status === "failed" ? "error" : "success"
       );
     } catch (e) {
-      setContenders((cur) => ({ ...cur, [agent]: { ...cur[agent], testing: false } }));
+      if (runIdRef.current !== currentRunId) return;
+      setContenders((cur) => (cur[agent] ? { ...cur, [agent]: { ...cur[agent], testing: false } } : cur));
       toast(errMsg(e), "error");
     }
   };

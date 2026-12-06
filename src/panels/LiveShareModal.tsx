@@ -3,8 +3,9 @@
 // and Collaborative AI Diff Review status.
 
 import { Copy, Eye, Radio, Users, X } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import * as A from "../app/actions";
+import { useFocusTrap } from "../components/Overlays";
 import {
   connectLiveShare,
   disconnectLiveShare,
@@ -23,7 +24,9 @@ export default function LiveShareModal() {
   const [joinInput, setJoinInput] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const close = () => setState({ liveShareOpen: false });
+  const boxRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setState({ liveShareOpen: false }), []);
+  useFocusTrap(boxRef, close, true);
 
   const wireFollow = () => {
     setLiveShareFollowHandler((file, line) => {
@@ -96,7 +99,7 @@ export default function LiveShareModal() {
 
   return (
     <div className="scrim scrim-top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Live Share" style={{ maxWidth: 540, padding: 16 }}>
+      <div ref={boxRef} className="palette" role="dialog" aria-modal="true" aria-label="Live Share" style={{ maxWidth: 540, padding: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
           <Users size={16} aria-hidden />
           <strong>Live Share (CRDT + WebRTC P2P)</strong>

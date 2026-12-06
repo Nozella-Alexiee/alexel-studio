@@ -715,6 +715,7 @@ export interface RebasePlanEntry {
   action: RebaseAction;
   sha: string;
   subject?: string;
+  message?: string;
 }
 
 export function buildRebaseSequence(entries: RebasePlanEntry[]): string {
@@ -723,7 +724,7 @@ export function buildRebaseSequence(entries: RebasePlanEntry[]): string {
   for (const e of entries) {
     if (!VALID_REBASE_ACTIONS.has(e.action)) throw new Error(`Aksi rebase tidak valid: ${e.action}`);
     if (!validSha(e.sha)) throw new Error(`SHA commit tidak valid: ${e.sha}`);
-    const subj = (e.subject ?? "").replace(/[\r\n]/g, " ").trim();
+    const subj = (e.message ?? e.subject ?? "").replace(/[\r\n]/g, " ").trim();
     lines.push(`${e.action} ${e.sha}${subj ? ` ${subj}` : ""}`);
   }
   return lines.join("\n") + "\n";
@@ -747,15 +748,38 @@ export async function gitInteractiveRebase(
   entries: RebasePlanEntry[]
 ): Promise<OpResult> {
   if (!validRef(onto)) throw new Error("Ref target rebase tidak valid.");
-  const seqText = buildRebaseSequence(entries);
+  // Validate entries first via buildRebaseSequence.
+  buildRebaseSequence(entries);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-rebase-"));
+  // Translate `reword` entries with custom message into `pick` + `exec git commit --amend -F <msgFile>`
+  // so non-interactive rebase (`noEditor()`) actually applies the user's edited commit message.
+  const seqLines: string[] = [];
+  entries.forEach((e, idx) => {
+    const newMsg = (e.message ?? e.subject ?? "").trim();
+    if (e.action === "reword" && newMsg) {
+      const msgFile = path.join(tmpDir, `msg-${idx}.txt`);
+      fs.writeFileSync(msgFile, newMsg + "\n", { encoding: "utf8", mode: 0o600 });
+      const posixMsg = msgFile.replace(/\\/g, "/");
+      const quotedMsg = `'${posixMsg.replace(/'/g, "'\\''")}'`;
+      seqLines.push(`pick ${e.sha}`);
+      seqLines.push(`exec git commit --amend -F ${quotedMsg}`);
+    } else {
+      const subj = newMsg.replace(/[\r\n]/g, " ");
+      seqLines.push(`${e.action} ${e.sha}${subj ? ` ${subj}` : ""}`);
+    }
+  });
   const seqFile = path.join(tmpDir, "todo");
-  fs.writeFileSync(seqFile, seqText, { encoding: "utf8", mode: 0o600 });
+  fs.writeFileSync(seqFile, seqLines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
   const isWin = process.platform === "win32";
   const editorScript = path.join(tmpDir, isWin ? "seq-editor.cmd" : "seq-editor.sh");
   // Avoid process.execPath: packaged Electron disables ELECTRON_RUN_AS_NODE via fuses.
   if (isWin) {
-    fs.writeFileSync(editorScript, `@echo off\r\ncopy /Y "${seqFile}" "%~1" >nul\r\n`, { encoding: "utf8", mode: 0o700 });
+    // Normalize forward slashes from Git for Windows sh into backslashes for cmd.exe `copy`.
+    fs.writeFileSync(
+      editorScript,
+      `@echo off\r\nset "DST=%~1"\r\nset "DST=%DST:/=\\%"\r\ncopy /Y "${seqFile}" "%DST%" >nul\r\n`,
+      { encoding: "utf8", mode: 0o700 }
+    );
   } else {
     const quotedSeq = `'${seqFile.replace(/'/g, "'\\''")}'`;
     fs.writeFileSync(editorScript, `#!/bin/sh\ncp ${quotedSeq} "$1"\n`, { encoding: "utf8", mode: 0o700 });

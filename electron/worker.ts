@@ -233,6 +233,9 @@ export function spawnNodeStdioWorker(script: string, args: string[] = [], opts: 
     };
   }
 
+  if (process.versions.electron) {
+    throw new Error(`Worker bridge tidak ditemukan: ${bridgeScript}`);
+  }
   return spawn(process.execPath, [script, ...args], {
     cwd,
     env,

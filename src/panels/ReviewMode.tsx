@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowLeft, ArrowUp, CheckSquare, FileDiff, Send, Sparkles, Square } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { setTabDraft, useAgentSessions } from "../claude/claude";
 import { CodeDiffView, parseUnifiedDiff, type DiffFile } from "../components/CodeDiffView";
 import { tl } from "../i18n";
@@ -17,6 +17,7 @@ export default function ReviewMode() {
   const [loading, setLoading] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
+  const skipNextBaseFetch = useRef(false);
 
   const loadDiff = useCallback(async () => {
     if (prReview) {
@@ -26,6 +27,10 @@ export default function ReviewMode() {
       return;
     }
     if (!root) return;
+    if (skipNextBaseFetch.current) {
+      skipNextBaseFetch.current = false;
+      return;
+    }
     setLoading(true);
     try {
       const br = await api.gitBranches(root).catch(() => ({ current: "HEAD", local: [] as string[] }));
@@ -34,6 +39,7 @@ export default function ReviewMode() {
       if (!targetBase) {
         const preferred = ["main", "master", "develop"].find((b) => br.local.includes(b) && b !== br.current);
         targetBase = preferred ?? br.local.find((b) => b !== br.current) ?? br.local[0] ?? "main";
+        skipNextBaseFetch.current = true;
         setBaseRef(targetBase);
       }
       const res = await api.gitDiffBranch(root, targetBase, "HEAD");
@@ -53,7 +59,17 @@ export default function ReviewMode() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        el?.isContentEditable ||
+        el?.closest?.(".cm-editor, .xterm")
+      ) {
+        return;
+      }
       if (e.key === "j" && files.length) setActiveIdx((i) => Math.min(files.length - 1, i + 1));
       else if (e.key === "k" && files.length) setActiveIdx((i) => Math.max(0, i - 1));
     };
