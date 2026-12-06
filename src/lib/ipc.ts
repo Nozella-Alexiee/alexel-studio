@@ -222,8 +222,14 @@ export const api = {
   gitAutoCommit: (projectDir: string, path: string, push: boolean) => call<string>("git_auto_commit_file", { projectDir, path, push }),
 
   // Terminal
-  ptySpawn: (cwd: string, cols: number, rows: number, command?: string, env?: Record<string, string>) =>
-    call<number>("pty_spawn", { cwd, cols, rows, command: command ?? null, env: env ?? null }),
+  ptySpawn: (
+    cwd: string,
+    cols: number,
+    rows: number,
+    command?: string,
+    env?: Record<string, string>,
+    target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string }
+  ) => call<number>("pty_spawn", target ? { cwd, cols, rows, command: command ?? null, env: env ?? null, target } : { cwd, cols, rows, command: command ?? null, env: env ?? null }),
   ptyWrite: (id: number, data: string) => call<void>("pty_write", { id, data }),
   ptyResize: (id: number, cols: number, rows: number) => call<void>("pty_resize", { id, cols, rows }),
   ptyKill: (id: number) => call<void>("pty_kill", { id }),
@@ -486,6 +492,8 @@ export const api = {
   securityAuditRecord: (entry: { category: SecurityAuditEntry["category"]; action: string; target: string; decision: SecurityAuditEntry["decision"]; detail?: string }) =>
     call<SecurityAuditEntry>("security_audit_record", entry),
   securityAuditClear: () => call<void>("security_audit_clear"),
+  exthostUpdateCapabilities: (extId: string, capabilities: Record<string, string[]>, cap: string, granted: boolean) =>
+    call<{ ok: boolean }>("exthost_update_capabilities", { extId, capabilities, cap, granted }),
 
   // Penyimpanan
   storeLoad: (key: string) => call<string | null>("store_load", { key }),

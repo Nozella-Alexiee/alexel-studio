@@ -43,21 +43,31 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
         ]);
         setPrs(p);
         setIssues(i);
-      }
-      if (st.authenticated) {
-        const r = await api.ghReposList(repoQuery).catch(() => []);
-        setRepos(r);
+      } else {
+        setPrs([]);
+        setIssues([]);
       }
     } catch (e) {
       toast(errMsg(e), "error");
     } finally {
       setLoading(false);
     }
-  }, [root, repoQuery]);
+  }, [root]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!status?.authenticated) {
+      setRepos([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void api.ghReposList(repoQuery).then(setRepos).catch(() => setRepos([]));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [status?.authenticated, repoQuery]);
 
   useEffect(() => {
     const u = on<{ userCode: string; verificationUri: string }>("github-auth-code", (p) => {
@@ -104,10 +114,14 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
       true
     );
     if (!ok) return;
-    const st = await api.ghLogout();
-    setStatus(st);
-    setRepos([]);
-    toast(tl("Berhasil keluar dari akun GitHub."), "info");
+    try {
+      const st = await api.ghLogout();
+      setStatus(st);
+      setRepos([]);
+      toast(tl("Berhasil keluar dari akun GitHub."), "info");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
   };
 
   const cloneRepo = async (slug: string) => {
@@ -144,8 +158,8 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8 }}>
-      <div style={{ border: "1px solid var(--border)", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div className="gh-account-card">
+        <div className="gh-account-row">
           {status?.authenticated && status.user ? (
             <>
               {status.user.avatarUrl && (
@@ -163,20 +177,22 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
               </IconButton>
             </>
           ) : (
-            <>
-              <div style={{ flex: 1, fontSize: 12 }}>{tl("Belum masuk ke akun GitHub")}</div>
-              <button type="button" className="btn btn-xs btn-claude" onClick={() => void loginWeb()}>
-                <LogIn size={11} aria-hidden /> {tl("Masuk via Browser")}
-              </button>
-              <IconButton label={tl("Masuk dengan Personal Access Token")} onClick={() => setShowPat((v) => !v)}>
-                <KeyRound size={12} />
-              </IconButton>
-            </>
+            <div className="gh-login-stack">
+              <div className="gh-login-label">{tl("Belum masuk ke akun GitHub")}</div>
+              <div className="gh-login-actions">
+                <button type="button" className="btn btn-xs btn-claude" onClick={() => void loginWeb()}>
+                  <LogIn size={11} aria-hidden /> {tl("Masuk via Browser")}
+                </button>
+                <IconButton label={tl("Masuk dengan Personal Access Token")} onClick={() => setShowPat((v) => !v)}>
+                  <KeyRound size={12} />
+                </IconButton>
+              </div>
+            </div>
           )}
         </div>
 
         {deviceCode && (
-          <div style={{ background: "var(--bg-elev)", padding: 6, borderRadius: 4, fontSize: 11 }}>
+          <div className="gh-device-code">
             {tl("Masukkan kode di browser")}: <strong className="mono">{deviceCode.userCode}</strong>{" "}
             <button type="button" className="btn btn-xs" onClick={() => void navigator.clipboard?.writeText(deviceCode.userCode)}>
               {tl("Salin")}
@@ -217,16 +233,21 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
 
       {tab === "prs" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {root && (
+          {status?.authenticated && status.repo && (
             <button type="button" className="btn btn-xs" onClick={() => setShowCreatePr((v) => !v)}>
               <Plus size={11} aria-hidden /> {tl("Buat Pull Request")}
             </button>
           )}
-          {showCreatePr && (
+          {showCreatePr && status?.authenticated && status.repo && (
             <div style={{ display: "grid", gap: 4 }}>
               <input className="input" aria-label={tl("Judul PR")} placeholder={tl("Judul PR…")} value={prTitle} onChange={(e) => setPrTitle(e.target.value)} />
               <textarea className="input" rows={2} aria-label={tl("Deskripsi PR")} placeholder={tl("Deskripsi singkat…")} value={prBody} onChange={(e) => setPrBody(e.target.value)} />
               <button type="button" className="btn btn-xs btn-claude" onClick={() => void createPr()}>{tl("Kirim PR")}</button>
+            </div>
+          )}
+          {!loading && prs.length === 0 && (
+            <div className="hint small">
+              {status?.repo ? tl("Belum ada Pull Request terbuka.") : tl("Buka repositori GitHub untuk melihat Pull Request.")}
             </div>
           )}
           {prs.map((p) => (
@@ -257,6 +278,11 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
 
       {tab === "issues" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {!loading && issues.length === 0 && (
+            <div className="hint small">
+              {status?.repo ? tl("Belum ada Issue terbuka.") : tl("Buka repositori GitHub untuk melihat Issues.")}
+            </div>
+          )}
           {issues.map((i) => (
             <div key={i.number} style={{ border: "1px solid var(--border)", borderRadius: 5, padding: 6, fontSize: 12 }}>
               <div style={{ fontWeight: 600 }}>#{i.number} {i.title}</div>
@@ -283,6 +309,11 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             value={repoQuery}
             onChange={(e) => setRepoQuery(e.target.value)}
           />
+          {!loading && repos.length === 0 && (
+            <div className="hint small">
+              {status?.authenticated ? tl("Tidak ada repositori yang cocok.") : tl("Masuk ke akun GitHub untuk menelusuri & clone repositori.")}
+            </div>
+          )}
           {repos.map((r) => (
             <div key={r.nameWithOwner} style={{ border: "1px solid var(--border)", borderRadius: 5, padding: 6, fontSize: 12 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

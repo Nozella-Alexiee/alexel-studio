@@ -111,6 +111,13 @@ export async function startArenaRun(
     throw new Error("Pilih minimal 2 agen berbeda untuk dibandingkan di Agent Arena.");
   }
 
+function arenaAgentMode(agent: AgentId, override?: string): string {
+  if (override) return override;
+  if (agent === "codex") return "workspace-write";
+  if (agent === "antigravity") return "accept-edits";
+  return "acceptEdits";
+}
+
   const runId = `arena-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const createdWorktrees: WorktreeInfo[] = [];
   const contenders: Record<string, ArenaContender> = {};
@@ -194,7 +201,7 @@ export async function startArenaRun(
     const c = contenders[agent];
     const cfg: Record<string, unknown> = {
       cwd: c.worktree.path,
-      mode: opts.mode ?? "acceptEdits",
+      mode: arenaAgentMode(agent, opts.mode),
       ...(opts.modelOverrides?.[agent] ? { model: opts.modelOverrides[agent] } : {}),
     };
     Promise.resolve(agentSend(arenaCtx, agent, c.sessionKey, cfg, [{ type: "text", text: prompt }])).catch((err: unknown) => {

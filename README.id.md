@@ -101,9 +101,8 @@ Dibangun di atas **Debug Adapter Protocol** dengan conditional breakpoint, call 
 
 ### Keterbatasan Saat Ini
 
-- Belum mendukung remote development penuh (language server belum berjalan di server remote)
-- Belum mendukung WSL atau devcontainer
-- Belum ada kolaborasi real-time atau sinkronisasi pengaturan ke cloud
+- Belum mendukung remote daemon LSP penuh (akses berkas, pencarian, & Git via SSH sudah didukung; remote LSP daemon direncanakan di v3.0.0)
+- Belum ada kolaborasi multiplayer real-time (direncanakan di v3.0.0; sinkronisasi pengaturan & skill terenkripsi via GitHub Gist / Private Git sudah tersedia)
 - Binary macOS dan Windows belum di-sign (unsigned)
 - Bahasa antarmuka baru tersedia dalam Bahasa Inggris dan Bahasa Indonesia
 - API ekstensi masih parsial, sehingga sebagian ekstensi VS Code hanya berjalan sebagian
@@ -224,7 +223,7 @@ alexel-studio/
 ├── public/         # Aset statis publik
 ├── scripts/        # Skrip bantu build dan rilis
 ├── site/           # Website produk (alexel-studio.netlify.app)
-├── src/            # Renderer process (React 18, CodeMirror 6, Zustand)
+├── src/            # Renderer process (React 19, CodeMirror 6, Zustand)
 ├── package.json
 └── vite.config.ts
 ```

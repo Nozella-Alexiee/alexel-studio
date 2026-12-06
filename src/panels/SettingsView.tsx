@@ -6,7 +6,7 @@ import * as A from "../app/actions";
 import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
-import { confirmDialog, isSaver, toast, toastOnError, useStore, type Settings } from "../state/store";
+import { confirmDialog, isSaver, promptDialog, toast, toastOnError, useStore, type Settings } from "../state/store";
 import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
 import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
 import { api, errMsg, isMac } from "../lib/ipc";
@@ -660,7 +660,7 @@ function SyncAndGitHubSettings() {
             </button>
           </div>
         ) : (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
             <button
               type="button"
               className="btn btn-sm btn-primary"
@@ -697,7 +697,7 @@ function SyncAndGitHubSettings() {
         />
       </Row>
       <Row label={tl("GitHub Gist Sync")} hint={tl("Simpan atau pulihkan pengaturan & skill global ke Gist pribadi.")}>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
           <input
             className="input"
             aria-label={tl("GitHub Gist ID")}
@@ -736,7 +736,7 @@ function SyncAndGitHubSettings() {
         </div>
       </Row>
       <Row label={tl("Private Git Repo Sync")} hint={tl("Sinkronkan ke repositori Git pribadi (https:// atau ssh://).")}>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
           <input
             className="input"
             aria-label={tl("URL repo Git sync")}
@@ -762,19 +762,40 @@ function SyncAndGitHubSettings() {
           </button>
         </div>
       </Row>
-      <Row label={tl("Ekspor Bundle JSON")}>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() =>
-            void api
-              .syncExport(passphrase || undefined)
-              .then((txt) => navigator.clipboard?.writeText(txt).then(() => toast(tl("Bundle sync disalin ke clipboard"), "success")))
-              .catch((e) => toast(errMsg(e), "error"))
-          }
-        >
-          {tl("Salin Bundle Sync")}
-        </button>
+      <Row label={tl("Ekspor & Impor Bundle JSON")}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void api
+                .syncExport(passphrase || undefined)
+                .then((txt) => navigator.clipboard?.writeText(txt).then(() => toast(tl("Bundle sync disalin ke clipboard"), "success")))
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Salin Bundle Sync")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() =>
+              void promptDialog(tl("Impor Bundle Sync"), {
+                message: tl("Tempel JSON bundle sync yang diekspor dari perangkat lain."),
+                placeholder: '{"version":1,...}',
+                okLabel: tl("Impor"),
+              }).then((txt) => {
+                if (!txt) return;
+                return api
+                  .syncImport(txt, passphrase || undefined)
+                  .then((r) => toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success"))
+                  .catch((e) => toast(errMsg(e), "error"));
+              })
+            }
+          >
+            {tl("Impor Bundle Sync")}
+          </button>
+        </div>
       </Row>
     </section>
   );

@@ -756,7 +756,18 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { id: "cargo:test", label: "cargo test", command: "cargo test", cwd: activeRoot, kind: "cargo", detail: "Cargo.toml" },
     ],
     test_detect: () => [{ framework: "vitest", label: "Vitest", configPath: "vite.config.ts" }],
-    test_run: () => ({ framework: "vitest", passed: 0, failed: 0, skipped: 0, durationMs: 0, cases: [], rawOutput: "" }),
+    test_run: () => ({
+      framework: "vitest",
+      passed: 2,
+      failed: 0,
+      skipped: 0,
+      durationMs: 42,
+      cases: [
+        { name: "preview sample suite > renders workspace", status: "passed", durationMs: 18 },
+        { name: "preview sample suite > parses config safely", status: "passed", durationMs: 24 },
+      ],
+      rawOutput: "2 passed (mode pratinjau browser)",
+    }),
     test_cancel: () => false,
     test_last_failures: () => null,
 
@@ -1454,6 +1465,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         auditLog: securityAudit,
       };
     },
+    exthost_update_capabilities: () => ({ ok: true }),
     security_audit_record: ({ category = "trust", action = "event", target = "-", decision = "info", detail }) => {
       const entry = {
         id: `demo-${Date.now().toString(36)}`,

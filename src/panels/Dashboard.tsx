@@ -123,7 +123,7 @@ export function Welcome() {
                 <ActiveAgentIcon size={24} badge />
                 <span>
                   <strong>{tl("Kerja bareng agen AI")}</strong>
-                  <span className="hint">{tl("Pakai Claude Code, Codex, Gemini, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
+                  <span className="hint">{tl("Pakai Claude Code, Codex, Antigravity, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
                 </span>
               </button>
               <button className="walk-card" onClick={() => openPalette(">")}>

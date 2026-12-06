@@ -17,7 +17,7 @@ class TestPlayMarker extends GutterMarker {
     btn.textContent = "▶";
     btn.title = tl("Jalankan test: {name}", { name: this.testName });
     btn.setAttribute("aria-label", tl("Jalankan test: {name}", { name: this.testName }));
-    btn.style.cssText = "background:none;border:none;color:var(--ok,#22c55e);cursor:pointer;font-size:10px;padding:0 2px;";
+    btn.style.cssText = "background:none;border:none;color:var(--success);cursor:pointer;font-size:10px;padding:0 2px;";
     return btn;
   }
 }
@@ -29,6 +29,18 @@ const TEST_DECL_RE =
 export function isTestFilePath(filePath: string): boolean {
   const base = filePath.split(/[\\/]/).pop() ?? "";
   return TEST_FILE_RE.test(base);
+}
+
+/** Detect test name declared on `lineNumber` (including Rust `#[test]` followed by `fn ...` on next line). */
+export function detectTestAtLine(doc: { lines: number; line: (n: number) => { text: string } }, lineNumber: number): string {
+  const m = TEST_DECL_RE.exec(doc.line(lineNumber).text);
+  if (!m) return "";
+  let name = m[1] || m[2] || m[3] || "";
+  if (!name && lineNumber < doc.lines) {
+    const next = /^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/.exec(doc.line(lineNumber + 1).text);
+    if (next) name = next[1];
+  }
+  return name;
 }
 
 export function testGutter(
@@ -44,13 +56,7 @@ export function testGutter(
       const doc = view.state.doc;
       for (let i = 1; i <= doc.lines; i++) {
         const line = doc.line(i);
-        const m = TEST_DECL_RE.exec(line.text);
-        if (!m) continue;
-        let name = m[1] || m[2] || m[3] || "";
-        if (!name && i < doc.lines) {
-          const next = /^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/.exec(doc.line(i + 1).text);
-          if (next) name = next[1];
-        }
+        const name = detectTestAtLine(doc, i);
         if (name) builder.add(line.from, line.from, new TestPlayMarker(name));
       }
       return builder.finish();
@@ -59,10 +65,8 @@ export function testGutter(
       click(view, line) {
         const p = getPath();
         if (!isTestFilePath(p)) return false;
-        const text = view.state.doc.lineAt(line.from).text;
-        const m = TEST_DECL_RE.exec(text);
-        if (!m) return false;
-        const name = m[1] || m[2] || m[3] || "";
+        const lineNum = view.state.doc.lineAt(line.from).number;
+        const name = detectTestAtLine(view.state.doc, lineNum);
         if (!name) return false;
         onRunTest(p, name);
         return true;

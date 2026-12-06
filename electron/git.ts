@@ -750,19 +750,22 @@ export async function gitInteractiveRebase(
   const seqText = buildRebaseSequence(entries);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-rebase-"));
   const seqFile = path.join(tmpDir, "todo");
-  const editorScript = path.join(tmpDir, "seq-editor.cjs");
   fs.writeFileSync(seqFile, seqText, { encoding: "utf8", mode: 0o600 });
-  fs.writeFileSync(
-    editorScript,
-    `const fs = require("fs"); fs.copyFileSync(${JSON.stringify(seqFile)}, process.argv[2]);\n`,
-    { encoding: "utf8", mode: 0o700 }
-  );
+  const isWin = process.platform === "win32";
+  const editorScript = path.join(tmpDir, isWin ? "seq-editor.cmd" : "seq-editor.sh");
+  // Avoid process.execPath: packaged Electron disables ELECTRON_RUN_AS_NODE via fuses.
+  if (isWin) {
+    fs.writeFileSync(editorScript, `@echo off\r\ncopy /Y "${seqFile}" "%~1" >nul\r\n`, { encoding: "utf8", mode: 0o700 });
+  } else {
+    const quotedSeq = `'${seqFile.replace(/'/g, "'\\''")}'`;
+    fs.writeFileSync(editorScript, `#!/bin/sh\ncp ${quotedSeq} "$1"\n`, { encoding: "utf8", mode: 0o700 });
+  }
   try {
     const r = await runCapture("git", ["rebase", "-i", onto], {
       cwd: dir,
       env: {
         ...noEditor(),
-        GIT_SEQUENCE_EDITOR: `${JSON.stringify(process.execPath)} ${JSON.stringify(editorScript)}`,
+        GIT_SEQUENCE_EDITOR: JSON.stringify(editorScript),
       },
       timeoutMs: 60_000,
     });

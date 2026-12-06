@@ -1,5 +1,6 @@
-import { ArrowLeft, Brain, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Brain, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import * as A from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
@@ -95,14 +96,20 @@ export function MemoryEditor({ onClose }: { onClose: () => void }) {
         <strong>{tl("Project Memory")}</strong>
       </div>
       {!root ? (
-        <p className="hint">{tl("Buka folder project untuk mengelola memori proyek (.alexel/memory/).")}</p>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+          <p className="hint" style={{ margin: 0 }}>{tl("Buka folder project untuk mengelola memori proyek (.alexel/memory/).")}</p>
+          <button type="button" className="btn btn-sm" onClick={() => void A.openProjectDialog()}>
+            <FolderOpen size={12} aria-hidden /> {tl("Buka Folder")}
+          </button>
+        </div>
       ) : !trusted ? (
         <p className="tone-danger-fg">{tl("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk memakai Project Memory.")}</p>
       ) : (
         <>
-          <label className="row" style={{ gap: 8, marginBottom: 8, fontSize: 12 }}>
+          <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 8, fontSize: 12, cursor: "pointer" }}>
             <input
               type="checkbox"
+              style={{ marginTop: 2, flexShrink: 0 }}
               checked={autoInject}
               onChange={(e) =>
                 setState((s) => ({
@@ -110,7 +117,7 @@ export function MemoryEditor({ onClose }: { onClose: () => void }) {
                 }))
               }
             />
-            <span>{tl("Suntikkan ringkasan memori otomatis ke prompt (maks 6 KB)")}</span>
+            <span style={{ lineHeight: 1.35 }}>{tl("Suntikkan ringkasan memori otomatis ke prompt (maks 6 KB)")}</span>
           </label>
           <div style={{ display: "grid", gap: 6, marginBottom: 10 }}>
             <div style={{ display: "flex", gap: 6 }}>

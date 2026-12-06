@@ -331,6 +331,12 @@ export function handleEvent(e: string, p: Any) {
       void A.openFile(pathOf(p.uri), { line: sel.s.l + 1, col: sel.s.c + 1 });
       break;
     }
+    case "ui/fileDecorationsChanged":
+      host.setState((s) => ({
+        fileDecorationsVersion: s.fileDecorationsVersion + 1,
+        fileDecorations: {},
+      }));
+      break;
   }
 }
 

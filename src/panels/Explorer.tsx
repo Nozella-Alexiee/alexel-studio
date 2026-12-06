@@ -1,9 +1,11 @@
 import { ChevronRight, FilePlus2, FolderPlus, ListCollapse, RefreshCw } from "lucide-react";
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { FileIcon, FolderIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
 import { IconButton } from "../components/ui";
+import { hostCall } from "../exthost/client";
+import { useExtHost } from "../exthost/state";
 import { basename, dirname } from "../lib/paths";
 import type { FileEntry } from "../lib/types";
 import { activeTabId, getState, setState, useStore } from "../state/store";
@@ -53,7 +55,28 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
   const mark = useStore((s) => s.gitMarks[entry.path] ?? null);
   const dirMark = useStore((s) => (entry.is_dir && !mark ? !!s.gitDirs[entry.path] : false));
   const errors = useStore((s) => (entry.is_dir ? 0 : s.problems[entry.path]?.filter((p) => p.severity === "error").length ?? 0));
+  const deco = useExtHost((s) => s.fileDecorations[entry.path]);
+  const decoVer = useExtHost((s) => s.fileDecorationsVersion);
+  const hasDecoProviders = useExtHost((s) => s.running && Object.values(s.providers).some((p) => p.kind === "fileDecoration"));
   const [dropOver, setDropOver] = useState(false);
+
+  useEffect(() => {
+    if (!hasDecoProviders || deco !== undefined) return;
+    let alive = true;
+    const uri = `file://${entry.path.startsWith("/") ? "" : "/"}${entry.path}`;
+    void hostCall<{ badge?: string; tooltip?: string; color?: string }[]>("decorations/provide", { uri })
+      .then((list) => {
+        if (!alive) return;
+        const first = Array.isArray(list) ? list.find((d) => d?.badge || d?.tooltip || d?.color) : undefined;
+        useExtHost.setState((s) => ({
+          fileDecorations: { ...s.fileDecorations, [entry.path]: first ?? {} },
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [entry.path, hasDecoProviders, decoVer, deco]);
 
   const activate = () => {
     onFocusRow();
@@ -140,6 +163,11 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
       {entry.is_dir ? <FolderIcon name={entry.name} open={open} /> : <FileIcon filename={entry.name} size={15} />}
       <span className="tree-name">{entry.name}</span>
       {errors > 0 && <span className="tree-badge tone-danger-fg">{errors}</span>}
+      {deco?.badge && (
+        <span className="tree-git" title={deco.tooltip}>
+          {deco.badge}
+        </span>
+      )}
       {mark && (
         <span className="tree-git" title={MARK_LABEL[mark]}>
           {mark}

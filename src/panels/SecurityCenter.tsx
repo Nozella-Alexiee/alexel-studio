@@ -254,6 +254,7 @@ export function SecurityCenter() {
                                   const nextMap = { ...curMap, [ext.id.toLowerCase()]: nextCaps };
                                   setState((s) => ({ settings: { ...s.settings, extCapabilities: nextMap } }));
                                   await api.storeSave("settings", JSON.stringify(getState().settings));
+                                  await api.exthostUpdateCapabilities(ext.id, nextMap, cap, !hasCap).catch(() => {});
                                   await refresh();
                                 }}
                               >
@@ -372,9 +373,10 @@ export function SecurityCenter() {
                 </div>
               </div>
 
-              <div className="security-toolbar">
+              <div className="security-toolbar" style={{ display: "flex", flexWrap: "nowrap", alignItems: "center", gap: 8 }}>
                 <select
                   className="input select"
+                  style={{ width: "auto", minWidth: 160, flex: "0 1 auto" }}
                   aria-label={tl("Filter kategori audit")}
                   value={auditFilter}
                   onChange={(e) => setAuditFilter(e.target.value as "all" | SecurityAuditEntry["category"])}

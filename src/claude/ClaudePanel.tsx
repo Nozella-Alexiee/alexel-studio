@@ -937,18 +937,25 @@ export default function ClaudePanel() {
         )}
         <span className="spacer" />
         {collapseTools ? (
-          <ToolsOverflowMenu
-            view={view}
-            setView={setView}
-            agent={agent}
-            agentShort={meta.short}
-            hasCli={hasCli}
-            canLogout={!!info?.installed && info.loggedIn !== false}
-            showHistory={meta.caps.history}
-            compactLabel={panelWidth < 390}
-            accent={accent}
-            accentRgb={accentRgb}
-          />
+          <>
+            {info?.installed && info.loggedIn !== false && (
+              <IconButton label={tl("Keluar akun ({name})", { name: meta.short })} onClick={() => void logoutAgent(agent)}>
+                <LogOut size={13} />
+              </IconButton>
+            )}
+            <ToolsOverflowMenu
+              view={view}
+              setView={setView}
+              agent={agent}
+              agentShort={meta.short}
+              hasCli={hasCli}
+              canLogout={!!info?.installed && info.loggedIn !== false}
+              showHistory={meta.caps.history}
+              compactLabel={panelWidth < 390}
+              accent={accent}
+              accentRgb={accentRgb}
+            />
+          </>
         ) : (
           <>
             <IconButton label={tl("MCP Servers")} onClick={() => setView(view === "mcp" ? "chat" : "mcp")} active={view === "mcp"}>
@@ -962,6 +969,9 @@ export default function ClaudePanel() {
             </IconButton>
             <IconButton label={tl("Project Memory")} onClick={() => setView(view === "memory" ? "chat" : "memory")} active={view === "memory"}>
               <Brain size={14} />
+            </IconButton>
+            <IconButton label={tl("Agent Arena")} onClick={() => A.openAgentArena()}>
+              <Swords size={14} />
             </IconButton>
             {meta.caps.history && (
               <IconButton label={tl("Riwayat percakapan")} onClick={() => setView(view === "history" ? "chat" : "history")} active={view === "history"}>

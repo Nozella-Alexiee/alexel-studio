@@ -211,10 +211,15 @@ function createRuntime(key: string): Runtime {
   return rt;
 }
 
-async function spawn(rt: Runtime, cwd: string, command?: string) {
+async function spawn(
+  rt: Runtime,
+  cwd: string,
+  command?: string,
+  target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string }
+) {
   const { cols, rows } = rt.term;
   try {
-    const id = await api.ptySpawn(cwd, cols || 100, rows || 24, command, rt.env);
+    const id = await api.ptySpawn(cwd, cols || 100, rows || 24, command, rt.env, target);
     // Terminal sudah ditutup selama spawn berjalan: jangan tinggalkan proses yatim tanpa tab.
     if (runtimes.get(rt.key) !== rt) {
       pending.delete(id);
@@ -233,7 +238,15 @@ async function spawn(rt: Runtime, cwd: string, command?: string) {
   }
 }
 
-export async function newTerminal(opts: { kind?: TermSession["kind"]; title?: string; cwd?: string; command?: string; focus?: boolean; env?: Record<string, string> } = {}): Promise<string> {
+export async function newTerminal(opts: {
+  kind?: TermSession["kind"];
+  title?: string;
+  cwd?: string;
+  command?: string;
+  focus?: boolean;
+  env?: Record<string, string>;
+  target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string };
+} = {}): Promise<string> {
   init();
   const s = getState();
   const cwd = opts.cwd ?? s.root ?? "";
@@ -252,7 +265,7 @@ export async function newTerminal(opts: { kind?: TermSession["kind"]; title?: st
   // Tunggu panel terpasang supaya ukuran kolom/baris benar sebelum spawn.
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   safeFit(rt);
-  await spawn(rt, cwd, opts.command);
+  await spawn(rt, cwd, opts.command, opts.target);
   if (opts.focus !== false) rt.term.focus();
   return key;
 }

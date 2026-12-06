@@ -9,6 +9,7 @@ import { api, errMsg } from "../lib/ipc";
 import { basename, isInside, relative } from "../lib/paths";
 import type { SearchMatch, SearchResult } from "../lib/types";
 import { confirmDialog, getState, toast, useStore } from "../state/store";
+import { useRemote } from "../remote/RemotePanel";
 import { tl } from "../i18n";
 
 const MAX_MATCHES = 3000;
@@ -184,6 +185,11 @@ async function openEditorItems(): Promise<{ path: string; rel: string; text: str
 export default function SearchPanel() {
   const root = useStore((s) => s.root);
   const extraRoots = useStore((s) => s.extraRoots);
+  const remoteConns = useRemote((s) => s.conns);
+  const activeRemote = useMemo(() => {
+    const first = Object.entries(remoteConns).find(([, c]) => c?.root);
+    return first ? { target: first[0], root: first[1].root } : null;
+  }, [remoteConns]);
   const tabs = useStore((s) => s.tabs);
   const groups = useStore((s) => s.groups);
   const [q, setQ] = useKept("q", "");
@@ -219,9 +225,9 @@ export default function SearchPanel() {
   }, [openOnly]);
 
   useEffect(() => {
-    const canSearch = !!q && (!!root || (openOnly && !!openTabSig));
+    const canSearch = !!q && (!!root || !!activeRemote || (openOnly && !!openTabSig));
     // Kembali ke panel dengan pencarian yang sama (mode project): pakai cache. Mode openOnly selalu segar per mount/edit.
-    const key = JSON.stringify([root, extraRoots, q, opts, include, openOnly, openOnly ? openTabSig : "", openOnly ? docTick : 0, openOnly ? mountId.current : 0]);
+    const key = JSON.stringify([root, extraRoots, activeRemote?.target, activeRemote?.root, q, opts, include, openOnly, openOnly ? openTabSig : "", openOnly ? docTick : 0, openOnly ? mountId.current : 0]);
     if (key === lastKey.current && res) return;
     lastKey.current = key;
     kept.set("key", key);
@@ -236,7 +242,11 @@ export default function SearchPanel() {
     const t = setTimeout(async () => {
       setBusy(true);
       try {
-        const r = openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include });
+        const r = openOnly
+          ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include })
+          : !root && activeRemote
+            ? await api.remoteSearch(activeRemote.target, activeRemote.root, q, { caseSensitive: opts.caseSensitive, regex: opts.isRegex })
+            : await searchAll(q, { ...opts, include });
         if (id === seq.current) {
           setRes(r);
           setErr(null);
@@ -254,7 +264,7 @@ export default function SearchPanel() {
     // Hanya masukan pencarian yang memicu ulang. `res` cuma dibaca untuk cache, setter useKept
     // tidak dijamin stabil, dan `seq` adalah ref modul; memasukkannya akan mengulang pencarian tiap render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, extraRoots, q, opts, include, openOnly, openTabSig, docTick]);
+  }, [root, extraRoots, activeRemote?.target, activeRemote?.root, q, opts, include, openOnly, openTabSig, docTick]);
 
   const byFile = useMemo(() => {
     const m = new Map<string, SearchMatch[]>();

@@ -8,12 +8,14 @@ import { openCommit } from "./CommitView";
 import { refreshHeads } from "../editor/documents";
 import { FileIcon, FolderIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
+import { InteractiveRebaseModal } from "../components/InteractiveRebaseModal";
 import { Empty, IconButton, Spinner } from "../components/ui";
+import { useRemote } from "../remote/RemotePanel";
 import { api, call, errMsg } from "../lib/ipc";
 import { basename, join } from "../lib/paths";
 import { timeAgo } from "../lib/format";
-import type { Commit, GitFile, GitOp, StashEntry } from "../lib/types";
-import { ask, confirmDialog, getState, toast, toastOnError, useLayout, useStore } from "../state/store";
+import type { Commit, GitFile, GitOp, GitStatus, StashEntry } from "../lib/types";
+import { ask, confirmDialog, getState, promptDialog, toast, toastOnError, useLayout, useStore } from "../state/store";
 import { prettyKeys, modKey } from "../lib/keys";
 import { tl } from "../i18n";
 
@@ -259,7 +261,81 @@ export default function GitPanel() {
     }
   };
 
-  if (!root) return <Empty title={tl("Buka folder dulu")} />;
+  const [rebaseOnto, setRebaseOnto] = useState<string | null>(null);
+  const remoteConns = useRemote((s) => s.conns);
+  const activeRemote = React.useMemo(() => {
+    const first = Object.entries(remoteConns).find(([, c]) => c?.root);
+    return first ? { target: first[0], root: first[1].root } : null;
+  }, [remoteConns]);
+  const [remoteGit, setRemoteGit] = useState<GitStatus | null>(null);
+  const [remoteDiff, setRemoteDiff] = useState<{ path: string; text: string } | null>(null);
+
+  useEffect(() => {
+    if (root || !activeRemote || !isPanelActive) {
+      setRemoteGit(null);
+      return;
+    }
+    let alive = true;
+    void api
+      .remoteGitStatus(activeRemote.target, activeRemote.root)
+      .then((st) => alive && setRemoteGit(st))
+      .catch(() => alive && setRemoteGit(null));
+    return () => {
+      alive = false;
+    };
+  }, [root, activeRemote, isPanelActive, rev]);
+
+  if (!root) {
+    if (activeRemote && remoteGit?.is_repo) {
+      return (
+        <div className="git-panel">
+          <div className="git-branch">
+            <span className="git-branch-btn">
+              <GitBranch size={14} />
+              <span>SSH: {remoteGit.branch || "HEAD"}</span>
+            </span>
+            <IconButton label={tl("Muat ulang")} onClick={() => setRev((n) => n + 1)}>
+              <RefreshCw size={14} />
+            </IconButton>
+          </div>
+          <div className="side-scroll">
+            <div className="git-section">
+              <div className="git-section-head">
+                <span>{tl("Perubahan Remote")}</span>
+                <span className="count-badge">{remoteGit.files.length}</span>
+              </div>
+              {remoteGit.files.length === 0 ? (
+                <div className="hint pad-x">{tl("Bersih. Tidak ada perubahan.")}</div>
+              ) : (
+                remoteGit.files.map((f) => (
+                  <button
+                    key={f.path}
+                    type="button"
+                    className="git-row"
+                    onClick={() =>
+                      void api
+                        .remoteGitDiff(activeRemote.target, activeRemote.root, f.path, f.staged)
+                        .then((text) => setRemoteDiff({ path: f.path, text: text || tl("(tidak ada diff)") }))
+                        .catch((e) => toast(errMsg(e), "error"))
+                    }
+                  >
+                    <span className="git-name">{f.path}</span>
+                    <span className="git-letter">{f.xy.trim() || "M"}</span>
+                  </button>
+                ))
+              )}
+              {remoteDiff && (
+                <pre className="hint pad-x" style={{ fontSize: 11, whiteSpace: "pre-wrap", maxHeight: 220, overflow: "auto" }}>
+                  {remoteDiff.path}{"\n"}{remoteDiff.text}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <Empty title={tl("Buka folder dulu")} />;
+  }
   if (!git) return <div className="pad"><Spinner /></div>;
   if (!git.is_repo) {
     return (
@@ -370,6 +446,18 @@ export default function GitPanel() {
       { label: "Fetch", run: () => void G.fetchAll().finally(bump) },
       { label: tl("Merge branch ke {branch}…", { branch: git.branch || "HEAD" }), run: () => void G.mergeBranch().finally(bump) },
       { label: tl("Rebase ke…"), run: () => void G.rebaseBranch().finally(bump) },
+      {
+        label: tl("Interactive Rebase…"),
+        disabled: !hasHead,
+        run: () =>
+          void promptDialog(tl("Interactive Rebase"), {
+            message: tl("Masukkan branch/ref dasar (mis. main atau HEAD~5):"),
+            defaultValue: "HEAD~5",
+            okLabel: tl("Lanjut"),
+          }).then((onto) => {
+            if (onto) setRebaseOnto(onto.trim());
+          }),
+      },
       { separator: true, label: "" },
       { label: tl("Buka Review Mode (Diff Branch)"), run: () => A.openReviewMode() },
       { separator: true, label: "" },
@@ -460,7 +548,7 @@ export default function GitPanel() {
       {subTab === "github" ? (
         <div className="side-scroll">
           <Suspense fallback={<div className="hint pad-x">{tl("Memuat GitHub…")}</div>}>
-            <GitHubPanel onOpenPrReview={() => A.openReviewMode()} />
+            <GitHubPanel onOpenPrReview={(num, title, diffText) => A.openReviewMode(undefined, { number: num, title, diffText })} />
           </Suspense>
         </div>
       ) : (
@@ -622,13 +710,24 @@ export default function GitPanel() {
       )}
         </>
       )}
+      {rebaseOnto && (
+        <InteractiveRebaseModal
+          repo={repo}
+          onto={rebaseOnto}
+          onClose={() => setRebaseOnto(null)}
+          onDone={() => {
+            bump();
+            void A.refreshGit();
+          }}
+        />
+      )}
     </div>
   );
 }
 
 const ROW_H = 24;
 const LANE_W = 12;
-const LANE_COLORS = ["var(--accent)", "var(--success)", "var(--warning)", "var(--info, var(--accent))", "var(--danger)"];
+const LANE_COLORS = ["var(--accent)", "var(--success)", "var(--warning)", "var(--accent)", "var(--danger)"];
 const laneX = (i: number) => LANE_W / 2 + i * LANE_W + 2;
 const laneColor = (i: number) => LANE_COLORS[i % LANE_COLORS.length];
 

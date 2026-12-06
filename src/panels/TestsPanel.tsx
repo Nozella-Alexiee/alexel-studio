@@ -81,6 +81,7 @@ export default function TestsPanel() {
   const runs = useTests((s) => s.runs);
   const results = useTests((s) => s.results);
   const [frameworks, setFrameworks] = useState<{ framework: string; label: string; configPath?: string }[]>([]);
+  const [selectedFw, setSelectedFw] = useState<string>("");
   const [nativeRunning, setNativeRunning] = useState(false);
   const [nativeResult, setNativeResult] = useState<{
     framework: string;
@@ -94,7 +95,9 @@ export default function TestsPanel() {
   const refreshDetect = useCallback(async () => {
     if (!root) return setFrameworks([]);
     try {
-      setFrameworks(await api.testDetect(root));
+      const detected = await api.testDetect(root);
+      setFrameworks(detected);
+      setSelectedFw((cur) => (detected.some((d) => d.framework === cur) ? cur : detected[0]?.framework ?? ""));
     } catch {
       setFrameworks([]);
     }
@@ -106,11 +109,13 @@ export default function TestsPanel() {
   }, [refreshDetect]);
 
   const runNative = async (fw?: string) => {
-    if (!root) return;
+    if (!root) return toast(tl("Buka folder project terlebih dahulu."), "info");
     setNativeRunning(true);
     try {
-      const res = await api.testRun(root, fw ? { framework: fw } : undefined);
+      const targetFw = fw || selectedFw || frameworks[0]?.framework;
+      const res = await api.testRun(root, targetFw ? { framework: targetFw } : undefined);
       setNativeResult(res);
+      toast(tl("{p} lulus · {f} gagal", { p: res.passed, f: res.failed }), res.failed > 0 ? "error" : "success");
     } catch (e) {
       toast(errMsg(e), "error");
     } finally {
@@ -159,7 +164,7 @@ export default function TestsPanel() {
           <IconButton
             label={tl("Jalankan semua test")}
             onClick={() => {
-              if (frameworks.length) void runNative(frameworks[0].framework);
+              if (frameworks.length) void runNative(selectedFw || frameworks[0].framework);
               controllers.forEach((c) => c.profiles.length && run(c.id, []));
             }}
           >
@@ -171,14 +176,27 @@ export default function TestsPanel() {
         {frameworks.length > 0 && (
           <section>
             <div className="git-section-head">
-              <span>{frameworks.map((f) => f.label).join(" / ")}</span>
+              {frameworks.length > 1 ? (
+                <select
+                  className="input select"
+                  aria-label={tl("Pilih framework test")}
+                  value={selectedFw || frameworks[0].framework}
+                  onChange={(e) => setSelectedFw(e.target.value)}
+                >
+                  {frameworks.map((f) => (
+                    <option key={f.framework} value={f.framework}>{f.label}</option>
+                  ))}
+                </select>
+              ) : (
+                <span>{frameworks[0].label}</span>
+              )}
               <span className="spacer" />
               {nativeResult && nativeResult.failed > 0 && (
                 <button type="button" className="btn btn-xs btn-claude" onClick={fixWithAi}>
                   <Sparkles size={11} aria-hidden /> {tl("Perbaiki (@test-fail)")}
                 </button>
               )}
-              <IconButton label={tl("Jalankan test bawaan")} onClick={() => void runNative(frameworks[0].framework)}>
+              <IconButton label={tl("Jalankan test bawaan")} onClick={() => void runNative(selectedFw || frameworks[0].framework)}>
                 <Play size={12} />
               </IconButton>
             </div>

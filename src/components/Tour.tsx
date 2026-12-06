@@ -60,17 +60,19 @@ function rectOf(sel: string): DOMRect | null {
 export function TourHost() {
   const step = useTour((s) => s.step);
   const root = useStore((s) => s.root);
-  const hasTab = useStore((s) => !!s.groups[0]?.active);
+  const activeTabId = useStore((s) => s.groups[0]?.active ?? null);
+  const activeTabKind = useStore((s) => (activeTabId ? s.tabs[activeTabId]?.kind : null));
+  const sidebarOpen = useStore((s) => s.layouts[s.settings.design]?.sidebar ?? true);
   const penguin = usePenguinVariant();
   const [rect, setRect] = useState<DOMRect | null>(null);
 
-  // Pertama kali: tunggu sampai ada project & berkas terbuka supaya semua bagian bisa disorot.
+  // Pertama kali: tunggu sampai ada project & berkas terbuka (bukan saat user sedang di Arena/Review/Settings atau Explorer tertutup).
   useEffect(() => {
-    if (root && hasTab && !seen() && useTour.getState().step < 0) {
+    if (root && activeTabKind === "text" && sidebarOpen && !seen() && useTour.getState().step < 0) {
       const t = setTimeout(() => useTour.setState({ step: 0 }), 900);
       return () => clearTimeout(t);
     }
-  }, [root, hasTab]);
+  }, [root, activeTabKind, sidebarOpen]);
 
   useLayoutEffect(() => {
     if (step < 0) return;

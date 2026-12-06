@@ -1,0 +1,173 @@
+import { ArrowDown, ArrowUp, GitCommitVertical, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { IconButton } from "./ui";
+import { tl } from "../i18n";
+import { api, errMsg } from "../lib/ipc";
+import { toast } from "../state/store";
+
+type RebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+
+interface PlanItem {
+  sha: string;
+  short: string;
+  subject: string;
+  author: string;
+  action: RebaseAction;
+  message: string;
+}
+
+export function InteractiveRebaseModal({
+  repo,
+  onto,
+  onClose,
+  onDone,
+}: {
+  repo: string;
+  onto: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [items, setItems] = useState<PlanItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    void api
+      .gitRebasePlan(repo, onto)
+      .then((list) => {
+        if (!alive) return;
+        setItems(
+          list.map((c) => ({
+            ...c,
+            action: "pick",
+            message: c.subject,
+          }))
+        );
+      })
+      .catch((e) => {
+        if (!alive) return;
+        toast(errMsg(e), "error");
+        onClose();
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [repo, onto, onClose]);
+
+  const move = (idx: number, delta: -1 | 1) => {
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= items.length) return;
+    setItems((cur) => {
+      const copy = [...cur];
+      const [picked] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, picked);
+      return copy;
+    });
+  };
+
+  const apply = async () => {
+    if (!items.length) return;
+    setRunning(true);
+    try {
+      const res = await api.gitInteractiveRebase(
+        repo,
+        onto,
+        items.map((it) => ({
+          action: it.action,
+          sha: it.sha,
+          ...(it.action === "reword" && it.message.trim() ? { message: it.message.trim() } : {}),
+        }))
+      );
+      if (res.conflicts) {
+        toast(tl("Rebase memiliki konflik. Selesaikan konflik di Git Panel lalu lanjutkan."), "info");
+      } else {
+        toast(tl("Interactive rebase selesai."), "success");
+      }
+      onDone();
+      onClose();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="rebase-title" style={{ width: "min(620px, 94vw)", maxHeight: "82vh", display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <GitCommitVertical size={16} aria-hidden />
+          <h2 id="rebase-title" className="dialog-title" style={{ margin: 0, flex: 1 }}>
+            {tl("Interactive Rebase")} ({onto}..HEAD)
+          </h2>
+          <IconButton label={tl("Tutup")} onClick={onClose} disabled={running}>
+            <X size={14} />
+          </IconButton>
+        </div>
+        {loading ? (
+          <p className="hint">{tl("Memuat daftar commit…")}</p>
+        ) : items.length === 0 ? (
+          <p className="hint">{tl("Tidak ada commit di antara target dan HEAD.")}</p>
+        ) : (
+          <div style={{ overflow: "auto", display: "flex", flexDirection: "column", gap: 6, maxHeight: "52vh" }}>
+            {items.map((it, idx) => (
+              <div key={it.sha} style={{ border: "1px solid var(--border)", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, background: "var(--surface-2)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <select
+                    className="input select"
+                    style={{ width: 100 }}
+                    aria-label={tl("Aksi rebase untuk {sha}", { sha: it.short })}
+                    value={it.action}
+                    disabled={running}
+                    onChange={(e) => {
+                      const val = e.target.value as RebaseAction;
+                      setItems((cur) => cur.map((x, i) => (i === idx ? { ...x, action: val } : x)));
+                    }}
+                  >
+                    <option value="pick">pick</option>
+                    <option value="reword">reword</option>
+                    <option value="squash">squash</option>
+                    <option value="fixup">fixup</option>
+                    <option value="drop">drop</option>
+                  </select>
+                  <code className="hint">{it.short}</code>
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>
+                    {it.subject}
+                  </span>
+                  <IconButton label={tl("Naikkan urutan")} disabled={running || idx === 0} onClick={() => move(idx, -1)}>
+                    <ArrowUp size={12} />
+                  </IconButton>
+                  <IconButton label={tl("Turunkan urutan")} disabled={running || idx === items.length - 1} onClick={() => move(idx, 1)}>
+                    <ArrowDown size={12} />
+                  </IconButton>
+                </div>
+                {it.action === "reword" && (
+                  <input
+                    className="input"
+                    aria-label={tl("Pesan commit baru untuk {sha}", { sha: it.short })}
+                    value={it.message}
+                    disabled={running}
+                    onChange={(e) => setItems((cur) => cur.map((x, i) => (i === idx ? { ...x, message: e.target.value } : x)))}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onClose} disabled={running}>
+            {tl("Batal")}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void apply()} disabled={loading || running || items.length === 0}>
+            {running ? tl("Menjalankan…") : tl("Mulai Rebase")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

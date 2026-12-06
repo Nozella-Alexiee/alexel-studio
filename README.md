@@ -101,9 +101,8 @@ Built on the **Debug Adapter Protocol** with conditional breakpoints, call stack
 
 ### Known Limitations
 
-- No full remote development (language servers do not run on remote hosts yet)
-- No WSL or devcontainer support
-- No real-time collaboration or cloud settings sync
+- No full remote development yet (remote file browsing, search, & Git via SSH are supported; remote LSP daemon is planned for v3.0.0)
+- No real-time multiplayer collaboration yet (planned for v3.0.0; encrypted Settings & Skills Sync via GitHub Gist / Private Git is supported)
 - macOS and Windows binaries are currently unsigned
 - UI is available in English and Indonesian only
 - Extension API is partial, so some VS Code extensions only work partially
@@ -224,7 +223,7 @@ alexel-studio/
 ├── public/         # Static public assets
 ├── scripts/        # Build and release helper scripts
 ├── site/           # Product website (alexel-studio.netlify.app)
-├── src/            # Renderer process (React 18, CodeMirror 6, Zustand)
+├── src/            # Renderer process (React 19, CodeMirror 6, Zustand)
 ├── package.json
 └── vite.config.ts
 ```

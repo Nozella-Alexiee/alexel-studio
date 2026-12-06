@@ -297,6 +297,7 @@ export interface DialogRequest {
   danger?: boolean;
   defaultValue?: string;
   placeholder?: string;
+  password?: boolean;
   validate?: (v: string) => string | null;
   choices?: { id: string; label: string; danger?: boolean }[];
   resolve: (v: string | boolean | null) => void;
@@ -419,6 +420,7 @@ interface State {
   /** Claude inline (⌘K) sedang menulis perubahan. */
   inlineClaudeBusy: boolean;
   penguinTip: number;
+  prReview: { number: number; title: string; diffText: string; repo?: string } | null;
 }
 
 export const useStore = create<State>(() => ({
@@ -479,6 +481,7 @@ export const useStore = create<State>(() => ({
   penguinFlash: null,
   inlineClaudeBusy: false,
   penguinTip: 0,
+  prReview: null,
 }));
 
 export const getState = useStore.getState;
@@ -560,7 +563,7 @@ export async function confirmDialog(title: string, message: string, okLabel = tl
   return (await ask({ kind: "confirm", title, message, okLabel, danger })) === true;
 }
 
-export async function promptDialog(title: string, opts: { message?: string; defaultValue?: string; placeholder?: string; okLabel?: string; validate?: (v: string) => string | null } = {}): Promise<string | null> {
+export async function promptDialog(title: string, opts: { message?: string; defaultValue?: string; placeholder?: string; password?: boolean; okLabel?: string; validate?: (v: string) => string | null } = {}): Promise<string | null> {
   const r = await ask({ kind: "prompt", title, ...opts });
   return typeof r === "string" ? r : null;
 }

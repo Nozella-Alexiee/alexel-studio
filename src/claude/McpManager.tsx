@@ -4,7 +4,7 @@ import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
 import { MCP_GALLERY } from "../agents/mcpGallery";
-import { confirmDialog, toast, useStore } from "../state/store";
+import { confirmDialog, promptDialog, toast, useStore } from "../state/store";
 import {
   isUnwiredIpcError,
   mcpCallTool,
@@ -633,9 +633,9 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
               )}
             </section>
           )}
+          <McpGalleryAndSkillPacks cwd={cwd} onInstalled={reload} />
         </div>
       )}
-      <McpGalleryAndSkillPacks cwd={cwd} onInstalled={reload} />
     </div>
   );
 }
@@ -657,9 +657,14 @@ function McpGalleryAndSkillPacks({ cwd, onInstalled }: { cwd: string | null | un
       const secretEnv: Record<string, string> = {};
       for (const f of item.envFields) {
         if (f.secret) {
-          const val = window.prompt(`${item.name} — ${f.label} (${f.key})`) ?? "";
-          if (f.required && !val.trim()) {
-            toast(tl("{label} wajib diisi.", { label: f.label }), "info");
+          const val = await promptDialog(`${item.name} — ${f.label}`, {
+            message: f.key,
+            placeholder: f.placeholder ?? f.key,
+            password: true,
+            okLabel: tl("Simpan"),
+            validate: (v) => (f.required && !v.trim() ? tl("{label} wajib diisi.", { label: f.label }) : null),
+          });
+          if (val === null) {
             setInstallingId(null);
             return;
           }
@@ -686,27 +691,29 @@ function McpGalleryAndSkillPacks({ cwd, onInstalled }: { cwd: string | null | un
   };
 
   return (
-    <div style={{ padding: "8px 10px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}>
-      <strong style={{ fontSize: 12 }}>{tl("Galeri MCP 1-Klik")}</strong>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 6 }}>
+    <div className="ag-gallery-section">
+      <strong className="ag-section-title">{tl("Galeri MCP 1-Klik")}</strong>
+      <div className="ag-gallery-grid">
         {MCP_GALLERY.map((item) => (
-          <div key={item.id} style={{ border: "1px solid var(--border)", borderRadius: 6, padding: 6, fontSize: 11, display: "flex", flexDirection: "column", gap: 4 }}>
-            <strong>{item.name}</strong>
-            <span className="hint" style={{ flex: 1 }}>{item.description}</span>
-            <button
-              type="button"
-              className="btn btn-xs"
-              disabled={installingId === item.id}
-              onClick={() => void installGallery(item)}
-            >
-              {installingId === item.id ? tl("Memasang…") : tl("Pasang")}
-            </button>
+          <div key={item.id} className="ag-gallery-card">
+            <div className="ag-gallery-head">
+              <strong>{item.name}</strong>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={installingId === item.id}
+                onClick={() => void installGallery(item)}
+              >
+                {installingId === item.id ? tl("Memasang…") : tl("Pasang")}
+              </button>
+            </div>
+            <span className="hint">{tl(item.description)}</span>
           </div>
         ))}
       </div>
 
-      <strong style={{ fontSize: 12, marginTop: 4 }}>{tl("Skill Pack Manager")}</strong>
-      <div style={{ display: "flex", gap: 6 }}>
+      <strong className="ag-section-title">{tl("Skill Pack Manager")}</strong>
+      <div className="ag-skill-pack-form">
         <input
           className="input"
           aria-label={tl("Sumber Skill Pack (owner/repo atau folder lokal)")}
@@ -714,35 +721,63 @@ function McpGalleryAndSkillPacks({ cwd, onInstalled }: { cwd: string | null | un
           value={packSource}
           onChange={(e) => setPackSource(e.target.value)}
         />
-        <button
-          type="button"
-          className="btn btn-xs"
-          disabled={!packSource.trim()}
-          onClick={() => void api.skillPackPreview(packSource).then(setPackPreview).catch((e) => toast(errMsg(e), "error"))}
-        >
-          {tl("Pratinjau")}
-        </button>
-        <button
-          type="button"
-          className="btn btn-xs btn-claude"
-          disabled={!packSource.trim()}
-          onClick={() =>
-            void api
-              .skillPackInstall(packSource, { scope: "global", root: cwd })
-              .then((r) => {
-                setPackPreview(null);
-                setPackSource("");
-                toast(tl("{n} skill berhasil dipasang.", { n: r.installed }), "success");
-              })
-              .catch((e) => toast(errMsg(e), "error"))
-          }
-        >
-          {tl("Pasang Global")}
-        </button>
+        <div className="ag-skill-pack-actions">
+          <button
+            type="button"
+            className="btn btn-xs"
+            disabled={!packSource.trim()}
+            onClick={() => void api.skillPackPreview(packSource).then(setPackPreview).catch((e) => toast(errMsg(e), "error"))}
+          >
+            {tl("Pratinjau")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-xs btn-claude"
+            disabled={!packSource.trim()}
+            onClick={() =>
+              void api
+                .skillPackInstall(packSource, { scope: "global", root: cwd })
+                .then((r) => {
+                  setPackPreview(null);
+                  setPackSource("");
+                  toast(tl("{n} skill berhasil dipasang.", { n: r.installed }), "success");
+                })
+                .catch((e) => toast(errMsg(e), "error"))
+            }
+          >
+            {tl("Pasang Global")}
+          </button>
+          {cwd && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              disabled={!packSource.trim()}
+              onClick={() =>
+                void api
+                  .skillPackInstall(packSource, { scope: "project", root: cwd })
+                  .then((r) => {
+                    setPackPreview(null);
+                    setPackSource("");
+                    toast(tl("{n} skill berhasil dipasang.", { n: r.installed }), "success");
+                  })
+                  .catch((e) => toast(errMsg(e), "error"))
+              }
+            >
+              {tl("Pasang Proyek")}
+            </button>
+          )}
+        </div>
       </div>
       {packPreview && (
-        <div className="hint" style={{ fontSize: 11 }}>
-          {packPreview.files.map((f) => `${f.rel} (${f.sha256.slice(0, 10)}…)`).join(", ") || tl("(tidak ada berkas)")}
+        <div className="ag-pack-preview">
+          <div className="hint small">
+            {packPreview.files.map((f) => `${f.rel} (${f.sha256.slice(0, 10)}…)`).join(", ") || tl("(tidak ada berkas)")}
+          </div>
+          {packPreview.warnings.length > 0 && (
+            <div className="security-banner">
+              <span>{packPreview.warnings.join(" · ")}</span>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1,9 +1,11 @@
-import { Check, GitMerge, Play, Square, Swords, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, GitMerge, Play, Square, Swords, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { agentInfo, PRIMARY_AGENTS, type AgentId } from "../agents/registry";
 import { AgentIcon } from "../components/AgentIcon";
+import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg, on } from "../lib/ipc";
+import { modKey } from "../lib/keys";
 import { confirmDialog, toast, useStore } from "../state/store";
 
 interface ContenderState {
@@ -19,38 +21,55 @@ export default function AgentArena() {
   const [selected, setSelected] = useState<AgentId[]>(["claude", "codex"]);
   const [prompt, setPrompt] = useState("");
   const [runId, setRunId] = useState<string | null>(null);
+  const runIdRef = useRef<string | null>(null);
+  const pendingStartRef = useRef(false);
+  const bufferedEventsRef = useRef<{ type: "event" | "done"; payload: any }[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const [contenders, setContenders] = useState<Record<string, ContenderState>>({});
   const [diffView, setDiffView] = useState<{ agent: AgentId; patch: string; stat: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const applyArenaEvent = (p: { runId: string; agent: AgentId; output: string; status: ContenderState["status"] }) => {
+    setContenders((cur) => ({
+      ...cur,
+      [p.agent]: {
+        ...(cur[p.agent] ?? { agent: p.agent, branch: "", status: p.status, output: "" }),
+        output: p.output,
+        status: p.status,
+      },
+    }));
+  };
+
+  const applyArenaDone = (p: { runId: string; agent: AgentId; status: ContenderState["status"]; error?: string | null }) => {
+    setContenders((cur) => ({
+      ...cur,
+      [p.agent]: {
+        ...(cur[p.agent] ?? { agent: p.agent, branch: "", status: p.status, output: "" }),
+        status: p.status,
+        ...(p.error ? { error: p.error } : {}),
+      },
+    }));
+  };
+
   useEffect(() => {
     const u1 = on<{ runId: string; agent: AgentId; output: string; status: ContenderState["status"] }>("arena-event", (p) => {
-      if (p.runId !== runId) return;
-      setContenders((cur) => ({
-        ...cur,
-        [p.agent]: {
-          ...(cur[p.agent] ?? { agent: p.agent, branch: "", status: p.status, output: "" }),
-          output: p.output,
-          status: p.status,
-        },
-      }));
+      if (runIdRef.current) {
+        if (p.runId === runIdRef.current) applyArenaEvent(p);
+      } else if (pendingStartRef.current) {
+        bufferedEventsRef.current.push({ type: "event", payload: p });
+      }
     });
     const u2 = on<{ runId: string; agent: AgentId; status: ContenderState["status"]; error?: string | null }>("arena-done", (p) => {
-      if (p.runId !== runId) return;
-      setContenders((cur) => ({
-        ...cur,
-        [p.agent]: {
-          ...(cur[p.agent] ?? { agent: p.agent, branch: "", status: p.status, output: "" }),
-          status: p.status,
-          ...(p.error ? { error: p.error } : {}),
-        },
-      }));
+      if (runIdRef.current) {
+        if (p.runId === runIdRef.current) applyArenaDone(p);
+      } else if (pendingStartRef.current) {
+        bufferedEventsRef.current.push({ type: "done", payload: p });
+      }
     });
     return () => {
       void u1.then((fn) => fn());
       void u2.then((fn) => fn());
     };
-  }, [runId]);
+  }, []);
 
   const toggleAgent = (id: AgentId) => {
     setSelected((cur) => {
@@ -65,15 +84,27 @@ export default function AgentArena() {
     if (!prompt.trim()) return toast(tl("Masukkan prompt untuk Agent Arena."), "info");
     setBusy(true);
     setDiffView(null);
+    pendingStartRef.current = true;
+    bufferedEventsRef.current = [];
     try {
       const res = await api.arenaStart({ repoDir: root, prompt: prompt.trim(), agents: selected });
       const init: Record<string, ContenderState> = {};
       for (const c of res.contenders) {
         init[c.agent] = { agent: c.agent as AgentId, branch: c.branch, status: "running", output: "" };
       }
+      runIdRef.current = res.runId;
+      pendingStartRef.current = false;
       setRunId(res.runId);
       setContenders(init);
+      for (const ev of bufferedEventsRef.current) {
+        if (ev.payload?.runId !== res.runId) continue;
+        if (ev.type === "event") applyArenaEvent(ev.payload);
+        else applyArenaDone(ev.payload);
+      }
+      bufferedEventsRef.current = [];
     } catch (e) {
+      pendingStartRef.current = false;
+      bufferedEventsRef.current = [];
       toast(errMsg(e), "error");
     } finally {
       setBusy(false);
@@ -104,6 +135,7 @@ export default function AgentArena() {
         toast(tl("Merge memiliki konflik. Selesaikan konflik di Git Panel."), "info");
       } else {
         toast(tl("Berhasil merge {name} dan membersihkan worktree lain.", { name: agentInfo(agent).name }), "success");
+        runIdRef.current = null;
         setRunId(null);
         setContenders({});
         setDiffView(null);
@@ -117,6 +149,7 @@ export default function AgentArena() {
     if (!runId) return;
     try {
       await api.arenaCleanup(runId);
+      runIdRef.current = null;
       setRunId(null);
       setContenders({});
       setDiffView(null);
@@ -167,6 +200,12 @@ export default function AgentArena() {
           value={prompt}
           disabled={!!runId}
           onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && modKey(e) && !runId && !busy) {
+              e.preventDefault();
+              void start();
+            }
+          }}
         />
         {!runId ? (
           <button type="button" className="btn btn-claude" disabled={busy} onClick={() => void start()}>
@@ -198,7 +237,7 @@ export default function AgentArena() {
                   display: "flex",
                   flexDirection: "column",
                   gap: 8,
-                  background: "var(--bg-elev)",
+                  background: "var(--surface-2)",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -209,7 +248,12 @@ export default function AgentArena() {
                   <button type="button" className="btn btn-xs" onClick={() => void loadDiff(c.agent)}>
                     {tl("Lihat Diff")}
                   </button>
-                  <button type="button" className="btn btn-xs btn-claude" onClick={() => void mergeWinner(c.agent)}>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-claude"
+                    disabled={c.status !== "done"}
+                    onClick={() => void mergeWinner(c.agent)}
+                  >
                     <GitMerge size={11} aria-hidden /> {tl("Pilih Pemenang")}
                   </button>
                 </div>
@@ -228,6 +272,10 @@ export default function AgentArena() {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
             <strong>Diff: {agentInfo(diffView.agent).name}</strong>
             {diffView.stat && <span className="hint" style={{ fontSize: 11 }}>{diffView.stat}</span>}
+            <span className="spacer" />
+            <IconButton label={tl("Tutup diff")} onClick={() => setDiffView(null)}>
+              <X size={13} />
+            </IconButton>
           </div>
           <pre style={{ margin: 0, maxHeight: 260, overflow: "auto", fontSize: 11 }}>{diffView.patch}</pre>
         </div>

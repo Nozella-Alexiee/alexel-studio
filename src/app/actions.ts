@@ -387,7 +387,11 @@ export function openAgentArena(group = getState().focusedGroup) {
   addTabToGroup(id, ensureGroup(group));
 }
 
-export function openReviewMode(group = getState().focusedGroup) {
+export function openReviewMode(
+  group = getState().focusedGroup,
+  prReview: { number: number; title: string; diffText: string; repo?: string } | null = null
+) {
+  setState({ prReview });
   const id = "nozel:review";
   if (!getState().tabs[id]) {
     setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: tl("Review Mode"), kind: "review", dirty: false, lang: "", preview: "code" } } }));

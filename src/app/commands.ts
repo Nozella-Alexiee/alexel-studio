@@ -189,7 +189,71 @@ export const COMMANDS: Command[] = [
     run: () => {
       const root = getState().root;
       if (!root) return toast(tl("Buka folder project terlebih dahulu."), "info");
-      void api.devcontainerStart(root).then((r) => toast(tl("Devcontainer aktif: {name} ({id})", { name: r.name, id: r.containerId.slice(0, 12) }), "success")).catch((e) => toast(errMsg(e), "error"));
+      void api
+        .devcontainerStart(root)
+        .then(async (r) => {
+          toast(tl("Devcontainer aktif: {name} ({id})", { name: r.name, id: r.containerId.slice(0, 12) }), "success");
+          const T = await import("../terminal/terminals");
+          await T.newTerminal({
+            cwd: root,
+            title: `Devcontainer: ${r.name}`,
+            target: { kind: "devcontainer", containerId: r.containerId, workdir: r.workspaceFolder },
+          });
+        })
+        .catch((e) => toast(errMsg(e), "error"));
+    },
+  },
+  {
+    id: "devcontainerStop",
+    label: tl("Devcontainer: Hentikan Container"),
+    group: tl("Terminal"),
+    run: () => {
+      const root = getState().root;
+      if (!root) return toast(tl("Buka folder project terlebih dahulu."), "info");
+      void api
+        .devcontainerDetect(root)
+        .then(async (d) => {
+          if (!d.runningContainerId) return toast(tl("Tidak ada Devcontainer yang sedang berjalan."), "info");
+          await api.devcontainerStop(d.runningContainerId);
+          toast(tl("Devcontainer dihentikan."), "success");
+        })
+        .catch((e) => toast(errMsg(e), "error"));
+    },
+  },
+  {
+    id: "wslTerminal",
+    label: tl("WSL: Buka Terminal Distro"),
+    group: tl("Terminal"),
+    run: () => {
+      void api
+        .wslListDistros()
+        .then(async (distros) => {
+          if (!distros.length) return toast(tl("Tidak ada distro WSL yang terdeteksi."), "info");
+          let distro = distros[0];
+          if (distros.length > 1) {
+            getState().quickPick?.resolve(null);
+            const picked = await new Promise<number[] | null>((resolve) =>
+              setState({
+                quickPick: {
+                  items: distros.map((d) => ({ label: d })),
+                  canPickMany: false,
+                  title: tl("Pilih Distro WSL"),
+                  placeHolder: tl("Pilih Distro WSL"),
+                  resolve,
+                },
+              })
+            );
+            if (!picked?.length) return;
+            distro = distros[picked[0]];
+          }
+          const T = await import("../terminal/terminals");
+          await T.newTerminal({
+            cwd: getState().root ?? "",
+            title: `WSL: ${distro}`,
+            target: { kind: "wsl", distro },
+          });
+        })
+        .catch((e) => toast(errMsg(e), "error"));
     },
   },
   { id: "securityCenter", label: tl("Pusat Keamanan & Kepercayaan"), group: tl("Umum"), run: () => A.openSecurityCenter() },

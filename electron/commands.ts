@@ -561,6 +561,23 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       hostManager(ctxOf(w)).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
       return null;
     },
+    exthost_update_capabilities: async (a, w) => {
+      const ctx = ctxOf(w);
+      const mgr = hostManager(ctx);
+      if (mgr.running) {
+        await mgr.call("capabilities/update", { capabilities: a.capabilities ?? {} }).catch(() => {});
+      }
+      if (a.extId) {
+        recordSecurityAudit(ctx, {
+          category: "extension",
+          action: "capability-update",
+          target: String(a.extId),
+          decision: a.granted ? "allowed" : "revoked",
+          detail: typeof a.cap === "string" ? a.cap : undefined,
+        });
+      }
+      return { ok: true };
+    },
     update_check: () => updateCheck(),
     update_prepare: (_a, w) => updatePrepare(ctxOf(w)),
     update_apply: () => updateApply(),

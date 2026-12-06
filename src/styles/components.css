@@ -6764,12 +6764,12 @@ button.ext-link:not(:disabled):hover {
   background: var(--surface-2);
 }
 .security-badge.is-ok {
-  color: var(--ok, #1f9d6b);
-  border-color: color-mix(in srgb, var(--ok, #1f9d6b) 45%, var(--border));
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
 }
 .security-badge.is-warn {
-  color: var(--warn, #e0721a);
-  border-color: color-mix(in srgb, var(--warn, #e0721a) 45%, var(--border));
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
 }
 .security-banner {
   display: flex;
@@ -6777,7 +6777,155 @@ button.ext-link:not(:disabled):hover {
   gap: 8px;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--warn, #e0721a) 45%, var(--border));
-  background: color-mix(in srgb, var(--warn, #e0721a) 10%, var(--surface-1));
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface-1));
   font-size: var(--ui-small);
+}
+
+/* GitHub sidebar card */
+.gh-account-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface-2);
+}
+.gh-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gh-login-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.gh-login-label {
+  font-size: 12px;
+  color: var(--fg);
+}
+.gh-login-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gh-device-code {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  padding: 6px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+/* Review Mode */
+.review-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px;
+  gap: 10px;
+  min-width: 0;
+}
+.review-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.review-title {
+  font-size: 15px;
+}
+.review-base-label {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.review-grid {
+  display: grid;
+  grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.review-files {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: auto;
+  padding: 6px;
+}
+.review-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+.review-file-row.is-active {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.review-check-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.review-file-btn {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-stat {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+.review-diff-pane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.review-diff-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.review-diff-path {
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-patch-pre {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
+  .right-panel {
+    width: clamp(240px, 34vw, 310px) !important;
+  }
 }

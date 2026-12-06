@@ -34,7 +34,7 @@ const remoteForwardAdd = (hostId: string, localPort: number, remotePort: number,
 const remoteForwardRemove = (id: string) => call<{ ok: boolean }>("remote_forward_remove", { id });
 const notifyForwardsChanged = () => window.dispatchEvent(new CustomEvent("alexel:remote-forwards"));
 
-const useRemote = create<{ conns: Record<string, Conn>; dirs: Record<string, { name: string; dir: boolean }[] | undefined>; open: Record<string, boolean> }>(() => ({ conns: {}, dirs: {}, open: {} }));
+export const useRemote = create<{ conns: Record<string, Conn>; dirs: Record<string, { name: string; dir: boolean }[] | undefined>; open: Record<string, boolean> }>(() => ({ conns: {}, dirs: {}, open: {} }));
 const key = (t: string, p: string) => `${t}\u0000${p}`;
 const joinR = (a: string, b: string) => (a.endsWith("/") ? a + b : `${a}/${b}`);
 const parentR = (p: string) => p.replace(/\/[^/]+\/?$/, "") || "/";
