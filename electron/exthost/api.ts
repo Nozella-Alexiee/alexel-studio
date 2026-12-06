@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { languagesApi } from "./api-languages";
+import { authenticationApi, commentsApi, createEnvVariableCollection, debugApi, scmApi } from "./api-parity";
 import { windowApi } from "./api-window";
 import { workspaceApi } from "./api-workspace";
 import { requireCapability, type HostCtx, type LoadedExt } from "./context";
@@ -256,10 +257,10 @@ export function buildApi(hc: HostCtx, ext: LoadedExt | null): Record<string, unk
     env: envApi(hc, ext),
     extensions: extensionsApi(hc),
     tasks: lenient(hc, ext, "tasks", tasksApi(hc, ext)),
-    debug: lenient(hc, ext, "debug", { breakpoints: [], activeDebugSession: undefined, registerDebugConfigurationProvider: () => new T.Disposable(() => {}), registerDebugAdapterDescriptorFactory: () => new T.Disposable(() => {}), registerDebugAdapterTrackerFactory: () => new T.Disposable(() => {}) }),
-    scm: lenient(hc, ext, "scm", {}),
-    authentication: lenient(hc, ext, "authentication", { getSession: async () => undefined, registerAuthenticationProvider: () => new T.Disposable(() => {}) }),
-    comments: lenient(hc, ext, "comments", {}),
+    debug: lenient(hc, ext, "debug", debugApi(hc, ext)),
+    scm: lenient(hc, ext, "scm", scmApi(hc, ext)),
+    authentication: lenient(hc, ext, "authentication", authenticationApi(hc, ext)),
+    comments: lenient(hc, ext, "comments", commentsApi(hc, ext)),
     notebooks: lenient(hc, ext, "notebooks", {}),
     tests: lenient(hc, ext, "tests", { createTestController: (id: string, label: string) => createTestController(hc, id, label) }),
     chat: lenient(hc, ext, "chat", {}),
@@ -309,7 +310,7 @@ export function buildContext(hc: HostCtx, ext: LoadedExt): Record<string, unknow
     logPath: path.join(base, "log"),
     logUri: Uri.file(path.join(base, "log")),
     extensionMode: T.ExtensionMode.Production,
-    environmentVariableCollection: { persistent: true, description: undefined, replace() {}, append() {}, prepend() {}, get: () => undefined, forEach() {}, delete() {}, clear() {}, getScoped: () => ({}) },
+    environmentVariableCollection: createEnvVariableCollection(hc, ext),
     asAbsolutePath: (rel: string) => path.join(ext.dir, rel),
     globalState,
     workspaceState,

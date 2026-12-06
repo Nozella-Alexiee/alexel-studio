@@ -77,6 +77,18 @@ export interface HostCtx {
   capabilities?: Map<string, Set<string>>;
   /** Provider dekorasi berkas di Explorer. */
   fileDecorationProviders?: Map<number, { provider: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Registered VS Code authentication providers (`vscode.authentication`). */
+  authProviders?: Map<string, { id: string; label: string; provider: any; options?: unknown; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Active SCM controllers (`vscode.scm`). */
+  scmControllers?: Map<string, unknown>;
+  /** Active Comment controllers (`vscode.comments`). */
+  commentControllers?: Map<string, unknown>;
+  /** Registered debug providers (`vscode.debug`). */
+  debugProviders?: Map<number, { id: number; kind: "config" | "descriptor" | "tracker"; debugType: string; provider: any; extra?: unknown; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Active debug breakpoints (`vscode.debug.breakpoints`). */
+  debugBreakpoints?: unknown[];
+  /** Per-extension environmentVariableCollection entries (`context.environmentVariableCollection`). */
+  envCollections?: Map<string, { variable: string; type: 1 | 2 | 3; value: string; options?: unknown }[]>;
   events: {
     openDoc: EventEmitter<HostDocument>;
     closeDoc: EventEmitter<HostDocument>;

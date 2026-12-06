@@ -273,6 +273,21 @@ export class ExtHostManager {
       case "secret/delete":
         setSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")), null);
         return null;
+      case "auth/getSession": {
+        const providerId = String(a.providerId ?? "");
+        const scopes = Array.isArray(a.scopes) ? a.scopes.map(String) : [];
+        if (providerId === "github") {
+          const token = getSecret(this.ctx, "github:token");
+          if (!token) return null;
+          return {
+            id: "alexel-github-session",
+            accessToken: token,
+            account: { id: "github", label: "GitHub (Alexel Studio)" },
+            scopes,
+          };
+        }
+        return null;
+      }
       case "ui/clipboardRead":
         return clipboard.readText();
       case "ui/clipboardWrite":

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, runCommand } from "./api";
+import { wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
 import { newEvents, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt } from "./context";
 import * as C from "./convert";
@@ -75,8 +76,10 @@ const extByFile = (file: string | undefined): LoadedExt | null => {
   return best;
 };
 M._load = function (request, parent, isMain) {
-  if (request === "vscode") return buildApi(hc, extByFile(parent?.filename));
-  return origLoad.call(this, request, parent, isMain);
+  const callerExt = extByFile(parent?.filename);
+  if (request === "vscode") return buildApi(hc, callerExt);
+  const loaded = origLoad.call(this, request, parent, isMain);
+  return wrapNodeModuleForExtension(hc, callerExt, request, loaded);
 };
 
 // Ekstensi berformat ESM (`import ... from "vscode"`): hook resolusi/pemuatan sinkron di thread yang sama.
