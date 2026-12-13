@@ -311,7 +311,30 @@ function onEvent(ctx: Ctx, key: string, s: Session, ev: any) { // eslint-disable
         type: "user",
         message: { content: `<local-command-stdout>Antigravity tidak bisa meminta izin dari editor, jadi aksi ini ditolak: ${denied.map((d) => d.display_name ?? d.action).join(", ")}. Pilih mode "Edit otomatis", atau izinkan di pengaturan Antigravity.</local-command-stdout>` },
       });
+    // Emit usage BEFORE result so onResult() in renderer captures t.context before clearing c.turn.
+    if (r.usage) {
+      const inputTokens = Number(r.usage.input_tokens ?? r.usage.prompt_tokens ?? 0) || 0;
+      const cacheRead = Number(r.usage.cache_read_input_tokens ?? r.usage.cached_input_tokens ?? 0) || 0;
+      const cacheCreate = Number(r.usage.cache_creation_input_tokens ?? 0) || 0;
+      emitLine(ctx, key, {
+        type: "stream_event",
+        event: {
+          type: "message_start",
+          message: {
+            id: `u-${Date.now()}`,
+            usage: {
+              input_tokens: inputTokens,
+              cache_read_input_tokens: cacheRead,
+              cache_creation_input_tokens: cacheCreate,
+            },
+          },
+        },
+      });
+    }
     const ok = r.status === "SUCCESS";
+    const modelKey = s.cfg.model && s.cfg.model !== "default" ? s.cfg.model : "antigravity";
+    const ctxWindow = Number(r.usage?.context_window ?? r.context_window ?? 0) || 1_000_000;
+    const costUsd = typeof r.total_cost_usd === "number" ? r.total_cost_usd : typeof r.usage?.cost_usd === "number" ? r.usage.cost_usd : undefined;
     emitLine(ctx, key, {
       type: "result",
       subtype: ok ? "success" : "error_during_execution",
@@ -320,8 +343,9 @@ function onEvent(ctx: Ctx, key: string, s: Session, ev: any) { // eslint-disable
       session_id: r.conversation_id ?? s.conversation,
       duration_ms: Math.round((r.duration_seconds ?? 0) * 1000),
       num_turns: r.num_turns,
+      ...(costUsd !== undefined ? { total_cost_usd: costUsd } : {}),
+      modelUsage: { [modelKey]: { contextWindow: ctxWindow } },
     });
-    if (r.usage) emitLine(ctx, key, { type: "stream_event", event: { type: "message_start", message: { id: `u-${Date.now()}`, usage: { input_tokens: r.usage.input_tokens ?? 0 } } } });
   }
 }
 

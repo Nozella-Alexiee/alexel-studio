@@ -818,7 +818,9 @@ function onResult(key: string, c: Conv, ev: Wire) {
   if (c.cancelTimer) clearTimeout(c.cancelTimer);
   if (typeof ev.total_cost_usd === "number") c.lastCost = ev.total_cost_usd;
   const model = tab.claudeActiveModel;
-  const mu = ev.modelUsage && model ? ev.modelUsage[model] : null;
+  const mu = ev.modelUsage
+    ? (model && ev.modelUsage[model]) ?? (Object.values(ev.modelUsage)[0] as { contextWindow?: number } | undefined) ?? null
+    : null;
   const window = mu?.contextWindow ?? tab.chatUsage?.window ?? 200_000;
   patchTab(key, (cur) => ({
     chatRunning: false,
