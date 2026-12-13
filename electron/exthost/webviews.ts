@@ -7,8 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { isPathWithin, resolveRealPath } from "../util";
 
-const SESSION_SECRET = process.env.NOZEL_WEBVIEW_SECRET || (process.env.NOZEL_WEBVIEW_SECRET = randomBytes(16).toString("hex"));
+const SESSION_SECRET = process.env.NOZEL_WEBVIEW_SECRET || randomBytes(16).toString("hex");
 export const webviewSessionSecret = () => SESSION_SECRET;
+const MAX_WEBVIEW_BYTES = 64 * 1024 * 1024;
 
 /**
  * Origin tiap ekstensi (dan jendela) berbeda (host `w<sha256-128bit>` atau `w<sha256-128bit>-<winId>`):
@@ -152,7 +153,7 @@ export interface WebResponse {
 }
 
 /** Selesaikan URL `nozelweb://w.../v/<id>/…` (dokumen) atau `nozelweb://w.../r/<id>/<path ter-encode>` (sumber daya). */
-export function resolveWebview(url: string): WebResponse {
+export async function resolveWebview(url: string): Promise<WebResponse> {
   let u: URL;
   try {
     u = new URL(url);
@@ -181,7 +182,7 @@ export function resolveWebview(url: string): WebResponse {
       return { status: 400, body: "Bad request", mime: "text/plain" };
     }
     if (rel.includes("\0")) return { status: 400, body: "Bad request", mime: "text/plain" };
-    // Reject Windows UNC paths (//host/share or \\host\share) before touching fs.realpathSync to prevent outbound SMB/NTLM leaks.
+    // Reject Windows UNC paths (//host/share or \\host\share) before touching fs.realpath to prevent outbound SMB/NTLM leaks.
     if (/^(?:\/\/|\\\\)/.test(rel)) return { status: 403, body: "Forbidden", mime: "text/plain" };
     if (!panel.roots.length) return { status: 403, body: "Forbidden", mime: "text/plain" };
     // Bentuk yang dikenali: "/abs/path" (encode utuh), "abs/path" (posix tanpa "/" awal), "C:/path" (Windows).
@@ -191,14 +192,17 @@ export function resolveWebview(url: string): WebResponse {
     // dirinya sendiri symlink (folder ekstensi tertaut) tetap dilayani.
     let real: string;
     try {
-      real = fs.realpathSync(file);
+      real = await fs.promises.realpath(file);
     } catch {
       const approx = resolveRealPath(file);
       return panel.roots.some((r) => isPathWithin(approx, resolveRealPath(r), true)) ? { status: 404, body: "Not found", mime: "text/plain" } : { status: 403, body: "Forbidden", mime: "text/plain" };
     }
     if (!panel.roots.some((r) => isPathWithin(real, resolveRealPath(r), true))) return { status: 403, body: "Forbidden", mime: "text/plain" };
     try {
-      return { status: 200, body: fs.readFileSync(real), mime: MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream" };
+      const st = await fs.promises.stat(real);
+      if (!st.isFile()) return { status: 404, body: "Not found", mime: "text/plain" };
+      if (st.size > MAX_WEBVIEW_BYTES) return { status: 413, body: "Payload too large", mime: "text/plain" };
+      return { status: 200, body: await fs.promises.readFile(real), mime: MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream" };
     } catch {
       return { status: 404, body: "Not found", mime: "text/plain" };
     }

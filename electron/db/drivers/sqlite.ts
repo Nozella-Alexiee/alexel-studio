@@ -2,16 +2,17 @@
 // main process; "batalkan" = hentikan worker lalu buka ulang.
 
 import { Worker } from "node:worker_threads";
-import type { Driver } from "../driver";
+import type { Driver, QueryStreamBatch } from "../driver";
 import { withTimeout } from "../driver";
 import { splitStatements } from "../risk";
-import type { DbSchema, QueryResult } from "../types";
+import type { DbSchema, QueryColumn, QueryResult } from "../types";
 
 // Kode worker (dijalankan apa adanya; tidak dibundel).
 const WORKER = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync(workerData.file, { readOnly: !!workerData.readOnly });
+const streams = new Map();
 const cell = (v) => v === null || v === undefined ? null : typeof v === "bigint" ? (v <= 9007199254740991n && v >= -9007199254740991n ? Number(v) : v.toString()) : v instanceof Uint8Array ? "\\\\x" + Buffer.from(v).subarray(0, 64).toString("hex") + (v.length > 64 ? "… (" + v.length + " B)" : "") : v;
 parentPort.on("message", (m) => {
   try {
@@ -59,6 +60,44 @@ parentPort.on("message", (m) => {
         const r = st.run(...(m.params || []));
         parentPort.postMessage({ id: m.id, ok: { columns: [], rows: [], truncated: false, affected: Number(r.changes), ms: Date.now() - t0, message: "OK" } });
       }
+    } else if (m.op === "streamOpen") {
+      const st = db.prepare(m.sql);
+      const cols = typeof st.columns === "function" ? st.columns() : [];
+      st.setReadBigInts(true);
+      if (cols.length) {
+        st.setReturnArrays?.(true);
+        const iter = st.iterate(...(m.params || []));
+        streams.set(m.streamId, iter);
+        parentPort.postMessage({ id: m.id, ok: { columns: cols.map((c) => ({ name: c.name, type: c.type || undefined })), hasRows: true } });
+      } else {
+        st.run(...(m.params || []));
+        parentPort.postMessage({ id: m.id, ok: { columns: [], hasRows: false } });
+      }
+    } else if (m.op === "streamNext") {
+      const iter = streams.get(m.streamId);
+      if (!iter) {
+        parentPort.postMessage({ id: m.id, ok: { rows: [], done: true } });
+        return;
+      }
+      const rows = [];
+      let done = false;
+      const n = Math.max(1, Number(m.batchSize) || 2000);
+      for (let i = 0; i < n; i++) {
+        const step = iter.next();
+        if (step.done) {
+          done = true;
+          break;
+        }
+        const r = step.value;
+        rows.push((Array.isArray(r) ? r : Object.values(r)).map(cell));
+      }
+      if (done) streams.delete(m.streamId);
+      parentPort.postMessage({ id: m.id, ok: { rows, done } });
+    } else if (m.op === "streamClose") {
+      const iter = streams.get(m.streamId);
+      streams.delete(m.streamId);
+      try { iter?.return?.(); } catch {}
+      parentPort.postMessage({ id: m.id, ok: true });
     }
   } catch (e) { parentPort.postMessage({ id: m.id, err: String(e && e.message || e) }); }
 });
@@ -138,11 +177,52 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
       return [{ name: "main", tables }];
     },
     async query(text, o) {
-      const stmts = splitStatements(text);
+      const stmts = splitStatements(text, "sqlite");
       if (!stmts.length) return { columns: [], rows: [], truncated: false, ms: 0, message: "Tidak ada statement." };
       let last: QueryResult | null = null;
       for (const s of stmts) last = await withTimeout(call<QueryResult>({ op: "query", sql: s, limit: o.limit }), o.timeoutMs, cancel);
       return last!;
+    },
+    async queryStream(text, o, onBatch: (batch: QueryStreamBatch) => Promise<void> | void) {
+      const stmts = splitStatements(text, "sqlite");
+      if (!stmts.length) return { columns: [], rowCount: 0, truncated: false };
+      const runStream = async () => {
+        for (let i = 0; i < stmts.length - 1; i++) {
+          await call<QueryResult>({ op: "query", sql: stmts[i], limit: 1 });
+        }
+        const streamId = ++seq;
+        const opened = await call<{ columns: QueryColumn[]; hasRows: boolean }>({
+          op: "streamOpen",
+          streamId,
+          sql: stmts[stmts.length - 1],
+        });
+        if (!opened.hasRows) return { columns: opened.columns, rowCount: 0, truncated: false };
+        const batchSize = Math.max(1, o.batchSize);
+        let rowCount = 0;
+        let truncated = false;
+        try {
+          while (rowCount < o.limit) {
+            const remaining = o.limit - rowCount;
+            const want = remaining <= batchSize ? remaining + 1 : batchSize;
+            const next = await call<{ rows: unknown[][]; done: boolean }>({ op: "streamNext", streamId, batchSize: want });
+            if (!next.rows.length) break;
+            let slice = next.rows;
+            if (next.rows.length > remaining) {
+              slice = next.rows.slice(0, remaining);
+              truncated = true;
+            }
+            if (slice.length) {
+              await onBatch({ columns: opened.columns, rows: slice });
+              rowCount += slice.length;
+            }
+            if (truncated || next.done) break;
+          }
+        } finally {
+          await call({ op: "streamClose", streamId }).catch(() => {});
+        }
+        return { columns: opened.columns, rowCount, truncated };
+      };
+      return withTimeout(runStream(), o.timeoutMs, cancel);
     },
     async browse(sql, params) {
       return call<QueryResult>({ op: "query", sql, params, limit: 100_000 });

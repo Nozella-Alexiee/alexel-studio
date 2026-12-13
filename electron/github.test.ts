@@ -5,8 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   askpassScriptBody,
   ghCloneRepo,
+  ghIssueList,
+  ghIssueView,
   ghLoginToken,
   ghLogout,
+  ghPrComment,
+  ghPrDiff,
+  ghPrList,
+  ghPrView,
   parseGitHubSlugFromRemote,
   validateGhState,
   validatePrOrIssueNumber,
@@ -84,5 +90,18 @@ describe("GitHub integration & VS Code-style auth", () => {
     expect(winBody).toContain("echo(!ALEXEL_GH_TOKEN!");
     expect(winBody).not.toContain('"%~1"=="Username"');
     expect(winBody).not.toContain("%ALEXEL_GH_TOKEN%");
+  });
+
+  it("V4-SEC-008: blocks fallback gh CLI execution in untrusted workspaces across all PR and Issue helpers", async () => {
+    const ctx = makeCtx();
+    const untrustedDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-gh-untrusted-"));
+    temps.push(untrustedDir);
+
+    await expect(ghPrList(ctx, untrustedDir)).rejects.toThrow(/Workspace belum dipercaya/);
+    await expect(ghPrView(ctx, untrustedDir, 1)).rejects.toThrow(/Workspace belum dipercaya/);
+    await expect(ghPrDiff(ctx, untrustedDir, 1)).rejects.toThrow(/Workspace belum dipercaya/);
+    await expect(ghIssueList(ctx, untrustedDir)).rejects.toThrow(/Workspace belum dipercaya/);
+    await expect(ghIssueView(ctx, untrustedDir, 1)).rejects.toThrow(/Workspace belum dipercaya/);
+    await expect(ghPrComment(ctx, untrustedDir, 1, "hello")).rejects.toThrow(/Workspace belum dipercaya/);
   });
 });

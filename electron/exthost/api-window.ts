@@ -4,7 +4,6 @@ import path from "node:path";
 import { requireCapability, type HostCtx, type LoadedExt } from "./context";
 import { edits as jEdits, range as jRange, toRange } from "./convert";
 import type { HostDocument } from "./document";
-import { ownerHost } from "./webviews";
 import { CancellationTokenSource, Disposable, EventEmitter, Position, Range, Selection, StatusBarAlignment, TextEdit, ThemeColor, ViewColumn } from "./types";
 import { Uri } from "./uri";
 
@@ -268,7 +267,7 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
             return true;
           },
           // nozelweb://r/<id>/<path absolut tanpa "/" awal>; tiap segmen di-encode oleh Uri.toString().
-          asWebviewUri: (u: Uri) => Uri.from({ scheme: "nozelweb", authority: ownerHost(ext?.id, Number(process.env.NOZEL_WIN_ID) || 0), path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
+          asWebviewUri: (u: Uri) => Uri.from({ scheme: "nozelweb", authority: ext?.webviewHost ?? hc.webviewHostFallback ?? "webview", path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
         },
         reveal: () => rpc.notify("ui/webview", { op: "reveal", id }),
         dispose: () => {

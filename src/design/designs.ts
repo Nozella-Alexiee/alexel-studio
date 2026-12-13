@@ -22,8 +22,12 @@ export interface DesignInfo {
 export const DESIGNS: DesignInfo[] = [
   {
     id: "studio",
-    name: "Studio Gelap",
-    tagline: tl("Tata letak IDE klasik: activity bar, sidebar, panel bawah, dan agen AI di sidebar kanan."),
+    get name() {
+      return tl("Studio Gelap");
+    },
+    get tagline() {
+      return tl("Tata letak IDE klasik: activity bar, sidebar, panel bawah, dan agen AI di sidebar kanan.");
+    },
     scheme: "dark",
     shell: "studio",
     group: "Klasik",
@@ -31,8 +35,12 @@ export const DESIGNS: DesignInfo[] = [
   },
   {
     id: "studio-light",
-    name: "Studio Terang",
-    tagline: tl("Tata letak IDE klasik dengan warna terang yang bersih."),
+    get name() {
+      return tl("Studio Terang");
+    },
+    get tagline() {
+      return tl("Tata letak IDE klasik dengan warna terang yang bersih.");
+    },
     scheme: "light",
     shell: "studio",
     group: "Klasik",
@@ -41,7 +49,9 @@ export const DESIGNS: DesignInfo[] = [
   {
     id: "aurora",
     name: "Aurora Glass",
-    tagline: tl("Gelap ala macOS. Sidebar kaca, palette di title bar, agen AI di kanan, terminal melayang."),
+    get tagline() {
+      return tl("Gelap ala macOS. Sidebar kaca, palette di title bar, agen AI di kanan, terminal melayang.");
+    },
     scheme: "dark",
     shell: "aurora",
     group: "Klasik",
@@ -50,7 +60,9 @@ export const DESIGNS: DesignInfo[] = [
   {
     id: "zen",
     name: "Zen Paper",
-    tagline: tl("Terang dan hangat. Satu kolom fokus tanpa activity bar, saran AI inline, omnibar di bawah."),
+    get tagline() {
+      return tl("Terang dan hangat. Satu kolom fokus tanpa activity bar, saran AI inline, omnibar di bawah.");
+    },
     scheme: "light",
     shell: "zen",
     group: "Klasik",
@@ -59,7 +71,9 @@ export const DESIGNS: DesignInfo[] = [
   {
     id: "control",
     name: "Control Room",
-    tagline: tl("Padat ala IDE. Toolbar run, split editor, panel Git dengan staging, terminal multi-tab."),
+    get tagline() {
+      return tl("Padat ala IDE. Toolbar run, split editor, panel Git dengan staging, terminal multi-tab.");
+    },
     scheme: "dark",
     shell: "control",
     group: "Klasik",
@@ -68,7 +82,9 @@ export const DESIGNS: DesignInfo[] = [
   {
     id: "antartika",
     name: "Antartika",
-    tagline: tl("Gelap biru es. Nozi berkupluk menemani di sidebar dan beranda, aksen oranye paruh."),
+    get tagline() {
+      return tl("Gelap biru es. Nozi berkupluk menemani di sidebar dan beranda, aksen oranye paruh.");
+    },
     scheme: "dark",
     shell: "aurora",
     penguin: "antartika",
@@ -78,7 +94,9 @@ export const DESIGNS: DesignInfo[] = [
   {
     id: "tuxedo",
     name: "Tuxedo",
-    tagline: tl("Hitam-putih kontras tinggi, Nozi berdasi kupu-kupu kuning. Rapi dan profesional."),
+    get tagline() {
+      return tl("Hitam-putih kontras tinggi, Nozi berdasi kupu-kupu kuning. Rapi dan profesional.");
+    },
     scheme: "dark",
     shell: "control",
     penguin: "tuxedo",
@@ -88,7 +106,9 @@ export const DESIGNS: DesignInfo[] = [
   {
     id: "kawanan",
     name: "Kawanan",
-    tagline: tl("Terang seperti salju, kawanan Nozi berselendang di beranda. Ceria dan bulat."),
+    get tagline() {
+      return tl("Terang seperti salju, kawanan Nozi berselendang di beranda. Ceria dan bulat.");
+    },
     scheme: "light",
     shell: "zen",
     penguin: "kawanan",

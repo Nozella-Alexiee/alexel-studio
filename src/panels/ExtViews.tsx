@@ -8,7 +8,7 @@ import { hostCall } from "../exthost/client";
 import { useExtHost } from "../exthost/state";
 import { useActiveContainer } from "./ExtContainerTabs";
 import { useExtContainers } from "../exthost/views";
-import { useWebviews } from "../exthost/webview";
+import { useWebviews } from "../exthost/webviewState";
 import WebviewFrame from "./WebviewFrame";
 import { toast } from "../state/store";
 import { tl } from "../i18n";

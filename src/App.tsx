@@ -29,6 +29,24 @@ const IdeDiffHost = lazy(() => import("./panels/IdeDiff").then((m) => ({ default
 
 let booted = false;
 let closingWindow = false;
+const loadedDesignFonts = new Set<string>();
+
+/** Lazily load non-default @fontsource bundles only when a design referencing them is active. */
+export function loadDesignFonts(design: string): void {
+  if (loadedDesignFonts.has(design)) return;
+  loadedDesignFonts.add(design);
+  if (design === "antartika") {
+    void import("@fontsource-variable/nunito");
+  } else if (design === "tuxedo") {
+    void import("@fontsource-variable/space-grotesk");
+    void import("@fontsource/ibm-plex-mono/latin-400.css");
+    void import("@fontsource/ibm-plex-mono/latin-500.css");
+  } else if (design === "kawanan") {
+    void import("@fontsource-variable/nunito");
+    void import("@fontsource-variable/fira-code");
+    void import("@fontsource-variable/fredoka");
+  }
+}
 
 export async function handleWindowCloseRequested(): Promise<boolean> {
   if (closingWindow) return false;
@@ -144,6 +162,7 @@ function useBackgroundTasks() {
     const onBlur = () => saveDirty();
     window.addEventListener("blur", onBlur);
     const unsub = useStore.subscribe((s, p) => {
+      if (s.settings === p.settings && s.groups === p.groups && s.focusedGroup === p.focusedGroup) return;
       if (s.settings.powerMode !== p.settings.powerMode) {
         clearTimeout(powerTimer);
         void pollPower();
@@ -209,6 +228,9 @@ export default function App() {
   useBackgroundTasks();
   const ready = useStore((s) => s.ready);
   const design = useStore((s) => s.settings.design);
+  useEffect(() => {
+    loadDesignFonts(design);
+  }, [design]);
   const compare = useStore((s) => !!s.compare);
   const snapshot = useStore((s) => s.snapshotOpen);
   const securityCenter = useStore((s) => s.securityCenterOpen);

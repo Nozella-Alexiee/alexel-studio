@@ -13,7 +13,7 @@ import { MenuHamburger } from "../components/MenuBar";
 import { IconButton } from "../components/ui";
 import { BottomPanel } from "../panels/BottomPanel";
 import { getState, setLayout, useStore } from "../state/store";
-import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
+import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout, useIsCompactViewport } from "./common";
 import { prettyKeys } from "../lib/keys";
 import { basename } from "../lib/paths";
 import { tl } from "../i18n";
@@ -60,6 +60,7 @@ function RunConfig() {
 
 export default function ControlShell() {
   const l = useFitLayout(46);
+  const mobile = useIsCompactViewport(640);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
   const split = useStore((s) => s.groups.length > 1);
@@ -94,8 +95,18 @@ export default function ControlShell() {
         <NoziBrand />
         <RunConfig />
         <div className="ctl-center">
-          <button className="ctl-project" onClick={openProjectMenu} title={tl("Ganti project")} aria-haspopup="menu">
-            <FolderOpen size={12} aria-hidden /> {root ? basename(root) : tl("Buka project")}
+          <button
+            className="ctl-project"
+            onClick={openProjectMenu}
+            title={
+              root
+                ? `${basename(root)}${git?.is_repo ? ` · ${git.branch}` : ""} — ${tl("Ganti project")}`
+                : tl("Ganti project")
+            }
+            aria-haspopup="menu"
+          >
+            <FolderOpen size={12} aria-hidden />
+            <span className="ctl-project-name">{root ? basename(root) : tl("Buka project")}</span>
             {git?.is_repo && <span className="ctl-branch">· {git.branch}</span>}
           </button>
           <button className="ctl-search" onClick={() => openPalette("")} title={`${tl("Cari berkas")} (${prettyKeys("Mod+P")})`} aria-label={tl("Cari berkas")}>
@@ -117,7 +128,7 @@ export default function ControlShell() {
         </div>
       </header>
 
-      <div className="shell-body" style={{ gridTemplateColumns: `46px ${l.sidebar ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right ? `1px ${l.rightW}px` : ""}` }}>
+      <div className="shell-body" style={{ gridTemplateColumns: `46px ${l.sidebar && !mobile ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right && !mobile ? `1px ${l.rightW}px` : ""}` }}>
         <nav className="rail ctl-tile" aria-label={tl("Navigasi")}>
           {rail.map(([id, icon, label, run, on, count]) => (
             <button key={id} className={on ? "is-on" : ""} onClick={run} title={label} aria-label={label} aria-pressed={on}>
@@ -139,7 +150,7 @@ export default function ControlShell() {
             <aside className="sidebar ctl-tile" aria-label="Sidebar">
               <SideContent />
             </aside>
-            <SideResizer side="left" />
+            {!mobile && <SideResizer side="left" />}
           </>
         )}
 
@@ -159,7 +170,7 @@ export default function ControlShell() {
 
         {l.right && (
           <>
-            <SideResizer side="right" />
+            {!mobile && <SideResizer side="right" />}
             <aside className="right-panel ctl-tile" aria-label={tl("Panel kanan")}>
               <div className="ctl-right-tabs" role="tablist">
                 <button role="tab" aria-selected={l.rightView === "git"} className={l.rightView === "git" ? "is-on" : ""} onClick={() => setLayout({ rightView: "git" })}>

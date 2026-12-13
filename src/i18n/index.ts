@@ -1,8 +1,5 @@
 // Bahasa antarmuka: Indonesia (teks sumber di kode) atau Inggris (src/i18n/en.ts).
-// Bahasa dibaca sekali saat aplikasi dimuat; mengganti bahasa memuat ulang jendela,
-// sehingga label menu & perintah yang dihitung saat modul dimuat ikut berganti.
-
-import { EN } from "./en";
+// Kamus bahasa Inggris dimuat dinamis hanya ketika `lang === "en"` agar bundle awal tetap ramping.
 
 export type Lang = "id" | "en";
 const KEY = "as.lang";
@@ -21,6 +18,38 @@ function detect(): Lang {
 
 export const lang: Lang = detect();
 
+let enDict: Record<string, string> = {};
+let enLoaded = lang !== "en";
+let enPromise: Promise<void> | null = null;
+const i18nListeners = new Set<() => void>();
+
+/** Muat kamus bahasa Inggris secara dinamis (no-op untuk `lang === "id"`). */
+export function ensureI18n(): Promise<void> {
+  if (enLoaded || lang !== "en") return Promise.resolve();
+  if (!enPromise) {
+    enPromise = import("./en")
+      .then((m) => {
+        enDict = m.EN;
+        enLoaded = true;
+        i18nListeners.forEach((fn) => fn());
+      })
+      .catch(() => {
+        enLoaded = true;
+      });
+  }
+  return enPromise;
+}
+
+/** Dengarkan saat kamus i18n dinamis selesai dimuat. */
+export function subscribeI18n(fn: () => void): () => void {
+  i18nListeners.add(fn);
+  return () => {
+    i18nListeners.delete(fn);
+  };
+}
+
+if (lang === "en") void ensureI18n();
+
 /** Preferensi tersimpan: "auto" = ikuti sistem. */
 export function langPref(): "auto" | Lang {
   try {
@@ -33,7 +62,7 @@ export function langPref(): "auto" | Lang {
 
 /** Terjemahkan teks sumber (Indonesia). `{nama}` di teks diganti dari `vars`. */
 export function tl(s: string, vars?: Record<string, string | number>): string {
-  let out = lang === "en" ? (EN[s] ?? s) : s;
+  let out = lang === "en" ? (enDict[s] ?? s) : s;
   // Bentuk tunggal|jamak (bahasa Inggris), dipilih dari {n}: "{n} file|{n} files".
   if (vars && "n" in vars && out.includes("{n}") && /^[^|]*\{n\}[^|]*\|[^|]*\{n\}[^|]*$/.test(out)) out = out.split("|")[Number(vars.n) === 1 ? 0 : 1];
   if (vars) out = out.replace(/\{(\w+)\}/g, (m, k: string) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));

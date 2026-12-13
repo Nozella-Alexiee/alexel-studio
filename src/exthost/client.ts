@@ -130,12 +130,21 @@ export function watchHostInputs() {
     return JSON.stringify([s.root, s.extraRoots, s.restricted, s.settings.trustedExts, s.settings.disabledExts]);
   };
   key = sig();
-  useStore.subscribe(() => {
+  useStore.subscribe((s, prev) => {
+    if (
+      s.root === prev.root &&
+      s.extraRoots === prev.extraRoots &&
+      s.restricted === prev.restricted &&
+      s.settings.trustedExts === prev.settings.trustedExts &&
+      s.settings.disabledExts === prev.settings.disabledExts
+    ) {
+      return;
+    }
     const k = sig();
     if (k === key) return;
     key = k;
     restarts = 0;
-    if (getState().restricted && hostRunning()) {
+    if (s.restricted && hostRunning()) {
       void stopHost();
       return;
     }
@@ -143,7 +152,8 @@ export function watchHostInputs() {
   });
   // Pengaturan berubah: cukup kabari host (tanpa restart).
   let cfg = JSON.stringify([getState().settings.extSettings, coreSettings()]);
-  useStore.subscribe((s) => {
+  useStore.subscribe((s, prev) => {
+    if (s.settings === prev.settings) return;
     const next = JSON.stringify([s.settings.extSettings, coreSettings()]);
     if (next === cfg) return;
     cfg = next;

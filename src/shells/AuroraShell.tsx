@@ -13,13 +13,14 @@ import { IconButton, Kbd, Segmented } from "../components/ui";
 import { basename } from "../lib/paths";
 import { BottomPanel } from "../panels/BottomPanel";
 import { setLayout, useStore, type SideView } from "../state/store";
-import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
+import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout, useIsCompactViewport } from "./common";
 import { tl } from "../i18n";
 import { useTests } from "../exthost/tests";
 import { ContainerIcon, useActiveContainer, useSidebarContainers, useVisibleExtContainers } from "../panels/ExtContainerTabs";
 
 export default function AuroraShell() {
   const l = useFitLayout(0);
+  const mobile = useIsCompactViewport(640);
   const visibleRightContainers = useVisibleExtContainers(false);
   const sideContainers = useSidebarContainers();
   const root = useStore((s) => s.root);
@@ -87,7 +88,7 @@ export default function AuroraShell() {
         </div>
       </header>
 
-      <div className="shell-body" style={{ gridTemplateColumns: `${l.sidebar ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right ? `1px ${l.rightW}px` : ""}` }}>
+      <div className="shell-body" style={{ gridTemplateColumns: `${l.sidebar && !mobile ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right && !mobile ? `1px ${l.rightW}px` : ""}` }}>
         {l.sidebar && (
           <>
             <aside className="sidebar" aria-label="Sidebar">
@@ -118,7 +119,7 @@ export default function AuroraShell() {
               </div>
               <NoziPeek />
             </aside>
-            <SideResizer side="left" />
+            {!mobile && <SideResizer side="left" />}
           </>
         )}
 
@@ -136,7 +137,7 @@ export default function AuroraShell() {
 
         {l.right && (
           <>
-            <SideResizer side="right" />
+            {!mobile && <SideResizer side="right" />}
             <aside className="right-panel agent" aria-label={tl("Panel kanan")}>
               <div className="agent-tabs">
                 <Segmented

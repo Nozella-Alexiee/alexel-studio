@@ -179,14 +179,14 @@ export interface Layout {
 }
 
 export const DEFAULT_LAYOUTS: Record<DesignId, Layout> = {
-  studio: { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  "studio-light": { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  aurora: { sidebar: true, sidebarW: 248, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  zen: { sidebar: true, sidebarW: 232, sideView: "files", panel: false, panelH: 180, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  control: { sidebar: true, sidebarW: 252, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  antartika: { sidebar: true, sidebarW: 236, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  tuxedo: { sidebar: true, sidebarW: 224, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
-  kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  studio: { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  "studio-light": { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  aurora: { sidebar: true, sidebarW: 248, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  zen: { sidebar: true, sidebarW: 232, sideView: "files", panel: false, panelH: 180, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  control: { sidebar: true, sidebarW: 252, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  antartika: { sidebar: true, sidebarW: 236, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  tuxedo: { sidebar: true, sidebarW: 224, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
 };
 
 export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser" | "arena" | "review";
@@ -377,7 +377,6 @@ interface State {
   tabs: Record<string, Tab>;
   groups: Group[];
   focusedGroup: number;
-  cursor: { line: number; col: number; sel: number };
   problems: Record<string, Problem[]>;
 
   terminals: TermSession[];
@@ -452,7 +451,6 @@ export const useStore = create<State>(() => ({
   tabs: {},
   groups: [{ tabs: [], active: null }],
   focusedGroup: 0,
-  cursor: { line: 1, col: 1, sel: 0 },
   problems: {},
 
   terminals: [],

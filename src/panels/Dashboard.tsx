@@ -129,13 +129,6 @@ export function Welcome() {
           <section>
             <h2 className="welcome-h">{tl("Panduan")}</h2>
             <div className="walk">
-              <button className="walk-card" onClick={() => setLayout({ right: true, rightView: "claude" })}>
-                <ActiveAgentIcon size={24} badge />
-                <span>
-                  <strong>{tl("Kerja bareng agen AI")}</strong>
-                  <span className="hint">{tl("Pakai Claude Code, Codex, Antigravity, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
-                </span>
-              </button>
               <button className="walk-card" onClick={() => openPalette(">")}>
                 <Command size={22} aria-hidden />
                 <span>
@@ -150,6 +143,13 @@ export function Welcome() {
                 <span>
                   <strong>{tl("Tema & ikon dari Open VSX")}</strong>
                   <span className="hint">{tl("Pasang tema warna, tema ikon, snippet, dan dukungan bahasa favoritmu dari Open VSX.")}</span>
+                </span>
+              </button>
+              <button className="walk-card" onClick={() => setLayout({ right: true, rightView: "claude" })}>
+                <ActiveAgentIcon size={24} badge />
+                <span>
+                  <strong>{tl("Kerja bareng agen AI")}</strong>
+                  <span className="hint">{tl("Pakai Claude Code, Codex, Antigravity, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
                 </span>
               </button>
             </div>
@@ -217,13 +217,16 @@ export default function Dashboard() {
           <p className="hint">{shortenHome(root)}</p>
         </div>
         <div className="dash-quick">
-          <button className="btn" onClick={() => openPalette("")}>
+          <button className="btn btn-primary" onClick={() => openPalette("")}>
             <Files size={14} /> {tl("Buka berkas")} <Kbd keys="Mod+P" />
+          </button>
+          <button className="btn" onClick={() => void openShell()}>
+            <TerminalSquare size={14} /> {tl("Buka terminal")}
           </button>
           <button className="btn" onClick={() => setLayout({ sidebar: true, sideView: "search" })}>
             <Search size={14} /> {tl("Cari")}
           </button>
-          <button className="btn btn-claude" onClick={() => setLayout({ right: true, rightView: "claude" })}>
+          <button className="btn" onClick={() => setLayout({ right: true, rightView: "claude" })}>
             <ActiveAgentIcon size={16} color="currentColor" /> {tl("Tanya agen AI")}
           </button>
         </div>

@@ -404,6 +404,9 @@ function buildCommand(
   return { cmd: "cargo", args };
 }
 
+const MAX_TEST_OUTPUT = 16 * 1024 * 1024;
+const TRUNCATED_OUTPUT_NOTE = "\n...[output terpotong: melebihi batas 16 MB]...";
+
 export async function runBuiltInTests(
   ctx: Ctx,
   root: string,
@@ -412,44 +415,61 @@ export async function runBuiltInTests(
   if (!root || (!isTrustedWorkspace(ctx, root) && !(opts?.trustedParent && isTrustedWorkspace(ctx, opts.trustedParent)))) {
     throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk menjalankan test.");
   }
-  const detected = detectTestFrameworks(root);
+  const normRoot = path.resolve(root);
+  const detected = detectTestFrameworks(normRoot);
   const framework = opts?.framework ?? detected[0]?.framework;
   if (!framework) throw new Error("Tidak ada framework test yang terdeteksi di workspace ini.");
 
-  const { cmd, args } = buildCommand(root, framework, opts);
+  const { cmd, args } = buildCommand(normRoot, framework, opts);
   const started = Date.now();
 
-  const existing = activeRuns.get(root);
+  const existing = activeRuns.get(normRoot);
   if (existing) {
     killTree(existing);
-    activeRuns.delete(root);
+    activeRuns.delete(normRoot);
   }
 
   return await new Promise<TestRunResult>((resolve, reject) => {
     const sp = spawnable(findExecutable(cmd) ?? cmd, args);
     const child = spawn(sp.cmd, sp.args, {
-      cwd: root,
+      cwd: normRoot,
       env: { ...childEnv(), CI: "true" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       windowsVerbatimArguments: sp.verbatim,
     });
-    activeRuns.set(root, child);
+    activeRuns.set(normRoot, child);
     let stdout = "";
     let stderr = "";
+    let stdoutTruncated = false;
+    let stderrTruncated = false;
     let cancelled = false;
     child.stdout?.on("data", (d) => {
-      stdout += String(d);
+      if (stdoutTruncated) return;
+      const chunk = String(d);
+      if (stdout.length + chunk.length > MAX_TEST_OUTPUT) {
+        stdout += chunk.slice(0, Math.max(0, MAX_TEST_OUTPUT - stdout.length)) + TRUNCATED_OUTPUT_NOTE;
+        stdoutTruncated = true;
+      } else {
+        stdout += chunk;
+      }
     });
     child.stderr?.on("data", (d) => {
-      stderr += String(d);
+      if (stderrTruncated) return;
+      const chunk = String(d);
+      if (stderr.length + chunk.length > MAX_TEST_OUTPUT) {
+        stderr += chunk.slice(0, Math.max(0, MAX_TEST_OUTPUT - stderr.length)) + TRUNCATED_OUTPUT_NOTE;
+        stderrTruncated = true;
+      } else {
+        stderr += chunk;
+      }
     });
     child.on("error", (err) => {
-      if (activeRuns.get(root) === child) activeRuns.delete(root);
+      if (activeRuns.get(normRoot) === child) activeRuns.delete(normRoot);
       reject(err);
     });
     child.on("close", (_code, signal) => {
-      if (activeRuns.get(root) === child) activeRuns.delete(root);
+      if (activeRuns.get(normRoot) === child) activeRuns.delete(normRoot);
       if (signal === "SIGTERM" || signal === "SIGKILL" || cancelledRuns.has(child)) cancelled = true;
       const rawOutput = `${stdout}\n${stderr}`.trim();
       let result: TestRunResult;
@@ -474,7 +494,7 @@ export async function runBuiltInTests(
       result.durationMs = result.durationMs || Date.now() - started;
       result.cancelled = cancelled;
       const failedCases = result.cases.filter((c) => c.status === "failed");
-      lastFailuresByRoot.set(path.resolve(root), {
+      lastFailuresByRoot.set(normRoot, {
         framework,
         updatedAt: Date.now(),
         cases: failedCases,
@@ -485,11 +505,12 @@ export async function runBuiltInTests(
 }
 
 export function cancelBuiltInTests(root: string): boolean {
-  const child = activeRuns.get(root);
+  const normRoot = path.resolve(root);
+  const child = activeRuns.get(normRoot);
   if (!child) return false;
   cancelledRuns.add(child);
   killTree(child);
-  activeRuns.delete(root);
+  activeRuns.delete(normRoot);
   return true;
 }
 

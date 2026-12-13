@@ -334,7 +334,17 @@ export async function buildForDebug(file: string, ctx?: Ctx): Promise<string> {
   if (![".c", ...(cpp ? [ext] : [])].includes(ext) && !cpp) throw new Error("Hanya berkas C/C++ yang bisa dikompilasi otomatis.");
   const cc = findExecutable(cpp ? "clang++" : "clang") ?? findExecutable(cpp ? "g++" : "gcc");
   if (!cc) throw new Error("Compiler C/C++ tidak ditemukan.");
-  const out = path.join(os.tmpdir(), `alexel-debug-${createHash("sha1").update(abs).digest("hex").slice(0, 10)}${process.platform === "win32" ? ".exe" : ""}`);
+  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "u";
+  const tmpDir = path.join(os.tmpdir(), `alexel-tmp-${uid}`);
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(tmpDir, 0o700);
+    } catch {
+      /* abaikan bila bukan pemilik */
+    }
+  }
+  const out = path.join(tmpDir, `alexel-debug-${createHash("sha1").update(abs).digest("hex").slice(0, 10)}${process.platform === "win32" ? ".exe" : ""}`);
   const r = await runCapture(cc, ["-g", "-O0", "-o", out, "--", abs], { cwd: path.dirname(abs), timeoutMs: 120_000 });
   if (!r.success) throw new Error(`Kompilasi gagal:\n${(r.stderr || r.stdout).trim().slice(0, 3000)}`);
   return out;

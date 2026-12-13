@@ -8,23 +8,19 @@ import { setExtHostWindowLookup, stopExtHost } from "./exthost/manager";
 import { runScheduledUpdate } from "./updater";
 import { cleanTempBins } from "./runner";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell, type MenuItemConstructorOptions } from "electron";
-import { closeAll as closeAllDb } from "./db";
 import { setSafeStorage } from "./secrets";
 import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./browser";
 import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
 import { remoteForwardCleanupAll } from "./remote";
-import { stopAllRemoteServers, stopWindowRemoteServers } from "./remoteServer";
-import { stopLiveShareHost } from "./liveShare";
 import { stopAllBuiltInTests } from "./testRunner";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { agentClose, cancelWindowOnceRuns, killAllAgents, stopAllArenaRuns, stopAllOrchestratorRuns } from "./agents";
-import { closeWindowMcp, killAllMcp } from "./agents/mcp";
+import { agentClose, cancelWindowOnceRuns, closeWindowMcp, killAllAgents, stopAllArenaRuns, stopAllOrchestratorRuns } from "./agents";
 import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import { killAllDap, killWindowDap } from "./dap";
 import { killAllLsp, killWindowLsp } from "./lsp";
-import { buildCommands } from "./commands";
+import { buildCommands, stopAllLazySubsystems, stopWindowLazySubsystems } from "./commands";
 import { pruneUndo } from "./fsOps";
 import { extAsset } from "./extensions";
 import { clearPreview, resolvePreview } from "./preview";
@@ -58,6 +54,15 @@ const CSP = [
 const TEST = !app.isPackaged;
 const SMOKE = TEST ? process.env.NOZEL_SMOKE : undefined;
 if (TEST && process.env.NOZEL_USER_DATA) app.setPath("userData", process.env.NOZEL_USER_DATA);
+if (TEST && process.env.NOZEL_CDP_PORT) {
+  const rawCdpPort = process.env.NOZEL_CDP_PORT.trim();
+  if (/^\d{2,5}$/.test(rawCdpPort)) {
+    const portNum = Number(rawCdpPort);
+    if (portNum >= 1024 && portNum <= 65535) {
+      app.commandLine.appendSwitch("remote-debugging-port", String(portNum));
+    }
+  }
+}
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
@@ -310,8 +315,8 @@ function serveApp() {
     });
   });
   // Webview ekstensi (iframe ber-sandbox); lihat exthost/webviews.ts.
-  protocol.handle("nozelweb", (req) => {
-    const r = resolveWebview(req.url);
+  protocol.handle("nozelweb", async (req) => {
+    const r = await resolveWebview(req.url);
     if (process.env.NOZEL_WEB_DEBUG) console.log("nozelweb", r.status, req.url.slice(0, 200).replace(/\/private\/tmp[^ ]*\/ext\//, "<ext>/"));
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), {
       status: r.status,
@@ -323,7 +328,7 @@ function serveApp() {
       },
     });
   });
-  protocol.handle("nozelpreview", (req) => {
+  protocol.handle("nozelpreview", async (req) => {
     let u: URL;
     try {
       u = new URL(req.url);
@@ -332,7 +337,7 @@ function serveApp() {
     }
     const m = /^w(\d+)$/.exec(u.host);
     const winId = m ? Number(m[1]) : 0;
-    const r = resolvePreview(u.pathname, winId, { pdfMode: u.searchParams.get("pdf") === "1" });
+    const r = await resolvePreview(u.pathname, winId, { pdfMode: u.searchParams.get("pdf") === "1" });
     const previewCsp =
       r.mime === "application/pdf"
         ? "default-src 'self' blob:; object-src 'self'"
@@ -642,8 +647,8 @@ function stopWindowProcesses(wCtx: WindowCtx, closing = true) {
   clearPreview(wCtx.id);
   destroyWindowBrowsers(wCtx.win);
   stopWindowJupyter(wCtx.id);
-  stopWindowRemoteServers(wCtx.id);
   closeWindowMcp(wCtx.id);
+  stopWindowLazySubsystems(wCtx.id);
   cancelWindowOnceRuns(wCtx.id);
   void unwatch(wCtx.id);
   for (const { agent, key } of wCtx.activeAgents.values()) agentClose(agent, key, wCtx.id);
@@ -656,16 +661,13 @@ function stopAllProcesses() {
   stopAllOrchestratorRuns();
   stopAllArenaRuns();
   killAllAgents();
-  killAllMcp();
   void stopBuiltinMcpHttpServer().catch(() => {});
   killAllDap();
   killAllLsp();
   stopExtHost(undefined, true);
   stopIde();
   remoteForwardCleanupAll();
-  stopAllRemoteServers();
-  void stopLiveShareHost().catch(() => {});
-  void closeAllDb();
+  stopAllLazySubsystems();
   stopAllJupyter();
   stopAllBuiltInTests();
   destroyAllBrowsers(); // WebContentsView tab browser tidak ikut hancur saat jendela ditutup

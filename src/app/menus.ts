@@ -306,7 +306,20 @@ export function initMenus() {
       schedule();
     }
   };
-  useStore.subscribe(check);
+  useStore.subscribe((s, prev) => {
+    if (
+      s.root === prev.root &&
+      s.groups === prev.groups &&
+      s.focusedGroup === prev.focusedGroup &&
+      s.tabs === prev.tabs &&
+      s.settings === prev.settings &&
+      s.recents === prev.recents &&
+      s.terminals === prev.terminals
+    ) {
+      return;
+    }
+    check();
+  });
   useDebug.subscribe(check);
   syncNativeMenu();
 }

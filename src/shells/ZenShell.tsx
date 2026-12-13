@@ -18,7 +18,7 @@ import { PanelContent, PanelTabs } from "../panels/BottomPanel";
 const Outline = lazy(() => import("../panels/OutlinePanel").then((m) => ({ default: m.Outline })));
 import { FileTree } from "../panels/Explorer";
 import { activeTab, isFileTab, setLayout, setState, useStore, type SideView } from "../state/store";
-import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
+import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout, useIsCompactViewport } from "./common";
 import { prettyKeys } from "../lib/keys";
 import { tl } from "../i18n";
 import { ContainerIcon, ExtContainerTabs, useHasVisibleRightExtContainers, useSidebarContainers } from "../panels/ExtContainerTabs";
@@ -87,6 +87,7 @@ function OpenFiles() {
 
 export default function ZenShell() {
   const l = useFitLayout(0);
+  const mobile = useIsCompactViewport(640);
   const hasVisibleRightViews = useHasVisibleRightExtContainers(false);
   const sideContainers = useSidebarContainers();
   const root = useStore((s) => s.root);
@@ -144,14 +145,14 @@ export default function ZenShell() {
           <IconButton label={tl("Belah editor")} keys="Mod+\" active={split} onClick={A.splitEditor}>
             <Columns2 size={15} />
           </IconButton>
-          <button className="tbtn tone-run" onClick={() => void runActiveFile()} title={`${tl("Jalankan")} (${prettyKeys("Mod+R")})`}>
-            <Play size={14} /> <span>{tl("Jalankan")}</span>
+          <button className="tbtn tone-run" onClick={() => void runActiveFile()} title={`${tl("Jalankan")} (${prettyKeys("Mod+R")})`} aria-label={tl("Jalankan")}>
+            <Play size={14} aria-hidden /> <span className="tbtn-label">{tl("Jalankan")}</span>
           </button>
-          <button className={`tbtn ${l.panel ? "is-on" : ""}`} onClick={() => A.togglePanel("terminal")} title={`Terminal (${prettyKeys("Ctrl+`")})`}>
-            <TerminalSquare size={14} /> <span>Terminal</span>
+          <button className={`tbtn ${l.panel ? "is-on" : ""}`} onClick={() => A.togglePanel("terminal")} title={`Terminal (${prettyKeys("Ctrl+`")})`} aria-label="Terminal" aria-pressed={l.panel}>
+            <TerminalSquare size={14} aria-hidden /> <span className="tbtn-label">Terminal</span>
           </button>
-          <button className={`tbtn ${l.right ? "is-on" : ""}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`}>
-            <ActiveAgentIcon size={16} /> <span>{tl("Agen AI")}</span>
+          <button className={`tbtn ${l.right ? "is-on" : ""}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`} aria-label={tl("Agen AI")} aria-pressed={l.right}>
+            <ActiveAgentIcon size={16} /> <span className="tbtn-label">{tl("Agen AI")}</span>
           </button>
           {hasVisibleRightViews && (
             <IconButton label={tl("Tampilan ekstensi")} active={l.right && l.rightView === "extviews"} onClick={() => A.toggleRight("extviews")}>
@@ -180,7 +181,7 @@ export default function ZenShell() {
         </div>
       </header>
 
-      <div className="shell-body" style={{ gridTemplateColumns: `${l.sidebar ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right ? `1px ${l.rightW}px` : ""}` }}>
+      <div className="shell-body" style={{ gridTemplateColumns: `${l.sidebar && !mobile ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right && !mobile ? `1px ${l.rightW}px` : ""}` }}>
         {l.sidebar && (
           <>
             <aside className="zen-nav" aria-label="Navigator">
@@ -218,7 +219,7 @@ export default function ZenShell() {
                 )}
               </div>
             </aside>
-            <SideResizer side="left" />
+            {!mobile && <SideResizer side="left" />}
           </>
         )}
 
@@ -250,7 +251,7 @@ export default function ZenShell() {
 
         {l.right && (
           <>
-            <SideResizer side="right" />
+            {!mobile && <SideResizer side="right" />}
             <aside className="right-panel zen-chat" aria-label={tl("Agen AI")}>
               {(hasVisibleRightViews || l.rightView !== "claude") && (
                 <div className="ctl-right-tabs" role="tablist">

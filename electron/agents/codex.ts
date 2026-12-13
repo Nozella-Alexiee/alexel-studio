@@ -105,6 +105,7 @@ interface RpcLike {
 }
 
 const sessions = new Map<string, Session>();
+const skOf = (key: string, winId?: number) => (winId && winId > 0 ? `w${winId}:${key}` : key);
 let cachedModels: CodexModel[] = [];
 const cachedEfforts = new Map<string, string[]>();
 let cachedDefaultModel: string | null = null;
@@ -362,14 +363,15 @@ async function start(ctx: Ctx, key: string, cfg: Cfg): Promise<Session> {
   const child = spawn(sp.cmd, sp.args, { cwd, env: codexEnv(f.path), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
   const s = { child, cfg: { ...cfg, cwd }, threadId: null, turnId: null, defaultModel: null, efforts: new Map(), contextWindow: null, items: new Map(), approvals: new Map(), started: Date.now(), lastUsage: null, error: null, stderr: "" } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => onNotify(ctx, key, s, m, p), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) });
-  sessions.set(key, s);
+  const sk = skOf(key, ctx.windowId);
+  sessions.set(sk, s);
   child.stderr?.on("data", (b: Buffer) => {
     if (s.stderr.length < 8000) s.stderr += b.toString("utf8");
   });
   child.on("error", (e) => (s.stderr += e.message));
   child.on("close", (code, signal) => {
-    if (sessions.get(key) === s) sessions.delete(key);
-    ctx.emit("agent-done", { run_id: key, code: signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
+    if (sessions.get(sk) === s) sessions.delete(sk);
+    ctx.emit("agent-done", { run_id: key, code: signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(sk) });
   });
   s.ready = (async () => {
     await s.rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "1.2.0" }, capabilities: null }, 30_000);
@@ -390,7 +392,7 @@ async function start(ctx: Ctx, key: string, cfg: Cfg): Promise<Session> {
   })();
   s.ready.catch((e) => {
     s.stderr += String(e?.message ?? e);
-    if (sessions.get(key) === s) sessions.delete(key);
+    if (sessions.get(sk) === s) sessions.delete(sk);
     killTree(child);
   });
   return s;
@@ -411,9 +413,10 @@ export async function codexSend(ctx: Ctx, key: string, raw: Record<string, unkno
   if (!validId(key)) throw new Error("Sesi tidak valid.");
   const input = toInput(content);
   const cfg = sanitize(raw);
-  let s = sessions.get(key);
+  const sk = skOf(key, ctx.windowId);
+  let s = sessions.get(sk);
   if (s && s.cfg.cwd !== (cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir())) {
-    codexClose(key);
+    codexClose(key, ctx.windowId);
     s = undefined;
   }
   if (!s) s = await start(ctx, key, cfg);
@@ -421,7 +424,7 @@ export async function codexSend(ctx: Ctx, key: string, raw: Record<string, unkno
   try {
     await s.ready;
   } catch (e) {
-    if (sessions.get(key) === s) sessions.delete(key);
+    if (sessions.get(sk) === s) sessions.delete(sk);
     throw e;
   }
   if (!s.threadId) throw new Error("Codex tidak membuat percakapan.");
@@ -453,11 +456,12 @@ export async function codexWarm(ctx: Ctx, key: string, cfg: Record<string, unkno
     return;
   }
 
+  const sk = skOf(key, ctx.windowId);
   const runFetch = async (): Promise<CodexModel[]> => {
-    const existing = sessions.get(key);
+    const existing = sessions.get(sk);
     if (existing) {
       await existing.ready.catch(() => {});
-      if (sessions.get(key) === existing) {
+      if (sessions.get(sk) === existing) {
         const models = await fetchModelList(existing.rpc);
         if (models.length) {
           existing.defaultModel = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? existing.defaultModel;
@@ -481,8 +485,8 @@ export async function codexWarm(ctx: Ctx, key: string, cfg: Record<string, unkno
   if (models.length > 0) emitCodexModels(ctx, key, models);
 }
 
-export function codexControl(key: string, msg: unknown): boolean {
-  const s = sessions.get(key);
+export function codexControl(key: string, msg: unknown, winId?: number): boolean {
+  const s = sessions.get(skOf(key, winId));
   if (!s) return false;
   const m = msg as { type?: string; request?: { subtype?: string; mode?: string; model?: string }; response?: { request_id?: string; response?: { behavior?: string; updatedPermissions?: unknown[]; updatedInput?: { answers?: Record<string, string> } } } };
   if (m?.type === "control_response") {
@@ -521,10 +525,11 @@ export function codexControl(key: string, msg: unknown): boolean {
   return false;
 }
 
-export function codexClose(key: string) {
-  const s = sessions.get(key);
+export function codexClose(key: string, winId?: number) {
+  const sk = skOf(key, winId);
+  const s = sessions.get(sk);
   if (!s) return;
-  sessions.delete(key);
+  sessions.delete(sk);
   try {
     s.child.stdin?.end();
   } catch {

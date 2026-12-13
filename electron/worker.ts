@@ -6,12 +6,63 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import { childEnv, killTree, runCapture } from "./util";
+import { augmentedPath, childEnv, killTree, runCapture } from "./util";
 
 export interface WorkerOptions {
   cwd?: string;
   env?: Record<string, string>;
+  /** When true, do not inherit full `process.env`; use only `opts.env` (plus augmented PATH if omitted). */
+  replaceEnv?: boolean;
   serviceName?: string;
+}
+
+const DANGEROUS_WORKER_ENV_KEYS = new Set(["ELECTRON_RUN_AS_NODE", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES"]);
+
+function resolveWorkerEnv(opts: WorkerOptions): NodeJS.ProcessEnv {
+  if (!opts.replaceEnv) return childEnv(opts.env);
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(opts.env ?? {})) {
+    if (v === undefined) continue;
+    if (DANGEROUS_WORKER_ENV_KEYS.has(k.toUpperCase())) continue;
+    env[k] = v;
+  }
+  if (!Object.keys(env).some((k) => k.toUpperCase() === "PATH")) {
+    env.PATH = augmentedPath();
+  }
+  return env;
+}
+
+function killUtilityTree(child: ElectronUtilityProcess, getExitCode: () => number | null): boolean {
+  if (child.pid && child.pid > 0) {
+    killTree({
+      pid: child.pid,
+      get exitCode() {
+        return getExitCode();
+      },
+      kill: (sig) => {
+        if (sig === "SIGKILL" && child.pid && child.pid > 0) {
+          try {
+            process.kill(child.pid, "SIGKILL");
+            return true;
+          } catch {
+            /* fallback to utilityProcess.kill() */
+          }
+        }
+        try {
+          return child.kill();
+        } catch {
+          return false;
+        }
+      },
+      once: (ev, cb) => child.once(ev, cb),
+    });
+    return true;
+  }
+  try {
+    return child.kill();
+  } catch {
+    return false;
+  }
 }
 
 export interface IpcWorkerHandle {
@@ -83,7 +134,7 @@ export function stdioWorkerScriptPath(dir = __dirname): string {
 
 /** Jalankan skrip JS dengan kanal IPC terstruktur via utilityProcess.fork (atau child_process.fork di Node/uji). */
 export function forkIpcWorker(script: string, args: string[] = [], opts: WorkerOptions = {}): IpcWorkerHandle {
-  const env = childEnv(opts.env);
+  const env = resolveWorkerEnv(opts);
   const cwd = opts.cwd && fs.existsSync(opts.cwd) ? opts.cwd : undefined;
   const up = getElectronUtilityProcess();
 
@@ -115,11 +166,7 @@ export function forkIpcWorker(script: string, args: string[] = [], opts: WorkerO
       onError: (cb) => child.on("error", (type: string, location: string) => cb(new Error(`${type}: ${location}`))),
       kill: () => {
         killed = true;
-        try {
-          child.kill();
-        } catch {
-          /* sudah mati */
-        }
+        killUtilityTree(child, () => exitCode);
       },
     };
   }
@@ -159,7 +206,7 @@ export function forkIpcWorker(script: string, args: string[] = [], opts: WorkerO
  * Di luar Electron (Vitest/Node), memakai spawn(process.execPath) langsung tanpa ELECTRON_RUN_AS_NODE.
  */
 export function spawnNodeStdioWorker(script: string, args: string[] = [], opts: WorkerOptions = {}): StdioProcessLike {
-  const env = childEnv(opts.env);
+  const env = resolveWorkerEnv(opts);
   const cwd = opts.cwd && fs.existsSync(opts.cwd) ? opts.cwd : undefined;
   const up = getElectronUtilityProcess();
   const bridgeScript = stdioWorkerScriptPath();
@@ -228,7 +275,7 @@ export function spawnNodeStdioWorker(script: string, args: string[] = [], opts: 
       kill: () => {
         killed = true;
         stdinDestroyed = true;
-        return child.kill();
+        return killUtilityTree(child, () => exitCode);
       },
     };
   }
@@ -277,11 +324,7 @@ export async function captureNodeWorker(
     };
 
     const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        /* abaikan */
-      }
+      killUtilityTree(child, () => (settled ? 0 : null));
       finish(null);
     }, timeoutMs);
 

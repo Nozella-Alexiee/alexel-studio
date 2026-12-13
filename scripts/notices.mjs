@@ -5,8 +5,9 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-// Alat build & tes tidak ikut ke aplikasi.
-const TOOLING = /^(@types\/|typescript$|vite$|vitest$|esbuild$|electron-builder$|@vitejs\/)/;
+// Alat build, lint, & tes tidak ikut ke aplikasi.
+const TOOLING =
+  /^(@types\/|typescript$|vite$|vitest$|esbuild$|electron-builder$|@vitejs\/|@electron\/fuses$|eslint$|@eslint\/|eslint-plugin-|typescript-eslint$|globals$|happy-dom$|@testing-library\/)/;
 const names = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})].filter((n) => !TOOLING.test(n)).sort();
 
 const rows = [];

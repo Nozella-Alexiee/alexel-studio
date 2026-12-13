@@ -39,6 +39,7 @@ import { codexClose, codexControl, codexLogout, codexOnce, codexOnceCancel, code
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
   callMcpTool,
+  closeWindowMcp,
   getMcpPrompt,
   installMcpFromGallery,
   killAllMcp,
@@ -134,7 +135,7 @@ export interface AgentDriver {
   status(ctx: Ctx, cfg?: Record<string, unknown>): Promise<AgentStatus>;
   send(ctx: Ctx, key: string, cfg: Record<string, unknown>, content: unknown): void | Promise<void>;
   control(ctx: Ctx, key: string, msg: unknown): boolean | Promise<boolean>;
-  close(key: string): void;
+  close(key: string, winId?: number): void;
   sessions?(cwd: string, ctx: Ctx): unknown;
   sessionLoad?(cwd: string, id: string, ctx: Ctx): unknown;
   killAll(): void;
@@ -157,8 +158,8 @@ const drivers: Partial<Record<AgentId, AgentDriver>> = {
       useExtClaude(ctx);
       return claude.claudeSessionSend(ctx, key, cfg, content);
     },
-    control: (_ctx, key, msg) => claude.claudeSessionControl(key, msg),
-    close: (key) => claude.claudeSessionClose(key),
+    control: (ctx, key, msg) => claude.claudeSessionControl(key, msg, ctx.windowId),
+    close: (key, winId) => claude.claudeSessionClose(key, winId),
     sessions: (cwd) => claude.claudeSessionsList(cwd),
     sessionLoad: (cwd, id) => claude.claudeSessionLoad(cwd, id),
     killAll: () => claude.killAllClaude(),
@@ -168,8 +169,8 @@ const drivers: Partial<Record<AgentId, AgentDriver>> = {
 drivers.codex = {
   status: (ctx) => codexStatus(ctx),
   send: (ctx, key, cfg, content) => codexSend(ctx, key, cfg, content),
-  control: (_ctx, key, msg) => codexControl(key, msg),
-  close: (key) => codexClose(key),
+  control: (ctx, key, msg) => codexControl(key, msg, ctx.windowId),
+  close: (key, winId) => codexClose(key, winId),
   sessions: (cwd, ctx) => codexSessions(ctx, cwd),
   sessionLoad: (cwd, id, ctx) => codexSessionLoad(ctx, cwd, id),
   killAll: () => killAllCodex(),
@@ -178,16 +179,16 @@ drivers.codex = {
 drivers.acp = {
   status: (ctx, cfg) => acpStatus(ctx, "acp", cfg?.command as string | undefined),
   send: (ctx, key, cfg, content) => acpSend(ctx, "acp", key, cfg, content),
-  control: (_ctx, key, msg) => acpControl(key, msg),
-  close: (key) => acpClose(key),
+  control: (ctx, key, msg) => acpControl(key, msg, ctx.windowId),
+  close: (key, winId) => acpClose(key, winId),
   killAll: () => killAllAcp(),
 };
 
 drivers.antigravity = {
   status: () => agyStatus(),
   send: (ctx, key, cfg, content) => agySend(ctx, key, cfg, content),
-  control: (_ctx, key, msg) => agyControl(key, msg),
-  close: (key) => agyClose(key),
+  control: (ctx, key, msg) => agyControl(key, msg, ctx.windowId),
+  close: (key, winId) => agyClose(key, winId),
   killAll: () => killAllAgy(),
 };
 
@@ -195,7 +196,7 @@ drivers.byok = {
   status: (ctx, cfg) => byokStatus(ctx, cfg),
   send: (ctx, key, cfg, content) => byokSend(ctx, key, cfg, content),
   control: (ctx, key, msg) => byokControl(ctx, key, msg),
-  close: (key) => byokClose(key),
+  close: (key, winId) => byokClose(key, winId),
   sessions: (cwd, ctx) => byokSessions(ctx, cwd),
   sessionLoad: (cwd, id, ctx) => byokSessionLoad(ctx, cwd, id),
   killAll: () => killAllByok(),
@@ -227,10 +228,10 @@ function withCheckpoints(ctx: Ctx): Ctx {
       emit: (event, payload) => {
         if (event === "agent-event") {
           const p = payload as { run_id?: string; line?: string };
-          if (p.run_id && p.line) observe(p.run_id, p.line);
+          if (p.run_id && p.line) observe(p.run_id, p.line, ctx.windowId);
         } else if (event === "agent-done") {
           const p = payload as { run_id?: string; replaced?: boolean };
-          if (p.run_id && !p.replaced) void endTurn(p.run_id);
+          if (p.run_id && !p.replaced) void endTurn(p.run_id, ctx.windowId);
         }
         ctx.emit(event, payload);
       },
@@ -240,40 +241,34 @@ function withCheckpoints(ctx: Ctx): Ctx {
   return w;
 }
 
-const scopedSessionKey = (winId: number | undefined, key: string) =>
-  winId && winId > 0 ? `w${winId}:${key}` : key;
-
 const onceByWindow = new Map<string, number>();
 
 /** Siapkan proses/daftar model agen sebelum pesan pertama (semua 6 agen). */
 export function agentWarm(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>) {
   const w = withCheckpoints(ctx);
-  const sk = scopedSessionKey(ctx.windowId, key);
   const c = cfg ?? {};
-  if (id === "byok") return byokWarm(w, sk, c);
-  if (id === "codex") return codexWarm(w, sk, c);
-  if (id === "antigravity") return agyWarm(w, sk, c);
-  if (id === "acp") return acpWarm(w, "acp", sk, c);
+  if (id === "byok") return byokWarm(w, key, c);
+  if (id === "codex") return codexWarm(w, key, c);
+  if (id === "antigravity") return agyWarm(w, key, c);
+  if (id === "acp") return acpWarm(w, "acp", key, c);
   if (id === "claude") {
     useExtClaude(ctx);
-    return claude.claudeSessionWarm(w, sk, c);
+    return claude.claudeSessionWarm(w, key, c);
   }
 }
 
 export async function agentSend(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>, content: unknown) {
   const d = driver(id);
   const w = withCheckpoints(ctx);
-  const sk = scopedSessionKey(ctx.windowId, key);
   await beginTurn(w, key, cfg?.turnId, cfg?.cwd, cfg?.extraRoots);
-  return d.send(w, sk, cfg ?? {}, content);
+  return d.send(w, key, cfg ?? {}, content);
 }
 export const agentControl = (ctx: Ctx, id: unknown, key: string, msg: unknown) =>
-  drivers[id as AgentId] ? driver(id).control(withCheckpoints(ctx), scopedSessionKey(ctx.windowId, key), msg) : false;
+  drivers[id as AgentId] ? driver(id).control(withCheckpoints(ctx), key, msg) : false;
 export const agentClose = (id: unknown, key: string, winId?: number) => {
   const d = drivers[id as AgentId];
   if (!d) return;
-  d.close(scopedSessionKey(winId, key));
-  if (winId && winId > 0) d.close(key);
+  d.close(key, winId);
 };
 export const agentSessions = (ctx: Ctx, id: unknown, cwd: string) => driver(id).sessions?.(cwd, ctx) ?? [];
 export function agentSessionLoad(ctx: Ctx, id: unknown, cwd: string, sid: string) {
@@ -387,6 +382,7 @@ export {
   probeMcpServer,
   listAllMcpTools,
   callMcpTool,
+  closeWindowMcp,
   listAllMcpResources,
   readMcpResource,
   listAllMcpPrompts,

@@ -204,9 +204,14 @@ describe("[FE-F1a-002] Boot deadlock recovery on corrupted recents/session", () 
 });
 
 describe("[FE-F1a-003] Window-close order, DialogHost layering, and unmounted EnvTab save", () => {
-  it("renders DialogHost after Suspense modals in App.tsx and elevates dialog .scrim z-index in components.css", () => {
+  it("renders DialogHost after Suspense modals in App.tsx and elevates dialog .scrim z-index in styles", () => {
     const appSrc = fs.readFileSync(path.resolve(__dirname, "../App.tsx"), "utf8");
-    const cssSrc = fs.readFileSync(path.resolve(__dirname, "../styles/components.css"), "utf8");
+    const cssSrc = [
+      fs.readFileSync(path.resolve(__dirname, "../styles/components.css"), "utf8"),
+      fs.existsSync(path.resolve(__dirname, "../styles/components/settings-overlays.css"))
+        ? fs.readFileSync(path.resolve(__dirname, "../styles/components/settings-overlays.css"), "utf8")
+        : "",
+    ].join("\n");
 
     const suspenseEnd = appSrc.indexOf("</Suspense>", appSrc.indexOf("SecurityCenter"));
     const dialogHostPos = appSrc.indexOf("<DialogHost />");
@@ -367,10 +372,13 @@ describe("[FE-F4-001] Trust revocation stops ExtHost and refreshes run targets",
     await vi.waitFor(() => expect(runTargetsSpy).toHaveBeenCalled());
   });
 
-  it("SecurityCenter revokes workspace/extension trust via stopHost and refreshRunTargets without stacked trust dialog", () => {
+  it("SecurityCenter delegates workspace/extension trust sync to A.updateSettings once without duplicate host restarts or stacked trust dialog", () => {
     const secSrc = fs.readFileSync(path.resolve(__dirname, "../panels/SecurityCenter.tsx"), "utf8");
-    expect(secSrc).toContain("stopHost");
-    expect(secSrc).toContain("refreshRunTargets");
+    expect(secSrc).toContain("A.updateSettings({ trustedFolders: next })");
+    expect(secSrc).toContain("A.updateSettings({ trustedExts: next })");
+    expect(secSrc).not.toContain("stopHost");
+    expect(secSrc).not.toContain("startHost");
+    expect(secSrc).not.toContain("refreshRunTargets");
     expect(secSrc).not.toContain("checkFolderTrust");
   });
 });

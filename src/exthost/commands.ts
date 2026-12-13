@@ -132,7 +132,10 @@ export function watchExtensionCommands() {
     key = k;
     syncExtensionCommands();
   };
-  useStore.subscribe(check);
+  useStore.subscribe((s, prev) => {
+    if (s.settings.trustedExts === prev.settings.trustedExts && s.settings.disabledExts === prev.settings.disabledExts) return;
+    check();
+  });
   useExtensions.subscribe(check);
   check();
 }

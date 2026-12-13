@@ -7,6 +7,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { gitHardenedArgs } from "./git";
 import { getSecret } from "./secrets";
 import { findExecutable, gitEnv, isRealPathWithin, runCapture, type Ctx } from "./util";
 
@@ -298,11 +299,11 @@ function validateSyncGitUrl(url: string): string {
 }
 
 async function ensureSyncOrigin(syncDir: string, repoUrl: string, env: NodeJS.ProcessEnv): Promise<void> {
-  const cur = await runCapture("git", ["remote", "get-url", "origin"], { cwd: syncDir, env, timeoutMs: 10_000 }).catch(() => null);
+  const cur = await runCapture("git", gitHardenedArgs(["remote", "get-url", "origin"]), { cwd: syncDir, env, timeoutMs: 10_000 }).catch(() => null);
   if (cur?.success && cur.stdout.trim() === repoUrl) return;
-  const updated = await runCapture("git", ["remote", "set-url", "origin", repoUrl], { cwd: syncDir, env, timeoutMs: 10_000 });
+  const updated = await runCapture("git", gitHardenedArgs(["remote", "set-url", "origin", repoUrl]), { cwd: syncDir, env, timeoutMs: 10_000 });
   if (updated.success) return;
-  const added = await runCapture("git", ["remote", "add", "origin", repoUrl], { cwd: syncDir, env, timeoutMs: 10_000 });
+  const added = await runCapture("git", gitHardenedArgs(["remote", "add", "origin", repoUrl]), { cwd: syncDir, env, timeoutMs: 10_000 });
   if (!added.success) throw new Error(updated.stderr.trim() || added.stderr.trim() || "Gagal memperbarui remote origin sync.");
 }
 
@@ -312,16 +313,16 @@ export async function syncPushGit(ctx: Ctx, repoUrlRaw: string, passphrase?: str
   const env = gitEnv();
   if (!fs.existsSync(path.join(syncDir, ".git"))) {
     fs.rmSync(syncDir, { recursive: true, force: true });
-    const cl = await runCapture("git", ["clone", "--", repoUrl, syncDir], { env, timeoutMs: 30_000 });
+    const cl = await runCapture("git", gitHardenedArgs(["clone", "--", repoUrl, syncDir]), { env, timeoutMs: 30_000 });
     if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
   } else {
     await ensureSyncOrigin(syncDir, repoUrl, env);
-    await runCapture("git", ["pull", "--ff-only"], { cwd: syncDir, env, timeoutMs: 30_000 }).catch(() => null);
+    await runCapture("git", gitHardenedArgs(["pull", "--ff-only"]), { cwd: syncDir, env, timeoutMs: 30_000 }).catch(() => null);
   }
   fs.writeFileSync(path.join(syncDir, GIST_FILENAME), syncExportBundle(ctx, passphrase), { encoding: "utf8", mode: 0o600 });
-  await runCapture("git", ["add", GIST_FILENAME], { cwd: syncDir, env });
-  await runCapture("git", ["commit", "-m", "chore(sync): update Alexel Studio settings"], { cwd: syncDir, env });
-  const push = await runCapture("git", ["push"], { cwd: syncDir, env, timeoutMs: 30_000 });
+  await runCapture("git", gitHardenedArgs(["add", GIST_FILENAME]), { cwd: syncDir, env });
+  await runCapture("git", gitHardenedArgs(["commit", "-m", "chore(sync): update Alexel Studio settings"]), { cwd: syncDir, env });
+  const push = await runCapture("git", gitHardenedArgs(["push"]), { cwd: syncDir, env, timeoutMs: 30_000 });
   if (!push.success) throw new Error(push.stderr.trim() || "Gagal push ke repo sync.");
   return { ok: true };
 }
@@ -332,11 +333,11 @@ export async function syncPullGit(ctx: Ctx, repoUrlRaw: string, passphrase?: str
   const env = gitEnv();
   if (!fs.existsSync(path.join(syncDir, ".git"))) {
     fs.rmSync(syncDir, { recursive: true, force: true });
-    const cl = await runCapture("git", ["clone", "--", repoUrl, syncDir], { env, timeoutMs: 30_000 });
+    const cl = await runCapture("git", gitHardenedArgs(["clone", "--", repoUrl, syncDir]), { env, timeoutMs: 30_000 });
     if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
   } else {
     await ensureSyncOrigin(syncDir, repoUrl, env);
-    const pull = await runCapture("git", ["pull", "--ff-only"], { cwd: syncDir, env, timeoutMs: 30_000 });
+    const pull = await runCapture("git", gitHardenedArgs(["pull", "--ff-only"]), { cwd: syncDir, env, timeoutMs: 30_000 });
     if (!pull.success) throw new Error(pull.stderr.trim() || "Gagal pull repo sync.");
   }
   const file = path.join(syncDir, GIST_FILENAME);

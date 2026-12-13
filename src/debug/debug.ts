@@ -4,6 +4,7 @@
 
 import * as A from "../app/actions";
 import { runInTerminal } from "../app/run";
+import { getCursor } from "../editor/cursorStore";
 import * as docs from "../editor/documents";
 import { api, errMsg, isWindows } from "../lib/ipc";
 import { basename, dirname, isInside, join, relative } from "../lib/paths";
@@ -489,7 +490,7 @@ export function toggleBreakpoint(path: string, line: number) {
 export function toggleBreakpointAtCursor() {
   const tab = activeTab();
   if (tab?.kind !== "text") return;
-  toggleBreakpoint(tab.id, getState().cursor.line);
+  toggleBreakpoint(tab.id, getCursor().line);
 }
 
 export function removeAllBreakpoints() {

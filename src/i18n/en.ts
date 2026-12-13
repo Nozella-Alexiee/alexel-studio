@@ -2281,4 +2281,5 @@ export const EN: Record<string, string> = {
   "Tautan sesi Live Share": "Live Share session link",
   "Tautan undangan Live Share": "Live Share invite link",
   "Keluar Sesi": "Leave Session",
+  "baris {line}": "line {line}",
 };

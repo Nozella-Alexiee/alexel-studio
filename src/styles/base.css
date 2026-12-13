@@ -325,6 +325,11 @@ textarea.input {
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
+.btn-primary .kbd {
+  background: color-mix(in srgb, var(--accent-fg) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent-fg) 28%, transparent);
+  color: var(--accent-fg);
+}
 
 .segmented {
   max-width: 100%;

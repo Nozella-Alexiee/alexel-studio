@@ -38,6 +38,7 @@ import { afterFirstPaint, isFirstPaintDone } from "../lib/idle";
 import { api, errMsg } from "../lib/ipc";
 import { basename, isInside, join, normalizePath, relative } from "../lib/paths";
 import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, toast, useStore, type Problem, type Settings } from "../state/store";
+import { setCursor } from "./cursorStore";
 import { ghostCompleteExtension } from "./ghostComplete";
 import { blameExtension, refreshBlame } from "./blame";
 import { bracketColors } from "./bracketColors";
@@ -408,7 +409,7 @@ function onUpdate(doc: Doc, group: number, u: ViewUpdate) {
       const head = u.state.selection.main;
       const line = u.state.doc.lineAt(head.head);
       const col = head.head - line.from + 1;
-      setState({ cursor: { line: line.number, col, sel: Math.abs(head.to - head.from) } });
+      setCursor({ line: line.number, col, sel: Math.abs(head.to - head.from) });
       if (isLiveShareConnected()) {
         sendPresence(toCollabPath(doc.path), line.number, col);
       }

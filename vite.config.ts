@@ -9,7 +9,7 @@ export default defineConfig(() => ({
   server: {
     port: 1420,
     strictPort: true,
-    watch: { ignored: ["**/src-tauri/**", "**/dist-electron/**", "**/release/**", "**/electron/**"] },
+    watch: { ignored: ["**/dist-electron/**", "**/release/**", "**/electron/**"] },
   },
   build: {
     target: "chrome130",
@@ -41,7 +41,9 @@ export default defineConfig(() => ({
     },
   },
   test: {
-    include: ["src/**/*.test.ts", "electron/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}", "electron/**/*.test.ts"],
+    // Hilangkan ExperimentalWarning: localStorage pada Node 25/26 saat menjalankan worker Node.
+    execArgv: ["--no-experimental-webstorage"],
     // Tes yang menjalankan PowerShell/proses nyata di runner CI Windows kadang >5 dtk saat beban tinggi.
     testTimeout: 30_000,
   },

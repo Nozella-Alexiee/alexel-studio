@@ -677,21 +677,47 @@ export async function gitDiffBranch(
   headRef = "HEAD"
 ): Promise<{ baseRef: string; headRef: string; files: BranchDiffFile[] }> {
   if (!validRef(baseRef) || !validRef(headRef)) throw new Error("Nama branch/ref tidak valid.");
-  const numstat = await git(dir, ["diff", "--numstat", `${baseRef}...${headRef}`], "git diff numstat", 20_000).catch(() => "");
+  const raw = await git(dir, ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-U3", `${baseRef}...${headRef}`], "git diff branch", 30_000).catch(() => "");
+  if (!raw.trim()) return { baseRef, headRef, files: [] };
+
+  const sections = raw.split(/(?=^diff --git )/m).filter((s) => s.startsWith("diff --git "));
   const files: BranchDiffFile[] = [];
-  for (const line of numstat.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const [a, d, ...rest] = line.split("\t");
-    const filePath = rest.join("\t").trim();
+  for (const section of sections) {
+    if (files.length >= 100) break;
+    const lines = section.split(/\r?\n/);
+    let filePath = "";
+    let additions = 0;
+    let deletions = 0;
+    let inHunk = false;
+    for (const line of lines) {
+      if (!inHunk) {
+        if (line.startsWith("@@ ")) {
+          inHunk = true;
+          continue;
+        }
+        if (line.startsWith("+++ b/")) {
+          filePath = line.slice(6);
+        } else if (line.startsWith("rename to ")) {
+          filePath = line.slice(10);
+        } else if (!filePath && line.startsWith("--- a/")) {
+          filePath = line.slice(6);
+        }
+      } else {
+        if (line.startsWith("+") && !line.startsWith("+++ ")) additions++;
+        else if (line.startsWith("-") && !line.startsWith("--- ")) deletions++;
+      }
+    }
+    if (!filePath) {
+      const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(lines[0] ?? "");
+      filePath = m?.[2] ?? m?.[1] ?? "";
+    }
     if (!filePath) continue;
-    const patch = await git(dir, ["diff", "--no-color", `${baseRef}...${headRef}`, "--", filePath], "git diff file", 15_000).catch(() => "");
     files.push({
       path: filePath,
-      additions: a === "-" ? 0 : Number(a) || 0,
-      deletions: d === "-" ? 0 : Number(d) || 0,
-      patch: patch.slice(0, 80_000),
+      additions,
+      deletions,
+      patch: section.slice(0, 80_000),
     });
-    if (files.length >= 100) break;
   }
   return { baseRef, headRef, files };
 }

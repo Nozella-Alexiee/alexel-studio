@@ -1,26 +1,21 @@
 // Webview dari ekstensi: tab editor berisi iframe ber-sandbox (nozelweb://), pesan dua arah dengan host.
 
-import { create } from "zustand";
 import * as A from "../app/actions";
 import { getState, setState, useStore } from "../state/store";
 import { hostNotify, notifyConfig } from "./client";
 import { colorFor, paletteFromDocument, vscodeThemeVars } from "./vscodeTheme";
+import {
+  WEBVIEW_PREFIX,
+  registerWebviewRuntimeCleanup,
+  removeWebviewPanelState,
+  useWebviews,
+  webviewIdOf,
+  webviewOrigin,
+  webviewSrc,
+  webviewTabId,
+} from "./webviewState";
 
-export const WEBVIEW_PREFIX = "nozel:webview:";
-
-export function webviewOrigin(id: number): string | null {
-  const host = useWebviews.getState().panels[id]?.host;
-  return host ? `nozelweb://${host}` : null;
-}
-
-export const webviewSrc = (id: number, _owner: string | undefined, host?: string, rev?: number) => {
-  if (!host) return "";
-  return `nozelweb://${host}/v/${id}/index.html${rev ? `?rev=${rev}` : ""}`;
-};
-export const webviewTabId = (id: number) => `${WEBVIEW_PREFIX}${id}`;
-export const webviewIdOf = (tabId: string): number | null => (tabId.startsWith(WEBVIEW_PREFIX) ? Number(tabId.slice(WEBVIEW_PREFIX.length)) : null);
-
-export const useWebviews = create<{ panels: Record<number, { title: string; rev: number; viewType: string; owner?: string; host?: string; icon?: string; iconLight?: string }>; views: Record<string, number> }>(() => ({ panels: {}, views: {} }));
+export { WEBVIEW_PREFIX, useWebviews, webviewIdOf, webviewOrigin, webviewSrc, webviewTabId };
 
 const frames = new Map<number, HTMLIFrameElement>();
 const loaded = new Set<number>();
@@ -150,20 +145,20 @@ export function openWebviewTab(id: number, title: string, viewType: string, owne
   A.showTab(tid, column === -2 || column === 2 ? 1 : getState().focusedGroup);
 }
 
-export function closeWebviewTab(id: number) {
-  const tid = webviewTabId(id);
-  useWebviews.setState((s) => {
-    const panels = { ...s.panels };
-    delete panels[id];
-    const views = Object.fromEntries(Object.entries(s.views).filter(([, v]) => v !== id));
-    return { panels, views };
-  });
+function cleanupWebviewRuntime(id: number) {
   frames.delete(id);
   loaded.delete(id);
   queue.delete(id);
   extraVars.delete(id);
   savedStates.delete(id);
   lastViewState.delete(id);
+}
+
+registerWebviewRuntimeCleanup(cleanupWebviewRuntime);
+
+export function closeWebviewTab(id: number) {
+  const tid = webviewTabId(id);
+  removeWebviewPanelState(id);
   A.closeTabEverywhere(tid);
 }
 
@@ -182,7 +177,15 @@ export const webviewLoaded = (id: number) => loaded.has(id);
 // Desain/aksen/tema ekstensi/ukuran huruf berganti: kirim ulang tema ke semua webview yang terbuka
 // (setelah CSS desain baru diterapkan).
 let themeKey = "";
-useStore.subscribe((st) => {
+useStore.subscribe((st, prev) => {
+  if (
+    st.settings.design === prev.settings.design &&
+    st.settings.accent === prev.settings.accent &&
+    st.settings.extTheme === prev.settings.extTheme &&
+    st.settings.fontSize === prev.settings.fontSize
+  ) {
+    return;
+  }
   const k = JSON.stringify([st.settings.design, st.settings.accent, st.settings.extTheme, st.settings.fontSize]);
   if (k === themeKey) return;
   themeKey = k;

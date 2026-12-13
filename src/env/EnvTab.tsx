@@ -29,6 +29,14 @@ export function discardEnvDraft(tabId: string) {
   envDrafts.delete(tabId);
 }
 
+export function renameEnvDraft(oldId: string, newId: string) {
+  if (oldId === newId) return;
+  const draft = envDrafts.get(oldId);
+  if (!draft) return;
+  envDrafts.delete(oldId);
+  envDrafts.set(newId, draft);
+}
+
 export async function saveEnvTab(tabId: string, opts?: { quiet?: boolean }): Promise<boolean> {
   const path = tabId.slice(ENV_PREFIX.length);
   const lines = envDrafts.get(tabId);
@@ -230,7 +238,19 @@ export default function EnvTab({ tabId }: { tabId: string }) {
               </span>
               <span className="env-val">
                 {p.value.includes("\n") ? (
-                  <textarea className="input textarea mono" value={p.value} onChange={(e) => update(setEnvValue(lines, p.key, e.target.value))} aria-label={tl("Nilai {name}", { name: p.key })} rows={Math.min(6, p.value.split("\n").length)} />
+                  masked ? (
+                    <input
+                      className="input mono"
+                      type="text"
+                      readOnly
+                      value={`•••• (${tl("{n} baris", { n: p.value.split("\n").length })})`}
+                      aria-label={tl("Nilai {name}", { name: p.key })}
+                      onClick={() => toggle(p.key)}
+                      title={tl("Tampilkan nilai")}
+                    />
+                  ) : (
+                    <textarea className="input textarea mono" value={p.value} onChange={(e) => update(setEnvValue(lines, p.key, e.target.value))} aria-label={tl("Nilai {name}", { name: p.key })} rows={Math.min(6, p.value.split("\n").length)} />
+                  )
                 ) : (
                   <input className="input mono" type={masked ? "password" : "text"} value={p.value} onChange={(e) => update(setEnvValue(lines, p.key, e.target.value))} aria-label={tl("Nilai {name}", { name: p.key })} autoComplete="off" spellCheck={false} />
                 )}

@@ -97,6 +97,54 @@ function focusClaude() {
   requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("claude-input")?.focus()));
 }
 
+let mcpOpenTimer = 0;
+
+/** Buka panel Agen AI langsung pada tampilan MCP Servers Manager. */
+function openMcpManager() {
+  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
+  if (narrow) {
+    setLayout({ rightView: "claude" });
+    setState({ narrowPanel: "right" });
+  } else {
+    setLayout({ right: true, rightView: "claude" });
+  }
+  if (mcpOpenTimer) {
+    clearTimeout(mcpOpenTimer);
+    mcpOpenTimer = 0;
+  }
+  const label = tl("MCP Servers");
+  const deadline = Date.now() + 2000;
+  const openInPanel = () => {
+    mcpOpenTimer = 0;
+    if (typeof document === "undefined") return;
+    const activeSubhead = document.querySelector(".ag-subhead strong");
+    if (activeSubhead?.textContent === label) return;
+    const direct = document.querySelector<HTMLButtonElement>(`.claude-head button[aria-label="${CSS.escape(label)}"]`);
+    if (direct) {
+      direct.click();
+      return;
+    }
+    const more = document.querySelector<HTMLButtonElement>(".claude-head .ag-head-more-btn");
+    if (more) {
+      if (more.getAttribute("aria-expanded") !== "true") more.click();
+      requestAnimationFrame(() => {
+        const items = document.querySelectorAll<HTMLButtonElement>('.ag-head-pop [role="menuitem"]');
+        for (const it of items) {
+          if (it.textContent?.includes(label)) {
+            it.click();
+            return;
+          }
+        }
+      });
+      return;
+    }
+    if (Date.now() < deadline) {
+      mcpOpenTimer = window.setTimeout(openInPanel, 50);
+    }
+  };
+  requestAnimationFrame(() => requestAnimationFrame(openInPanel));
+}
+
 export const COMMANDS: Command[] = [
   { id: "quickOpen", label: tl("Buka berkas…"), group: tl("Berkas"), keys: "Mod+P", run: () => openPalette("") },
   { id: "palette", label: tl("Palette perintah"), group: tl("Umum"), keys: "Mod+Shift+P", run: () => openPalette(">") },
@@ -116,6 +164,7 @@ export const COMMANDS: Command[] = [
   { id: "tour", label: tl("Tur singkat Alexel Studio"), group: tl("Bantuan"), run: () => import("../components/Tour").then((m) => m.startTour()) },
   { id: "reopenTab", label: tl("Buka lagi tab yang ditutup"), group: tl("Berkas"), keys: "Mod+Shift+T", run: () => void A.reopenClosedTab() },
   { id: "inlineClaude", label: tl("AI: ubah seleksi di tempat"), group: tl("Agen AI"), run: () => void openInlineClaude(), when: () => !!activeTab() && activeTab()!.kind === "text" },
+  { id: "mcp.open", label: tl("MCP Servers"), group: "MCP", run: openMcpManager },
   { id: "orchestrator.open", label: tl("Orchestrator v2: tugas agen paralel & test-gate"), group: tl("Agen AI"), run: () => import("../panels/AgentArena").then((m) => m.openOrchestratorView()) },
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },
@@ -313,7 +362,16 @@ export const COMMANDS: Command[] = [
   { id: "securityCenter", label: tl("Pusat Keamanan & Kepercayaan"), group: tl("Umum"), run: () => A.openSecurityCenter() },
   { id: "liveShare", label: tl("Live Share: mulai / gabung sesi kolaborasi"), group: tl("Umum"), run: () => setState({ liveShareOpen: true }) },
   { id: "cycleDesign", label: tl("Ganti ke desain berikutnya"), group: tl("Desain"), keys: isMac ? "Ctrl+Mod+T" : undefined, run: A.cycleDesign }, // Ctrl+Alt+T membuka terminal di GNOME
-  ...DESIGNS.map((d) => ({ id: `design:${d.id}`, label: `Desain: ${d.name}`, group: tl("Desain"), run: () => A.setDesign(d.id) })),
+  ...DESIGNS.map((d) => ({
+    id: `design:${d.id}`,
+    get label() {
+      return `${tl("Desain")}: ${d.name}`;
+    },
+    get group() {
+      return tl("Desain");
+    },
+    run: () => A.setDesign(d.id),
+  })),
   { id: "resetLayout", label: tl("Kembalikan tata letak desain ini"), group: tl("Desain"), run: A.resetLayout },
   { id: "power", label: tl("Mode hemat daya: ganti (otomatis / nyala / mati)"), group: tl("Umum"), run: () => { const m = getState().settings.powerMode; A.updateSettings({ powerMode: m === "auto" ? "on" : m === "on" ? "off" : "auto" }); } },
   { id: "gitFetch", label: tl("Git: fetch semua remote"), group: "Git", run: () => import("./gitOps").then((G) => G.fetchAll()), when: () => !!getState().git?.is_repo },

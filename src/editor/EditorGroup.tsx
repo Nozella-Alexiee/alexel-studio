@@ -10,9 +10,10 @@ import { basename, isInside, relative } from "../lib/paths";
 import { activeTabId, getState, isFileTab, setState, toast, useStore, type Tab } from "../state/store";
 import { sendPresence, useCollabStore } from "../collab/liveShareClient";
 import { CodeEditor } from "./CodeEditor";
+import { getCursor, subscribeCursor } from "./cursorStore";
 import * as docs from "./documents";
 import { findMergeConflicts, nextConflictLine, prevConflictLine, resolveAllConflicts, resolveAllConflictsWithAi } from "./mergeConflict";
-import { useWebviews } from "../exthost/webview";
+import { useWebviews } from "../exthost/webviewState";
 import { HtmlPreview, ImageViewer, MarkdownPreview } from "./Previews";
 import { tl } from "../i18n";
 import { isQueryFile } from "../db/sqlText";
@@ -446,15 +447,20 @@ function useLiveSharePresence(enabled: boolean) {
             ? relative(s.root, tab.id)
             : tab.id
           : null;
-      const line = file ? s.cursor.line : undefined;
-      const col = file ? s.cursor.col : undefined;
+      const cur = getCursor();
+      const line = file ? cur.line : undefined;
+      const col = file ? cur.col : undefined;
       const key = `${file ?? ""}:${line ?? ""}:${col ?? ""}`;
       if (key === lastKey) return;
       lastKey = key;
       sendPresence(file, line, col);
     };
     emit();
-    const offStore = useStore.subscribe(emit);
+    const offStore = useStore.subscribe((s, prev) => {
+      if (s.groups === prev.groups && s.focusedGroup === prev.focusedGroup && s.tabs === prev.tabs && s.root === prev.root) return;
+      emit();
+    });
+    const offCursor = subscribeCursor(emit);
     const offCollab = useCollabStore.subscribe((cur, prev) => {
       if (cur.connected && !prev.connected) {
         lastKey = "";
@@ -465,6 +471,7 @@ function useLiveSharePresence(enabled: boolean) {
     });
     return () => {
       offStore();
+      offCursor();
       offCollab();
     };
   }, [enabled]);
@@ -531,7 +538,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     return (
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
-          <BrowserTab tabId={tab.id} />
+          <BrowserTab tabId={tab.id} group={group} />
         </Suspense>
         {drop.overlay}
       </div>

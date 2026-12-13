@@ -4,7 +4,6 @@ import { isFolderTrusted, trustFolders } from "../app/workspaceTrust";
 import * as A from "../app/actions";
 import { persistSettings } from "../app/persist";
 import { useFocusTrap } from "../components/Overlays";
-import { startHost, stopHost } from "../exthost/client";
 import { tl } from "../i18n";
 import { api, errMsg, pickFolder, type SecurityAuditEntry, type SecurityStatus } from "../lib/ipc";
 import { getState, setState, toast, useStore } from "../state/store";
@@ -63,12 +62,7 @@ export function SecurityCenter() {
   const revokeTrustedFolder = async (folder: string) => {
     const next = trustedFolders.filter((f) => f !== folder);
     A.updateSettings({ trustedFolders: next });
-    const roots = A.workspaceRoots();
-    if (roots.some((r) => !isFolderTrusted(r, next))) {
-      setState({ restricted: true });
-      await stopHost();
-      await A.refreshRunTargets();
-    }
+    await A.whenSettingsSynced();
     await api.securityAuditRecord({ category: "trust", action: "revoke_workspace", target: folder, decision: "revoked" }).catch(() => {});
     await refresh();
   };
@@ -78,14 +72,7 @@ export function SecurityCenter() {
       ? [...trustedExts, ...(trustedExts.some((id) => id.toLowerCase() === extId.toLowerCase()) ? [] : [extId])]
       : trustedExts.filter((id) => id.toLowerCase() !== extId.toLowerCase());
     A.updateSettings({ trustedExts: next });
-    await persistSettings(true);
-    if (!grant) {
-      await stopHost();
-      if (!getState().restricted && next.length > 0) await startHost();
-    } else if (!getState().restricted) {
-      await startHost();
-    }
-    await A.refreshRunTargets();
+    await A.whenSettingsSynced();
     await api.securityAuditRecord({
       category: "extension",
       action: grant ? "grant_extension_trust" : "revoke_extension_trust",

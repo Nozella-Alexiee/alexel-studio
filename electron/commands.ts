@@ -11,15 +11,11 @@ import path from "node:path";
 import * as agents from "./agents";
 import * as CP from "./checkpoints";
 import * as CT from "./containers";
-import * as DB from "./db";
 import * as HTTP from "./http";
 import * as DK from "./docker";
 import * as BR from "./browser";
 import * as JP from "./jupyter";
 import * as RM from "./remote";
-import * as RS from "./remoteServer";
-import * as LS from "./liveShare";
-import { detect as dbDetect, detectFull as dbDetectFull } from "./db/detect";
 import * as dap from "./dap";
 import { checkUpdate, repoSlug } from "./update";
 import { updateApply, updateCheck, updatePrepare } from "./updater";
@@ -46,6 +42,33 @@ import * as watcher from "./watcher";
 
 type A = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type Handler = (args: A, win: BrowserWindow | null) => unknown;
+
+// Cold-boot lazy loaders for heavy optional subsystems (DB drivers, MCP, Live Share, Remote Server v4).
+let dbMod: Promise<typeof import("./db/index")> | null = null;
+let dbDetectMod: Promise<typeof import("./db/detect")> | null = null;
+let mcpMod: Promise<typeof import("./agents/mcp")> | null = null;
+let liveShareMod: Promise<typeof import("./liveShare")> | null = null;
+let remoteServerMod: Promise<typeof import("./remoteServer")> | null = null;
+
+const getDb = () => (dbMod ??= import("./db/index"));
+const getDbDetect = () => (dbDetectMod ??= import("./db/detect"));
+const getMcp = () => (mcpMod ??= import("./agents/mcp"));
+const getLiveShare = () => (liveShareMod ??= import("./liveShare"));
+const getRemoteServer = () => (remoteServerMod ??= import("./remoteServer"));
+
+/** Stop per-window resources for lazy-loaded modules only if they were actually initialized. */
+export function stopWindowLazySubsystems(winId: number): void {
+  if (remoteServerMod) void remoteServerMod.then((m) => m.stopWindowRemoteServers(winId)).catch(() => {});
+  if (mcpMod) void mcpMod.then((m) => m.closeWindowMcp(winId)).catch(() => {});
+}
+
+/** Stop global resources for lazy-loaded modules only if they were actually initialized. */
+export function stopAllLazySubsystems(): void {
+  if (remoteServerMod) void remoteServerMod.then((m) => m.stopAllRemoteServers()).catch(() => {});
+  if (liveShareMod) void liveShareMod.then((m) => m.stopLiveShareHost()).catch(() => {});
+  if (dbMod) void dbMod.then((m) => m.closeAll()).catch(() => {});
+  if (mcpMod) void mcpMod.then((m) => m.killAllMcp()).catch(() => {});
+}
 
 export interface CommandHooks {
   confirmClose: (win: BrowserWindow) => void;
@@ -280,7 +303,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     agent_queue_notify: (a) => agents.queueNotify(String(a.title ?? ""), String(a.body ?? "")),
     skill_pack_preview: (a) => agents.previewSkillPack(String(a.source ?? "")),
     skill_pack_install: (a, w) => agents.installSkillPack(ctxOf(w), String(a.source ?? ""), a.opts as never),
-    mcp_gallery_install: (a, w) => agents.installMcpFromGallery(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts as never),
+    mcp_gallery_install: async (a, w) => (await getMcp()).installMcpFromGallery(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts as never),
     agent_install: (a, w) => agents.agentInstall(ctxOf(w), a.agent),
     agent_uninstall: (a, w) => agents.agentUninstall(ctxOf(w), a.agent),
     agent_installed: (a, w) => agents.agentInstalled(ctxOf(w), a.agent),
@@ -347,28 +370,30 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       }),
 
     // MCP Servers & Project Rules
-    mcp_list: (a, w) => agents.loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
-    mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
-    mcp_save_project: (a, w) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
-    mcp_probe: (a, w) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null, ctxOf(w)),
-    mcp_tools: (a, w) =>
-      a.includeBuiltin !== undefined
-        ? agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: !!a.includeBuiltin })
-        : agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
-    mcp_call_tool: (a, w) =>
-      agents.callMcpTool(
+    mcp_list: async (a, w) => (await getMcp()).loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    mcp_save_global: async (a, w) => (await getMcp()).saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
+    mcp_save_project: async (a, w) => (await getMcp()).saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
+    mcp_probe: async (a, w) => (await getMcp()).probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null, ctxOf(w)),
+    mcp_tools: async (a, w) => {
+      const mcp = await getMcp();
+      return a.includeBuiltin !== undefined
+        ? mcp.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: !!a.includeBuiltin })
+        : mcp.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null);
+    },
+    mcp_call_tool: async (a, w) =>
+      (await getMcp()).callMcpTool(
         ctxOf(w),
         String(a.serverId ?? ""),
         String(a.toolName ?? ""),
         (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {}) as Record<string, unknown>,
         typeof a.cwd === "string" ? a.cwd : null
       ),
-    mcp_resources: (a, w) => agents.listAllMcpResources(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
-    mcp_read_resource: (a, w) =>
-      agents.readMcpResource(ctxOf(w), String(a.serverId ?? ""), String(a.uri ?? ""), typeof a.cwd === "string" ? a.cwd : null),
-    mcp_prompts: (a, w) => agents.listAllMcpPrompts(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
-    mcp_get_prompt: (a, w) =>
-      agents.getMcpPrompt(
+    mcp_resources: async (a, w) => (await getMcp()).listAllMcpResources(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_read_resource: async (a, w) =>
+      (await getMcp()).readMcpResource(ctxOf(w), String(a.serverId ?? ""), String(a.uri ?? ""), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_prompts: async (a, w) => (await getMcp()).listAllMcpPrompts(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_get_prompt: async (a, w) =>
+      (await getMcp()).getMcpPrompt(
         ctxOf(w),
         String(a.serverId ?? ""),
         String(a.name ?? ""),
@@ -458,28 +483,33 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     preview_set_root: (a, w) => preview.setRoot(a.root ?? null, winIdOf(w), Array.isArray(a.extraRoots) ? a.extraRoots.filter((x: unknown): x is string => typeof x === "string") : []),
     preview_set_override: (a, w) => preview.setOverride(a.path, a.content ?? null, winIdOf(w)),
 
-    // Database
-    db_list: (_a, w) => DB.listConnections(ctxOf(w)).map((c) => ({ ...c, connected: DB.isConnected(c.id) })),
-    db_save: (a, w) => DB.saveConnection(ctxOf(w), a.conn ?? {}),
-    db_remove: (a, w) => DB.removeConnection(ctxOf(w), String(a.id)),
-    db_test: (a, w) => DB.testConnection(ctxOf(w), a.conn ?? {}),
-    db_disconnect: (a) => DB.disconnect(String(a.id)),
-    db_schema: (a, w) => DB.schema(ctxOf(w), String(a.id)),
+    // Database (lazy-loaded on first invocation)
+    db_list: async (_a, w) => {
+      const DB = await getDb();
+      return DB.listConnections(ctxOf(w)).map((c) => ({ ...c, connected: DB.isConnected(c.id) }));
+    },
+    db_save: async (a, w) => (await getDb()).saveConnection(ctxOf(w), a.conn ?? {}),
+    db_remove: async (a, w) => (await getDb()).removeConnection(ctxOf(w), String(a.id)),
+    db_test: async (a, w) => (await getDb()).testConnection(ctxOf(w), a.conn ?? {}),
+    db_disconnect: async (a) => (await getDb()).disconnect(String(a.id)),
+    db_schema: async (a, w) => (await getDb()).schema(ctxOf(w), String(a.id)),
     db_schema_text: async (a, w) => {
+      const DB = await getDb();
       const c = DB.listConnections(ctxOf(w)).find((x) => x.id === a.id);
       if (!c) throw new Error("Koneksi tidak ditemukan.");
       return DB.schemaText(c.kind, await DB.schema(ctxOf(w), c.id), Number(a.max) || undefined);
     },
-    db_query: (a, w) => DB.query(ctxOf(w), String(a.id), String(a.text ?? ""), { limit: a.limit, timeoutMs: a.timeoutMs, confirmed: !!a.confirmed }),
-    db_cancel: (a) => DB.cancel(String(a.id)),
-    db_browse: (a, w) => DB.browse(ctxOf(w), String(a.id), a.o),
-    db_edit: (a, w) => DB.editRow(ctxOf(w), String(a.id), a.edit),
-    db_export: (a, w) => DB.exportQuery(ctxOf(w), String(a.id), String(a.text ?? ""), a.format === "json" ? "json" : "csv", String(a.target)),
-    db_history: (a, w) => DB.history(ctxOf(w), String(a.id)),
-    db_detect: (a) => dbDetect(String(a.root ?? "")),
-    db_add_detected: (a, w) => {
+    db_query: async (a, w) => (await getDb()).query(ctxOf(w), String(a.id), String(a.text ?? ""), { limit: a.limit, timeoutMs: a.timeoutMs, confirmed: !!a.confirmed }),
+    db_cancel: async (a) => (await getDb()).cancel(String(a.id)),
+    db_browse: async (a, w) => (await getDb()).browse(ctxOf(w), String(a.id), a.o),
+    db_edit: async (a, w) => (await getDb()).editRow(ctxOf(w), String(a.id), a.edit),
+    db_export: async (a, w) => (await getDb()).exportQuery(ctxOf(w), String(a.id), String(a.text ?? ""), a.format === "json" ? "json" : "csv", String(a.target)),
+    db_history: async (a, w) => (await getDb()).history(ctxOf(w), String(a.id)),
+    db_detect: async (a) => (await getDbDetect()).detect(String(a.root ?? "")),
+    db_add_detected: async (a, w) => {
+      const [DB, { detectFull }] = await Promise.all([getDb(), getDbDetect()]);
       const ctx = ctxOf(w);
-      const d = dbDetectFull(String(a.root ?? "")).find((x) => x.key === a.key);
+      const d = detectFull(String(a.root ?? "")).find((x) => x.key === a.key);
       if (!d) throw new Error("Saran koneksi tidak ditemukan lagi.");
       const existing = DB.listConnections(ctx).find((c) => c.kind === d.kind && (c.url ?? c.file) === (d.url ?? d.file));
       if (existing) return existing;
@@ -513,20 +543,37 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     remote_git_status: (a) => RM.remoteGitStatus(String(a.target ?? ""), String(a.remoteRoot ?? "")),
     remote_git_diff: (a) => RM.remoteGitDiff(String(a.target ?? ""), String(a.remoteRoot ?? ""), typeof a.relPath === "string" ? a.relPath : undefined, !!a.staged),
     remote_git_branches: (a) => RM.remoteGitBranches(String(a.target ?? ""), String(a.remoteRoot ?? "")),
-    // True Remote Server Architecture v4 (multiplexed daemon over SSH / WSL / Docker)
-    remote_server_connect: (a, w) => RS.connectRemoteServer(ctxOf(w), a.target as never),
-    remote_server_list: () => RS.listRemoteServers(),
-    remote_server_disconnect: (a) => RS.disconnectRemoteServer(String(a.sessionId ?? "")),
-    remote_server_rpc: (a) => RS.remoteDaemonCall(String(a.sessionId ?? ""), String(a.method ?? ""), a.params ?? undefined),
-    remote_server_spawn: (a) => RS.remoteSpawnChannel(String(a.sessionId ?? ""), a.opts as never),
-    remote_server_write: (a) => RS.remoteChannelWrite(String(a.sessionId ?? ""), String(a.channelId ?? ""), String(a.data ?? "")),
-    remote_server_kill: (a) => RS.remoteChannelKill(String(a.sessionId ?? ""), String(a.channelId ?? "")),
-    remote_server_watch: (a) => RS.remoteWatchStart(String(a.sessionId ?? ""), String(a.dir ?? "")),
-    remote_server_unwatch: (a) => RS.remoteWatchStop(String(a.sessionId ?? ""), String(a.watchId ?? "")),
-    // Real-Time Multiplayer Collaboration (CRDT Live Share)
-    liveshare_host_start: (a, w) => LS.startLiveShareHost(ctxOf(w), a.opts ?? undefined),
-    liveshare_host_status: () => LS.getLiveShareHostStatus(),
-    liveshare_host_stop: () => LS.stopLiveShareHost(),
+    // True Remote Server Architecture v4 (multiplexed daemon over SSH / WSL / Docker — lazy-loaded & window-isolated)
+    remote_server_connect: async (a, w) => {
+      const target = (a.target && typeof a.target === "object" ? a.target : {}) as Record<string, unknown>;
+      if (target.kind === "local") {
+        requireTrusted(w, a.dir ?? target.cwd ?? a.root ?? target.root, "menghubungkan remote server");
+      } else if (a.dir !== undefined) {
+        requireTrusted(w, a.dir, "menghubungkan remote server");
+      }
+      const ctx = ctxOf(w);
+      recordSecurityAudit(ctx, {
+        category: "trust",
+        action: "remote.server.connect",
+        target: String(target.target ?? target.distro ?? target.containerId ?? target.cwd ?? target.kind ?? "unknown"),
+        decision: "allowed",
+        detail: `Remote Server v4 (${String(target.kind ?? "unknown")})`,
+      });
+      const RS = await getRemoteServer();
+      return RS.connectRemoteServer(ctx, a.target as never, typeof a.root === "string" ? { root: a.root } : undefined);
+    },
+    remote_server_list: async (_a, w) => (await getRemoteServer()).listRemoteServers(winIdOf(w)),
+    remote_server_disconnect: async (a, w) => (await getRemoteServer()).disconnectRemoteServer(String(a.sessionId ?? ""), winIdOf(w)),
+    remote_server_rpc: async (a, w) => (await getRemoteServer()).remoteDaemonCall(String(a.sessionId ?? ""), String(a.method ?? ""), a.params ?? undefined, undefined, winIdOf(w)),
+    remote_server_spawn: async (a, w) => (await getRemoteServer()).remoteSpawnChannel(String(a.sessionId ?? ""), a.opts as never, winIdOf(w)),
+    remote_server_write: async (a, w) => (await getRemoteServer()).remoteChannelWrite(String(a.sessionId ?? ""), String(a.channelId ?? ""), String(a.data ?? ""), winIdOf(w)),
+    remote_server_kill: async (a, w) => (await getRemoteServer()).remoteChannelKill(String(a.sessionId ?? ""), String(a.channelId ?? ""), winIdOf(w)),
+    remote_server_watch: async (a, w) => (await getRemoteServer()).remoteWatchStart(String(a.sessionId ?? ""), String(a.dir ?? ""), winIdOf(w)),
+    remote_server_unwatch: async (a, w) => (await getRemoteServer()).remoteWatchStop(String(a.sessionId ?? ""), String(a.watchId ?? ""), winIdOf(w)),
+    // Real-Time Multiplayer Collaboration (CRDT Live Share — lazy-loaded)
+    liveshare_host_start: async (a, w) => (await getLiveShare()).startLiveShareHost(ctxOf(w), a.opts ?? undefined),
+    liveshare_host_status: async () => (await getLiveShare()).getLiveShareHostStatus(),
+    liveshare_host_stop: async () => (await getLiveShare()).stopLiveShareHost(),
 
     // Notebook (Jupyter Server lokal)
     jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root ?? ""), a.jupyter ?? null, ctxOf(w)),

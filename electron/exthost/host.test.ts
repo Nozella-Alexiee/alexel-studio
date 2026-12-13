@@ -145,7 +145,13 @@ beforeAll(async () => {
     rpc.receive(m);
   });
   await waitFor(() => events.some((e) => e.e === "ready"));
-  await rpc.request("init", { extensions: [{ id: "me.demo", dir: extDir, manifest }], root: dir, userData: path.join(dir, "ud"), settings: {} });
+  await rpc.request("init", {
+    extensions: [{ id: "me.demo", dir: extDir, manifest, webviewHost: ownerHost("me.demo") }],
+    webviewHostFallback: ownerHost(undefined),
+    root: dir,
+    userData: path.join(dir, "ud"),
+    settings: {},
+  });
 });
 
 afterAll(async () => {
@@ -298,7 +304,13 @@ exports.activate = function (context) {
     } catch {
       wsConstructed = false;
     }
-    return { execOut, existsOk, realOk: typeof realOk === "string" && realOk.length > 0, fetchText, wsConstructed };
+    const envPathOk = typeof process.env.PATH === "string" && process.env.PATH.length > 0;
+    const webviewSecretHidden = process.env.NOZEL_WEBVIEW_SECRET === undefined && !("NOZEL_WEBVIEW_SECRET" in process.env) && !Object.keys(process.env).includes("NOZEL_WEBVIEW_SECRET");
+    let killBlocked = false;
+    try { process.kill(process.pid, 0); } catch { killBlocked = true; }
+    let exitBlocked = false;
+    try { process.exit(0); } catch { exitBlocked = true; }
+    return { execOut, existsOk, realOk: typeof realOk === "string" && realOk.length > 0, fetchText, wsConstructed, envPathOk, webviewSecretHidden, killBlocked, exitBlocked };
   }));
 };
 `;
@@ -464,6 +476,16 @@ exports.activate = function (context) {
       }
     }));
 
+    // V4-SEC-001 & V4-SEC-003: process.env, NOZEL_WEBVIEW_SECRET, and process.kill/exit/abort/chdir
+    await tryCall("processEnvRead", () => process.env.PATH);
+    await tryCall("processEnvWebviewSecret", () => process.env.NOZEL_WEBVIEW_SECRET);
+    await tryCall("processEnvKeys", () => Object.keys(process.env));
+    await tryCall("processEnvHas", () => "PATH" in process.env);
+    await tryCall("processKill", () => process.kill(process.pid, 0));
+    await tryCall("processExit", () => process.exit(1));
+    await tryCall("processAbort", () => process.abort());
+    await tryCall("processChdir", () => process.chdir(path.dirname(secretPath)));
+
     return results;
   }));
 };
@@ -478,7 +500,7 @@ exports.activate = function (context) {
     const escapeManifest = { name: "escape", publisher: "bad", version: "1.0.0", main: "../outside.js", activationEvents: ["*"] };
     fs.writeFileSync(path.join(escapeDir, "package.json"), JSON.stringify(escapeManifest));
 
-    const sbChild = fork(bundle, [], { serialization: "advanced", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    const sbChild = fork(bundle, [], { serialization: "advanced", env: { ...process.env, NOZEL_WEBVIEW_SECRET: "should-never-leak", ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
     const sbEvents: { e: string; p: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
     const sbRpc = new Rpc((m) => sbChild.send(m));
     sbRpc.fallback = async () => null;
@@ -509,6 +531,10 @@ exports.activate = function (context) {
         realOk: boolean;
         fetchText: string;
         wsConstructed: boolean;
+        envPathOk: boolean;
+        webviewSecretHidden: boolean;
+        killBlocked: boolean;
+        exitBlocked: boolean;
       };
       expect(goodRes).toEqual({
         execOut: "GOOD_PROMISIFY",
@@ -516,6 +542,10 @@ exports.activate = function (context) {
         realOk: true,
         fetchText: "FETCH_OK",
         wsConstructed: true,
+        envPathOk: true,
+        webviewSecretHidden: true,
+        killBlocked: true,
+        exitBlocked: true,
       });
 
       const res = (await sbRpc.request("command/execute", { id: "evil.probe", args: [secretFile, victimFile, goodMainReal, localUrl] })) as Record<string, { blocked: boolean; value?: string; err?: string }>;
@@ -531,6 +561,88 @@ exports.activate = function (context) {
       await sbRpc.request("shutdown").catch(() => {});
       sbChild.kill();
       fs.rmSync(sbDir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows Node internal runtime env reads for console.log & fetch on network-only extensions while blocking direct process.env & util.inspect(process.env)", async () => {
+    const netDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-netonly-"));
+    const bundle = path.join(dir, "host.cjs");
+    const extDir = path.join(netDir, "net-ext");
+    fs.mkdirSync(extDir);
+    fs.writeFileSync(path.join(extDir, "own.txt"), "NET_OWN_OK", "utf8");
+
+    const extCode = `
+const vscode = require("vscode");
+const path = require("node:path");
+const fs = require("node:fs");
+const util = require("node:util");
+exports.activate = function (context) {
+  context.subscriptions.push(vscode.commands.registerCommand("netonly.probe", async (localUrl) => {
+    console.log("netonly-log-ok");
+    const ownText = fs.readFileSync(path.join(context.extensionPath, "own.txt"), "utf8");
+    const fetchText = await (await globalThis.fetch(localUrl)).text();
+    let directEnvBlocked = false;
+    try { void process.env.PATH; } catch { directEnvBlocked = true; }
+    let directEnvHasBlocked = false;
+    try { void ("PATH" in process.env); } catch { directEnvHasBlocked = true; }
+    let inspectLeaked = false;
+    try {
+      const inspected = util.inspect(process.env);
+      inspectLeaked = inspected.includes("PATH") || inspected.includes("NOZEL_WEBVIEW_SECRET") || inspected.includes("NETONLY_SECRET_VAL");
+    } catch {
+      inspectLeaked = false;
+    }
+    return { ownText, fetchText, directEnvBlocked, directEnvHasBlocked, inspectLeaked };
+  }));
+};
+`;
+    const manifest = { name: "netonly", publisher: "acme", version: "1.0.0", main: "./extension.js", activationEvents: ["onCommand:netonly.probe"] };
+    fs.writeFileSync(path.join(extDir, "package.json"), JSON.stringify(manifest));
+    fs.writeFileSync(path.join(extDir, "extension.js"), extCode);
+
+    const localServer = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("NET_FETCH_OK");
+    });
+    await new Promise<void>((resolve) => localServer.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = localServer.address() as { port: number };
+    const localUrl = `http://127.0.0.1:${port}/ping`;
+
+    const netChild = fork(bundle, [], {
+      serialization: "advanced",
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NOZEL_WEBVIEW_SECRET: "secret-wv", NETONLY_SECRET_VAL: "should-not-leak" },
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    });
+    const netEvents: { e: string; p: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const netRpc = new Rpc((m) => netChild.send(m));
+    netRpc.fallback = async () => null;
+    netChild.on("message", (m: Msg) => {
+      if (m.t === "evt") netEvents.push({ e: m.m!, p: m.p });
+      netRpc.receive(m);
+    });
+    try {
+      await waitFor(() => netEvents.some((e) => e.e === "ready"));
+      await netRpc.request("init", {
+        extensions: [{ id: "acme.netonly", dir: extDir, manifest }],
+        root: netDir,
+        userData: path.join(netDir, "ud"),
+        settings: {},
+        capabilities: { "acme.netonly": ["network"] },
+      });
+      await netRpc.request("startup");
+      const res = await netRpc.request("command/execute", { id: "netonly.probe", args: [localUrl] });
+      expect(res).toEqual({
+        ownText: "NET_OWN_OK",
+        fetchText: "NET_FETCH_OK",
+        directEnvBlocked: true,
+        directEnvHasBlocked: true,
+        inspectLeaked: false,
+      });
+    } finally {
+      localServer.close();
+      await netRpc.request("shutdown").catch(() => {});
+      netChild.kill();
+      fs.rmSync(netDir, { recursive: true, force: true });
     }
   });
 });

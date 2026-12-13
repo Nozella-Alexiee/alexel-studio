@@ -1,6 +1,11 @@
 // Antarmuka driver database dan helper bersama (serialisasi nilai, kutip identifier).
 
-import type { DbSchema, QueryResult } from "./types";
+import type { DbSchema, QueryColumn, QueryResult } from "./types";
+
+export interface QueryStreamBatch {
+  columns: QueryColumn[];
+  rows: unknown[][];
+}
 
 export interface Driver {
   /** Versi server (dipakai "Uji koneksi"). */
@@ -8,6 +13,12 @@ export interface Driver {
   schema(): Promise<DbSchema[]>;
   /** Jalankan teks query (bisa beberapa statement; hasil statement terakhir). */
   query(text: string, o: { limit: number; timeoutMs: number }): Promise<QueryResult>;
+  /** Jalankan query baca secara bertahap (batch cursor) agar ekspor besar tidak memuat semua baris ke RAM. */
+  queryStream?(
+    text: string,
+    o: { limit: number; batchSize: number; timeoutMs: number },
+    onBatch: (batch: QueryStreamBatch) => Promise<void> | void
+  ): Promise<{ columns: QueryColumn[]; rowCount: number; truncated: boolean }>;
   /** Statement berparameter (dipakai edit sel / tambah / hapus baris). */
   exec(sql: string, params: unknown[]): Promise<{ affected: number }>;
   /** Jalankan mutasi dalam satu transaksi atomik; rollback otomatis bila error atau melebihi `maxAffected`. */

@@ -9,10 +9,10 @@ import { REMOTE_DAEMON_SCRIPT } from "./remoteDaemonSource";
 import { childEnv, findExecutable, killTree, type Ctx } from "./util";
 
 export type RemoteTransportTarget =
-  | { kind: "ssh"; target: string; remoteNode?: string }
-  | { kind: "wsl"; distro: string; remoteNode?: string }
-  | { kind: "docker"; containerId: string; remoteNode?: string }
-  | { kind: "local"; cwd?: string };
+  | { kind: "ssh"; target: string; remoteNode?: string; root?: string }
+  | { kind: "wsl"; distro: string; remoteNode?: string; root?: string }
+  | { kind: "docker"; containerId: string; remoteNode?: string; root?: string }
+  | { kind: "local"; cwd?: string; root?: string };
 
 export type RemoteChannelKind = "lsp" | "dap" | "exthost" | "agent";
 
@@ -146,12 +146,13 @@ function sendRpc<T>(session: RemoteSession, method: string, params?: Record<stri
 export async function connectRemoteServer(
   ctx: Ctx,
   target: RemoteTransportTarget,
-  opts?: { timeoutMs?: number }
+  opts?: { timeoutMs?: number; root?: string }
 ): Promise<RemoteSessionSummary> {
   const spec = buildRemoteDaemonTransport(target);
+  const scopeRoot = opts?.root ?? target.root ?? (target.kind === "local" ? target.cwd : undefined);
   const child = spawn(spec.cmd, spec.args, {
     cwd: spec.cwd,
-    env: childEnv(),
+    env: childEnv(scopeRoot && target.kind === "local" ? { ALEXEL_REMOTE_ROOT: scopeRoot } : {}),
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -250,6 +251,9 @@ export async function connectRemoteServer(
       }),
     ]);
     clearTimeout(readyTimer);
+    if (scopeRoot) {
+      await sendRpc(session, "sys.setRoot", { root: scopeRoot }, 10_000);
+    }
     session.info = await sendRpc<RemoteDaemonInfo>(session, "sys.info", {}, 10_000);
     return {
       sessionId,
@@ -264,21 +268,36 @@ export async function connectRemoteServer(
   }
 }
 
-export function listRemoteServers(): RemoteSessionSummary[] {
-  return [...sessions.values()].map((s) => ({
-    sessionId: s.id,
-    target: s.target,
-    info: s.info,
-    connectedAt: s.connectedAt,
-  }));
+function getOwnedSession(sessionId: string, winId?: number): RemoteSession {
+  const s = sessions.get(sessionId);
+  if (!s) throw new Error(`Remote session '${sessionId}' not found.`);
+  if (winId !== undefined && s.windowId !== winId) {
+    throw new Error("Permission denied: cross-window remote session access.");
+  }
+  return s;
+}
+
+export function listRemoteServers(winId?: number): RemoteSessionSummary[] {
+  const out: RemoteSessionSummary[] = [];
+  for (const s of sessions.values()) {
+    if (winId !== undefined && s.windowId !== winId) continue;
+    out.push({
+      sessionId: s.id,
+      target: s.target,
+      info: s.info,
+      connectedAt: s.connectedAt,
+    });
+  }
+  return out;
 }
 
 export function onRemoteServerNotification(
   sessionId: string,
-  cb: (method: string, params: Record<string, unknown>) => void
+  cb: (method: string, params: Record<string, unknown>) => void,
+  winId?: number
 ): () => void {
   const s = sessions.get(sessionId);
-  if (!s) return () => {};
+  if (!s || (winId !== undefined && s.windowId !== winId)) return () => {};
   s.listeners.add(cb);
   return () => s.listeners.delete(cb);
 }
@@ -287,40 +306,42 @@ export async function remoteDaemonCall<T = unknown>(
   sessionId: string,
   method: string,
   params?: Record<string, unknown>,
-  timeoutMs = 30_000
+  timeoutMs = 30_000,
+  winId?: number
 ): Promise<T> {
-  const s = sessions.get(sessionId);
-  if (!s) throw new Error(`Remote session '${sessionId}' not found.`);
+  const s = getOwnedSession(sessionId, winId);
   return sendRpc<T>(s, method, params, timeoutMs);
 }
 
 /** Spawn a multiplexed remote LSP, DAP, Extension Host, or AI Agent channel inside the target host/container. */
 export async function remoteSpawnChannel(
   sessionId: string,
-  opts: { kind: RemoteChannelKind; command: string; args?: string[]; cwd?: string; env?: Record<string, string> }
+  opts: { kind: RemoteChannelKind; command: string; args?: string[]; cwd?: string; env?: Record<string, string> },
+  winId?: number
 ): Promise<{ channelId: string; kind: RemoteChannelKind; pid: number | null }> {
-  return remoteDaemonCall(sessionId, "proc.spawn", opts as unknown as Record<string, unknown>);
+  return remoteDaemonCall(sessionId, "proc.spawn", opts as unknown as Record<string, unknown>, 30_000, winId);
 }
 
-export async function remoteChannelWrite(sessionId: string, channelId: string, data: string): Promise<{ ok: boolean }> {
-  return remoteDaemonCall(sessionId, "proc.write", { channelId, data });
+export async function remoteChannelWrite(sessionId: string, channelId: string, data: string, winId?: number): Promise<{ ok: boolean }> {
+  return remoteDaemonCall(sessionId, "proc.write", { channelId, data }, 30_000, winId);
 }
 
-export async function remoteChannelKill(sessionId: string, channelId: string): Promise<{ ok: boolean }> {
-  return remoteDaemonCall(sessionId, "proc.kill", { channelId });
+export async function remoteChannelKill(sessionId: string, channelId: string, winId?: number): Promise<{ ok: boolean }> {
+  return remoteDaemonCall(sessionId, "proc.kill", { channelId }, 30_000, winId);
 }
 
-export async function remoteWatchStart(sessionId: string, dir: string): Promise<{ watchId: string; root: string; backend: string }> {
-  return remoteDaemonCall(sessionId, "watch.start", { dir });
+export async function remoteWatchStart(sessionId: string, dir: string, winId?: number): Promise<{ watchId: string; root: string; backend: string }> {
+  return remoteDaemonCall(sessionId, "watch.start", { dir }, 30_000, winId);
 }
 
-export async function remoteWatchStop(sessionId: string, watchId: string): Promise<{ ok: boolean }> {
-  return remoteDaemonCall(sessionId, "watch.stop", { watchId });
+export async function remoteWatchStop(sessionId: string, watchId: string, winId?: number): Promise<{ ok: boolean }> {
+  return remoteDaemonCall(sessionId, "watch.stop", { watchId }, 30_000, winId);
 }
 
-export function disconnectRemoteServer(sessionId: string): boolean {
+export function disconnectRemoteServer(sessionId: string, winId?: number): boolean {
   const s = sessions.get(sessionId);
   if (!s) return false;
+  if (winId !== undefined && s.windowId !== winId) return false;
   sessions.delete(sessionId);
   try {
     s.child.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id: ++s.seq, method: "sys.shutdown" }) + "\n");

@@ -6,7 +6,7 @@ import { agentOnceCall } from "../claude/agentIpc";
 import { agentNow, ensureConsent, explainTerminal, useAgentSessions } from "../claude/claude";
 import { useCollabStore } from "../collab/liveShareClient";
 import { Empty, IconButton } from "../components/ui";
-import { errMsg, isMac, platform } from "../lib/ipc";
+import { errMsg, isMac, on, platform } from "../lib/ipc";
 import { getState, setState, toast, useStore } from "../state/store";
 import * as T from "../terminal/terminals";
 import { prettyKeys, shellName } from "../lib/keys";
@@ -58,6 +58,7 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
   const [dismissedFp, setDismissedFp] = useState<Record<string, string>>({});
 
   const sessKey = sess?.key;
+  const sessPtyId = sess?.ptyId ?? null;
   const sessStatus = sess?.status;
   const sessExitCode = sess?.exitCode;
   const rightKey = right?.key;
@@ -73,17 +74,37 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
     return T.attachTerminal(rightKey, host2.current);
   }, [rightKey]);
 
-  // Deteksi pola error / exit code non-zero di buffer terminal aktif untuk tombol Fix Error with AI.
+  // Deteksi pola error / exit code non-zero secara reaktif (pty-data / pty-exit, debounced 400ms; 0% CPU saat idle).
   useEffect(() => {
     if (!sessKey) {
       setErrorFp(null);
       return;
     }
-    const check = () => setErrorFp(detectErrorFingerprint(sessKey, sessStatus, sessExitCode));
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      if (!alive) return;
+      const latest = getState().terminals.find((t) => t.key === sessKey);
+      setErrorFp(detectErrorFingerprint(sessKey, latest?.status ?? sessStatus, latest?.exitCode ?? sessExitCode));
+    };
+    const schedule = (id: number) => {
+      if (sessPtyId !== null && id !== sessPtyId) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        check();
+      }, 400);
+    };
     check();
-    const id = window.setInterval(check, 1000);
-    return () => clearInterval(id);
-  }, [sessKey, sessStatus, sessExitCode]);
+    const offData = on<{ id: number }>("pty-data", ({ id }) => schedule(id));
+    const offExit = on<{ id: number }>("pty-exit", ({ id }) => schedule(id));
+    return () => {
+      alive = false;
+      if (timer !== null) clearTimeout(timer);
+      void offData.then((fn) => fn());
+      void offExit.then((fn) => fn());
+    };
+  }, [sessKey, sessPtyId, sessStatus, sessExitCode]);
 
   useEffect(() => {
     if (aiOpen) requestAnimationFrame(() => aiInputRef.current?.focus());

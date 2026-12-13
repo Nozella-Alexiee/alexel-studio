@@ -260,6 +260,11 @@ function lenient<O extends object>(hc: HostCtx, ext: LoadedExt | null, name: str
 
 const apisByHost = new WeakMap<HostCtx, Map<string, Record<string, unknown>>>();
 
+/** Clear cached per-extension `vscode` API objects for a host (called on re-`init` to avoid stale closures). */
+export function clearHostApis(hc: HostCtx): void {
+  apisByHost.delete(hc);
+}
+
 export function buildApi(hc: HostCtx, ext: LoadedExt | null): Record<string, unknown> {
   let apis = apisByHost.get(hc);
   if (!apis) {

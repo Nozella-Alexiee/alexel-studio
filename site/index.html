@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alexel Studio v3.1.0 — the code editor that works with you</title>
-<meta name="description" content="Free, open source, local-first code editor with AI agents you approve, Worker-Isolated AST + SQLite FTS5, Remote Server v4, CRDT Live Share, database &amp; HTTP clients, Docker, notebooks, and a built-in browser.">
-<meta property="og:title" content="Alexel Studio v3.1.0">
-<meta property="og:description" content="AI agents you approve, Worker-Isolated AST, Remote Server v4, CRDT Live Share, plus database, API, Docker, notebooks, and a browser — in one light editor.">
+<title>Alexel Studio v4.0.0 — the code editor that works with you</title>
+<meta name="description" content="A minimalist, fast, local-first open-source code editor &amp; IDE with a zero-lag CodeMirror 6 engine, real terminal, LSP, DAP debugger, Git diff review, database &amp; HTTP clients, Docker, notebooks, Remote Server v4, and optional pluggable AI agents.">
+<meta property="og:title" content="Alexel Studio v4.0.0">
+<meta property="og:description" content="Minimalist, fast, local-first code editor &amp; IDE with real terminal, LSP, DAP debugger, Git, database &amp; HTTP clients, Docker, notebooks, Remote v4, and optional AI agents — with zero telemetry.">
 <meta property="og:image" content="https://alexel-studio.netlify.app/img/designs/antartika.jpg">
 <meta property="og:url" content="https://alexel-studio.netlify.app/">
 <link rel="canonical" href="https://alexel-studio.netlify.app/">
@@ -14,329 +14,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-<style>
-:root{
-  --snow:#eef5fb; --paper:#fff; --ink:#13213d; --ink2:#405272; --mute:#6c7d99; --line:#c9d9ea;
-  --ice:#6cc4ff; --ice2:#2f86c9; --beak:#ff9a3c; --beak2:#e0721a; --night:#0b1220; --night2:#132342;
-  --ok:#1f9d6b; --accent:var(--beak);
-  --r:18px; --shadow:4px 4px 0 var(--ink); --shadow-sm:2px 2px 0 var(--ink);
-  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
-}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--snow);color:var(--ink);font:400 17px/1.6 var(--display);-webkit-font-smoothing:antialiased;overflow-x:hidden}
-img{max-width:100%;display:block}
-a{color:inherit}
-button{font:inherit;color:inherit}
-::selection{background:var(--ice);color:var(--ink)}
-.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
-#snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-main,header,footer{position:relative;z-index:1}
-header{position:sticky;top:0;z-index:30}
-
-/* scroll reveal */
-.reveal{opacity:0;transform:translateY(18px);transition:opacity .55s cubic-bezier(.2,.8,.2,1),transform .55s cubic-bezier(.2,.8,.2,1)}
-.reveal.in{opacity:1;transform:none}
-
-/* tombol & stiker */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:13px 22px;border:2px solid var(--ink);border-radius:14px;background:var(--paper);font-weight:700;font-size:16px;text-decoration:none;cursor:pointer;box-shadow:var(--shadow);transition:transform .12s,box-shadow .12s,background .3s;white-space:nowrap}
-.btn:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink)}
-.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--ink)}
-.btn-main{background:var(--accent);color:var(--ink)}
-.btn-ice{background:var(--ice);color:var(--ink)}
-.btn-sm{padding:8px 13px;font-size:14px;border-radius:11px;box-shadow:var(--shadow-sm)}
-.btn-sm:hover{box-shadow:3px 3px 0 var(--ink)}
-.btn[hidden]{display:none}
-.sticker{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border:2px solid var(--ink);border-radius:999px;background:var(--paper);font-weight:700;font-size:13px;box-shadow:var(--shadow-sm);transform:rotate(-2deg)}
-.sticker i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
-.card{background:var(--paper);border:2px solid var(--ink);border-radius:var(--r);box-shadow:var(--shadow)}
-.squig{position:relative;white-space:nowrap}
-.squig svg{position:absolute;left:-2%;bottom:-.2em;width:104%;height:.38em;overflow:visible}
-.squig path{stroke:var(--accent);stroke-width:6;fill:none;stroke-linecap:round;stroke-dasharray:420;stroke-dashoffset:420;animation:draw 1.1s .5s ease-out forwards;transition:stroke .3s}
-@keyframes draw{to{stroke-dashoffset:0}}
-
-/* nav */
-nav.top{background:color-mix(in srgb,var(--snow) 90%,transparent);backdrop-filter:saturate(1.3) blur(10px);border-bottom:2px solid transparent;transition:border-color .2s}
-nav.top.scrolled{border-bottom-color:var(--ink)}
-nav .bar{display:flex;align-items:center;gap:18px;height:68px}
-.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;text-decoration:none;letter-spacing:-.02em;white-space:nowrap}
-.logo svg{width:34px;height:34px}
-nav .links{display:flex;gap:18px;margin-left:10px}
-nav .links a{text-decoration:none;font-weight:600;font-size:15px;color:var(--ink2);transition:color .15s}
-nav .links a:hover{color:var(--ink)}
-nav .right{margin-left:auto;display:flex;align-items:center;gap:9px}
-.lang{display:flex;border:2px solid var(--ink);border-radius:10px;overflow:hidden;font-size:13px;font-weight:700}
-.lang button{border:0;background:var(--paper);padding:6px 10px;cursor:pointer}
-.lang button[aria-pressed=true]{background:var(--ink);color:var(--snow)}
-.icon-link{display:inline-flex;padding:6px;border-radius:9px}
-.icon-link:hover{background:rgba(19,33,61,.08)}
-.nav-founder{display:inline-flex}
-.menu-btn{display:none;align-items:center;justify-content:center;width:38px;height:38px;border:2px solid var(--ink);border-radius:10px;background:var(--paper);box-shadow:var(--shadow-sm);cursor:pointer}
-.menu-btn:active{transform:translate(2px,2px);box-shadow:none}
-.mob-drawer{display:none;border-bottom:2px solid var(--ink);background:var(--paper);padding:14px 20px 18px;box-shadow:0 8px 24px rgba(19,33,61,.12)}
-.mob-drawer.open{display:block;animation:fade .2s}
-.mob-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
-.mob-links a{padding:10px 12px;border:2px solid var(--ink);border-radius:11px;text-decoration:none;font-weight:700;font-size:14.5px;background:var(--snow);text-align:center}
-.mob-links a:hover{background:var(--ice)}
-.mob-actions{display:flex;gap:8px;flex-wrap:wrap}
-.mob-actions .btn{flex:1}
-@media (max-width:1040px){nav .links{display:none}.menu-btn{display:inline-flex}}
-@media (max-width:640px){.nav-founder{display:none}.icon-link{display:none}}
-@media (max-width:440px){nav .bar{gap:8px}.logo{font-size:17px}.logo svg{width:28px;height:28px}.lang button{padding:5px 8px}.btn-nav-dl{padding:7px 11px;font-size:13px}}
-
-/* hero */
-.hero{padding:44px 0 34px}
-.hero .grid{display:grid;grid-template-columns:1.05fr .95fr;gap:36px;align-items:center}
-.hero .grid>*{min-width:0}
-.stage{width:100%}
-h1{font-size:clamp(40px,6.2vw,76px);line-height:.98;letter-spacing:-.035em;font-weight:800;margin:16px 0 18px}
-.lead{font-size:clamp(16.5px,1.55vw,19.5px);color:var(--ink2);max-width:34em;margin:0 0 26px}
-.cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.cta-note{font-size:14px;color:var(--mute);margin-top:14px}
-.stage{display:flex;flex-direction:column;align-items:center;gap:10px}
-/* All-in-One Dev Studio floating vector motion */
-.hm-wrap{width:100%;max-width:560px}
-.hm-svg{width:100%;height:auto;display:block;overflow:visible}
-.hm-mono{font-family:var(--mono)}
-@keyframes hmFloatL{0%,100%{transform:translateY(0)}50%{transform:translateY(-3.5px)}}
-@keyframes hmFloatR{0%,100%{transform:translateY(0)}50%{transform:translateY(3.5px)}}
-.hm-fl{animation:hmFloatL 5.5s ease-in-out infinite}
-.hm-fr{animation:hmFloatR 6.1s ease-in-out infinite}
-@keyframes hmOrbit{to{transform:rotate(360deg)}}
-.hm-orbit{transform-origin:164px 166px;animation:hmOrbit 48s linear infinite}
-@keyframes hmTwinkle{0%,100%{transform:scale(.85);opacity:.5}50%{transform:scale(1.15);opacity:1}}
-.hm-sparkle{transform-origin:42px 216px;animation:hmTwinkle 3.2s ease-in-out infinite}
-.hm-cln{opacity:0;transform:translateX(-5px);transition:opacity .32s ease,transform .38s cubic-bezier(.22,1,.36,1)}
-.hm-cln.on{opacity:1;transform:translateX(0)}
-.hm-key-top{transform:translateY(0);transition:transform .16s cubic-bezier(.22,1,.36,1)}
-.hm-keycap.hover .hm-key-top{transform:translateY(-2px)}
-.hm-keycap.press .hm-key-top{transform:translateY(6.5px)}
-.hm-key-ring{transform-origin:272px 212px;opacity:0;transform:scale(.55)}
-.hm-key-ring.pop{animation:hmRingPop .6s cubic-bezier(.16,1,.3,1) forwards}
-@keyframes hmRingPop{0%{opacity:.75;transform:scale(.65)}100%{opacity:0;transform:scale(1.7)}}
-@keyframes hmHalo{0%,100%{r:10;opacity:.28}50%{r:13.5;opacity:.1}}
-.hm-halo{animation:hmHalo 1.3s ease-in-out infinite}
-.hm-rview{opacity:0;transform:translateY(6px);transition:opacity .36s ease,transform .42s cubic-bezier(.22,1,.36,1)}
-.hm-rview.on{opacity:1;transform:translateY(0)}
-.hm-sbox{transition:fill .32s ease,stroke .32s ease}
-.hm-check{stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .4s cubic-bezier(.22,1,.36,1)}
-.hm-check.on{stroke-dashoffset:0}
-.hm-fbtn,.hm-ftxt{transition:fill .32s ease}
-.hm-pv{opacity:.35;transition:opacity .35s ease}
-.hm-pv.lit{opacity:1}
-.hm-ind{display:flex;align-items:center;justify-content:center;gap:7px}
-.hm-dot{width:7px;height:7px;padding:0;border:0;border-radius:999px;background:#bfd0e4;cursor:pointer;transition:width .28s cubic-bezier(.22,1,.36,1),background .2s}
-.hm-dot[aria-current=true]{width:22px;background:var(--ink)}
-@media (max-width:960px){.hero{padding:26px 0 24px}.hero .grid{grid-template-columns:1fr;gap:24px}}
-@media (max-width:560px){.hero{padding:18px 0 20px}h1{margin:12px 0 12px}.lead{margin:0 0 18px}}
-
-/* stats strip */
-.stats-wrap{padding:10px 0 54px}
-.stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
-.stat{padding:18px 20px;display:flex;flex-direction:column;gap:4px;transition:transform .16s}
-.stat:hover{transform:translateY(-3px)}
-.stat strong{font-size:clamp(28px,3.2vw,38px);line-height:1;letter-spacing:-.03em;color:var(--ink);display:flex;align-items:baseline;gap:6px}
-.stat strong em{font-style:normal;font-size:13px;font-family:var(--mono);padding:2px 8px;border-radius:999px;background:var(--snow);border:1.5px solid var(--ink);color:var(--ice2)}
-.stat span{font-size:14px;font-weight:600;color:var(--ink2);line-height:1.35}
-@media (max-width:860px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
-
-/* section */
-section{padding:80px 0}
-.kicker{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--ice2);letter-spacing:.04em;text-transform:uppercase}
-h2{font-size:clamp(30px,4.2vw,52px);line-height:1.03;letter-spacing:-.03em;font-weight:800;margin:10px 0 14px}
-.sub{font-size:18px;color:var(--ink2);max-width:42em;margin:0 0 32px}
-.night{background:var(--night);color:#e4ecf8;position:relative;padding:106px 0}
-.night .sub{color:#9fb2d1}.night .kicker{color:var(--ice)}
-.night .card{background:var(--night2);border-color:#2b4170;box-shadow:4px 4px 0 #000}
-.wave{position:absolute;left:0;right:0;height:34px;width:100%;color:var(--snow)}
-.wave.top{top:-1px}.wave.bot{bottom:-1px;transform:scaleY(-1)}
-
-/* v3.1.0 what's new */
-.wn-sec{padding:28px 0 56px}
-.wn-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:24px}
-.wn-head .sub{margin:0}
-.wn-badges{display:flex;flex-wrap:wrap;gap:8px}
-.wn-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border:2px solid var(--ink);border-radius:999px;background:var(--paper);font:700 12.5px var(--mono);box-shadow:var(--shadow-sm)}
-.wn-badge i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
-.wn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.wn-card{padding:22px 24px;display:flex;flex-direction:column;gap:12px;transition:transform .16s,box-shadow .16s}
-.wn-card:hover{transform:translate(-2px,-3px);box-shadow:6px 7px 0 var(--ink)}
-.wn-top{display:flex;align-items:center;gap:12px}
-.wn-ic{width:42px;height:42px;border-radius:12px;border:2px solid var(--ink);display:grid;place-items:center;flex:none;box-shadow:var(--shadow-sm)}
-.wn-kind{font:600 11.5px var(--mono);color:var(--ice2);text-transform:uppercase;letter-spacing:.04em}
-.wn-card h3{margin:2px 0 0;font-size:20px;line-height:1.18;letter-spacing:-.015em}
-.wn-list{margin:0;padding:0;list-style:none;display:grid;gap:8px;flex:1}
-.wn-list li{display:grid;grid-template-columns:18px 1fr;gap:8px;font-size:14.8px;line-height:1.48;color:var(--ink2)}
-.wn-list li svg{margin-top:3px;color:var(--ok)}
-@media (max-width:820px){.wn-grid{grid-template-columns:1fr}}
-
-/* v3.0.0 6-pillar showcase */
-.v3-sec{padding:32px 0 84px}
-.pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.pillar{padding:22px;display:flex;flex-direction:column;gap:12px;transition:transform .16s,box-shadow .16s;position:relative}
-.pillar:hover{transform:translate(-2px,-3px);box-shadow:6px 7px 0 var(--ink)}
-.pillar-top{display:flex;align-items:center;gap:12px}
-.pillar-ic{width:42px;height:42px;border-radius:12px;border:2px solid var(--ink);display:grid;place-items:center;flex:none;box-shadow:var(--shadow-sm)}
-.pillar-phase{font:600 11.5px var(--mono);color:var(--ice2);text-transform:uppercase;letter-spacing:.04em}
-.pillar h3{margin:2px 0 0;font-size:20px;line-height:1.18;letter-spacing:-.015em}
-.pillar p{margin:0;color:var(--ink2);font-size:15px;line-height:1.5;flex:1}
-.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-.tag{font:600 11.5px var(--mono);padding:3px 9px;border-radius:999px;background:var(--snow);border:1.5px solid var(--line);color:var(--ink)}
-@media (max-width:980px){.pillars{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.pillars{grid-template-columns:1fr}}
-
-/* demo alat */
-.tools{display:grid;grid-template-columns:300px minmax(0,1fr);gap:26px;align-items:start}
-.tool-list{display:flex;flex-direction:column;gap:8px}
-.tool-btn{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border:2px solid transparent;border-radius:14px;background:transparent;cursor:pointer;color:#b9c8e2;transition:background .15s,border-color .15s}
-.tool-btn:hover{background:rgba(255,255,255,.05)}
-.tool-btn[aria-selected=true]{background:var(--night2);border-color:#2b4170;color:#fff;box-shadow:4px 4px 0 #000}
-.tool-btn .ic{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:rgba(108,196,255,.12);color:var(--ice);flex:none;transition:background .3s}
-.tool-btn[aria-selected=true] .ic{background:var(--accent);color:var(--ink)}
-.tool-btn b{display:block;font-size:16px}
-.tool-btn small{display:block;font-size:13px;color:#8da2c6;line-height:1.35}
-.demo{min-height:450px;overflow:hidden}
-.demo-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:2px solid #2b4170;font-size:13px;color:#8da2c6;font-family:var(--mono)}
-.demo-head .dots{display:flex;gap:6px;margin-right:6px}.demo-head .dots i{width:10px;height:10px;border-radius:50%;background:#2b4170}
-.demo-body{padding:18px;font-size:14px}
-.demo-panel{display:none}.demo-panel.on{display:block;animation:fade .35s}
-@keyframes fade{from{opacity:0;transform:translateY(6px)}}
-.code{font:13px/1.7 var(--mono);background:#0b1426;border:1px solid #22365e;border-radius:12px;padding:12px 14px;color:#cfdcf3;white-space:pre-wrap;word-break:break-word;min-height:48px;margin:0}
-.code .k{color:#ff9eb5}.code .s{color:#a5e88d}.code .n{color:#ffc27a}.code .c{color:#6f84a8}.code .f{color:#7cc7ff}
-.demo-actions{display:flex;gap:10px;align-items:center;margin:14px 0;flex-wrap:wrap}
-.demo .btn-sm{border-color:#000;box-shadow:2px 2px 0 #000}
-.ask{display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px dashed #3a5486;border-radius:12px;color:#c6d4ee;margin-bottom:12px;font-size:13.5px;min-height:40px}
-.ask svg{color:var(--beak);flex:none}
-table.res{border-collapse:collapse;width:100%;font:13px var(--mono)}
-table.res th,table.res td{border:1px solid #22365e;padding:6px 10px;text-align:left}
-table.res th{background:#152648;color:#9fb6dd;font-weight:600}
-table.res td.num{text-align:right;color:#ffc27a}
-table.res tr{animation:row .35s both}
-@keyframes row{from{opacity:0;transform:translateX(-8px)}}
-.pill{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--mono);padding:3px 10px;border-radius:999px}
-.pill.ok{background:rgba(31,157,107,.2);color:#6be3ae}
-.pill.dim{background:rgba(108,196,255,.12);color:#9fc9ee}
-.ct{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px 14px;align-items:center;padding:10px 12px;border:1px solid #22365e;border-radius:12px;margin-bottom:8px;background:#0e1a31}
-.ct .d{width:10px;height:10px;border-radius:50%;background:#56688b}
-.ct.up .d{background:#4fd59b;box-shadow:0 0 0 4px rgba(79,213,155,.18)}
-.ct b{font-size:14px}.ct small{display:block;color:#8da2c6;font-family:var(--mono);font-size:12px}
-.ct .port{font:12px var(--mono);color:#9fc9ee}
-.toggle{border:1px solid #3a5486;background:transparent;color:#d6e2f5;border-radius:9px;padding:4px 10px;cursor:pointer;font-size:12.5px;font-weight:600}
-.toggle:hover,.toggle[aria-pressed=true]{border-color:var(--ice)}
-.logline{font:12px/1.6 var(--mono);color:#8da2c6;margin-top:8px;min-height:20px}
-.chart{display:flex;align-items:flex-end;gap:14px;height:150px;padding:10px 4px 0;border-bottom:1px solid #22365e;margin-bottom:28px}
-.chart div{flex:1;background:var(--ice);border-radius:6px 6px 0 0;height:0;transition:height .7s cubic-bezier(.3,1.3,.5,1);position:relative}
-.chart div span{position:absolute;bottom:-22px;left:0;right:0;text-align:center;font:11px var(--mono);color:#8da2c6}
-.devices{display:flex;gap:8px;margin-bottom:12px}
-.frame-stage{display:flex;justify-content:center;align-items:flex-start;height:320px;background:radial-gradient(#22365e 1px,transparent 1px) 0 0/16px 16px;border-radius:12px;padding:14px;overflow:hidden}
-.frame{background:#fff;color:#13213d;border-radius:10px;border:2px solid #000;width:100%;height:100%;transition:width .45s cubic-bezier(.3,1.2,.5,1);overflow:hidden;display:flex;flex-direction:column}
-.frame .url{background:#e9f0f8;font:11px var(--mono);padding:5px 10px;color:#405272;border-bottom:1px solid #c9d9ea}
-.frame .page{padding:14px;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
-.frame .page h4{grid-column:1/-1;margin:0;font-size:18px}
-.frame .page div{height:64px;border-radius:10px;background:#dcebf8;border:2px solid #13213d}
-.term{background:#050a14;border:1px solid #22365e;border-radius:12px;padding:12px 14px;font:13px/1.7 var(--mono);color:#cfdcf3;min-height:230px;white-space:pre-wrap}
-.term .p{color:#4fd59b}.term .h{color:#7cc7ff}.term .c{color:#6f84a8}
-
-/* screenshot & desain */
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
-.chip{border:2px solid var(--ink);background:var(--paper);border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;cursor:pointer;box-shadow:var(--shadow-sm);display:inline-flex;align-items:center;gap:8px;transition:transform .1s,background .15s}
-.chip:active{transform:translate(2px,2px);box-shadow:none}
-.chip[aria-pressed=true]{background:var(--ink);color:var(--snow)}
-.chip i{width:14px;height:14px;border-radius:5px;border:1.5px solid var(--ink);display:inline-block}
-.shot-frame{padding:10px}
-.shot-frame img{border-radius:10px;border:2px solid var(--ink);width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;background:#101c33;transition:opacity .18s}
-.shot-frame img.swap{opacity:.65}
-.shot-cap{display:flex;gap:12px;align-items:baseline;padding:12px 6px 2px;flex-wrap:wrap}
-.shot-cap b{font-size:18px}.shot-cap span{color:var(--ink2)}
-
-/* jujur */
-.honest{display:grid;grid-template-columns:1fr 1fr;gap:22px}
-.honest .card{padding:22px 24px}
-.honest h3{margin:0 0 14px;font-size:22px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
-.honest ul{margin:0;padding:0;list-style:none;display:grid;gap:10px}
-.honest li{display:grid;grid-template-columns:22px 1fr;gap:8px;line-height:1.45}
-.honest li svg{margin-top:3px}
-.honest .meh{background:#fff8ef}
-@media (max-width:860px){
-  .honest{grid-template-columns:1fr}
-  .tools{grid-template-columns:1fr;gap:18px}
-  .tool-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .tool-btn{padding:10px 11px;gap:10px;border-color:rgba(108,196,255,.16);background:rgba(255,255,255,.03)}
-  .tool-btn .ic{width:32px;height:32px}
-  .tool-btn b{font-size:14.5px}
-  .tool-btn small{display:none}
-  .ct{grid-template-columns:auto 1fr;gap:8px}
-  .ct .port{grid-column:2}
-}
-
-/* about founder */
-.founder-card{display:grid;grid-template-columns:280px minmax(0,1fr);gap:28px;padding:28px;align-items:center;background:linear-gradient(135deg,#fff 0%,#f5faff 100%);overflow:hidden;position:relative}
-.founder-visual{display:flex;flex-direction:column;align-items:center;gap:12px}
-.founder-arch{width:210px;height:220px;border-radius:110px 110px 22px 22px;background:linear-gradient(180deg,#8cd0ff 0%,#6cc4ff 55%,#dbeeff 100%);border:2.5px solid var(--ink);box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:12px 12px 0;position:relative;overflow:hidden}
-.founder-arch svg{width:154px;height:auto;margin-bottom:-6px}
-.founder-origin{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;border:2px solid var(--ink);background:var(--paper);font:700 12.5px var(--mono);box-shadow:var(--shadow-sm)}
-.founder-body{min-width:0}
-.founder-body h3{margin:6px 0 4px;font-size:clamp(26px,3.2vw,34px);line-height:1.1;letter-spacing:-.025em;overflow-wrap:anywhere}
-.founder-role{font:600 14.5px var(--mono);color:var(--ice2);margin:0 0 14px;overflow-wrap:anywhere}
-.founder-story{margin:0 0 18px;color:var(--ink2);font-size:16.5px;line-height:1.6;max-width:46em}
-.founder-facts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
-.founder-facts span{font:600 12.5px var(--mono);padding:4px 10px;border-radius:999px;background:var(--snow);border:1.5px solid var(--ink);color:var(--ink);max-width:100%}
-.founder-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.founder-actions .btn{white-space:normal;text-align:center;max-width:100%}
-@media (max-width:820px){.founder-card{grid-template-columns:minmax(0,1fr);padding:20px;text-align:left}.founder-visual{flex-direction:row;align-items:center;justify-content:flex-start;gap:14px}.founder-arch{width:96px;height:102px;border-radius:52px 52px 14px 14px}.founder-arch svg{width:76px}.founder-actions .btn{width:100%;padding:12px 16px;font-size:15px}}
-
-/* unduh */
-.dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:52px}
-.os{padding:22px;position:relative;transition:transform .2s}
-.os.mine{transform:translateY(-8px) rotate(-.8deg);background:#fff6ea}
-.os h3{margin:0 0 4px;font-size:24px}
-.os p{margin:0 0 16px;color:var(--ink2);font-size:14.5px}
-.files{display:grid;gap:8px}
-.file{display:flex;align-items:center;gap:10px;padding:10px 12px;border:2px solid var(--ink);border-radius:12px;text-decoration:none;font-weight:600;background:var(--paper)}
-.file:hover{background:var(--snow)}
-.file .x{margin-left:auto;font:12px var(--mono);color:var(--mute)}
-.mine-tag{position:absolute;top:-14px;right:16px;background:var(--accent);border:2px solid var(--ink);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;box-shadow:var(--shadow-sm);display:none}
-.os.mine .mine-tag{display:block}
-.peek{position:absolute;width:56px;height:66px;top:-52px;right:96px;display:none}
-.os.mine .peek{display:block;animation:peek .6s cubic-bezier(.3,1.5,.5,1)}
-@keyframes peek{from{transform:translateY(30px);opacity:0}}
-.copy{display:flex;align-items:center;gap:8px;margin-top:10px;background:var(--snow);border:1.5px dashed var(--line);border-radius:10px;padding:6px 6px 6px 10px}
-.copy code{font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.copy button{border:1.5px solid var(--ink);background:var(--paper);border-radius:8px;padding:3px 9px;font-size:12px;font-weight:700;cursor:pointer}
-.dl-note{margin-top:24px;color:var(--ink2);font-size:15px}
-.dl-note code{font-family:var(--mono);font-size:13.5px;background:var(--paper);border:1.5px solid var(--line);border-radius:6px;padding:1px 6px}
-@media (max-width:900px){.dl{grid-template-columns:minmax(0,1fr);gap:34px}.os.mine{transform:none}}
-
-/* FAQ */
-.faq{display:grid;gap:12px;max-width:860px}
-.faq details{background:var(--paper);border:2px solid var(--ink);border-radius:14px;box-shadow:var(--shadow-sm)}
-.faq summary{cursor:pointer;list-style:none;padding:16px 20px;font-weight:700;font-size:18px;display:flex;align-items:center;gap:12px}
-.faq summary::-webkit-details-marker{display:none}
-.faq summary::after{content:"+";margin-left:auto;font-size:24px;line-height:1;transition:transform .2s}
-.faq details[open] summary::after{transform:rotate(45deg)}
-.faq details p{margin:0;padding:0 20px 18px;color:var(--ink2)}
-
-/* footer */
-.big-cta{padding:44px;display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;background:var(--accent);transition:background .3s}
-.big-cta h2{margin:0}
-.big-cta-btns{display:flex;gap:12px;flex-wrap:wrap}
-@media (max-width:760px){.big-cta{grid-template-columns:1fr;padding:28px}}
-footer{padding:56px 0 64px;border-top:2px solid var(--ink);background:var(--paper)}
-footer .row{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
-footer .links{display:flex;gap:18px;flex-wrap:wrap;margin-left:auto}
-footer .links a{text-decoration:none;font-weight:600;color:var(--ink2)}
-footer .links a:hover{color:var(--ink)}
-footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
-
-:focus-visible{outline:3px solid var(--ice2);outline-offset:3px;border-radius:6px}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.squig path{stroke-dashoffset:0}.reveal{opacity:1!important;transform:none!important}}
-</style>
-<noscript><style>.reveal{opacity:1!important;transform:none!important}</style></noscript>
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <canvas id="snow" aria-hidden="true"></canvas>
 
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<svg width="0" height="0" class="svg-defs" aria-hidden="true">
   <defs>
     <symbol id="nozi-mini" viewBox="0 0 120 140">
       <ellipse cx="45" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/><ellipse cx="75" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/>
@@ -360,7 +43,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
   <div class="wrap bar">
     <a class="logo" href="#top"><svg aria-hidden="true"><use href="#nozi-mini"/></svg>alexel studio</a>
     <div class="links">
-      <a href="#whatsnew" data-en="v3.1.0" data-id="Baru di v3.1.0">v3.1.0</a>
+      <a href="#whatsnew" data-en="v4.0.0" data-id="Baru di v4.0.0">v4.0.0</a>
       <a href="#v3" data-en="Pillars" data-id="Pilar">Pillars</a>
       <a href="#tools" data-en="Tools" data-id="Fitur">Tools</a>
       <a href="#designs" data-en="Designs" data-id="Desain">Designs</a>
@@ -378,7 +61,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
   </div>
   <div class="mob-drawer" id="mobDrawer" aria-hidden="true">
     <div class="mob-links">
-      <a href="#whatsnew" data-en="What's new in v3.1.0" data-id="Baru di v3.1.0">What's new in v3.1.0</a>
+      <a href="#whatsnew" data-en="What's new in v4.0.0" data-id="Baru di v4.0.0">What's new in v4.0.0</a>
       <a href="#v3" data-en="6 Pillars" data-id="6 Pilar">6 Pillars</a>
       <a href="#tools" data-en="Tools" data-id="Fitur">Tools</a>
       <a href="#designs" data-en="Designs" data-id="Desain">Designs</a>
@@ -398,12 +81,12 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 <section class="hero">
   <div class="wrap grid">
     <div>
-      <span class="sticker"><i></i><span data-en="v3.1.0 · Feature, Security &amp; Stability Update" data-id="v3.1.0 · Pembaruan Fitur, Keamanan &amp; Stabilitas">v3.1.0 · Feature, Security &amp; Stability Update</span></span>
+      <span class="sticker"><i></i><span data-en="v4.0.0 · Local-First Speed, Security &amp; Craft" data-id="v4.0.0 · Local-First, Cepat, Aman &amp; Minimalis">v4.0.0 · Local-First Speed, Security &amp; Craft</span></span>
       <h1 id="h1">The code editor that works with you.</h1>
       <p class="lead" data-en="A fast, lightweight, local-first code editor with a real terminal, language servers, debugger, Git, and built-in dev tools — all in one clean window, with zero telemetry." data-id="Editor kode yang cepat, ringan, dan local-first — lengkap dengan terminal asli, language server (LSP), debugger, Git, dan alat developer bawaan dalam satu jendela bersih, tanpa telemetri.">A fast, lightweight, local-first code editor with a real terminal, language servers, debugger, Git, and built-in dev tools — all in one clean window, with zero telemetry.</p>
       <div class="cta-row">
         <a class="btn btn-main" id="ctaMain" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span id="ctaLabel">Download</span></a>
-        <a class="btn" href="#whatsnew" data-en="What's new in v3.1.0" data-id="Apa yang baru di v3.1.0">What's new in v3.1.0</a>
+        <a class="btn" href="#whatsnew" data-en="What's new in v4.0.0" data-id="Apa yang baru di v4.0.0">What's new in v4.0.0</a>
       </div>
       <p class="cta-note" data-en="Available for macOS, Windows, and Linux. Local-first, no account required, and zero telemetry." data-id="Tersedia untuk macOS, Windows, dan Linux. Local-first, tanpa akun, dan tanpa telemetri.">Available for macOS, Windows, and Linux. Local-first, no account required, and zero telemetry.</p>
     </div>
@@ -554,9 +237,9 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
         </svg>
       </div>
       <div class="hm-ind" role="tablist" aria-label="Editor workflow">
-        <button type="button" class="hm-dot" id="hmDot0" role="tab" aria-current="true" aria-label="Edit &amp; Run"></button>
-        <button type="button" class="hm-dot" id="hmDot1" role="tab" aria-current="false" aria-label="LSP Diagnostics"></button>
-        <button type="button" class="hm-dot" id="hmDot2" role="tab" aria-current="false" aria-label="Built-in Git"></button>
+        <button type="button" class="hm-dot" id="hmDot0" role="tab" aria-selected="true" aria-current="true" aria-label="Edit &amp; Run"></button>
+        <button type="button" class="hm-dot" id="hmDot1" role="tab" aria-selected="false" aria-label="LSP Diagnostics"></button>
+        <button type="button" class="hm-dot" id="hmDot2" role="tab" aria-selected="false" aria-label="Built-in Git"></button>
       </div>
     </div>
   </div>
@@ -565,23 +248,23 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 <div class="stats-wrap">
   <div class="wrap">
     <div class="stats-grid reveal">
-      <div class="card stat"><strong>207 <em>v3.1.0</em></strong><span data-en="Audit bug fixes, security &amp; UX refinements" data-id="Perbaikan bug audit, keamanan &amp; polesan UX">Audit bug fixes, security &amp; UX refinements</span></div>
-      <div class="card stat"><strong>6+ <em>AI &amp; MCP</em></strong><span data-en="AI agents, BYOK, Ollama &amp; built-in MCP" data-id="Agen AI, BYOK, Ollama &amp; MCP bawaan">AI agents, BYOK, Ollama &amp; MCP bawaan</span></div>
+      <div class="card stat"><strong>v4.0 <em>Release</em></strong><span data-en="Zero-lag keystroke engine &amp; editor-first craft" data-id="Mesin ketik tanpa lag &amp; craft berfokus editor">Zero-lag keystroke engine &amp; editor-first craft</span></div>
+      <div class="card stat"><strong>6 <em>Built-in</em></strong><span data-en="DB, HTTP, Docker, Notebooks, Browser &amp; Remote" data-id="DB, HTTP, Docker, Notebook, Browser &amp; Remote">DB, HTTP, Docker, Notebooks, Browser &amp; Remote</span></div>
       <div class="card stat"><strong>8 <em>WCAG AA</em></strong><span data-en="Adaptive layouts &amp; designs in EN / ID" data-id="Tata letak &amp; desain adaptif EN / ID">Adaptive layouts &amp; designs in EN / ID</span></div>
-      <div class="card stat"><strong>100% <em>MIT</em></strong><span data-en="Free, open source &amp; local-first" data-id="Gratis, open source &amp; local-first">Free, open source &amp; local-first</span></div>
+      <div class="card stat"><strong>100% <em>MIT</em></strong><span data-en="Free, open source &amp; zero telemetry" data-id="Gratis, open source &amp; tanpa telemetri">Free, open source &amp; zero telemetry</span></div>
     </div>
   </div>
 </div>
 
 <section class="wn-sec" id="whatsnew">
   <div class="wrap">
-    <span class="kicker" data-en="Release Notes · v3.1.0" data-id="Catatan Rilis · v3.1.0">Release Notes · v3.1.0</span>
-    <h2 data-en="What's new in v3.1.0" data-id="Apa yang baru di v3.1.0">What's new in v3.1.0</h2>
+    <span class="kicker" data-en="Major Release · v4.0.0" data-id="Rilis Mayor · v4.0.0">Major Release · v4.0.0</span>
+    <h2 data-en="What's new in v4.0.0" data-id="Apa yang baru di v4.0.0">What's new in v4.0.0</h2>
     <div class="wn-head">
-      <p class="sub" data-en="A comprehensive feature-adjustment, security-hardening, and bug-fix release — wiring every v3 pillar end-to-end and refining stability across macOS, Windows, and Linux." data-id="Pembaruan menyeluruh untuk penyesuaian fitur, penguatan keamanan, dan perbaikan bug — menyambungkan seluruh pilar v3 secara penuh serta menyempurnakan stabilitas dan UI/UX di macOS, Windows, dan Linux.">A comprehensive feature-adjustment, security-hardening, and bug-fix release — wiring every v3 pillar end-to-end and refining stability across macOS, Windows, and Linux.</p>
+      <p class="sub" data-en="A major leap in speed, minimalist editor-first ergonomics, deep sandbox/database security hardening, and strict runtime reliability across macOS, Windows, and Linux." data-id="Lompatan besar pada kecepatan, ergonomi minimalis berfokus editor kode, penguatan keamanan sandbox/database, serta keandalan runtime di macOS, Windows, dan Linux.">A major leap in speed, minimalist editor-first ergonomics, deep sandbox/database security hardening, and strict runtime reliability across macOS, Windows, and Linux.</p>
       <div class="wn-badges">
-        <span class="wn-badge"><i></i><span data-en="207 fixes verified" data-id="207 perbaikan terverifikasi">207 fixes verified</span></span>
-        <span class="wn-badge"><span data-en="662 tests passing" data-id="662 test lulus">662 tests passing</span></span>
+        <span class="wn-badge"><i></i><span data-en="Editor-First v4.0" data-id="Fokus Editor v4.0">Editor-First v4.0</span></span>
+        <span class="wn-badge"><span data-en="Strict CSP · Zero Telemetry" data-id="CSP Ketat · Tanpa Telemetri">Strict CSP · Zero Telemetry</span></span>
       </div>
     </div>
     <div class="wn-grid reveal" id="wnGrid"></div>
@@ -590,9 +273,9 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 
 <section class="v3-sec" id="v3">
   <div class="wrap">
-    <span class="kicker" data-en="Core Architecture · v3" data-id="Arsitektur Inti · v3">Core Architecture · v3</span>
-    <h2 data-en="Six new pillars under the hood." data-id="Enam pilar baru di balik layar.">Six new pillars under the hood.</h2>
-    <p class="sub" data-en="Built hybrid local-first with optional cloud: fast SQLite FTS5 indexing, test-gated autonomous agents, true remote daemons, WebRTC Live Share, and sandboxed extensions." data-id="Dibangun hybrid local-first dengan opsi cloud: indeks SQLite FTS5 cepat, agen otonom ber-Test-Gate, daemon remote penuh, Live Share WebRTC, dan ekstensi ber-sandbox.">Built hybrid local-first with optional cloud: fast SQLite FTS5 indexing, test-gated autonomous agents, true remote daemons, WebRTC Live Share, and sandboxed extensions.</p>
+    <span class="kicker" data-en="Core Architecture · v4.0" data-id="Arsitektur Inti · v4.0">Core Architecture · v4.0</span>
+    <h2 data-en="Six pillars under the hood." data-id="Enam pilar di balik layar.">Six pillars under the hood.</h2>
+    <p class="sub" data-en="Built local-first with optional cloud: fast SQLite FTS5 indexing, unified diff review, sandboxed Open VSX extensions, true remote daemons, WebRTC Live Share, and modular AI agents." data-id="Dibangun local-first dengan opsi cloud: indeks SQLite FTS5 cepat, review diff terpadu, ekstensi Open VSX ber-sandbox, daemon remote penuh, Live Share WebRTC, dan agen AI modular.">Built local-first with optional cloud: fast SQLite FTS5 indexing, unified diff review, sandboxed Open VSX extensions, true remote daemons, WebRTC Live Share, and modular AI agents.</p>
     <div class="chips" id="v3Filters" role="group" aria-label="Filter pillars"></div>
     <div class="pillars" id="v3Grid"></div>
   </div>
@@ -610,9 +293,13 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
         <div class="demo-head"><span class="dots"><i></i><i></i><i></i></span><span id="demoTitle">queries.sql</span></div>
         <div class="demo-body">
           <div class="demo-panel on" data-panel="db" role="tabpanel" id="panel-db" aria-labelledby="tab-db">
-            <div class="ask"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.4L21 11l-6.6 2.6L12 20l-2.4-6.4L3 11l6.6-2.6Z"/></svg><span id="askText">Show the top 3 customers by total spend</span></div>
             <pre class="code" id="sqlCode"></pre>
-            <div class="demo-actions"><button class="btn btn-sm btn-main" id="sqlRun" type="button" data-en="▶ Ask &amp; run" data-id="▶ Tanya &amp; jalankan">▶ Ask &amp; run</button><span class="pill dim" id="sqlMeta">PostgreSQL · shop</span></div>
+            <div class="demo-actions">
+              <button class="btn btn-sm btn-main" id="sqlRun" type="button" data-en="▶ Run query (⌘↵)" data-id="▶ Jalankan query (⌘↵)">▶ Run query (⌘↵)</button>
+              <button class="toggle" id="sqlAiHelp" type="button" aria-pressed="false" data-en="Optional: AI query helper" data-id="Opsional: bantu susun SQL (AI)">Optional: AI query helper</button>
+              <span class="pill dim" id="sqlMeta">PostgreSQL · shop · local</span>
+            </div>
+            <div class="ask" id="sqlAskBar" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.4L21 11l-6.6 2.6L12 20l-2.4-6.4L3 11l6.6-2.6Z"/></svg><span id="askText">Optional AI helper drafted a category revenue query — inspect it, then click Run query.</span></div>
             <div id="sqlRes"></div>
           </div>
           <div class="demo-panel" data-panel="api" role="tabpanel" id="panel-api" aria-labelledby="tab-api">
@@ -661,7 +348,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   </div>
 </section>
 
-<section id="designs" style="padding-top:20px">
+<section id="designs" class="sec-tight">
   <div class="wrap">
     <span class="kicker" data-en="Eight designs" data-id="Delapan desain">Eight designs</span>
     <h2 data-en="More than a theme." data-id="Lebih dari sekadar tema.">More than a theme.</h2>
@@ -676,13 +363,13 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     <span class="kicker" data-en="Feature status" data-id="Status fitur">Feature status</span>
     <h2 data-en="What's ready today, and what we're still building." data-id="Yang sudah tersedia, dan yang sedang kami kerjakan.">What's ready today, and what we're still building.</h2>
     <div class="honest reveal">
-      <div class="card"><h3><svg width="22" height="22" style="color:var(--ok)" aria-hidden="true"><use href="#i-check"/></svg><span data-en="Available now" data-id="Sudah tersedia">Available now</span></h3><ul id="aheadList"></ul></div>
-      <div class="card meh"><h3><svg width="22" height="22" style="color:var(--beak2)" aria-hidden="true"><use href="#i-dot"/></svg><span data-en="In progress" data-id="Sedang dikerjakan">In progress</span></h3><ul id="behindList"></ul></div>
+      <div class="card"><h3><svg width="22" height="22" class="ic-ok" aria-hidden="true"><use href="#i-check"/></svg><span data-en="Available now" data-id="Sudah tersedia">Available now</span></h3><ul id="aheadList"></ul></div>
+      <div class="card meh"><h3><svg width="22" height="22" class="ic-warn" aria-hidden="true"><use href="#i-dot"/></svg><span data-en="In progress" data-id="Sedang dikerjakan">In progress</span></h3><ul id="behindList"></ul></div>
     </div>
   </div>
 </section>
 
-<section id="founder" style="padding-top:16px">
+<section id="founder" class="sec-founder">
   <div class="wrap">
     <span class="kicker" data-en="About the Founder" data-id="Tentang Pengembang">About the Founder</span>
     <h2 data-en="Built in the open, from Indonesia." data-id="Dibangun terbuka, dari Indonesia.">Built in the open, from Indonesia.</h2>
@@ -695,9 +382,9 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
       </div>
       <div class="founder-body">
         <span class="sticker"><i></i><span data-en="Creator &amp; Founder" data-id="Pembuat &amp; Founder">Creator &amp; Founder</span></span>
-        <h3>Alexander <span style="font-weight:500;font-size:.62em;color:var(--ink2)">(Ahmad Zulfikri Alexander Disyin)</span></h3>
+        <h3>Alexander <span class="founder-fullname">(Ahmad Zulfikri Alexander Disyin)</span></h3>
         <p class="founder-role" data-en="Software Engineering Student (XII RPL) · Indie Builder · @Nozella-Alexiee" data-id="Siswa Rekayasa Perangkat Lunak (XII RPL) · Pengembang Independen · @Nozella-Alexiee">Software Engineering Student (XII RPL) · Indie Builder · @Nozella-Alexiee</p>
-        <p class="founder-story" data-en="Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where databases, APIs, Docker, notebooks, remote servers, and AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase." data-id="Alexel Studio lahir dari misi pribadi untuk menghadirkan editor kode desktop open-source yang ringan, tempat database, API, Docker, notebook, remote server, dan agen AI menyatu rapi dalam satu jendela — tanpa langganan, tanpa lock-in, dan kendali penuh tetap di tangan developer.">Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where databases, APIs, Docker, notebooks, remote servers, and AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase.</p>
+        <p class="founder-story" data-en="Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where terminals, language servers, databases, APIs, Docker, notebooks, remote servers, and optional AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase." data-id="Alexel Studio lahir dari misi pribadi untuk menghadirkan editor kode desktop open-source yang cepat dan ringan, tempat terminal, language server, database, API, Docker, notebook, remote server, dan agen AI opsional menyatu rapi dalam satu jendela — tanpa langganan, tanpa lock-in, dan kendali penuh tetap di tangan developer.">Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where terminals, language servers, databases, APIs, Docker, notebooks, remote servers, and optional AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase.</p>
         <div class="founder-facts">
           <span data-en="Open Source MIT" data-id="Open Source MIT">Open Source MIT</span>
           <span data-en="Local-First Philosophy" data-id="Filosofi Local-First">Local-First Philosophy</span>
@@ -714,7 +401,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
 <section id="download">
   <div class="wrap">
-    <span class="kicker" data-en="Download · v3.1.0" data-id="Unduh · v3.1.0">Download · v3.1.0</span>
+    <span class="kicker" data-en="Download · v4.0.0" data-id="Unduh · v4.0.0">Download · v4.0.0</span>
     <h2 data-en="Download for free." data-id="Unduh gratis.">Download for free.</h2>
     <p class="sub" id="dlSub">Choose your operating system below.</p>
     <div class="dl reveal">
@@ -723,7 +410,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
         <div class="files"><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-mac-arm64.dmg" data-file="Alexel-Studio-mac-arm64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Apple Silicon<span class="x">.dmg</span></a><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-mac-x64.dmg" data-file="Alexel-Studio-mac-x64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Intel<span class="x">.dmg</span></a></div>
       </div>
       <div class="card os" data-os="win"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda">Your system</span>
-        <h3>Windows</h3><p data-en="Windows 10 or 11" data-id="Windows 10 atau 11">Windows 10 or 11</p>
+        <h3>Windows</h3><p data-en="Windows 10 or 11" data-id="Windows 10 or 11">Windows 10 or 11</p>
         <div class="files"><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-win-x64.exe" data-file="Alexel-Studio-win-x64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · x64<span class="x">.exe</span></a><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-win-arm64.exe" data-file="Alexel-Studio-win-arm64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · ARM64<span class="x">.exe</span></a></div>
       </div>
       <div class="card os" data-os="linux"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda">Your system</span>
@@ -732,12 +419,12 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
         <div class="copy"><code>sudo apt install ./Alexel-Studio-linux-amd64.deb</code><button type="button" id="copyDeb" data-en="Copy" data-id="Salin">Copy</button></div>
       </div>
     </div>
-    <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-256 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-256.">Updates install from inside the app. Every release includes SHA-256 checksums.</span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="All releases →" data-id="Semua rilis →">All releases →</a></p>
+    <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-512 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-512.">Updates install from inside the app. Every release includes SHA-512 checksums.</span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="All releases →" data-id="Semua rilis →">All releases →</a></p>
     <p class="dl-note"><span data-en="macOS: if Gatekeeper blocks the app, run" data-id="macOS: jika Gatekeeper memblokir aplikasi, jalankan">macOS: if Gatekeeper blocks the app, run</span> <code>xattr -cr "/Applications/Alexel Studio.app"</code> <span data-en="or right-click → Open. Windows: SmartScreen → More info → Run anyway." data-id="atau klik kanan → Open. Windows: SmartScreen → More info → Run anyway.">or right-click → Open. Windows: SmartScreen → More info → Run anyway.</span></p>
   </div>
 </section>
 
-<section id="faq" style="padding-top:20px">
+<section id="faq" class="sec-tight">
   <div class="wrap">
     <span class="kicker">FAQ</span>
     <h2 data-en="Frequently asked questions" data-id="Pertanyaan yang sering diajukan">Frequently asked questions</h2>
@@ -745,10 +432,10 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   </div>
 </section>
 
-<section style="padding-top:0">
+<section class="sec-flush">
   <div class="wrap">
     <div class="card big-cta reveal">
-      <h2 data-en="Start building with v3.1.0 today." data-id="Mulai berkarya dengan v3.1.0 hari ini.">Start building with v3.1.0 today.</h2>
+      <h2 data-en="Start building with v4.0.0 today." data-id="Mulai berkarya dengan v4.0.0 hari ini.">Start building with v4.0.0 today.</h2>
       <div class="big-cta-btns">
         <a class="btn" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Download Alexel Studio" data-id="Unduh Alexel Studio">Download Alexel Studio</span></a>
         <a class="btn" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder" data-id="Tentang Founder">About Founder</span><svg width="15" height="15" aria-hidden="true"><use href="#i-ext"/></svg></a>
@@ -773,593 +460,6 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   </div>
 </footer>
 
-<script>
-(() => {
-  const REPO = "https://github.com/Nozella-Alexiee/alexel-studio";
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const $ = (s, r = document) => r.querySelector(s);
-  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  let lang = "en";
-  try { lang = localStorage.getItem("alexel.lang") || ""; } catch {}
-  if (lang !== "en" && lang !== "id") lang = (navigator.language || "").toLowerCase().startsWith("id") ? "id" : "en";
-  const T = (en, id) => (lang === "id" ? id : en);
-  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-  const wait = (ms) => new Promise((r) => setTimeout(r, reduce ? 0 : ms));
-
-  /* bahasa: data-en / data-id, plus bagian dinamis yang dirender ulang */
-  const rerender = [];
-  const SQUIG = '<svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path d="M2 8c10-6 18 4 28-1s18-5 28 0 18 4 28-1 10-3 12-2"/></svg>';
-  function applyLang() {
-    document.documentElement.lang = lang;
-    for (const el of $$("[data-en]")) el.textContent = el.dataset[lang] ?? el.dataset.en;
-    $("#h1").innerHTML = T(`The code editor that works <span class="squig">with${SQUIG}</span> you.`, `Editor kode yang bekerja <span class="squig">bersama${SQUIG}</span> Anda.`);
-    for (const b of $$(".lang button")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
-    rerender.forEach((f) => f());
-  }
-  $$(".lang button").forEach((b) => b.addEventListener("click", () => { lang = b.dataset.lang; try { localStorage.setItem("alexel.lang", lang); } catch {} applyLang(); }));
-
-  /* nav scroll + mobile drawer */
-  const nav = $("#nav"), menuBtn = $("#menuBtn"), mobDrawer = $("#mobDrawer");
-  addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 10), { passive: true });
-  const closeDrawer = () => { mobDrawer.classList.remove("open"); mobDrawer.setAttribute("aria-hidden", "true"); menuBtn.setAttribute("aria-expanded", "false"); };
-  menuBtn.addEventListener("click", () => {
-    const next = !mobDrawer.classList.contains("open");
-    mobDrawer.classList.toggle("open", next);
-    mobDrawer.setAttribute("aria-hidden", String(!next));
-    menuBtn.setAttribute("aria-expanded", String(next));
-  });
-  $$("a", mobDrawer).forEach((a) => a.addEventListener("click", closeDrawer));
-  addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
-  addEventListener("resize", () => { if (innerWidth > 1040 && mobDrawer.classList.contains("open")) closeDrawer(); });
-
-  /* scroll reveal */
-  const reveals = $$(".reveal");
-  if (reduce || !("IntersectionObserver" in window)) {
-    reveals.forEach((el) => el.classList.add("in"));
-  } else {
-    const io = new IntersectionObserver((entries) => {
-      for (const e of entries) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }
-    }, { threshold: 0.08, rootMargin: "0px 0px -30px 0px" });
-    reveals.forEach((el) => io.observe(el));
-  }
-
-  /* salju */
-  const cv = $("#snow"), cx = cv.getContext("2d");
-  let flakes = [], W = 0, H = 0, running = !reduce && !document.hidden;
-  const dpr = Math.min(2, devicePixelRatio || 1);
-  const size = () => { W = cv.width = document.documentElement.clientWidth * dpr; H = cv.height = innerHeight * dpr; };
-  size(); addEventListener("resize", size);
-  for (let i = 0; i < Math.min(70, Math.round(innerWidth / 18)); i++) flakes.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.6, s: 0.15 + Math.random() * 0.5, w: Math.random() * 6.28 });
-  function snow() {
-    if (!running) return;
-    cx.clearRect(0, 0, W, H);
-    for (const f of flakes) {
-      f.y += f.s / 600; f.w += 0.01;
-      if (f.y > 1.02) { if (f.tmp) { f.dead = 1; continue; } f.y = -0.02; f.x = Math.random(); }
-      cx.fillStyle = f.tmp ? f.c : "rgba(108,150,200,.35)";
-      cx.beginPath(); cx.arc((f.x + Math.sin(f.w) * 0.01) * W, f.y * H, f.r * dpr, 0, 6.28); cx.fill();
-      if (f.tmp) f.s += 0.06;
-    }
-    flakes = flakes.filter((f) => !f.dead);
-    requestAnimationFrame(snow);
-  }
-  document.addEventListener("visibilitychange", () => { const was = running; running = !reduce && !document.hidden; if (running && !was) snow(); });
-  if (running) snow();
-
-  /* Pure Minimalist Code Editor Floating Vector Motion Engine */
-  const hmArc = $("#hmArc"), hmArcLen = hmArc.getTotalLength();
-  const hmSignal = $("#hmSignal"), hmHalo = $("#hmHalo"), hmCore = $("#hmCore");
-  const hmEdFile = $("#hmEdFile"), hmEdTab2 = $("#hmEdTab2"), hmEdStatus = $("#hmEdStatus"), hmEdPos = $("#hmEdPos"), hmLines = $("#hmLines"), hmCaret = $("#hmCaret"), hmActiveLn = $("#hmActiveLn");
-  const hmKeycap = $("#hmKeycap"), hmKeyLbl = $("#hmKeyLbl"), hmKeyRing = $("#hmKeyRing");
-  const hmRTitle = $("#hmRTitle"), hmRMeta = $("#hmRMeta");
-  const hmSBox = $("#hmSBox"), hmSDot = $("#hmSDot"), hmSCheck = $("#hmSCheck"), hmSHead = $("#hmSHead"), hmSSub = $("#hmSSub");
-  const hmFBtn = $("#hmFBtn"), hmFTxt = $("#hmFTxt");
-  const hmDots = [$("#hmDot0"), $("#hmDot1"), $("#hmDot2")];
-  const hmViews = { run: $("#hmViewRun"), lsp: $("#hmViewLsp"), git: $("#hmViewGit") };
-
-  const HM_MODES = [
-    {
-      file: "main.ts", tab2: "utils.ts", key: "⌘↵", view: "run", color: "#1f9d6b",
-      edStatus: ["TypeScript · LSP", "TypeScript · LSP"], pos: "Ln 4, Col 22",
-      rTitle: ["TERMINAL", "TERMINAL"], rMeta: "zsh",
-      badge: ["0 ERRORS", "0 ERROR"],
-      subIdle: ["Press ⌘↵ to run file", "Tekan ⌘↵ untuk jalankan"],
-      subDone: ["Built & running · 14 ms", "Berjalan mulus · 14 ms"],
-      footIdle: ["Local-First IDE", "IDE Local-First"],
-      footDone: ["Zero Telemetry", "Tanpa Telemetri"],
-      lines: [
-        [["#2f86c9", "import"], ["#13213d", " { serve } from './io'"]],
-        [["#2f86c9", "const"], ["#13213d", " app = createApp();"]],
-        [["#13213d", "app.get("], ["#1f9d6b", "'/health'"], ["#13213d", ", ok);"]],
-        [["#2f86c9", "serve"], ["#13213d", "(app, { port: "], ["#e0721a", "3000"], ["#13213d", " });"]],
-        [["#64748b", "// ready in 14 ms"]],
-      ],
-    },
-    {
-      file: "parser.rs", tab2: "ast.rs", key: "⌘S", view: "lsp", color: "#2f86c9",
-      edStatus: ["Rust · rust-analyzer", "Rust · rust-analyzer"], pos: "Ln 3, Col 19",
-      rTitle: ["PROBLEMS", "DIAGNOSTIK"], rMeta: "LSP",
-      badge: ["CLEAN", "BERSIH"],
-      subIdle: ["Press ⌘S to check", "Tekan ⌘S untuk periksa"],
-      subDone: ["0 errors · 0 warnings", "0 error · 0 peringatan"],
-      footIdle: ["Local-First IDE", "IDE Local-First"],
-      footDone: ["Instant AST Symbols", "Simbol AST Instan"],
-      lines: [
-        [["#2f86c9", "pub fn"], ["#13213d", " parse(src: &str) {"]],
-        [["#2f86c9", "  let"], ["#13213d", " ast = Tree::new(src);"]],
-        [["#2f86c9", "  if"], ["#13213d", " ast.is_valid() {"]],
-        [["#13213d", "    emit("], ["#1f9d6b", "\"ok\""], ["#13213d", ");"]],
-        [["#13213d", "  } }"]],
-      ],
-    },
-    {
-      file: "index.tsx", tab2: "theme.css", key: "⌘↵", view: "git", color: "#1f9d6b",
-      edStatus: ["Git · main", "Git · main"], pos: "Ln 4, Col 16",
-      rTitle: ["SOURCE CONTROL", "GIT COMMIT"], rMeta: "main",
-      badge: ["COMMITTED", "TERSIMPAN"],
-      subIdle: ["Press ⌘↵ to commit", "Tekan ⌘↵ untuk commit"],
-      subDone: ["1 file · working tree clean", "1 berkas · repo bersih"],
-      footIdle: ["Local-First IDE", "IDE Local-First"],
-      footDone: ["Built-in Diff & Git", "Diff & Git Bawaan"],
-      lines: [
-        [["#2f86c9", "export function"], ["#13213d", " App() {"]],
-        [["#2f86c9", "  const"], ["#13213d", " theme = useTheme();"]],
-        [["#2f86c9", "  return"], ["#13213d", " <Shell mode={theme}>"]],
-        [["#1f9d6b", "    <Editor autofocus />"]],
-        [["#13213d", "  </Shell>; }"]],
-      ],
-    },
-  ];
-
-  const HM_DUR = 6800;
-  let hmElapsed = 0, hmLast = 0, hmMode = 0, hmPressed = false, hmArrived = false;
-
-  function renderHmTexts() {
-    const m = HM_MODES[hmMode];
-    hmEdStatus.textContent = T(...m.edStatus);
-    hmRTitle.textContent = T(...m.rTitle);
-    if (hmArrived || reduce) {
-      hmSHead.textContent = T(...m.badge);
-      hmSSub.textContent = T(...m.subDone);
-      hmFTxt.textContent = T(...m.footDone);
-    } else {
-      hmSHead.textContent = T("READY", "SIAGA");
-      hmSSub.textContent = T(...m.subIdle);
-      hmFTxt.textContent = T(...m.footIdle);
-    }
-  }
-  rerender.push(renderHmTexts);
-
-  function setHmArrived(m) {
-    hmArrived = true;
-    hmViews[m.view].classList.add("on");
-    hmSBox.setAttribute("fill", "#ecfdf5");
-    hmSBox.setAttribute("stroke", "#1f9d6b");
-    hmSDot.setAttribute("fill", "#1f9d6b");
-    hmSCheck.classList.add("on");
-    hmSHead.setAttribute("fill", "#15803d");
-    hmFBtn.setAttribute("fill", "#13213d");
-    hmFTxt.setAttribute("fill", "#ffffff");
-    renderHmTexts();
-  }
-
-  function resetHmCycle() {
-    const m = HM_MODES[hmMode];
-    hmDots.forEach((d, i) => d.setAttribute("aria-current", String(i === hmMode)));
-    hmEdFile.textContent = m.file;
-    hmEdTab2.textContent = m.tab2;
-    hmEdPos.textContent = m.pos;
-    hmKeyLbl.textContent = m.key;
-    hmRMeta.textContent = m.rMeta;
-    hmHalo.setAttribute("fill", m.color);
-    hmCore.setAttribute("fill", m.color);
-    hmLines.innerHTML = m.lines.map((parts, idx) => {
-      const y = 113 + idx * 19;
-      const tspans = parts.map(([fill, text]) => `<tspan fill="${fill}">${esc(text)}</tspan>`).join("");
-      return `<text class="hm-cln hm-mono" x="112" y="${y}" font-size="8.9" font-weight="600">${tspans}</text>`;
-    }).join("");
-    hmCaret.setAttribute("x", "112");
-    hmCaret.setAttribute("y", "103");
-    hmActiveLn.setAttribute("y", "101");
-    Object.values(hmViews).forEach((v) => v.classList.remove("on"));
-    hmSBox.setAttribute("fill", "#f1f5f9");
-    hmSBox.setAttribute("stroke", "#cbd5e1");
-    hmSDot.setAttribute("fill", "#cbd5e1");
-    hmSCheck.classList.remove("on");
-    hmSHead.setAttribute("fill", "#64748b");
-    hmFBtn.setAttribute("fill", "#ffffff");
-    hmFTxt.setAttribute("fill", "#13213d");
-    hmKeycap.setAttribute("class", "hm-keycap");
-    hmKeyRing.classList.remove("pop");
-    hmSignal.setAttribute("opacity", "0");
-    hmPressed = false;
-    hmArrived = false;
-    renderHmTexts();
-    if (reduce) {
-      $$("#hmLines .hm-cln").forEach((el) => el.classList.add("on"));
-      setHmArrived(m);
-    }
-  }
-
-  hmDots.forEach((d, i) => d.addEventListener("click", () => {
-    hmMode = i;
-    hmElapsed = 0;
-    resetHmCycle();
-  }));
-
-  function tickHm(ts) {
-    if (!hmLast) hmLast = ts;
-    const dt = Math.min(80, ts - hmLast);
-    hmLast = ts;
-    if (!document.hidden && !reduce) {
-      hmElapsed += dt;
-      if (hmElapsed >= HM_DUR) {
-        hmElapsed %= HM_DUR;
-        hmMode = (hmMode + 1) % HM_MODES.length;
-        resetHmCycle();
-      }
-      const m = HM_MODES[hmMode];
-      const lineEls = $$("#hmLines .hm-cln");
-      let activeIdx = 0;
-      lineEls.forEach((el, i) => {
-        if (hmElapsed >= 180 + i * 240) {
-          el.classList.add("on");
-          activeIdx = i;
-        }
-      });
-      hmActiveLn.setAttribute("y", String(101 + activeIdx * 19));
-      hmCaret.setAttribute("y", String(103 + activeIdx * 19));
-      const curLineText = m.lines[activeIdx]?.map((p) => p[1]).join("") || "";
-      hmCaret.setAttribute("x", String(Math.min(254, 114 + curLineText.length * 5.2)));
-      hmCaret.setAttribute("opacity", Math.floor(hmElapsed / 420) % 2 === 0 ? "1" : "0.15");
-
-      if (hmElapsed < 1750) {
-        hmKeycap.setAttribute("class", hmElapsed > 1250 ? "hm-keycap hover" : "hm-keycap");
-      } else if (hmElapsed < 2450) {
-        hmKeycap.setAttribute("class", hmElapsed < 2180 ? "hm-keycap press" : "hm-keycap");
-        if (!hmPressed && hmElapsed >= 1840) {
-          hmPressed = true;
-          hmKeyRing.classList.remove("pop");
-          void hmKeyRing.getBoundingClientRect();
-          hmKeyRing.classList.add("pop");
-        }
-      } else if (hmElapsed < 3750) {
-        hmKeycap.setAttribute("class", "hm-keycap");
-        const p = Math.min(1, Math.max(0, (hmElapsed - 2450) / 1150));
-        const ease = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-        const pt = hmArc.getPointAtLength(ease * hmArcLen);
-        hmSignal.setAttribute("transform", `translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`);
-        hmSignal.setAttribute("opacity", p > .96 ? "0" : "1");
-      } else {
-        hmSignal.setAttribute("opacity", "0");
-        if (!hmArrived) setHmArrived(m);
-      }
-    }
-    requestAnimationFrame(tickHm);
-  }
-
-  resetHmCycle();
-  if (!reduce) requestAnimationFrame(tickHm);
-
-  /* Apa yang baru di v3.1.0 */
-  const WHATS_NEW = [
-    {
-      bg: "#fff1de",
-      icon: '<path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/>',
-      kind: ["Feature Refinements", "Penyesuaian Fitur"],
-      title: ["Full v3 UI Wiring & Workflow Polish", "Penyambungan Penuh Fitur & Alur Kerja"],
-      items: [
-        ["Orchestrator v2 is now wired into Agent Arena & Command Palette with isolated Git Worktree runs and Test-Gate merge checks.", "Orchestrator v2 kini terhubung langsung di Agent Arena & Command Palette dengan Git Worktree terisolasi dan verifikasi Test-Gate."],
-        ["Remote Server v4 controls (SSH, WSL, Docker, remote LSP & file watcher) and Full MCP Resources/Prompts/Built-in status live in the UI.", "Kontrol Remote Server v4 (SSH, WSL, Docker, remote LSP & file watcher) serta MCP Resources, Prompts, dan status MCP bawaan aktif di UI."],
-        ["Live Share CRDT document sync, shared terminal streams, cursor presence, and VS Code Phase 5 ExtHost RPCs wired end-to-end.", "Sinkronisasi dokumen CRDT Live Share, terminal bersama, kehadiran kursor, dan paritas RPC ExtHost Phase 5 tersambung penuh."],
-      ],
-      tags: ["Orchestrator v2", "Remote v4", "Full MCP", "Live Share"],
-    },
-    {
-      bg: "#ffe8ec",
-      icon: '<path d="M12 3 4 7v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7l-8-4Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/>',
-      kind: ["Security Hardening", "Penguatan Keamanan"],
-      title: ["Tighter Sandboxing & Workspace Trust", "Sandbox & Workspace Trust Lebih Ketat"],
-      items: [
-        ["Closed 8 Extension Host Node sandbox escape vectors, enforced disk-backed capabilities, and isolated GitHub keychain auth per extension.", "Menutup 8 celah escape sandbox Node di Extension Host, menegakkan kapabilitas berbasis disk, dan mengisolasi token GitHub per ekstensi."],
-        ["Hardened BYOK auto-mode command policy, symlink-aware sensitive-file guards (.env, keys), and SSRF redirect blocking.", "Memperketat kebijakan perintah mode auto BYOK, pelindung file sensitif berbasis realpath/symlink (.env, kunci), dan blokir redirect SSRF."],
-        ["Unified Workspace Trust enforcement across Git, Worktree, HTTP client, Jupyter, LSP/DAP, and Project Rules, plus CSV formula protection.", "Menyeragamkan gerbang Workspace Trust pada Git, Worktree, HTTP client, Jupyter, LSP/DAP, dan Project Rules, ditambah proteksi formula CSV."],
-      ],
-      tags: ["Node Sandbox", "Workspace Trust", "SSRF Guard", "Ed25519"],
-    },
-    {
-      bg: "#e2f7ee",
-      icon: '<path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M20 4v4.5h-4.5M4 20v-4.5h4.5"/>',
-      kind: ["Bug Fixes & Stability", "Perbaikan Bug & Stabilitas"],
-      title: ["Data Safety, Concurrency & Crash Fixes", "Keamanan Data, Konkurensi & Anti-Crash"],
-      items: [
-        ["Added SQLite busy_timeout & serialized embeddings, transactional DB row edits with multi-row rollback, and Live Share WebSocket crash guards.", "Menambahkan SQLite busy_timeout & serialisasi embedding, edit baris DB transaksional dengan rollback, serta proteksi crash WebSocket Live Share."],
-        ["Eliminated editor save/rename races, window-close modal deadlocks, EnvTab/Notebook draft loss on unmount, and BYOK /compact IPC failures.", "Menghapus race save/rename editor, deadlock tutup jendela, hilangnya draft EnvTab/Notebook saat pindah tab, dan memperbaiki /compact BYOK."],
-        ["Fixed Windows PowerShell env quoting, Git interactive rebase HEAD~5/reword conflicts, atomic extension installs, and multi-window process cleanup.", "Memperbaiki quoting env PowerShell Windows, interactive rebase HEAD~5/konflik reword, instalasi ekstensi atomik, dan pembersihan proses antar jendela."],
-      ],
-      tags: ["Zero Data Loss", "Concurrency", "Windows & macOS"],
-    },
-    {
-      bg: "#dff1ff",
-      icon: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M9 4v14M15 4v14M3 10h18"/>',
-      kind: ["UI/UX & Accessibility", "UI/UX & Aksesibilitas"],
-      title: ["Responsive Layouts, Contrast & i18n Polish", "Layout Responsif, Kontras & Poles i18n"],
-      items: [
-        ["Pure responsive layout fitting keeps desktop sidebar/AI state intact after resizing, auto-hides minimap in narrow split panes, and fixes ZenShell controls.", "Perhitungan layout responsif murni menjaga state sidebar/AI tetap utuh setelah resize, menyembunyikan minimap di split sempit, dan melengkapi kontrol ZenShell."],
-        ["Upgraded modal focus traps & Escape handling across Security Center, Live Share, Command Palette, and dialogs, plus WCAG AA contrast fixes across all 8 designs.", "Memperkuat focus trap & tombol Escape di seluruh modal (Security Center, Live Share, Command Palette, dialog) serta memperbaiki kontras WCAG AA di 8 desain."],
-        ["Completed EN/ID i18n parity, deduplicated Command Palette prefixes, moved browser preview banner inline, and enabled Extensions preview browsing.", "Menyelesaikan paritas bahasa EN/ID, merapikan prefiks ganda Command Palette, memindahkan banner pratinjau ke StatusBar, dan membuka katalog pratinjau Ekstensi."],
-      ],
-      tags: ["Responsive", "WCAG AA", "Focus Trap", "EN / ID"],
-    },
-  ];
-  function renderWhatsNew() {
-    $("#wnGrid").innerHTML = WHATS_NEW.map((w) => `<article class="card wn-card"><div class="wn-top"><span class="wn-ic" style="background:${w.bg}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${w.icon}</svg></span><div><div class="wn-kind">${T(...w.kind)}</div><h3>${T(...w.title)}</h3></div></div><ul class="wn-list">${w.items.map((it) => `<li><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span>${T(...it)}</span></li>`).join("")}</ul><div class="tags">${w.tags.map((t) => `<span class="tag">${t}</span>`).join("")}</div></article>`).join("");
-  }
-  rerender.push(renderWhatsNew);
-
-  /* 6 Pilar v3.0.0 */
-  const V3_CATS = [
-    ["all", ["All 6 Pillars", "Semua 6 Pilar"]],
-    ["ai", ["AI & Codebase", "AI & Codebase"]],
-    ["remote", ["Remote & Live Share", "Remote & Live Share"]],
-    ["core", ["Security & Core", "Keamanan & Core"]],
-  ];
-  const PILLARS = [
-    {
-      cat: "ai", phase: "Phase 2", bg: "#dff1ff",
-      icon: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/>',
-      en: ["Worker-Isolated AST & Hybrid Search", "Persistent SQLite FTS5 + AST symbol call-graph running in an isolated worker, with local Ollama/ONNX or BYOK embeddings, Cmd+T Workspace Symbols, and Call Hierarchy."],
-      id: ["AST Worker & Hybrid Codebase Intelligence", "SQLite FTS5 persisten + call-graph AST di proses worker terisolasi, Hybrid Embeddings lokal (Ollama/ONNX) atau BYOK, Cmd+T Simbol Workspace, dan Call Hierarchy."],
-      tags: ["SQLite FTS5", "Ollama / ONNX", "Cmd+T"],
-    },
-    {
-      cat: "ai", phase: "Phase 3", bg: "#fff1de",
-      icon: '<path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/>',
-      en: ["Orchestrator v2, Test-Gate & Full MCP", "Run autonomous agents in isolated Git Worktrees with automatic Test-Gate (Vitest, Jest, Pytest, Go, Cargo) before merge, plus full MCP tools, resources, prompts & built-in IDE MCP server."],
-      id: ["Orchestrator v2, Test-Gate & MCP Penuh", "Jalankan agen otonom di Git Worktree terisolasi dengan Test-Gate otomatis (Vitest, Jest, Pytest, Go, Cargo) sebelum merge, plus MCP tools/resources/prompts & server MCP IDE bawaan."],
-      tags: ["Git Worktree", "Test-Gate", "IDE MCP"],
-    },
-    {
-      cat: "remote", phase: "Phase 4", bg: "#e2f7ee",
-      icon: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9l3 2.5L7 14m5 0h5"/>',
-      en: ["True Remote Server Architecture v4", "Multiplexed remote daemon deployed over SSH, WSL, or Docker containers — running remote LSP, DAP, Extension Host, file watcher, and AI agents natively on the target host."],
-      id: ["Arsitektur Remote Server v4 Penuh", "Daemon remote termultipleks lewat SSH, WSL, atau container Docker — menjalankan LSP, DAP, Extension Host, file watcher, dan agen AI secara native di host tujuan."],
-      tags: ["SSH / WSL", "Docker", "Remote LSP"],
-    },
-    {
-      cat: "remote", phase: "Phase 6", bg: "#f3e8ff",
-      icon: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0m-2 0a5 5 0 0 1 10 0"/>',
-      en: ["Real-Time CRDT Live Share (WebRTC P2P)", "Collaborate in real time with multi-cursor presence, follow-mode, shared read/write terminals, and collaborative AI diff voting over direct WebRTC P2P or self-hosted relay."],
-      id: ["Live Share CRDT Real-Time (WebRTC P2P)", "Kolaborasi langsung dengan multi-kursor, mode ikuti (follow-mode), terminal baca/tulis bersama, dan voting diff AI kolaboratif lewat WebRTC P2P atau relay self-host."],
-      tags: ["CRDT", "WebRTC P2P", "Follow-Mode"],
-    },
-    {
-      cat: "core", phase: "Phase 5", bg: "#ffe8ec",
-      icon: '<path d="M12 3 4 7v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7l-8-4Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/>',
-      en: ["VS Code ExtHost Parity & Node Sandboxing", "Expanded vscode.authentication (OS Keychain + GitHub), scm, comments, debug providers & semantic tokens — backed by per-extension Node module capability sandboxing."],
-      id: ["Paritas ExtHost VS Code & Sandboxing Node", "Dukungan vscode.authentication (Keychain OS + GitHub), scm, comments, debug provider & semantic tokens — diamankan sandboxing kapabilitas modul Node per ekstensi."],
-      tags: ["Open VSX", "Capability Sandbox", "Keychain"],
-    },
-    {
-      cat: "core", phase: "Phase 1", bg: "#e8f2ff",
-      icon: '<path d="M9 5H5v14h4M15 5h4v14h-4M12 4v16"/>',
-      en: ["Unified Diff Review & Security Center", "Syntax-highlighted Side-by-Side and Unified @codemirror/merge diffs across Review Mode, Agent Arena, and GitHub PR Review, plus Ed25519 signed updates & Electron Fuses."],
-      id: ["Review Diff Terpadu & Pusat Keamanan", "Diff Side-by-Side & Unified @codemirror/merge di Review Mode, Agent Arena, dan GitHub PR Review, dilengkapi pembaruan bertanda tangan Ed25519 & Electron Fuses."],
-      tags: ["Side-by-Side Diff", "PR Review", "Electron Fuses"],
-    },
-  ];
-  let v3Cat = "all";
-  function renderV3() {
-    const f = $("#v3Filters"); f.innerHTML = "";
-    V3_CATS.forEach(([id, label]) => {
-      const b = document.createElement("button"); b.type = "button"; b.className = "chip";
-      b.textContent = T(...label); b.setAttribute("aria-pressed", String(v3Cat === id));
-      b.addEventListener("click", () => { v3Cat = id; renderV3(); });
-      f.append(b);
-    });
-    const list = v3Cat === "all" ? PILLARS : PILLARS.filter((p) => p.cat === v3Cat);
-    $("#v3Grid").innerHTML = list.map((p) => {
-      const [title, desc] = lang === "id" ? p.id : p.en;
-      return `<article class="card pillar"><div class="pillar-top"><span class="pillar-ic" style="background:${p.bg}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg></span><div><div class="pillar-phase">${p.phase}</div><h3>${title}</h3></div></div><p>${desc}</p><div class="tags">${p.tags.map((t) => `<span class="tag">${t}</span>`).join("")}</div></article>`;
-    }).join("");
-  }
-  rerender.push(renderV3);
-
-  /* demo alat */
-  const TOOLS = [
-    { id: "db", title: "queries.sql", icon: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', en: ["Database", "PostgreSQL, MySQL, SQLite, MongoDB, and Redis, with Ask Your Data."], idn: ["Database", "PostgreSQL, MySQL, SQLite, MongoDB, dan Redis, termasuk fitur Tanya Data."] },
-    { id: "api", title: "api.http", icon: '<path d="M4 12h14m-5-5 5 5-5 5"/>', en: ["HTTP client", ".http files, environments, secrets, cURL import."], idn: ["Klien HTTP", "Berkas .http, environment, rahasia terenkripsi, dan impor cURL."] },
-    { id: "docker", title: "Docker", icon: '<path d="M3 13h18l-1 3a7 7 0 0 1-7 5H9a6 6 0 0 1-6-6v-2ZM6 9h3v3H6zm4 0h3v3h-3zm4 0h3v3h-3zm-4-4h3v3h-3z"/>', en: ["Docker & .env", "Containers, compose, logs, and a safe .env editor."], idn: ["Docker & .env", "Container, compose, log, serta editor .env yang aman."] },
-    { id: "nb", title: "analysis.ipynb", icon: '<path d="M5 4h11l3 3v13H5zM9 16v-3m3 3V10m3 6v-5"/>', en: ["Notebooks", "Jupyter notebooks with a local kernel."], idn: ["Notebook", "Notebook Jupyter dengan kernel lokal."] },
-    { id: "browser", title: "localhost:5173", icon: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>', en: ["Browser tab", "Preview your dev server at any device size, with DevTools."], idn: ["Tab browser", "Pratinjau dev server, ukuran perangkat, dan DevTools."] },
-    { id: "ssh", title: "ssh deploy@kedai", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>', en: ["Remote v4", "SSH, WSL & Docker daemon with remote LSP, DAP & terminal."], idn: ["Remote v4", "Daemon SSH, WSL & Docker dengan remote LSP, DAP & terminal."] },
-  ];
-  const list = $("#toolList");
-  TOOLS.forEach((t, i) => {
-    const b = document.createElement("button"); b.type = "button"; b.className = "tool-btn"; b.id = `tab-${t.id}`; b.setAttribute("role", "tab"); b.setAttribute("aria-controls", t.id === "docker" ? "dockerPanel" : `panel-${t.id}`); b.setAttribute("aria-selected", String(i === 0));
-    b.innerHTML = `<span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t.icon}</svg></span><span><b></b><small></small></span>`;
-    b.addEventListener("click", () => { $$(".tool-btn").forEach((x) => x.setAttribute("aria-selected", String(x === b))); $$(".demo-panel").forEach((p) => p.classList.toggle("on", p.dataset.panel === t.id)); $("#demoTitle").textContent = t.title; });
-    list.append(b);
-  });
-  $("#demoTitle").textContent = TOOLS[0].title;
-  rerender.push(() => $$(".tool-btn").forEach((b, i) => { const [n, d] = TOOLS[i][lang === "id" ? "idn" : "en"]; $("b", b).textContent = n; $("small", b).textContent = d; }));
-
-  // database
-  const SQL = `<span class="k">SELECT</span> c.name, <span class="f">SUM</span>(oi.qty * p.price) <span class="k">AS</span> total
-<span class="k">FROM</span> customers c
-<span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id
-<span class="k">JOIN</span> order_items oi <span class="k">ON</span> oi.order_id = o.id
-<span class="k">JOIN</span> products p <span class="k">ON</span> p.id = oi.product_id
-<span class="k">GROUP BY</span> c.name <span class="k">ORDER BY</span> total <span class="k">DESC LIMIT</span> <span class="n">3</span>;`;
-  let busy = false;
-  async function typeInto(el, text, speed) { el.textContent = ""; if (reduce) { el.textContent = text; return; } for (let i = 1; i <= text.length; i++) { el.textContent = text.slice(0, i); await new Promise((r) => setTimeout(r, speed)); } }
-  const askQ = () => T("Show the top 3 customers by total spend", "Tampilkan 3 pelanggan dengan total belanja tertinggi");
-  const sqlIdle = () => { $("#askText").textContent = askQ(); if (!$("#sqlRes").innerHTML) $("#sqlCode").innerHTML = `<span class="c">-- ${T("press the button below: the AI writes the query, then runs it", "tekan tombol di bawah: AI menyusun query, lalu menjalankannya")}</span>`; };
-  rerender.push(sqlIdle);
-  $("#sqlRun").addEventListener("click", async () => {
-    if (busy) return; busy = true;
-    $("#sqlRes").innerHTML = ""; $("#sqlMeta").textContent = T("AI is writing the query…", "AI sedang menyusun query…");
-    await typeInto($("#askText"), askQ(), 26);
-    await typeInto($("#sqlCode"), SQL.replace(/<[^>]+>/g, ""), 7);
-    $("#sqlCode").innerHTML = SQL;
-    $("#sqlMeta").textContent = `3 ${T("rows", "baris")} · 18 ms`;
-    const rows = [["Nozi Pinguin", "103,000"], ["Pingu", "64,000"], ["Kawan Es", "50,000"]];
-    $("#sqlRes").innerHTML = `<table class="res"><tr><th>name</th><th>total</th></tr>${rows.map((r, i) => `<tr style="animation-delay:${i * 90}ms"><td>${r[0]}</td><td class="num">${r[1]}</td></tr>`).join("")}</table>`;
-    busy = false;
-  });
-
-  // API
-  const apiIdle = () => { if (!$("#apiRes").dataset.done) $("#apiRes").innerHTML = `<span class="c">// ${T("the response will appear here", "respons akan tampil di sini")}</span>`; };
-  rerender.push(apiIdle);
-  $("#apiSend").addEventListener("click", async () => {
-    const out = $("#apiRes"); out.dataset.done = "1";
-    out.innerHTML = '<span class="c">POST /login …</span>';
-    await wait(450);
-    out.innerHTML = `<span class="pill ok">200 OK</span>  <span class="c">12 ms · ${T("token saved as {{login…}}", "token tersimpan sebagai {{login…}}")}</span>\n<span class="c">GET /users …</span>`;
-    await wait(550);
-    out.innerHTML = '<span class="pill ok">200 OK</span>  <span class="c">9 ms · 77 B</span>\n[\n  { <span class="s">"id"</span>: <span class="n">1</span>, <span class="s">"name"</span>: <span class="s">"Nozi"</span>, <span class="s">"role"</span>: <span class="s">"admin"</span> },\n  { <span class="s">"id"</span>: <span class="n">2</span>, <span class="s">"name"</span>: <span class="s">"Pingu"</span>, <span class="s">"role"</span>: <span class="s">"user"</span> }\n]';
-  });
-
-  // Docker
-  const CTS = [{ n: "db", img: "postgres:16-alpine", port: "5432→5432", up: true, db: 1 }, { n: "cache", img: "redis:7-alpine", port: "6379→6379", up: true, db: 1 }, { n: "web", img: "kedai-kopi:dev", port: "3000→3000", up: false }];
-  let dlog = "";
-  function renderDocker() {
-    $("#dockerPanel").innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><span class="pill dim">docker-compose.yml</span><span style="color:#8da2c6;font-size:13px">kedai-kopi</span></div>` +
-      CTS.map((c, i) => `<div class="ct ${c.up ? "up" : ""}"><span class="d"></span><span><b>${c.n}</b><small>${c.img}</small></span><span class="port">${c.port}</span><span style="display:flex;gap:6px">${c.db && c.up ? `<button class="toggle" type="button" data-db="${i}">${T("Open in Database", "Buka di Database")}</button>` : ""}<button class="toggle" type="button" data-i="${i}">${c.up ? T("Stop", "Hentikan") : T("Start", "Jalankan")}</button></span></div>`).join("") +
-      `<div class="logline">${dlog}</div>`;
-    $$("[data-i]", $("#dockerPanel")).forEach((b) => b.addEventListener("click", () => { const c = CTS[+b.dataset.i]; c.up = !c.up; dlog = `$ docker ${c.up ? "start" : "stop"} ${c.n}  ✓`; renderDocker(); }));
-    $$("[data-db]", $("#dockerPanel")).forEach((b) => b.addEventListener("click", () => { dlog = T(`✓ ${CTS[+b.dataset.db].n} added to Database. The password is read from the container and stored encrypted.`, `✓ ${CTS[+b.dataset.db].n} ditambahkan ke Database. Password diambil dari container dan disimpan terenkripsi.`); renderDocker(); }));
-  }
-  rerender.push(renderDocker);
-
-  // notebook
-  const chart = $("#chart"), SALES = [["Mon", 12], ["Tue", 19], ["Wed", 9], ["Thu", 24], ["Fri", 31]];
-  chart.innerHTML = SALES.map(([d]) => `<div><span>${d}</span></div>`).join("");
-  let runs = 0;
-  $("#nbRun").addEventListener("click", async () => {
-    $("#nbCount").textContent = "[*]"; $$("div", chart).forEach((b) => (b.style.height = "0"));
-    await wait(500);
-    $("#nbCount").textContent = `[${++runs}]`;
-    $$("div", chart).forEach((b, i) => setTimeout(() => (b.style.height = (SALES[i][1] / 31) * 100 + "%"), reduce ? 0 : i * 80));
-  });
-
-  // browser
-  [["Responsive", "100%"], ["iPhone 15", "190px"], ["iPad", "380px"]].forEach(([n, w], i) => {
-    const b = document.createElement("button"); b.type = "button"; b.className = "toggle"; b.textContent = n; b.setAttribute("aria-pressed", String(i === 0));
-    b.addEventListener("click", () => { $("#frame").style.width = w; $$("#devices .toggle").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
-    $("#devices").append(b);
-  });
-
-  // ssh / remote v4
-  const term = $("#term");
-  const termIdle = () => { if (!term.dataset.done) term.innerHTML = `<span class="c"># ${T("multiplexed remote daemon over SSH, WSL, or Docker", "daemon remote termultipleks lewat SSH, WSL, atau Docker")}</span>`; };
-  rerender.push(termIdle);
-  $("#sshGo").addEventListener("click", async () => {
-    if (term.dataset.busy) return; term.dataset.busy = "1"; term.dataset.done = "1"; term.innerHTML = "";
-    const STEPS = [["p", "$ "], ["", "ssh deploy@kedai.example\n", 1], ["h", "✓ remote daemon v4 ready · Linux · remote LSP + watcher active\n"], ["p", "$ "], ["", "ls app/\n", 1], ["", "main.py  requirements.txt  static/  templates/\n"], ["h", T("✓ main.py opened with remote Pyright LSP & live diagnostics.\n", "✓ main.py terbuka dengan remote Pyright LSP & diagnostik live.\n")]];
-    for (const [k, t, typed] of STEPS) {
-      const s = document.createElement("span"); if (k) s.className = k; term.append(s);
-      if (!typed || reduce) { s.textContent = t; await wait(250); continue; }
-      for (const ch of t) { s.textContent += ch; await wait(22); }
-    }
-    delete term.dataset.busy;
-  });
-
-  /* screenshot + preload */
-  const imgCache = new Map();
-  function preload(src) { if (imgCache.has(src)) return imgCache.get(src); const i = new Image(); i.src = src; imgCache.set(src, i); return i; }
-  function swap(img, src) {
-    if (img.getAttribute("src") === src) return;
-    const n = preload(src);
-    if (n.complete && n.naturalWidth) { img.src = src; img.classList.remove("swap"); return; }
-    img.classList.add("swap");
-    n.onload = () => { img.src = src; img.classList.remove("swap"); };
-  }
-  const SHOTS = [
-    { img: "img/db.jpg", en: ["Database", "A .sql file run with Mod+Enter against PostgreSQL; results in the bottom panel."], id: ["Database", "Query dari berkas .sql dijalankan ke PostgreSQL dengan Mod+Enter; hasilnya tampil di panel bawah."] },
-    { img: "img/er.jpg", en: ["ER diagram", "Generated from the actual foreign keys and exportable as SVG."], id: ["Diagram ER", "Dibuat dari foreign key yang sebenarnya dan dapat diekspor sebagai SVG."] },
-    { img: "img/api.jpg", en: ["HTTP client", "Send right from an .http file; the response opens on the side."], id: ["Klien HTTP", "Request dikirim langsung dari berkas .http; respons terbuka di sisi kanan."] },
-    { img: "img/nb.jpg", en: ["Notebook", "Python kernel, outputs, plots, and errors — saved as a normal .ipynb."], id: ["Notebook", "Kernel Python, output, grafik, dan pesan error — tersimpan dalam format .ipynb standar."] },
-  ];
-  let shot = 0;
-  function renderShots() {
-    const tabs = $("#shotTabs"); tabs.innerHTML = "";
-    SHOTS.forEach((s, i) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = s[lang][0]; b.setAttribute("aria-pressed", String(i === shot)); b.addEventListener("click", () => { shot = i; swap($("#shotImg"), s.img); renderShots(); }); tabs.append(b); });
-    const [t, d] = SHOTS[shot][lang]; $("#shotTitle").textContent = t; $("#shotDesc").textContent = d; $("#shotImg").alt = `${t}: ${d}`;
-  }
-  rerender.push(renderShots);
-
-  /* desain */
-  const DESIGNS = [
-    ["antartika", "Antartika", "#6cc4ff", "#0b1220", ["Dark ice blue with the Nozi mascot and orange accents.", "Nuansa gelap biru es dengan maskot Nozi dan aksen oranye."]],
-    ["studio", "Studio", "#3794ff", "#1f1f1f", ["A classic IDE layout with the agent panel on the right.", "Tata letak IDE klasik dengan panel agen di sisi kanan."]],
-    ["studio-light", "Studio Light", "#4d9be6", "#ffffff", ["The same layout in a clean, light palette.", "Tata letak yang sama dengan palet terang yang bersih."]],
-    ["aurora", "Aurora Glass", "#7aa2f7", "#0e1016", ["A macOS-style translucent sidebar with the command palette in the title bar.", "Sidebar transparan bergaya macOS dengan palet perintah di title bar."]],
-    ["zen", "Zen Paper", "#e8916f", "#faf9f5", ["Warm tones, a single focused column, and an omnibar at the bottom.", "Nuansa hangat dengan satu kolom fokus dan omnibar di bawah."]],
-    ["control", "Control Room", "#8be9fd", "#07090d", ["A dense layout with a run toolbar, split editors, and Git staging.", "Tata letak padat dengan toolbar run, split editor, dan staging Git."]],
-    ["tuxedo", "Tuxedo", "#ffd23f", "#0a0a0a", ["High-contrast black and white, with Nozi in a bow tie.", "Hitam-putih kontras tinggi dengan Nozi berdasi kupu-kupu."]],
-    ["kawanan", "Kawanan", "#ff9a3c", "#f3f8fc", ["Bright, rounded, and cheerful, with a whole flock of Nozis.", "Terang, membulat, dan ceria dengan sekawanan Nozi."]],
-  ];
-  let design = 0;
-  function renderDesigns() {
-    const tabs = $("#designTabs"); tabs.innerHTML = "";
-    DESIGNS.forEach(([id, name, acc, bg], i) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.innerHTML = `<i style="background:linear-gradient(135deg,${bg} 50%,${acc} 50%)"></i>${name}`; b.setAttribute("aria-pressed", String(i === design)); b.addEventListener("click", () => { design = i; swap($("#designImg"), `img/designs/${id}.jpg`); document.documentElement.style.setProperty("--accent", acc); renderDesigns(); }); tabs.append(b); });
-    const d = DESIGNS[design]; $("#designName").textContent = d[1]; $("#designDesc").textContent = T(...d[4]); $("#designImg").alt = `${d[1]} — ${T(...d[4])}`;
-  }
-  rerender.push(renderDesigns);
-  (window.requestIdleCallback || ((fn) => setTimeout(fn, 900)))(() => {
-    SHOTS.forEach((s) => preload(s.img));
-    DESIGNS.forEach(([id]) => preload(`img/designs/${id}.jpg`));
-  });
-
-  /* perbandingan jujur */
-  const AHEAD = [
-    ["Worker-Isolated AST &amp; Hybrid Codebase Intelligence (v3.0.0): SQLite FTS5 + AST call-graph in a dedicated utilityProcess worker, Hybrid Local (Ollama / ONNX) &amp; BYOK (OpenAI / Voyage / Gemini) embeddings with automatic BM25 fallback, plus Cmd+T Workspace Symbols &amp; Call Hierarchy.", "Worker-Isolated AST &amp; Hybrid Codebase Intelligence (v3.0.0): SQLite FTS5 + call-graph AST di proses worker terisolasi (utilityProcess), Hybrid Embeddings lokal (Ollama / ONNX) &amp; BYOK (OpenAI / Voyage / Gemini) dengan fallback BM25 otomatis, plus Cmd+T Simbol Workspace &amp; Call Hierarchy."],
-    ["Autonomous Multi-Agent Orchestrator v2 &amp; Full MCP: background Git Worktree runs with automated Test-Gate (Vitest, Jest, Pytest, Go, Cargo) before merge, full MCP tools/resources/prompts, and built-in IDE MCP server exposing live LSP diagnostics &amp; call graphs.", "Autonomous Multi-Agent Orchestrator v2 &amp; MCP Penuh: eksekusi latar di Git Worktree dengan Test-Gate otomatis (Vitest, Jest, Pytest, Go, Cargo) sebelum merge, dukungan MCP tools/resources/prompts penuh, dan server MCP IDE bawaan untuk diagnostik LSP &amp; call graph."],
-    ["True Remote Server Architecture v4 (SSH / WSL / Devcontainer): multiplexed remote daemon over SSH, wsl.exe, or docker exec running remote LSP, DAP, Extension Host, file watcher, and AI agents natively inside the target host or container.", "Arsitektur Remote Server v4 (SSH / WSL / Devcontainer): daemon remote termultipleks lewat SSH, wsl.exe, atau docker exec untuk menjalankan LSP, DAP, Extension Host, file watcher, dan agen AI secara native di host atau container tujuan."],
-    ["Real-Time Multiplayer Live Share (CRDT + Hybrid WebRTC P2P): shared editing sessions, multi-cursor presence, follow-mode, shared read/write terminal streams, and collaborative AI diff review over direct WebRTC P2P or self-hostable signaling relay.", "Kolaborasi Real-Time Live Share (CRDT + WebRTC P2P Hybrid): sesi edit bersama, kehadiran multi-kursor, mode ikuti (follow-mode), stream terminal baca/tulis bersama, dan tinjauan diff AI kolaboratif lewat WebRTC P2P langsung atau relay self-host."],
-    ["VS Code Extension Host Parity &amp; Node-Level Sandboxing: vscode.authentication (OS Keychain + GitHub), scm, comments, debug providers, semantic tokens, environmentVariableCollection, plus per-extension Node module capability sandboxing (fs, child_process, net/http, os).", "Paritas Extension Host VS Code &amp; Sandboxing Level Node: vscode.authentication (Keychain OS + GitHub), scm, comments, provider debug, semantic tokens, environmentVariableCollection, serta sandboxing kapabilitas modul Node per ekstensi (fs, child_process, net/http, os)."],
-    ["Unified @codemirror/merge Diff Review &amp; Security Center: Side-by-Side and Unified diffs across Review Mode, Agent Arena, and GitHub PR Review (with direct PR commenting), Ed25519 + SHA-512 signed updates, Electron Fuses, and macOS/Windows signing readiness.", "Review Diff @codemirror/merge Terpadu &amp; Pusat Keamanan: diff Side-by-Side dan Unified di Review Mode, Agent Arena, dan GitHub PR Review (langsung kirim komentar PR), pembaruan bertanda tangan Ed25519 + SHA-512, Electron Fuses, dan kesiapan signing macOS/Windows."],
-    ["Built-in Dev Suite: 5-engine Database client with ER diagrams, .http API client, Docker &amp; .env editor, Jupyter notebooks, integrated dev browser (@browser loop), AI Ghost-Text autocomplete, and 8 WCAG AA designs in English &amp; Indonesian.", "Paket Dev Bawaan: klien Database 5 engine dengan diagram ER, klien API .http, Docker &amp; editor .env, notebook Jupyter, browser dev terintegrasi (loop @browser), autocomplete Ghost-Text AI, serta 8 desain WCAG AA dalam Bahasa Inggris &amp; Indonesia."],
-  ];
-  const BEHIND = [
-    ["Broader extension compatibility: extensions come from Open VSX, and some niche VS Code APIs are still expanding.", "Kompatibilitas ekstensi yang lebih luas: ekstensi berasal dari Open VSX, dan sebagian kecil API khusus VS Code masih terus diperluas."],
-    ["Public notarized Apple Developer &amp; Windows EV certificates for zero-warning OS Gatekeeper / SmartScreen installs (CI signing hooks are ready).", "Sertifikat Apple Developer notarized &amp; Windows EV publik agar bebas peringatan Gatekeeper / SmartScreen (hook signing CI sudah siap)."],
-  ];
-  const li2 = (x, icon, color) => `<li><svg width="18" height="18" style="color:${color}" aria-hidden="true"><use href="#${icon}"/></svg><span>${T(...x)}</span></li>`;
-  rerender.push(() => { $("#aheadList").innerHTML = AHEAD.map((x) => li2(x, "i-check", "var(--ok)")).join(""); $("#behindList").innerHTML = BEHIND.map((x) => li2(x, "i-dot", "var(--beak2)")).join(""); });
-
-  /* FAQ */
-  const FAQ = [
-    [["Is Alexel Studio free?", "Yes. It's open source, needs no account, and has no paid plan. AI agents use your own subscription or API key with each provider."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source, tanpa akun, dan tanpa paket berbayar. Agen AI menggunakan langganan atau API key Anda sendiri di masing-masing penyedia."]],
-    [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Agents only receive table and column names, and only when you ask."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Agen hanya menerima nama tabel dan kolom, itu pun hanya ketika Anda memintanya."]],
-    [["Which AI agents are supported?", "Claude Code, Codex, Antigravity, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) with MCP servers, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity, agen apa pun yang mendukung ACP, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) lengkap dengan server MCP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
-    [["Can I install extensions?", "Yes, from Open VSX. Themes, language packs, tree views, webviews, tests, and debuggers run in the extension host with per-extension capability sandboxing."], ["Apakah saya bisa memasang ekstensi?", "Bisa, dari Open VSX. Tema, paket bahasa, tree view, webview, test, dan debugger berjalan di extension host lengkap dengan sandboxing kapabilitas per ekstensi."]],
-    [["Do I need Jupyter or Docker installed?", "Only for those features. Everything else works without them; notebooks still open and edit, and Alexel Studio shows how to install what's missing."], ["Apakah Jupyter atau Docker wajib dipasang?", "Hanya untuk fitur terkait. Tanpa keduanya, fitur lain tetap berjalan normal; notebook tetap dapat dibuka dan diedit, dan Alexel Studio akan menampilkan panduan pemasangan."]],
-    [["Does it work offline?", "Yes. Everything runs locally except cloud AI agents and the extension catalog — even AST codebase search and Ollama embeddings work offline."], ["Apakah bisa digunakan secara offline?", "Bisa. Semua fitur berjalan lokal kecuali agen AI cloud dan katalog ekstensi — bahkan pencarian AST codebase dan embedding Ollama bekerja penuh secara offline."]],
-  ];
-  rerender.push(() => { const open = $$("#faqList details").map((d) => d.open); $("#faqList").innerHTML = FAQ.map((f, i) => { const [q, a] = T(f[0], f[1]); return `<details${open[i] ? " open" : ""}><summary>${q}</summary><p>${a}</p></details>`; }).join(""); });
-
-  /* unduh: tebak OS, tandai kartunya */
-  const ua = navigator.userAgent, plat = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
-  const os = /iphone|ipad|android/i.test(ua) ? null : /mac/.test(plat) || /Mac OS X/.test(ua) ? "mac" : /win/.test(plat) || /Windows/.test(ua) ? "win" : /linux|x11/.test(plat) || /Linux/.test(ua) ? "linux" : null;
-  let arm = /arm|aarch64/i.test(ua) || (os === "mac" && !navigator.userAgentData);
-  const url = (f) => `${REPO}/releases/latest/download/${f}`;
-  $$(".file").forEach((a) => (a.href = url(a.dataset.file)));
-  const pick = () => (os === "mac" ? (arm ? "Alexel-Studio-mac-arm64.dmg" : "Alexel-Studio-mac-x64.dmg") : os === "win" ? (arm ? "Alexel-Studio-win-arm64.exe" : "Alexel-Studio-win-x64.exe") : os === "linux" ? "Alexel-Studio-linux-x86_64.AppImage" : null);
-  const setCta = () => { if (pick()) $("#ctaMain").href = url(pick()); };
-  setCta();
-  navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).then((v) => { arm = v.architecture === "arm"; setCta(); }).catch(() => {});
-  if (os) $(`.os[data-os="${os}"]`).classList.add("mine");
-  const osName = { mac: "macOS", win: "Windows", linux: "Linux" }[os];
-  rerender.push(() => {
-    $("#ctaLabel").textContent = os ? T(`Download for ${osName}`, `Unduh untuk ${osName}`) : T("Download", "Unduh");
-    $("#dlSub").textContent = os ? T(`We detected ${osName}; it's highlighted below.`, `Sistem Anda terdeteksi sebagai ${osName} dan sudah ditandai di bawah.`) : T("Choose your operating system below.", "Silakan pilih sistem operasi Anda di bawah.");
-  });
-  $("#copyDeb").addEventListener("click", async (e) => { try { await navigator.clipboard.writeText("sudo apt install ./Alexel-Studio-linux-amd64.deb"); e.target.textContent = T("Copied", "Tersalin"); setTimeout(() => (e.target.textContent = T("Copy", "Salin")), 1500); } catch {} });
-
-  applyLang();
-})();
-</script>
+<script src="app.js" defer></script>
 </body>
 </html>

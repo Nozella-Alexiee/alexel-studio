@@ -18,7 +18,7 @@ import {
   saveProjectMcpServers,
   saveProjectRule,
 } from "./mcp";
-import { getSecret, setSafeStorage } from "../secrets";
+import { getSecret, setSafeStorage, setSecret } from "../secrets";
 import type { Ctx } from "../util";
 
 const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `alexel-mcp-${name}-`)));
@@ -348,6 +348,158 @@ rl.on("line", (line) => {
     } finally {
       if (prevRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
       else process.env.ELECTRON_RUN_AS_NODE = prevRunAsNode;
+    }
+  });
+
+  it("V4-SEC-007: resolves secret:mcp:... pointers in HTTP and SSE headers and mcpServersForAcp", async () => {
+    const { ctx, root } = makeCtx();
+    setSecret(ctx, "mcp:hdr-http:AUTH", "Bearer secret-http-token");
+    setSecret(ctx, "mcp:hdr-sse:AUTH", "Bearer secret-sse-token");
+
+    const receivedHttpHeaders: string[] = [];
+    const receivedSseHeaders: string[] = [];
+    const receivedSsePostHeaders: string[] = [];
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/mcp-http" && req.method === "POST") {
+        receivedHttpHeaders.push(String(req.headers.authorization ?? ""));
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          const msg = JSON.parse(body || "{}") as { id?: number; method?: string };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          if (msg.method === "initialize") {
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} } } }));
+          } else if (msg.method === "tools/list") {
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping" }] } }));
+          } else {
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }));
+          }
+        });
+        return;
+      }
+      if (req.url === "/mcp-sse" && req.method === "GET") {
+        receivedSseHeaders.push(String(req.headers.authorization ?? ""));
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write("event: endpoint\ndata: /mcp-sse-post\n\n");
+        (srv as unknown as { _sseRes?: http.ServerResponse })._sseRes = res;
+        return;
+      }
+      if (req.url === "/mcp-sse-post" && req.method === "POST") {
+        receivedSsePostHeaders.push(String(req.headers.authorization ?? ""));
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          const msg = JSON.parse(body || "{}") as { id?: number; method?: string };
+          res.writeHead(202);
+          res.end();
+          const sseRes = (srv as unknown as { _sseRes?: http.ServerResponse })._sseRes;
+          if (sseRes && msg.id !== undefined) {
+            const result =
+              msg.method === "initialize"
+                ? { protocolVersion: "2024-11-05", capabilities: { tools: {} } }
+                : { tools: [{ name: "sse_ping" }] };
+            sseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+          }
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const { port } = srv.address() as { port: number };
+    const httpUrl = `http://127.0.0.1:${port}/mcp-http`;
+    const sseUrl = `http://127.0.0.1:${port}/mcp-sse`;
+
+    try {
+      await saveGlobalMcpServers(ctx, [
+        {
+          id: "hdr-http",
+          name: "HTTP Secret",
+          transport: "http",
+          enabled: true,
+          url: httpUrl,
+          headers: { Authorization: "secret:mcp:hdr-http:AUTH", "X-Plain": "ok" },
+        },
+        {
+          id: "hdr-sse",
+          name: "SSE Secret",
+          transport: "sse",
+          enabled: true,
+          url: sseUrl,
+          headers: { Authorization: "secret:mcp:hdr-sse:AUTH" },
+        },
+      ]);
+
+      // 1. mcpServersForAcp decrypts secret: headers
+      const acp = mcpServersForAcp(ctx, root) as { name: string; headers?: { name: string; value: string }[] }[];
+      const acpHttp = acp.find((x) => x.name === "HTTP Secret");
+      const acpSse = acp.find((x) => x.name === "SSE Secret");
+      expect(acpHttp?.headers).toContainEqual({ name: "Authorization", value: "Bearer secret-http-token" });
+      expect(acpHttp?.headers).toContainEqual({ name: "X-Plain", value: "ok" });
+      expect(acpSse?.headers).toContainEqual({ name: "Authorization", value: "Bearer secret-sse-token" });
+
+      // 2. connectHttpMcp sends decrypted secret header (never literal secret:...)
+      const httpProbe = await probeMcpServer(
+        { id: "hdr-http", name: "HTTP Secret", transport: "http", enabled: true, url: httpUrl, headers: { Authorization: "secret:mcp:hdr-http:AUTH" } },
+        root,
+        ctx
+      );
+      expect(httpProbe.ok).toBe(true);
+      expect(receivedHttpHeaders.length).toBeGreaterThan(0);
+      expect(receivedHttpHeaders.every((h) => h === "Bearer secret-http-token")).toBe(true);
+
+      // 3. connectSseMcp sends decrypted secret header on both GET stream and POST RPC
+      const sseProbe = await probeMcpServer(
+        { id: "hdr-sse", name: "SSE Secret", transport: "sse", enabled: true, url: sseUrl, headers: { Authorization: "secret:mcp:hdr-sse:AUTH" } },
+        root,
+        ctx
+      );
+      expect(sseProbe.ok).toBe(true);
+      expect(receivedSseHeaders).toEqual(["Bearer secret-sse-token"]);
+      expect(receivedSsePostHeaders.length).toBeGreaterThan(0);
+      expect(receivedSsePostHeaders.every((h) => h === "Bearer secret-sse-token")).toBe(true);
+    } finally {
+      const sseRes = (srv as unknown as { _sseRes?: http.ServerResponse })._sseRes;
+      sseRes?.end();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+
+  it("connectSseMcp aborts SSE stream on cross-origin endpoint rejection and finishes probe promptly without resources/prompts capabilities", async () => {
+    const { ctx, root } = makeCtx();
+    let streamClosed = false;
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/bad-ep" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        req.on("close", () => {
+          streamClosed = true;
+        });
+        res.write("event: endpoint\ndata: https://evil.example/post\n\n");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const { port } = srv.address() as { port: number };
+    try {
+      const res = await probeMcpServer(
+        { id: "bad-sse", name: "Bad SSE", transport: "sse", enabled: true, url: `http://127.0.0.1:${port}/bad-ep` },
+        root,
+        ctx
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/lintas origin/i);
+      const deadline = Date.now() + 2000;
+      while (!streamClosed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(streamClosed).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
 });

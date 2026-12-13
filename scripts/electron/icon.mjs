@@ -21,8 +21,11 @@ app.whenReady().then(async () => {
   app.exit(0);
 });`
 );
-execFileSync(electronPath, [runner], { stdio: "inherit" });
-fs.rmSync(runner);
+try {
+  execFileSync(electronPath, [runner], { stdio: "inherit" });
+} finally {
+  fs.rmSync(runner, { force: true });
+}
 if (process.platform === "darwin") {
   const set = path.resolve("build/icon.iconset");
   fs.mkdirSync(set, { recursive: true });

@@ -8,28 +8,38 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../fsOps";
-import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
-import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
+import { childEnv, findExecutable, isRealPathWithin, isWithin, killTree, spawnable, type Ctx } from "../util";
+import {
+  isValidHttpUrl,
+  loadGlobalMcpServers,
+  loadMcpServers,
+  loadProjectMcpServers,
+  mcpServersForAcp,
+  prepareGalleryInstall,
+  resolveServerEnv,
+  sanitizeMcpServer,
+  writeGlobalMcpServers,
+  writeProjectMcpServers,
+  type McpScope,
+  type McpServerConfig,
+  type McpTransport,
+} from "./mcpConfig";
 import { LineRpc } from "./rpc";
 import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
-export type McpTransport = "stdio" | "http" | "sse";
-export type McpScope = "global" | "project";
-
-export interface McpServerConfig {
-  id: string;
-  name: string;
-  transport: McpTransport;
-  enabled: boolean;
-  scope?: McpScope;
-  command?: string;
-  args?: string[];
-  env?: Record<string, string>;
-  cwd?: string;
-  url?: string;
-  headers?: Record<string, string>;
-}
+export {
+  isValidHttpUrl,
+  loadGlobalMcpServers,
+  loadMcpServers,
+  loadProjectMcpServers,
+  mcpServersForAcp,
+  resolveServerEnv,
+  sanitizeMcpServer,
+  type McpScope,
+  type McpServerConfig,
+  type McpTransport,
+};
 
 export interface McpToolDef {
   name: string;
@@ -81,127 +91,8 @@ export interface McpProbeResult {
   error?: string;
 }
 
-const VALID_ID = /^[A-Za-z0-9._-]{1,64}$/;
-const VALID_TRANSPORTS = new Set<McpTransport>(["stdio", "http", "sse"]);
 const MCP_TOOL_TIMEOUT_MS = 60_000;
 const MCP_INIT_TIMEOUT_MS = 15_000;
-
-export function sanitizeMcpServer(raw: Partial<McpServerConfig>, defaultScope: McpScope = "global"): McpServerConfig | null {
-  if (!raw || typeof raw !== "object") return null;
-  const id = typeof raw.id === "string" && VALID_ID.test(raw.id.trim()) ? raw.id.trim() : "";
-  if (!id) return null;
-  const transport: McpTransport = VALID_TRANSPORTS.has(raw.transport as McpTransport) ? (raw.transport as McpTransport) : "stdio";
-  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 100) : id;
-  const enabled = raw.enabled !== false;
-  const scope: McpScope = raw.scope === "project" || raw.scope === "global" ? raw.scope : defaultScope;
-  const cleanMap = (m: unknown): Record<string, string> | undefined => {
-    if (!m || typeof m !== "object" || Array.isArray(m)) return undefined;
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(m)) {
-      if (typeof k === "string" && k.trim() && typeof v === "string") out[k.trim()] = v;
-    }
-    return Object.keys(out).length ? out : undefined;
-  };
-  if (transport === "stdio") {
-    const command = typeof raw.command === "string" ? raw.command.trim() : "";
-    if (!command) return null;
-    const args = Array.isArray(raw.args) ? raw.args.filter((a): a is string => typeof a === "string").slice(0, 100) : [];
-    const cwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : undefined;
-    return { id, name, transport, enabled, scope, command, args, env: cleanMap(raw.env), cwd };
-  }
-  const url = typeof raw.url === "string" ? raw.url.trim() : "";
-  if (!isValidHttpUrl(url)) return null;
-  return { id, name, transport, enabled, scope, url, headers: cleanMap(raw.headers) };
-}
-
-export function isValidHttpUrl(raw: string): boolean {
-  try {
-    const u = new URL(raw);
-    return u.protocol === "http:" || u.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-function parseServerList(jsonText: string, scope: McpScope): McpServerConfig[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(jsonText);
-  } catch {
-    return [];
-  }
-  const out: McpServerConfig[] = [];
-  const seen = new Set<string>();
-  const push = (item: Partial<McpServerConfig>) => {
-    const s = sanitizeMcpServer(item, scope);
-    if (s && !seen.has(s.id)) {
-      seen.add(s.id);
-      out.push(s);
-    }
-  };
-  if (Array.isArray(parsed)) {
-    for (const it of parsed) push(it as Partial<McpServerConfig>);
-  } else if (parsed && typeof parsed === "object") {
-    const obj = parsed as { servers?: unknown; mcpServers?: Record<string, unknown> };
-    if (Array.isArray(obj.servers)) {
-      for (const it of obj.servers) push(it as Partial<McpServerConfig>);
-    } else if (obj.mcpServers && typeof obj.mcpServers === "object") {
-      for (const [id, v] of Object.entries(obj.mcpServers)) {
-        if (v && typeof v === "object") {
-          const item = v as Partial<McpServerConfig> & { type?: unknown };
-          const explicitTransport =
-            item.transport ?? (item.type === "sse" || item.type === "http" || item.type === "stdio" ? item.type : undefined);
-          push({ ...item, id, transport: explicitTransport ?? (item.url ? "http" : "stdio") });
-        }
-      }
-    }
-  }
-  return out;
-}
-
-const globalMcpPath = (ctx: Ctx) => path.join(ctx.userData, "mcp.json");
-const projectMcpPath = (root: string) => path.join(path.resolve(root), ".alexel", "mcp.json");
-
-export function loadGlobalMcpServers(ctx: Ctx): McpServerConfig[] {
-  try {
-    return parseServerList(fs.readFileSync(globalMcpPath(ctx), "utf8"), "global");
-  } catch {
-    return [];
-  }
-}
-
-export function loadProjectMcpServers(root?: string | null, ctx?: Ctx): McpServerConfig[] {
-  if (!root || !fs.existsSync(root)) return [];
-  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) return [];
-  try {
-    return parseServerList(fs.readFileSync(projectMcpPath(root), "utf8"), "project");
-  } catch {
-    return [];
-  }
-}
-
-/** Gabungan server MCP global + per-project (server project menimpa id yang sama hanya pada workspace tepercaya). */
-export function loadMcpServers(ctx: Ctx, root?: string | null): McpServerConfig[] {
-  const map = new Map<string, McpServerConfig>();
-  for (const s of loadGlobalMcpServers(ctx)) map.set(s.id, s);
-  for (const s of loadProjectMcpServers(root, ctx)) map.set(s.id, s);
-  return [...map.values()];
-}
-
-function resolveServerEnv(ctx: Ctx | undefined, env?: Record<string, string>): Record<string, string> {
-  if (!env) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (typeof v === "string" && v.startsWith("secret:")) {
-      if (!ctx) continue;
-      const val = getSecret(ctx, v.slice(7));
-      if (val != null && val !== "") out[k] = val;
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
 
 export async function installMcpFromGallery(
   ctx: Ctx,
@@ -218,109 +109,20 @@ export async function installMcpFromGallery(
     secretEnv?: Record<string, string>;
   }
 ): Promise<McpServerConfig[]> {
-  if (opts.scope === "project") {
-    if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
-    if (!isTrustedWorkspace(ctx, root)) {
-      try {
-        recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
-      } catch {
-        /* abaikan */
-      }
-      throw new Error("Folder workspace belum dipercaya untuk menyimpan konfigurasi MCP proyek.");
-    }
-  }
-  const mergedEnv: Record<string, string> = { ...(opts.env ?? {}) };
-  const pendingSecrets: { key: string; value: string }[] = [];
-  for (const [k, v] of Object.entries(opts.secretEnv ?? {})) {
-    if (!v.trim()) continue;
-    const secretKey = `mcp:${opts.id}:${k}`;
-    pendingSecrets.push({ key: secretKey, value: v.trim() });
-    mergedEnv[k] = `secret:${secretKey}`;
-  }
-  const candidate = sanitizeMcpServer(
-    {
-      id: opts.id,
-      name: opts.name,
-      transport: opts.transport,
-      enabled: true,
-      scope: opts.scope,
-      command: opts.command,
-      args: opts.args,
-      url: opts.url,
-      env: Object.keys(mergedEnv).length ? mergedEnv : undefined,
-    },
-    opts.scope
-  );
-  if (!candidate) throw new Error("Konfigurasi MCP tidak valid.");
-  for (const sec of pendingSecrets) {
-    setSecret(ctx, sec.key, sec.value);
-  }
-  const existing = opts.scope === "project" ? loadProjectMcpServers(root!, ctx) : loadGlobalMcpServers(ctx);
-  const next = existing.filter((s) => s.id !== candidate.id);
-  next.push(candidate);
+  const next = await prepareGalleryInstall(ctx, root, opts);
   return opts.scope === "project" ? await saveProjectMcpServers(root!, next, ctx) : await saveGlobalMcpServers(ctx, next);
 }
 
 export async function saveGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
-  const servers = raw.map((s) => sanitizeMcpServer(s, "global")).filter((s): s is McpServerConfig => !!s);
-  await writeAtomic(globalMcpPath(ctx), JSON.stringify({ servers }, null, 2) + "\n");
+  const servers = await writeGlobalMcpServers(ctx, raw);
   closePooledScope("global");
-  try {
-    recordSecurityAudit(ctx, { category: "mcp", action: "save_global_mcp", target: `${servers.length} server`, decision: "allowed" });
-  } catch {
-    /* abaikan jika userData tidak tersedia di uji minimal */
-  }
   return servers;
 }
 
 export async function saveProjectMcpServers(root: string, raw: Partial<McpServerConfig>[], ctx?: Ctx): Promise<McpServerConfig[]> {
-  if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
-  if (ctx && !isTrustedWorkspace(ctx, root)) {
-    try {
-      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
-    } catch {
-      /* abaikan */
-    }
-    throw new Error("Folder workspace belum dipercaya untuk menyimpan konfigurasi MCP proyek.");
-  }
-  const servers = raw.map((s) => sanitizeMcpServer(s, "project")).filter((s): s is McpServerConfig => !!s);
-  await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
+  const servers = await writeProjectMcpServers(root, raw, ctx);
   closePooledScope("project", path.resolve(root));
-  if (ctx) {
-    try {
-      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "allowed", detail: `${servers.length} server` });
-    } catch {
-      /* abaikan */
-    }
-  }
   return servers;
-}
-
-/**
- * Format server MCP untuk ACP `session/new` (`mcpServers`).
- * Hanya server aktif (`enabled !== false`) yang diteruskan.
- */
-export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [];
-  for (const s of loadMcpServers(ctx, cwd)) {
-    if (!s.enabled) continue;
-    if (s.transport === "stdio" && s.command) {
-      out.push({
-        name: s.name || s.id,
-        command: s.command,
-        args: s.args ?? [],
-        env: Object.entries(resolveServerEnv(ctx, s.env)).map(([name, value]) => ({ name, value })),
-      });
-    } else if ((s.transport === "http" || s.transport === "sse") && s.url) {
-      out.push({
-        type: s.transport,
-        name: s.name || s.id,
-        url: s.url,
-        headers: Object.entries(s.headers ?? {}).map(([name, value]) => ({ name, value })),
-      });
-    }
-  }
-  return out;
 }
 
 // ---------------- Client MCP (stdio + HTTP/SSE JSON-RPC 2.0) ----------------
@@ -508,8 +310,9 @@ async function readSseJsonRpcStream(res: Response, reqId: number): Promise<unkno
   }
 }
 
-async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Promise<McpClientHandle> {
+async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   const url = server.url!;
+  const resolvedHeaders = resolveServerEnv(ctx, server.headers);
   let seq = 0;
   let sessionId: string | null = null;
   const ctrl = new AbortController();
@@ -519,7 +322,7 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Pr
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      ...(server.headers ?? {}),
+      ...resolvedHeaders,
     };
     if (sessionId) headers["Mcp-Session-Id"] = sessionId;
     const res = await fetch(url, {
@@ -600,15 +403,16 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void): Pr
   };
 }
 
-async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Promise<McpClientHandle> {
+async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   const sseUrl = server.url!;
+  const resolvedHeaders = resolveServerEnv(ctx, server.headers);
   const ctrl = new AbortController();
   const connectTimer = setTimeout(() => ctrl.abort(new Error("MCP SSE connect timeout.")), MCP_INIT_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetch(sseUrl, {
       method: "GET",
-      headers: { Accept: "text/event-stream", ...(server.headers ?? {}) },
+      headers: { Accept: "text/event-stream", ...resolvedHeaders },
       redirect: "error",
       signal: ctrl.signal,
     });
@@ -706,34 +510,75 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
     }
   })();
 
-  const postUrl = await endpointReady;
+  let postUrl: string;
+  try {
+    postUrl = await endpointReady;
+  } catch (e) {
+    ctrl.abort();
+    throw e;
+  }
   const sendRpc = async <T = unknown>(method: string, params?: unknown, notify = false, timeoutMs = MCP_INIT_TIMEOUT_MS): Promise<T> => {
     const id = notify ? undefined : ++seq;
     const body = JSON.stringify({ jsonrpc: "2.0", ...(id !== undefined ? { id } : {}), method, ...(params !== undefined ? { params } : {}) });
-    const resp = await fetch(postUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(server.headers ?? {}) },
-      body,
-      redirect: "error",
-      signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
-    });
-    try {
-      if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
-    } finally {
-      await resp.body?.cancel().catch(() => {});
+    if (notify) {
+      const resp = await fetch(postUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...resolvedHeaders },
+        body,
+        redirect: "error",
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
+      });
+      try {
+        if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
+      } finally {
+        await resp.body?.cancel().catch(() => {});
+      }
+      return undefined as T;
     }
-    if (notify) return undefined as T;
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id!);
-        reject(new Error(`${method}: timeout`));
-      }, timeoutMs);
-      pending.set(id!, { resolve: resolve as (v: unknown) => void, reject, timer });
+
+    let resolveRpc!: (v: T) => void;
+    let rejectRpc!: (e: Error) => void;
+    const resultPromise = new Promise<T>((resolve, reject) => {
+      resolveRpc = resolve;
+      rejectRpc = reject;
     });
+    // Prevent unhandled rejection if the SSE stream fails while POST fetch is still in flight.
+    resultPromise.catch(() => {});
+    const timer = setTimeout(() => {
+      pending.delete(id!);
+      rejectRpc(new Error(`${method}: timeout`));
+    }, timeoutMs);
+    pending.set(id!, { resolve: resolveRpc as (v: unknown) => void, reject: rejectRpc, timer });
+
+    try {
+      const resp = await fetch(postUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...resolvedHeaders },
+        body,
+        redirect: "error",
+        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
+      });
+      try {
+        if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
+      } finally {
+        await resp.body?.cancel().catch(() => {});
+      }
+    } catch (e) {
+      clearTimeout(timer);
+      pending.delete(id!);
+      rejectRpc(e instanceof Error ? e : new Error(String(e)));
+    }
+    return resultPromise;
   };
 
+  let caps: { resources?: unknown; prompts?: unknown } = {};
   try {
-    await sendRpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "1.2.0" } });
+    const initRes = await sendRpc<{ capabilities?: { resources?: unknown; prompts?: unknown } }>("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "alexel_studio", version: "1.2.0" },
+    });
+    caps = initRes?.capabilities ?? {};
     await sendRpc("notifications/initialized", {}, true);
   } catch (e) {
     ctrl.abort();
@@ -750,8 +595,9 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
       return { content: Array.isArray(r?.content) ? r.content : [], isError: !!r?.isError };
     },
     listResources: async () => {
+      if (!caps.resources) return [];
       try {
-        const r = await sendRpc<{ resources?: McpResourceDef[] }>("resources/list");
+        const r = await sendRpc<{ resources?: McpResourceDef[] }>("resources/list", {}, false, 5000);
         return Array.isArray(r?.resources) ? r.resources : [];
       } catch {
         return [];
@@ -762,8 +608,9 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
       return Array.isArray(r?.contents) ? r.contents : [];
     },
     listPrompts: async () => {
+      if (!caps.prompts) return [];
       try {
-        const r = await sendRpc<{ prompts?: McpPromptDef[] }>("prompts/list");
+        const r = await sendRpc<{ prompts?: McpPromptDef[] }>("prompts/list", {}, false, 5000);
         return Array.isArray(r?.prompts) ? r.prompts : [];
       } catch {
         return [];
@@ -794,8 +641,8 @@ export function connectMcpServer(server: McpServerConfig, cwd?: string | null, o
     return connectStdioMcp(server, cwd, onClose, ctx);
   }
   if (!server.url || !isValidHttpUrl(server.url)) return Promise.reject(new Error("URL server MCP tidak valid."));
-  if (server.transport === "sse") return connectSseMcp(server, onClose);
-  return connectHttpMcp(server, onClose);
+  if (server.transport === "sse") return connectSseMcp(server, onClose, ctx);
+  return connectHttpMcp(server, onClose, ctx);
 }
 
 /** Uji satu konfigurasi MCP server dan ambil daftar tool-nya, lalu tutup koneksi. */

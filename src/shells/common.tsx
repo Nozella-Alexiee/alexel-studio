@@ -12,6 +12,7 @@ import { openMenu } from "../components/Overlays";
 import { Resizer, Spinner } from "../components/ui";
 import { DESIGNS, designById } from "../design/designs";
 import { EditorActions, EditorBody, TabStrip } from "../editor/EditorGroup";
+import { useCursor } from "../editor/cursorStore";
 import * as docs from "../editor/documents";
 import { api, isDemo } from "../lib/ipc";
 import { basename, dirname, shortenHome } from "../lib/paths";
@@ -118,11 +119,26 @@ export function RightContent({ allExt = false }: { allExt?: boolean }) {
 function useWindowWidth() {
   const [w, setW] = useState(() => window.innerWidth);
   useEffect(() => {
-    const on = () => setW(window.innerWidth);
+    let prev = window.innerWidth;
+    const on = () => {
+      const next = window.innerWidth;
+      // Clear stale mobile/narrow panel overrides whenever crossing the desktop breakpoint
+      // so resizing 1440 -> 390 never unexpectedly pops open an old narrow panel.
+      if ((next >= 960 || (prev >= 960 && next < 960)) && getState().narrowPanel !== null) {
+        setState({ narrowPanel: null });
+      }
+      prev = next;
+      setW(next);
+    };
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
   return w;
+}
+
+/** True on mobile/compact widths where side/right panels overlay `<main>` as drawers. */
+export function useIsCompactViewport(maxWidth = 640) {
+  return useWindowWidth() <= maxWidth;
 }
 
 /** Editor minimal selebar ini; sisanya dibagi ke sidebar & panel kanan. */
@@ -213,7 +229,12 @@ export function useFitLayout(rail: number) {
   const l = useLayout();
   const w = useWindowWidth();
   const narrowPanel = useStore((s) => s.narrowPanel);
-  return computeFitLayout(l, w, rail, narrowPanel);
+  useEffect(() => {
+    if (w >= 960 && getState().narrowPanel !== null) {
+      setState({ narrowPanel: null });
+    }
+  }, [w]);
+  return computeFitLayout(l, w, rail, w >= 960 ? null : narrowPanel);
 }
 
 /** Resizer untuk sidebar kiri / panel kanan / panel bawah yang menyimpan ukuran ke layout desain aktif. */
@@ -263,7 +284,7 @@ export function DesignButton({ compact }: { compact?: boolean }) {
   const design = useStore((s) => s.settings.design);
   return (
     <button
-      className="status-item"
+      className="status-item sb-design"
       title={tl("Ganti desain")}
       onClick={(e) =>
         openMenu(
@@ -303,10 +324,19 @@ const LANG_CHOICES: [string, string | null][] = [
   ["Vue", "vue"],
 ];
 
+function StatusCursor() {
+  const cursor = useCursor();
+  return (
+    <span className="status-item sb-cursor">
+      {tl("Ln {line}, Kol {col}", { line: cursor.line, col: cursor.col })}
+      {cursor.sel > 0 && ` ${tl("({n} dipilih)", { n: cursor.sel })}`}
+    </span>
+  );
+}
+
 export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" | "studio" }) {
   const restricted = useStore((st) => st.restricted);
   const git = useStore((s) => s.git);
-  const cursor = useStore((s) => s.cursor);
   const tab = useStore((s) => activeTab(s));
   const tabSize = useStore((s) => s.settings.tabSize);
   const counts = useStore((s) => {
@@ -343,7 +373,7 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
       <NoziStatus />
       {git?.is_repo && (
         <button
-          className="status-item"
+          className="status-item sb-git"
           onClick={() => {
             if (variant === "control") return A.toggleRight("git");
             if (variant === "aurora") {
@@ -402,10 +432,7 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
       )}
       {tab?.kind === "text" && (
         <>
-          <span className="status-item">
-            {tl("Ln {line}, Kol {col}", { line: cursor.line, col: cursor.col })}
-            {cursor.sel > 0 && ` ${tl("({n} dipilih)", { n: cursor.sel })}`}
-          </span>
+          <StatusCursor />
           {!zen && (
             <button
               className="status-item sb-secondary"

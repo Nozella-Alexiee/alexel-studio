@@ -72,7 +72,7 @@ describe("security audit regressions", () => {
     expect(foundUntrusted).not.toBe(path.join(untrustedRoot, ".venv", bin));
   });
 
-  it("ALEXEL-04: resolvePreview memblokir berkas sensitif/.git & mengecek magic byte PDF", () => {
+  it("ALEXEL-04: resolvePreview memblokir berkas sensitif/.git & mengecek magic byte PDF", async () => {
     const root = tmp("preview");
     fs.writeFileSync(path.join(root, ".env"), "SECRET=1");
     fs.mkdirSync(path.join(root, ".git"), { recursive: true });
@@ -81,11 +81,11 @@ describe("security audit regressions", () => {
     fs.writeFileSync(path.join(root, "real.pdf"), "%PDF-1.7\n");
 
     setRoot(root, 42);
-    expect(resolvePreview(path.join(root, ".env"), 42).status).toBe(403);
-    expect(resolvePreview(path.join(root, ".git", "config"), 42).status).toBe(403);
-    expect(resolvePreview(path.join(root, "fake.pdf"), 42, { pdfMode: true }).mime).toBe("application/octet-stream");
-    expect(resolvePreview(path.join(root, "real.pdf"), 42).mime).toBe("application/octet-stream");
-    expect(resolvePreview(path.join(root, "real.pdf"), 42, { pdfMode: true }).mime).toBe("application/pdf");
+    expect((await resolvePreview(path.join(root, ".env"), 42)).status).toBe(403);
+    expect((await resolvePreview(path.join(root, ".git", "config"), 42)).status).toBe(403);
+    expect((await resolvePreview(path.join(root, "fake.pdf"), 42, { pdfMode: true })).mime).toBe("application/octet-stream");
+    expect((await resolvePreview(path.join(root, "real.pdf"), 42)).mime).toBe("application/octet-stream");
+    expect((await resolvePreview(path.join(root, "real.pdf"), 42, { pdfMode: true })).mime).toBe("application/pdf");
     setRoot(null, 42);
   });
 

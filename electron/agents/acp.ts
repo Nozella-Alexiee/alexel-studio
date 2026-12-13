@@ -183,6 +183,7 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+const skOf = (key: string, winId?: number) => (winId && winId > 0 ? `w${winId}:${key}` : key);
 const catalogCache = new Map<string, AcpCatalog>();
 const sending = new Set<string>();
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
@@ -278,16 +279,17 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
     : spawn(l.cmd, l.args, { cwd, env: l.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, defaultModel: null, defaultMode: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
-  sessions.set(key, s);
+  const sk = skOf(key, ctx.windowId);
+  sessions.set(sk, s);
   child.stderr?.on("data", (b: Buffer) => {
     if (s.stderr.length < 8000) s.stderr += b.toString("utf8");
   });
   child.on("error", (e) => (s.stderr += e.message));
   child.on("close", (code, signal) => {
     s.busy = false;
-    if (sessions.get(key) === s) sessions.delete(key);
+    if (sessions.get(sk) === s) sessions.delete(sk);
     if (!s.silentClose) {
-      ctx.emit("agent-done", { run_id: key, code: s.aborted || signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
+      ctx.emit("agent-done", { run_id: key, code: s.aborted || signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(sk) });
     }
   });
   s.ready = (async () => {
@@ -320,7 +322,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   })();
   s.ready.catch((e) => {
     s.stderr += String(e?.message ?? e);
-    if (sessions.get(key) === s) sessions.delete(key);
+    if (sessions.get(sk) === s) sessions.delete(sk);
     killTree(child);
   });
   return s;
@@ -338,7 +340,8 @@ function toPrompt(content: unknown) {
 
 export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<string, unknown>, content: unknown) {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(key)) throw new Error("Sesi tidak valid.");
-  if (sending.has(key) || sessions.get(key)?.busy) {
+  const sk = skOf(key, ctx.windowId);
+  if (sending.has(sk) || sessions.get(sk)?.busy) {
     throw new Error("Agen sedang memproses pesan sebelumnya. Tunggu selesai atau hentikan dulu.");
   }
   const prompt = toPrompt(content);
@@ -346,11 +349,11 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
   const rawCwd = typeof raw.cwd === "string" ? raw.cwd : "";
   const normCwd = rawCwd && fs.existsSync(rawCwd) ? rawCwd : os.homedir();
   const cfg = { cwd: normCwd, model: typeof raw.model === "string" && raw.model !== "default" ? raw.model : null, mode: typeof raw.mode === "string" && raw.mode !== "default" ? raw.mode : null, command: rawCmd };
-  sending.add(key);
+  sending.add(sk);
   try {
-    let s = sessions.get(key);
+    let s = sessions.get(sk);
     if (s && (s.cfg.cwd !== normCwd || (agent === "acp" && s.cfg.command !== rawCmd))) {
-      acpClose(key);
+      acpClose(key, ctx.windowId);
       s = undefined;
     }
     const reused = !!s;
@@ -358,10 +361,10 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
     try {
       await s.ready;
     } catch (e) {
-      if (sessions.get(key) === s) sessions.delete(key);
+      if (sessions.get(sk) === s) sessions.delete(sk);
       throw new Error(authHint(e), { cause: e });
     }
-    if (sessions.get(key) !== s) throw new Error("Sesi ACP sudah ditutup.");
+    if (sessions.get(sk) !== s) throw new Error("Sesi ACP sudah ditutup.");
     if (reused) {
       if (cfg.model !== s.cfg.model) {
         const targetModel = cfg.model ?? s.defaultModel;
@@ -392,7 +395,7 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
         sess.busy = false;
       });
   } finally {
-    sending.delete(key);
+    sending.delete(sk);
   }
 }
 
@@ -423,11 +426,12 @@ export async function acpWarm(ctx: Ctx, agent: Agent, key: string, raw: Record<s
     command: rawCmd,
   };
 
-  let s = sessions.get(key);
+  const sk = skOf(key, ctx.windowId);
+  let s = sessions.get(sk);
   if (s && (s.agent !== agent || s.cfg.cwd !== normCwd || (agent === "acp" && s.cfg.command !== rawCmd))) {
     if (s.busy) return;
     s.silentClose = true;
-    acpClose(key);
+    acpClose(key, ctx.windowId);
     s = undefined;
   } else if (s && force) {
     if (s.busy) {
@@ -436,7 +440,7 @@ export async function acpWarm(ctx: Ctx, agent: Agent, key: string, raw: Record<s
       return;
     }
     s.silentClose = true;
-    acpClose(key);
+    acpClose(key, ctx.windowId);
     s = undefined;
   }
 
@@ -456,7 +460,7 @@ export async function acpWarm(ctx: Ctx, agent: Agent, key: string, raw: Record<s
   } catch {
     if (startedHere) {
       s.silentClose = true;
-      if (sessions.get(key) === s) sessions.delete(key);
+      if (sessions.get(sk) === s) sessions.delete(sk);
       killTree(s.child);
     }
   }
@@ -467,8 +471,9 @@ const authHint = (e: unknown) => {
   return /auth|login|credential|api key/i.test(m) ? `${m}\n\nKamu perlu masuk dulu. Klik **Masuk** di panel.` : m;
 };
 
-export function acpControl(key: string, msg: unknown): boolean {
-  const s = sessions.get(key);
+export function acpControl(key: string, msg: unknown, winId?: number): boolean {
+  const sk = skOf(key, winId);
+  const s = sessions.get(sk);
   if (!s) return false;
   const m = msg as { type?: string; request?: { subtype?: string; mode?: string; model?: string }; response?: { request_id?: string; response?: { behavior?: string; updatedPermissions?: unknown[] } } };
   if (m?.type === "control_response") {
@@ -488,7 +493,7 @@ export function acpControl(key: string, msg: unknown): boolean {
       else {
         s.aborted = true;
         s.busy = false;
-        sessions.delete(key);
+        sessions.delete(sk);
         emitLine(s.ctx, key, { type: "result", subtype: "error_during_execution", is_error: true, result: "interrupted", session_id: null, duration_ms: Date.now() - s.started });
         killTree(s.child);
       }
@@ -511,10 +516,11 @@ export function acpControl(key: string, msg: unknown): boolean {
   return false;
 }
 
-export function acpClose(key: string) {
-  const s = sessions.get(key);
+export function acpClose(key: string, winId?: number) {
+  const sk = skOf(key, winId);
+  const s = sessions.get(sk);
   if (!s) return;
-  sessions.delete(key);
+  sessions.delete(sk);
   try {
     s.child.stdin?.end();
   } catch {

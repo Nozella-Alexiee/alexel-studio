@@ -84,16 +84,32 @@ export interface RunTarget {
   missing?: MissingTool;
 }
 
+function privateTempDir(): string {
+  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "u";
+  const dir = path.join(os.tmpdir(), `alexel-tmp-${uid}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      /* abaikan bila bukan pemilik */
+    }
+  }
+  return dir;
+}
+
 let runSeq = 0;
 /** Biner sementara untuk C/C++/Rust. Nama unik per Run: di Windows .exe yang masih berjalan terkunci. */
-const tempBin = (stem: string, win: boolean) => path.join(os.tmpdir(), `nozel-run-${stem.replace(/[^A-Za-z0-9_]/g, "")}-${process.pid}-${++runSeq}${win ? ".exe" : ""}`);
+const tempBin = (stem: string, win: boolean) =>
+  path.join(privateTempDir(), `nozel-run-${stem.replace(/[^A-Za-z0-9_]/g, "")}-${process.pid}-${++runSeq}${win ? ".exe" : ""}`);
 
 /** Hapus biner sementara lama (sisa Run sebelumnya). */
 export function cleanTempBins(maxAgeMs = 3600_000) {
   try {
-    for (const n of fs.readdirSync(os.tmpdir())) {
+    const dir = privateTempDir();
+    for (const n of fs.readdirSync(dir)) {
       if (!n.startsWith("nozel-run-")) continue;
-      const f = path.join(os.tmpdir(), n);
+      const f = path.join(dir, n);
       try {
         if (Date.now() - fs.statSync(f).mtimeMs > maxAgeMs) fs.rmSync(f, { force: true });
       } catch {

@@ -377,7 +377,7 @@ export default function SettingsView() {
               A
             </button>
             {ACCENTS[s.design].map((c) => (
-              <button key={c} className={`accent-dot ${s.accent === c ? "is-on" : ""}`} style={{ background: c }} onClick={() => set({ accent: c })} aria-label={`Aksen ${c}`} />
+              <button key={c} className={`accent-dot ${s.accent === c ? "is-on" : ""}`} style={{ background: c }} onClick={() => set({ accent: c })} aria-label={`${tl("Aksen")} ${c}`} />
             ))}
           </div>
         </Row>

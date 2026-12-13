@@ -286,27 +286,27 @@ describe("system, watcher, preview, store", () => {
     expect(classify("/p/.git/objects/ab/cd")).toEqual([true, false]);
     expect(classify("/p/.a.ts.nozel-tmp-12")).toEqual([true, false]);
   });
-  it("pratinjau hanya melayani folder project", () => {
+  it("pratinjau hanya melayani folder project", async () => {
     const d = tmp("prev");
     fs.writeFileSync(path.join(d, "index.html"), "<h1>hai</h1>");
     setRoot(null);
-    expect(resolvePreview(path.join(d, "index.html")).status).toBe(403);
+    expect((await resolvePreview(path.join(d, "index.html"))).status).toBe(403);
     setRoot(d);
-    expect(resolvePreview(encodeURI(path.join(d, "index.html"))).status).toBe(200);
-    expect(resolvePreview(d).status).toBe(200);
-    expect(resolvePreview("/etc/passwd").status).toBe(403);
-    expect(resolvePreview(path.join(d, "..", "x")).status).toBe(403);
+    expect((await resolvePreview(encodeURI(path.join(d, "index.html")))).status).toBe(200);
+    expect((await resolvePreview(d)).status).toBe(200);
+    expect((await resolvePreview("/etc/passwd")).status).toBe(403);
+    expect((await resolvePreview(path.join(d, "..", "x"))).status).toBe(403);
     setOverride(path.join(d, "index.html"), "<h1>baru</h1>");
-    expect(String(resolvePreview(path.join(d, "index.html")).body)).toBe("<h1>baru</h1>");
+    expect(String((await resolvePreview(path.join(d, "index.html"))).body)).toBe("<h1>baru</h1>");
     // Multi-root workspace: extraRoots harus diizinkan.
     const d2 = tmp("prev-extra");
     fs.writeFileSync(path.join(d2, "page.html"), "<h2>extra</h2>");
-    expect(resolvePreview(path.join(d2, "page.html")).status).toBe(403);
+    expect((await resolvePreview(path.join(d2, "page.html"))).status).toBe(403);
     setExtraRoots([d2]);
-    expect(resolvePreview(path.join(d2, "page.html")).status).toBe(200);
-    expect(String(resolvePreview(path.join(d2, "page.html")).body)).toBe("<h2>extra</h2>");
+    expect((await resolvePreview(path.join(d2, "page.html"))).status).toBe(200);
+    expect(String((await resolvePreview(path.join(d2, "page.html"))).body)).toBe("<h2>extra</h2>");
     setRoot(d, 0, [d2]);
-    expect(resolvePreview(path.join(d2, "page.html")).status).toBe(200);
+    expect((await resolvePreview(path.join(d2, "page.html"))).status).toBe(200);
   });
   it("kunci store dibatasi", () => {
     expect(validKey("settings")).toBe(true);

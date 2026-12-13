@@ -55,8 +55,13 @@ export interface DbSchema {
   tables: DbTable[];
 }
 
+export interface QueryColumn {
+  name: string;
+  type?: string;
+}
+
 export interface QueryResult {
-  columns: { name: string; type?: string }[];
+  columns: QueryColumn[];
   rows: unknown[][];
   /** Baris yang terpengaruh (INSERT/UPDATE/DELETE). */
   affected?: number | null;

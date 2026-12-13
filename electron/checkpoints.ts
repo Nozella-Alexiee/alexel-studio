@@ -61,6 +61,7 @@ interface PendingNewFile {
 
 interface Active {
   ctx: Ctx;
+  activeKey: string;
   dir: string;
   roots: string[];
   manifest: Manifest;
@@ -86,6 +87,7 @@ interface TurnWindow {
 
 const active = new Map<string, Active>();
 const ending = new Map<string, Promise<void>>();
+const activeKeyOf = (chatKey: string, winId?: number) => (winId && winId > 0 ? `w${winId}:${chatKey}` : chatKey);
 const recentTurns: TurnWindow[] = [];
 const MAX_RECENT_TURNS = 40;
 const hash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
@@ -312,7 +314,8 @@ async function captureShadowSnapshots(dir: string, roots: string[]): Promise<Sha
 
 /** Giliran baru dimulai (pengguna mengirim pesan). Menangkap Git Shadow Snapshot sebelum agen berjalan. */
 export async function beginTurn(ctx: Ctx, chatKey: string, turnId: unknown, root: unknown, extraRoots?: unknown): Promise<void> {
-  await endTurn(chatKey);
+  const ak = activeKeyOf(chatKey, ctx.windowId);
+  await endTurn(chatKey, ctx.windowId);
   if (typeof turnId !== "string" || !ID_RE.test(turnId) || !ID_RE.test(chatKey) || typeof root !== "string" || !root || !fs.existsSync(root)) return;
   const resolvedRoot = path.resolve(root);
   const roots = collectRoots(resolvedRoot, extraRoots);
@@ -320,6 +323,7 @@ export async function beginTurn(ctx: Ctx, chatKey: string, turnId: unknown, root
   const dir = path.join(chatDir(ctx, resolvedRoot, chatKey), turnId);
   const entry: Active = {
     ctx,
+    activeKey: ak,
     dir,
     roots,
     manifest: { turnId, chatKey, time: Date.now(), root: resolvedRoot, ...(roots.length > 1 ? { roots } : {}), files: [] },
@@ -331,14 +335,14 @@ export async function beginTurn(ctx: Ctx, chatKey: string, turnId: unknown, root
     ranShell: false,
     startedAt: Date.now(),
   };
-  active.set(chatKey, entry);
+  active.set(ak, entry);
   prune(ctx, resolvedRoot, chatKey);
   const shadows = await captureShadowSnapshots(dir, roots);
-  if (active.get(chatKey) === entry) {
+  if (active.get(ak) === entry) {
     entry.shadows = shadows;
     const repoKeys = new Set(shadows.map((s) => pathKey(s.repoRoot)));
     if (repoKeys.size) {
-      recentTurns.push({ chatKey, repoKeys, paths: entry.claimedPaths, startedAt: entry.startedAt });
+      recentTurns.push({ chatKey: ak, repoKeys, paths: entry.claimedPaths, startedAt: entry.startedAt });
       if (recentTurns.length > MAX_RECENT_TURNS) recentTurns.splice(0, recentTurns.length - MAX_RECENT_TURNS);
     }
   }
@@ -362,7 +366,7 @@ function overlappingSessionsInRepo(a: Active, repoRoot: string): { hasParallel: 
   const siblingPaths = new Set<string>();
   let hasParallel = false;
   for (const [otherKey, other] of active) {
-    if (otherKey === a.manifest.chatKey) continue;
+    if (otherKey === a.activeKey) continue;
     if (other.shadows.some((s) => pathKey(s.repoRoot) === rk) || other.roots.some((r) => isWithin(repoRoot, r, true))) {
       hasParallel = true;
       for (const p of other.claimedPaths) siblingPaths.add(p);
@@ -370,7 +374,7 @@ function overlappingSessionsInRepo(a: Active, repoRoot: string): { hasParallel: 
     }
   }
   for (const w of recentTurns) {
-    if (w.chatKey === a.manifest.chatKey || !w.repoKeys.has(rk)) continue;
+    if (w.chatKey === a.activeKey || !w.repoKeys.has(rk)) continue;
     // Tumpang tindih jika giliran lain masih berjalan atau selesai setelah giliran ini mulai.
     if (w.endedAt === undefined || w.endedAt >= a.startedAt) {
       hasParallel = true;
@@ -399,7 +403,7 @@ async function finalizeTurn(a: Active): Promise<void> {
   const markEnded = () => {
     const now = Date.now();
     for (let i = recentTurns.length - 1; i >= 0; i--) {
-      if (recentTurns[i].chatKey === a.manifest.chatKey && recentTurns[i].endedAt === undefined) {
+      if (recentTurns[i].chatKey === a.activeKey && recentTurns[i].endedAt === undefined) {
         recentTurns[i].endedAt = now;
         break;
       }
@@ -472,14 +476,15 @@ async function finalizeTurn(a: Active): Promise<void> {
 }
 
 /** Akhir giliran: isi sesudah perubahan dicatat di riwayat berkas & diff Git Shadow Snapshot diproses. */
-export function endTurn(chatKey: string): Promise<void> {
-  const a = active.get(chatKey);
-  if (!a) return ending.get(chatKey) ?? Promise.resolve();
-  active.delete(chatKey);
+export function endTurn(chatKey: string, winId?: number): Promise<void> {
+  const ak = activeKeyOf(chatKey, winId);
+  const a = active.get(ak);
+  if (!a) return ending.get(ak) ?? Promise.resolve();
+  active.delete(ak);
   const p = finalizeTurn(a).finally(() => {
-    if (ending.get(chatKey) === p) ending.delete(chatKey);
+    if (ending.get(ak) === p) ending.delete(ak);
   });
-  ending.set(chatKey, p);
+  ending.set(ak, p);
   return p;
 }
 
@@ -534,8 +539,8 @@ function fromInput(a: Active, name: unknown, input: any, toolUseId?: string) { /
 }
 
 /** Satu baris event agen (format stream-json Claude). Dipanggil sebelum diteruskan ke renderer. */
-export function observe(chatKey: string, line: string) {
-  const a = active.get(chatKey);
+export function observe(chatKey: string, line: string, winId?: number) {
+  const a = active.get(activeKeyOf(chatKey, winId));
   if (!a) return;
   let ev: any; // eslint-disable-line @typescript-eslint/no-explicit-any
   try {
@@ -599,7 +604,7 @@ export function observe(chatKey: string, line: string) {
     fromInput(a, ev.request.tool_name, ev.request.input, typeof ev.request.tool_use_id === "string" ? ev.request.tool_use_id : undefined);
     return;
   }
-  if (ev?.type === "result") void endTurn(chatKey);
+  if (ev?.type === "result") void endTurn(chatKey, winId);
 }
 
 // ---------------- Daftar, isi lama, pulihkan ----------------
@@ -681,7 +686,7 @@ export function checkpointPre(ctx: Ctx, root: string, chatKey: string, file: str
  * Penulisan lewat writeText, jadi isi sebelum dipulihkan tetap ada di panel Riwayat.
  */
 export async function checkpointRestore(ctx: Ctx, root: string, chatKey: string, turnId: string, only?: string[] | null) {
-  await (ending.get(chatKey) ?? Promise.resolve());
+  await (ending.get(activeKeyOf(chatKey, ctx.windowId)) ?? Promise.resolve());
   const ms = manifests(ctx, root, chatKey);
   const from = ms.findIndex((m) => m.turnId === turnId);
   if (from < 0) throw new Error("Checkpoint tidak ditemukan.");

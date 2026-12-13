@@ -9,7 +9,7 @@ import path from "node:path";
 import { unzipSync, type UnzipFileFilter } from "fflate";
 import { parseJsonc } from "./jsonc";
 import { classifyManifest, type Compatibility } from "./extCompat";
-import { type Ctx } from "./util";
+import { isRealPathWithin, type Ctx } from "./util";
 import { forkIpcWorker } from "./worker";
 
 const API = "https://open-vsx.org/api";
@@ -704,9 +704,10 @@ export function extRemove(ctx: Ctx, id: string) {
 /** Baca berkas data ekstensi (relatif terhadap folder ekstensi; tidak bisa keluar folder). */
 export function extReadFile(ctx: Ctx, id: string, rel: string): string {
   if (!validId(id)) throw new Error("ID ekstensi tidak valid.");
+  if (typeof rel !== "string" || !rel || rel.includes("\0")) throw new Error("Path di luar folder ekstensi.");
   const dir = path.join(extRoot(ctx), id);
   const p = path.normalize(path.join(dir, rel));
-  if (!p.startsWith(dir + path.sep)) throw new Error("Path di luar folder ekstensi.");
+  if (!p.startsWith(dir + path.sep) || !isRealPathWithin(dir, p, false)) throw new Error("Path di luar folder ekstensi.");
   return fs.readFileSync(p, "utf8");
 }
 
@@ -714,14 +715,19 @@ const IMG_MIME: Record<string, string> = { ".svg": "image/svg+xml", ".png": "ima
 
 /** Sajikan gambar ikon untuk protokol nozelext://icons/<id>/<path>. Hanya svg/png di folder ekstensi. */
 export function extAsset(ctx: Ctx, urlPath: string): { status: number; body: Buffer | string; mime: string } {
-  const parts = urlPath.replace(/^\/+/, "").split("/").map((x) => decodeURIComponent(x));
+  let parts: string[];
+  try {
+    parts = urlPath.replace(/^\/+/, "").split("/").map((x) => decodeURIComponent(x));
+  } catch {
+    return { status: 400, body: "Bad request", mime: "text/plain" };
+  }
   const id = parts.shift() ?? "";
   const rel = parts.join("/");
   const mime = IMG_MIME[path.extname(rel).toLowerCase()];
-  if (!validId(id) || !mime) return { status: 403, body: "Forbidden", mime: "text/plain" };
+  if (!validId(id) || !mime || rel.includes("\0")) return { status: 403, body: "Forbidden", mime: "text/plain" };
   const dir = path.join(extRoot(ctx), id);
   const p = path.normalize(path.join(dir, rel));
-  if (!p.startsWith(dir + path.sep)) return { status: 403, body: "Forbidden", mime: "text/plain" };
+  if (!p.startsWith(dir + path.sep) || !isRealPathWithin(dir, p, false)) return { status: 403, body: "Forbidden", mime: "text/plain" };
   try {
     return { status: 200, body: fs.readFileSync(p), mime };
   } catch {

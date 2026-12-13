@@ -434,3 +434,150 @@ describe("[BE-B4-011/013/014] CSV formula neutralization, duplicate columns, loo
     expect(mongoRisk('db.runCommand({ renameCollection: "a.b", to: "a.c" })')).toBeTruthy();
   });
 });
+
+describe("V4-SEC-004, V4-BE-003/004 & V4-PERF-005 DB hardening and streaming", () => {
+  it("extracts passwords from multi-host URIs and special password characters without plaintext leaks", () => {
+    const m = DB.splitUrlPassword("mongodb://admin:s3cr3t!@h1.local:27017,h2.local:27017/appdb?replicaSet=rs0");
+    expect(m).toEqual({
+      url: "mongodb://admin@h1.local:27017,h2.local:27017/appdb?replicaSet=rs0",
+      password: "s3cr3t!",
+    });
+    const pg = DB.splitUrlPassword("postgres://user:p%23w@h1,h2/mydb");
+    expect(pg).toEqual({
+      url: "postgres://user@h1,h2/mydb",
+      password: "p#w",
+    });
+    expect(DB.extractDbFromUrl("mysql://root@localhost:3306/shop_prod?ssl=true")).toBe("shop_prod");
+    expect(DB.extractDbFromUrl("mongodb://admin@h1:27017,h2:27017/analytics?replicaSet=rs0")).toBe("analytics");
+  });
+
+  it("clears stored password in saveConnection when host, port, or url changes without a new password", () => {
+    const ud = tmp("host-change");
+    const ctx = ctxFor(ud);
+
+    const saved = DB.saveConnection(ctx, {
+      kind: "postgres",
+      name: "Prod",
+      host: "db-a.internal",
+      port: 5432,
+      user: "app",
+      database: "main",
+      password: "old-secret-password",
+    });
+    expect(saved.hasPassword).toBe(true);
+
+    // Non-host edit preserves stored password
+    const renamed = DB.saveConnection(ctx, { ...saved, name: "Prod Renamed" });
+    expect(renamed.hasPassword).toBe(true);
+
+    // Changing host without supplying a new password clears the stored secret
+    const movedHost = DB.saveConnection(ctx, { ...renamed, host: "db-b.internal" });
+    expect(movedHost.hasPassword).toBe(false);
+
+    // Re-save with multi-host URL password, verify no plaintext on disk, then change URL host
+    const urlConn = DB.saveConnection(ctx, {
+      kind: "mongodb",
+      url: "mongodb://admin:multihostpw@h1:27017,h2:27017/app",
+    });
+    expect(urlConn.hasPassword).toBe(true);
+    expect(fs.readFileSync(path.join(ud, "db-connections.json"), "utf8")).not.toContain("multihostpw");
+
+    const movedUrl = DB.saveConnection(ctx, {
+      ...urlConn,
+      url: "mongodb://admin@h3:27017,h4:27017/app",
+    });
+    expect(movedUrl.hasPassword).toBe(false);
+  });
+
+  it("streams SQLite exportQuery in batches (>2000 rows) and respects sqlite dialect in splitStatements", async () => {
+    const ud = tmp("stream-ud");
+    const ctx = ctxFor(ud);
+    const dbFile = path.join(tmp("stream-db"), "big.db");
+    const raw = new DatabaseSync(dbFile);
+    raw.exec("CREATE TABLE nums(id INTEGER PRIMARY KEY, label TEXT);");
+    raw.exec("BEGIN;");
+    const ins = raw.prepare("INSERT INTO nums(id, label) VALUES (?, ?)");
+    for (let i = 1; i <= 2500; i++) ins.run(i, `row-${i}`);
+    raw.exec("COMMIT;");
+    raw.close();
+
+    const conn = DB.saveConnection(ctx, { kind: "sqlite", file: dbFile, name: "Big" });
+    try {
+      // V4-BE-003: SQLite dialect does not treat $$ as Postgres dollar-quote
+      const dRes = await DB.query(ctx, conn.id, "SELECT '$$; not split' AS s");
+      expect(dRes.rows).toEqual([["$$; not split"]]);
+
+      // V4-PERF-005: Batched streaming export over 2500 rows (> 2000 batch size)
+      const csvOut = path.join(tmp("stream-out"), "big.csv");
+      expect(await DB.exportQuery(ctx, conn.id, "SELECT id, label FROM nums ORDER BY id", "csv", csvOut)).toEqual({ rows: 2500 });
+      const csvLines = fs.readFileSync(csvOut, "utf8").trim().split("\n");
+      expect(csvLines).toHaveLength(2501);
+      expect(csvLines[0]).toBe("id,label");
+      expect(csvLines[2500]).toBe("2500,row-2500");
+
+      const jsonOut = path.join(tmp("stream-out"), "big.json");
+      expect(await DB.exportQuery(ctx, conn.id, "SELECT id, label FROM nums ORDER BY id", "json", jsonOut)).toEqual({ rows: 2500 });
+      const parsed = JSON.parse(fs.readFileSync(jsonOut, "utf8")) as { id: number; label: string }[];
+      expect(parsed).toHaveLength(2500);
+      expect(parsed[0]).toEqual({ id: 1, label: "row-1" });
+      expect(parsed[2499]).toEqual({ id: 2500, label: "row-2500" });
+    } finally {
+      await DB.disconnect(conn.id);
+    }
+  });
+
+  it("detects SQLite queryStream truncation on exact batchSize multiples and cleans up failed export files", async () => {
+    const { sqliteDriver } = await import("./drivers/sqlite");
+    const ud = tmp("trunc-ud");
+    const ctx = ctxFor(ud);
+    const dbFile = path.join(tmp("trunc-db"), "trunc.db");
+    const raw = new DatabaseSync(dbFile);
+    raw.exec("CREATE TABLE items(id INTEGER PRIMARY KEY); INSERT INTO items(id) VALUES (1),(2),(3),(4),(5);");
+    raw.close();
+
+    const drv = await sqliteDriver(dbFile, true);
+    try {
+      // limit=4, batchSize=2 (exact multiple) on 5 rows -> truncated MUST be true
+      const batches5: unknown[][][] = [];
+      const res5 = await drv.queryStream!(
+        "SELECT id FROM items ORDER BY id",
+        { limit: 4, batchSize: 2, timeoutMs: 5000 },
+        (b) => {
+          batches5.push(b.rows);
+        }
+      );
+      expect(res5.rowCount).toBe(4);
+      expect(res5.truncated).toBe(true);
+      expect(batches5.flat()).toEqual([[1], [2], [3], [4]]);
+
+      // limit=4, batchSize=2 (exact multiple) on 4 rows -> truncated MUST be false
+      const batches4: unknown[][][] = [];
+      const res4 = await drv.queryStream!(
+        "SELECT id FROM items WHERE id <= 4 ORDER BY id",
+        { limit: 4, batchSize: 2, timeoutMs: 5000 },
+        (b) => {
+          batches4.push(b.rows);
+        }
+      );
+      expect(res4.rowCount).toBe(4);
+      expect(res4.truncated).toBe(false);
+      expect(batches4.flat()).toEqual([[1], [2], [3], [4]]);
+    } finally {
+      await drv.close();
+    }
+
+    // Failed exportQuery must clean up partial/empty target file and not cause unhandled rejection
+    const conn = DB.saveConnection(ctx, { kind: "sqlite", file: dbFile, name: "Trunc" });
+    const outDir = tmp("fail-exp");
+    const failTarget = path.join(outDir, "partial.csv");
+    const missingDirTarget = path.join(outDir, "nonexistent-subdir", "out.csv");
+    try {
+      await expect(DB.exportQuery(ctx, conn.id, "SELECT * FROM missing_table", "csv", failTarget)).rejects.toThrow();
+      expect(fs.existsSync(failTarget)).toBe(false);
+
+      await expect(DB.exportQuery(ctx, conn.id, "SELECT id FROM items", "csv", missingDirTarget)).rejects.toThrow();
+    } finally {
+      await DB.disconnect(conn.id);
+    }
+  });
+});

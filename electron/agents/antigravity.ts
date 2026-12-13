@@ -209,6 +209,7 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+const skOf = (key: string, winId?: number) => (winId && winId > 0 ? `w${winId}:${key}` : key);
 /** Percakapan dari proses yang dihentikan lewat Stop; dilanjutkan pada pesan berikutnya. */
 const stoppedConversations = new Map<string, string>();
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
@@ -330,8 +331,9 @@ function start(ctx: Ctx, key: string, cfg: Cfg): Session {
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const sp = spawnable(bin, agyArgs(cfg));
   const child = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+  const sk = skOf(key, ctx.windowId);
   const s: Session = { child, cfg: { ...cfg, cwd }, conversation: cfg.resume, stderr: "", texts: new Map() };
-  sessions.set(key, s);
+  sessions.set(sk, s);
   // Belum masuk: agy mencoba OAuth interaktif yang tidak bisa selesai tanpa terminal dan menunggu selamanya.
   // Hentikan prosesnya dan laporkan error yang jelas supaya panel menampilkan tombol Masuk.
   let authReported = false;
@@ -357,8 +359,8 @@ function start(ctx: Ctx, key: string, cfg: Cfg): Session {
   child.stdin?.on("error", () => {});
   child.on("error", (e) => (s.stderr += e.message));
   child.on("close", (code, signal) => {
-    if (sessions.get(key) === s) sessions.delete(key);
-    ctx.emit("agent-done", { run_id: key, code: signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(key) });
+    if (sessions.get(sk) === s) sessions.delete(sk);
+    ctx.emit("agent-done", { run_id: key, code: signal ? 130 : code, stderr: s.stderr.slice(0, 4000), replaced: sessions.has(sk) });
   });
   return s;
 }
@@ -371,17 +373,18 @@ export async function agySend(ctx: Ctx, key: string, raw: Record<string, unknown
     .join("\n");
   if (!text.trim()) throw new Error("Antigravity belum menerima gambar; tulis pesan teks.");
   const cfg = sanitize(raw);
-  let s = sessions.get(key);
+  const sk = skOf(key, ctx.windowId);
+  let s = sessions.get(sk);
   // Model / effort / mode / folder berubah: mulai ulang proses dan lanjutkan percakapan yang sama.
   if (s && (s.cfg.model !== cfg.model || s.cfg.effort !== cfg.effort || s.cfg.mode !== cfg.mode || s.cfg.cwd !== (cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir()))) {
     const conv = s.conversation;
-    agyClose(key);
+    agyClose(key, ctx.windowId);
     cfg.resume = conv ?? cfg.resume;
     s = undefined;
   }
   if (!s) {
-    const stopped = stoppedConversations.get(key);
-    stoppedConversations.delete(key);
+    const stopped = stoppedConversations.get(sk);
+    stoppedConversations.delete(sk);
     if (!cfg.resume && stopped) cfg.resume = stopped;
     s = start(ctx, key, cfg);
     // Daftar model dari status terakhir; hanya menjalankan `agy models` lagi bila belum ada dan belum ada tanda gagal masuk.
@@ -416,25 +419,27 @@ export async function agyWarm(ctx: Ctx, key: string, cfg: Record<string, unknown
   }
 }
 
-export function agyControl(key: string, msg: unknown): boolean {
-  const s = sessions.get(key);
+export function agyControl(key: string, msg: unknown, winId?: number): boolean {
+  const sk = skOf(key, winId);
+  const s = sessions.get(sk);
   if (!s) return false;
   const m = msg as { type?: string; request?: { subtype?: string } };
   if (m?.type === "control_request" && m.request?.subtype === "interrupt") {
     // agy tidak punya perintah interrupt: hentikan proses; percakapan dilanjutkan di proses berikutnya.
     // Sesi langsung dilepas supaya pesan yang dikirim sebelum proses benar-benar mati tidak hilang.
-    sessions.delete(key);
-    if (s.conversation) stoppedConversations.set(key, s.conversation);
+    sessions.delete(sk);
+    if (s.conversation) stoppedConversations.set(sk, s.conversation);
     killTree(s.child);
     return true;
   }
   return false;
 }
 
-export function agyClose(key: string) {
-  const s = sessions.get(key);
+export function agyClose(key: string, winId?: number) {
+  const sk = skOf(key, winId);
+  const s = sessions.get(sk);
   if (!s) return;
-  sessions.delete(key);
+  sessions.delete(sk);
   try {
     s.child.stdin?.end();
   } catch {

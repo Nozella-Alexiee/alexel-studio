@@ -26,6 +26,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useCursorSelector } from "../editor/cursorStore";
 import * as docs from "../editor/documents";
 import { FileIcon } from "../components/FileIcon";
 import { fuzzyFilter } from "../lib/fuzzy";
@@ -292,7 +293,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const cliCommands = useStore((s) => s.claudeCommands);
   const usage = useStore((s) => s.chatUsage);
   const tab = useStore((s) => activeTab(s));
-  const cursor = useStore((s) => s.cursor);
+  const selKey = useCursorSelector((c) => (c.sel > 0 ? `${c.line}:${c.col}:${c.sel}` : ""));
   const focusedGroup = useStore((s) => s.focusedGroup);
 
   const text = activeTabSession?.draftText ?? "";
@@ -353,10 +354,10 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
 
   const selection = useMemo(
     () =>
-      tab?.kind === "text" && cursor.sel > 0
+      tab?.kind === "text" && selKey
         ? docs.selectionInfo(focusedGroup)
         : null,
-    [tab, cursor, focusedGroup],
+    [tab, selKey, focusedGroup],
   );
   useEffect(() => setUseSel(true), [selection?.from, selection?.to]);
   const fileName = tab?.kind === "text" ? tab.name : null;

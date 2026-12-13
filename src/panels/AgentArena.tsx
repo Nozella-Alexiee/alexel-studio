@@ -42,6 +42,8 @@ export default function AgentArena() {
   const [diffView, setDiffView] = useState<{ label: string; patch: string; stat: string; files: DiffFile[]; activeFile: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [conflictRunId, setConflictRunId] = useState<string | null>(null);
+  const hasMergeConflict = !!runId && conflictRunId === runId;
 
   // Orchestrator v2 state
   const [orchAgent, setOrchAgent] = useState<AgentId>("claude");
@@ -166,6 +168,7 @@ export default function AgentArena() {
     if (!prompt.trim()) return toast(tl("Masukkan prompt untuk Agent Arena."), "info");
     setBusy(true);
     setDiffView(null);
+    setConflictRunId(null);
     pendingStartRef.current = true;
     bufferedEventsRef.current = [];
     try {
@@ -229,7 +232,7 @@ export default function AgentArena() {
   };
 
   const mergeWinner = async (agent: AgentId) => {
-    if (!runId || merging) return;
+    if (!runId || merging || hasMergeConflict) return;
     const ok = await confirmDialog(
       tl("Gabungkan hasil {name}?", { name: agentInfo(agent).name }),
       tl("Branch pemenang akan di-merge ke branch utama, dan worktree agen lain akan dibersihkan otomatis."),
@@ -241,6 +244,7 @@ export default function AgentArena() {
       const r = await api.arenaPickWinner(runId, agent);
       void A.refreshGit();
       if (r.conflicts) {
+        setConflictRunId(runId);
         toast(tl("Merge memiliki konflik. Selesaikan konflik di Git Panel."), "info");
       } else if (!r.ok) {
         toast(r.output || tl("Merge gagal."), "error");
@@ -248,6 +252,7 @@ export default function AgentArena() {
         toast(tl("Berhasil merge {name} dan membersihkan worktree lain.", { name: agentInfo(agent).name }), "success");
         runIdRef.current = null;
         setRunId(null);
+        setConflictRunId(null);
         setContenders({});
         setDiffView(null);
       }
@@ -324,6 +329,7 @@ export default function AgentArena() {
       await api.arenaCleanup(runId);
       runIdRef.current = null;
       setRunId(null);
+      setConflictRunId(null);
       setContenders({});
       setDiffView(null);
       toast(tl("Semua worktree Arena dibersihkan."), "info");
@@ -547,6 +553,13 @@ export default function AgentArena() {
         )}
       </div>
 
+      {hasMergeConflict && (
+        <div className="env-warn" role="alert">
+          <GitMerge size={13} aria-hidden />
+          <span>{tl("Merge memiliki konflik. Selesaikan konflik di Git Panel.")}</span>
+        </div>
+      )}
+
       {list.length > 0 && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12, flex: 1, minHeight: 240 }}>
           {list.map((c) => {
@@ -578,7 +591,7 @@ export default function AgentArena() {
                   <button
                     type="button"
                     className="btn btn-xs btn-claude"
-                    disabled={c.status !== "done" || merging}
+                    disabled={c.status !== "done" || merging || hasMergeConflict}
                     onClick={() => void mergeWinner(c.agent)}
                   >
                     <GitMerge size={11} aria-hidden /> {tl("Pilih Pemenang")}

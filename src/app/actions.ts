@@ -2,6 +2,7 @@
 // Semua aksi membaca state terbaru lewat getState() — tidak ada closure basi.
 
 import { hostCall, hostNotify, hostRunning, startHost, stopHost } from "../exthost/client";
+import { removeWebviewPanelState, webviewIdOf } from "../exthost/webviewState";
 import { applyDesign, DESIGNS, type DesignId } from "../design/designs";
 import * as docs from "../editor/documents";
 import { stopAllLsp } from "../editor/lsp";
@@ -527,11 +528,11 @@ export async function closeTab(id: string, g = getState().focusedGroup): Promise
       : curGroups.findIndex((grp) => grp.tabs.includes(id));
     if (targetGroup >= 0) removeFromGroup(id, targetGroup);
     if (tab.kind === "webview" && !getState().tabs[id]) {
-      const m = await import("../exthost/webview");
-      const wid = m.webviewIdOf(id);
+      const wid = webviewIdOf(id);
       if (wid !== null) {
         hostNotify("webview/dispose", { id: wid });
-        m.closeWebviewTab(wid);
+        removeWebviewPanelState(wid);
+        closeTabEverywhere(id);
       }
     }
     if (isFileTab(tab.kind) && !getState().tabs[id]) {
@@ -630,12 +631,12 @@ export async function closeAllTabs(): Promise<boolean> {
     } else if (choice !== "discard") return false;
   }
   // Webview ekstensi ikut ditutup supaya host tidak menganggapnya masih tampil.
-  const wv = await import("../exthost/webview");
   for (const id of Object.keys(getState().tabs)) {
-    const wid = wv.webviewIdOf(id);
+    const wid = webviewIdOf(id);
     if (wid !== null) {
       hostNotify("webview/dispose", { id: wid });
-      wv.closeWebviewTab(wid);
+      removeWebviewPanelState(wid);
+      closeTabEverywhere(id);
     } else docs.closeDocument(id);
     tabSavers.delete(id);
     if (id.startsWith("nozel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
@@ -870,7 +871,19 @@ function retargetTabs(oldPath: string, newPath: string) {
     const realOld = isEnv ? p.slice(ENV_TAB_PREFIX.length) : p;
     const realNew = newPath + realOld.slice(oldPath.length);
     const np = isEnv ? ENV_TAB_PREFIX + realNew : realNew;
-    if (!isEnv) docs.renameDocument(p, np);
+    if (isEnv) {
+      // Drop stale closure bound to old tabId so saveTabById routes cleanly to new tabId,
+      // and migrate any unsaved draft entries to the new tabId.
+      tabSavers.delete(p);
+      void import("../env/EnvTab").then((m) => m.renameEnvDraft(p, np));
+    } else {
+      docs.renameDocument(p, np);
+      const saver = tabSavers.get(p);
+      if (saver) {
+        tabSavers.delete(p);
+        tabSavers.set(np, saver);
+      }
+    }
     setState((s) => {
       const tabs = { ...s.tabs };
       const t = tabs[p];
@@ -1085,7 +1098,14 @@ export function cycleDesign() {
   setDesign(order[(cur + 1) % order.length]);
 }
 
-export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?: boolean } = {}) {
+let lastSettingsSync: Promise<void> = Promise.resolve();
+
+/** Resolves when the latest `updateSettings()` trust/host sync completes. */
+export function whenSettingsSynced(): Promise<void> {
+  return lastSettingsSync;
+}
+
+export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?: boolean } = {}): void {
   const prev = getState().settings;
   // Ganti agen (dari settings.json / reset) harus lewat selectAgent: proses & percakapan agen lama ditutup.
   if (!opts.agentSwitched && patch.agent !== undefined && patch.agent !== prev.agent) {
@@ -1111,24 +1131,33 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   const trustedExtsChanged = "trustedExts" in patch;
   const immediate = trustFoldersChanged || trustedExtsChanged;
   const persisted = persistSettings(immediate);
+  const syncTasks: Promise<unknown>[] = [];
   if (trustFoldersChanged) {
     const roots = workspaceRoots();
     if (roots.length && roots.some((r) => !isFolderTrusted(r, next.trustedFolders)) && !getState().restricted) {
       setState({ restricted: true });
-      void stopHost().then(() => refreshRunTargets());
+      syncTasks.push(persisted.then(() => stopHost()).then(() => refreshRunTargets()));
     }
   }
   if (trustedExtsChanged) {
     void reapplyExtensions();
     const revokedExt = prev.trustedExts.some((id) => !next.trustedExts.some((n) => n.toLowerCase() === id.toLowerCase()));
-    if (revokedExt || next.trustedExts.length === 0 || getState().restricted) {
-      void persisted.then(async () => {
-        if (hostRunning() || revokedExt || next.trustedExts.length === 0) await stopHost();
-        if (!getState().restricted && next.trustedExts.length > 0) await startHost();
-        await refreshRunTargets();
-      });
+    const addedExt = next.trustedExts.some((id) => !prev.trustedExts.some((p) => p.toLowerCase() === id.toLowerCase()));
+    if (revokedExt || addedExt || next.trustedExts.length === 0 || getState().restricted) {
+      syncTasks.push(
+        persisted.then(async () => {
+          if (revokedExt || next.trustedExts.length === 0 || getState().restricted) {
+            if (hostRunning() || revokedExt || next.trustedExts.length === 0) await stopHost();
+            if (!getState().restricted && next.trustedExts.length > 0) await startHost();
+          } else if (addedExt && !getState().restricted) {
+            await startHost();
+          }
+          await refreshRunTargets();
+        })
+      );
     }
   }
+  lastSettingsSync = syncTasks.length ? Promise.all(syncTasks).then(() => undefined) : persisted;
 }
 
 /** Posisikan tombol jendela macOS di tengah title bar desain aktif. */

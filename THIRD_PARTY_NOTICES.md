@@ -49,20 +49,25 @@ of this package.
 | @xterm/addon-web-links | 0.12.0 | MIT | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-web-links |
 | @xterm/xterm | 6.0.0 | MIT | https://github.com/xtermjs/xterm.js |
 | bundled-typescript (typescript) | 5.9.3 | Apache-2.0 | https://github.com/microsoft/TypeScript |
-| dompurify | 3.4.17 | (MPL-2.0 OR Apache-2.0) | https://github.com/cure53/DOMPurify |
-| electron | 44.7.2 | MIT | https://github.com/electron/electron |
+| dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) | https://github.com/cure53/DOMPurify |
+| electron | 44.12.1 | MIT | https://github.com/electron/electron |
 | emmet | 2.4.11 | MIT | https://github.com/emmetio/emmet |
-| fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate |
-| ignore | 7.0.12 | MIT | https://github.com/kaelzhang/node-ignore |
-| lucide-react | 1.55.0 | ISC | https://github.com/lucide-icons/lucide |
-| marked | 18.1.1 | MIT | https://github.com/markedjs/marked |
+| fflate | 0.8.4 | MIT | https://github.com/101arrowz/fflate |
+| ignore | 7.0.17 | MIT | https://github.com/kaelzhang/node-ignore |
+| ioredis | 5.11.1 | MIT | https://github.com/luin/ioredis |
+| lucide-react | 1.91.0 | ISC | https://github.com/lucide-icons/lucide |
+| marked | 18.4.1 | MIT | https://github.com/markedjs/marked |
+| mongodb | 7.10.0 | Apache-2.0 | git@github.com:mongodb/node-mongodb-native |
+| mysql2 | 3.26.6 | MIT | https://github.com/sidorares/node-mysql2 |
 | node-pty | 1.1.0 | MIT | https://github.com/microsoft/node-pty |
-| prettier | 3.9.10 | MIT | prettier/prettier |
-| react | 19.3.0 | MIT | https://github.com/react/react |
-| react-dom | 19.3.0 | MIT | https://github.com/react/react |
-| typescript-language-server | 6.0.2 | Apache-2.0 | https://github.com/typescript-language-server/typescript-language-server |
+| pg | 8.23.1 | MIT | https://github.com/brianc/node-postgres |
+| pg-cursor | 2.22.1 | MIT | https://github.com/brianc/node-postgres |
+| prettier | 3.10.2 | MIT | prettier/prettier |
+| react | 19.3.1 | MIT | https://github.com/react/react |
+| react-dom | 19.3.1 | MIT | https://github.com/react/react |
+| typescript-language-server | 6.1.0 | Apache-2.0 | https://github.com/typescript-language-server/typescript-language-server |
 | vscode-oniguruma | 2.0.1 | MIT | https://github.com/microsoft/vscode-oniguruma |
-| vscode-textmate | 9.3.2 | MIT | https://github.com/microsoft/vscode-textmate |
-| ws | 8.22.0 | MIT | https://github.com/websockets/ws |
-| zustand | 5.0.15 | MIT | https://github.com/pmndrs/zustand |
+| vscode-textmate | 9.4.1 | MIT | https://github.com/microsoft/vscode-textmate |
+| ws | 8.23.2 | MIT | https://github.com/websockets/ws |
+| zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand |
 | ripgrep (binary) | 15.2.0 | MIT OR Unlicense | https://github.com/BurntSushi/ripgrep |

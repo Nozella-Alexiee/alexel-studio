@@ -2,11 +2,11 @@
 // aggregate([...]), countDocuments, distinct, insertOne/Many, updateOne/Many, deleteOne/Many,
 // db.runCommand({...}). Nilai diurai sebagai EJSON (ObjectId, tanggal) tanpa eval.
 
-import type { Document, MongoClient } from "mongodb";
-import type { Driver } from "../driver";
+import type { Document, MongoClient, Sort } from "mongodb";
+import type { Driver, QueryStreamBatch } from "../driver";
 import { cell, withTimeout } from "../driver";
 import { looseToJson, splitArgs } from "../loose";
-import type { DbSchema, QueryResult } from "../types";
+import type { DbSchema, QueryColumn, QueryResult } from "../types";
 
 const WRITE = /^(insert|update|delete|replace|drop|bulkWrite|createIndex|dropIndex|rename|findOneAnd)/;
 
@@ -177,7 +177,7 @@ export async function mongoDriver(url: string, database: string | undefined, rea
         let cur = col.find(parse(c.args[0]), c.args[1] ? { projection: parse(c.args[1]) } : {});
         let lim = limit + 1;
         for (const ch of c.chain) {
-          if (ch.method === "sort") cur = cur.sort(parse(ch.args[0]) as never);
+          if (ch.method === "sort") cur = cur.sort(parse(ch.args[0]) as Sort);
           else if (ch.method === "skip") cur = cur.skip(Number(ch.args[0]) || 0);
           else if (ch.method === "limit") lim = Math.min(lim, (Number(ch.args[0]) || limit) + 1);
           else if (ch.method === "project") cur = cur.project(parse(ch.args[0]));
@@ -244,6 +244,74 @@ export async function mongoDriver(url: string, database: string | undefined, rea
     },
     async query(text, o) {
       return withTimeout(run(text, o.limit), o.timeoutMs, () => {});
+    },
+    async queryStream(text, o, onBatch: (batch: QueryStreamBatch) => Promise<void> | void) {
+      const runStream = async () => {
+        const c = parseMongo(text);
+        if (readOnly && writesData(c, text)) throw new Error("Koneksi read-only: perintah tulis diblokir.");
+        if (c.coll && (c.method === "find" || (c.method === "aggregate" && !writesData(c, text)))) {
+          const col = db.collection(c.coll);
+          let cur: { [Symbol.asyncIterator](): AsyncIterator<Document>; close(): Promise<void> };
+          let effLimit = o.limit;
+          if (c.method === "find") {
+            let findCur = col.find(parse(c.args[0]), c.args[1] ? { projection: parse(c.args[1]) } : {});
+            let lim = o.limit + 1;
+            for (const ch of c.chain) {
+              if (ch.method === "sort") findCur = findCur.sort(parse(ch.args[0]) as Sort);
+              else if (ch.method === "skip") findCur = findCur.skip(Number(ch.args[0]) || 0);
+              else if (ch.method === "limit") lim = Math.min(lim, (Number(ch.args[0]) || o.limit) + 1);
+              else if (ch.method === "project") findCur = findCur.project(parse(ch.args[0]));
+            }
+            effLimit = Math.min(o.limit, lim - 1);
+            cur = findCur.limit(lim);
+          } else {
+            const pipeline = (BSON.EJSON.parse(looseToJson(stripMongoComments(c.args[0] || "[]")), { relaxed: true }) as Document[]) ?? [];
+            cur = col.aggregate(buildAggregatePipeline(pipeline, o.limit));
+          }
+          const batchSize = Math.max(1, o.batchSize);
+          const keys: string[] = [];
+          let columns: QueryColumn[] = [];
+          let buf: Document[] = [];
+          let rowCount = 0;
+          let truncated = false;
+          const flush = async () => {
+            if (!buf.length) return;
+            if (!keys.length) {
+              for (const d of buf.slice(0, 200)) for (const k of Object.keys(d)) if (!keys.includes(k)) keys.push(k);
+              columns = keys.map((name) => ({ name }));
+            }
+            const rows = buf.map((d) => {
+              const plain = BSON.EJSON.serialize(d, { relaxed: true }) as Record<string, unknown>;
+              return keys.map((k) =>
+                k === "_id" && plain[k] && typeof plain[k] === "object" && "$oid" in (plain[k] as object)
+                  ? (plain[k] as { $oid: string }).$oid
+                  : cell(plain[k])
+              );
+            });
+            buf = [];
+            rowCount += rows.length;
+            await onBatch({ columns, rows });
+          };
+          try {
+            for await (const doc of cur) {
+              if (rowCount + buf.length >= effLimit) {
+                truncated = true;
+                break;
+              }
+              buf.push(doc);
+              if (buf.length >= batchSize) await flush();
+            }
+            await flush();
+          } finally {
+            await cur.close().catch(() => {});
+          }
+          return { columns, rowCount, truncated };
+        }
+        const r = await run(text, o.limit);
+        if (r.rows.length) await onBatch({ columns: r.columns, rows: r.rows });
+        return { columns: r.columns, rowCount: r.rows.length, truncated: r.truncated };
+      };
+      return withTimeout(runStream(), o.timeoutMs, () => {});
     },
     async exec() {
       throw new Error("Tidak didukung untuk MongoDB.");

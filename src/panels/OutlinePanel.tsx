@@ -1,6 +1,7 @@
 // Outline: simbol berkas aktif (fungsi, kelas, tipe, judul) + Call Hierarchy AST worker.
 
 import { useEffect, useMemo, useState } from "react";
+import { useCursorSelector } from "../editor/cursorStore";
 import * as docs from "../editor/documents";
 import { extractSymbols } from "../editor/symbols";
 import { activeTab, getState, useStore } from "../state/store";
@@ -29,7 +30,7 @@ const KIND_MARK: Record<string, string> = { judul: "#", kelas: "â—‡", struct: "â
 
 export function Outline() {
   const tab = useStore((s) => activeTab(s));
-  const cursorLine = useStore((s) => s.cursor.line);
+  const cursorLine = useCursorSelector((c) => c.line);
   const version = useDocVersion(tab?.kind === "text" ? tab.id : undefined);
   const syms = useMemo(() => {
     if (tab?.kind !== "text") return [];

@@ -176,16 +176,12 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
       proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
     }
   } else if (def!.bundled) {
-    // Prefer system `node` so typescript-language-server's child_process.fork(tsserver.js) inherits
-    // a real Node executable (packaged Electron disables RunAsNode via fuses).
+    // Always launch bundled typescript-language-server via spawnNodeStdioWorker (Electron.utilityProcess)
+    // so hoisted transitive dependencies inside app.asar resolve transparently instead of failing under
+    // system `node` with ERR_MODULE_NOT_FOUND. Outside Electron (unit tests), spawnNodeStdioWorker falls
+    // back to spawn(process.execPath).
     const tsLspEntry = bundledPath("typescript-language-server/lib/cli.mjs");
-    const sysNode = whichBin("node");
-    if (sysNode) {
-      const sp = spawnable(sysNode, [tsLspEntry, "--stdio"]);
-      proc = spawn(sp.cmd, sp.args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
-    } else {
-      proc = spawnNodeStdioWorker(tsLspEntry, ["--stdio"], { cwd, serviceName: "Alexel LSP (TypeScript)" });
-    }
+    proc = spawnNodeStdioWorker(tsLspEntry, ["--stdio"], { cwd, serviceName: "Alexel LSP (TypeScript)" });
   } else {
     const p = def!.bin ? whichBin(def!.bin) : null;
     if (!p) throw new Error(`${def!.name} belum terpasang. Pasang dengan: ${def!.install}`);

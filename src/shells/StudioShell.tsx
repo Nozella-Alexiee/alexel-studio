@@ -15,13 +15,14 @@ import { prettyKeys } from "../lib/keys";
 import { basename } from "../lib/paths";
 import { BottomPanel } from "../panels/BottomPanel";
 import { setLayout, useStore } from "../state/store";
-import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, useFitLayout } from "./common";
+import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, useFitLayout, useIsCompactViewport } from "./common";
 import { tl } from "../i18n";
 import { ContainerIcon, ExtContainerTabs, useHasVisibleRightExtContainers, useSidebarContainers } from "../panels/ExtContainerTabs";
 import { useTests } from "../exthost/tests";
 
 export default function StudioShell() {
   const l = useFitLayout(48);
+  const mobile = useIsCompactViewport(640);
   const root = useStore((s) => s.root);
   const git = useStore((s) => s.git);
   const debugging = useDebug((s) => s.status === "running" || s.status === "paused" || s.status === "starting");
@@ -71,7 +72,7 @@ export default function StudioShell() {
         </div>
       </header>
 
-      <div className="shell-body" style={{ gridTemplateColumns: `48px ${l.sidebar ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right ? `1px ${l.rightW}px` : ""}` }}>
+      <div className="shell-body" style={{ gridTemplateColumns: `48px ${l.sidebar && !mobile ? `${l.sidebarW}px 1px` : ""} minmax(0,1fr) ${l.right && !mobile ? `1px ${l.rightW}px` : ""}` }}>
         <nav className="activitybar" aria-label="Activity bar">
           {items.map(([id, icon, label, run, on, count]) => (
             <button key={id} className={on ? "is-on" : ""} onClick={run} title={label} aria-label={label} aria-pressed={on}>
@@ -107,7 +108,7 @@ export default function StudioShell() {
             <aside className="sidebar" aria-label="Sidebar">
               <SideContent />
             </aside>
-            <SideResizer side="left" />
+            {!mobile && <SideResizer side="left" />}
           </>
         )}
 
@@ -127,7 +128,7 @@ export default function StudioShell() {
 
         {l.right && (
           <>
-            <SideResizer side="right" />
+            {!mobile && <SideResizer side="right" />}
             <aside className="right-panel st-right" aria-label={tl("Sidebar kanan")}>
               {(hasVisibleRightViews || l.rightView !== "claude") && (
                 <div className="ctl-right-tabs" role="tablist">

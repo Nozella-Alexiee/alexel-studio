@@ -10,8 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import * as nodeUtil from "node:util";
 import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
-import { buildApi, buildContext, runCommand } from "./api";
-import { isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
+import { buildApi, buildContext, clearHostApis, runCommand } from "./api";
+import { installProcessSandbox, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
 import { newEvents, requireCapability, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt } from "./context";
 import * as C from "./convert";
@@ -30,7 +30,7 @@ process.env.VSCODE_PID = String(process.pid);
 const parentPort = (process as NodeJS.Process & {
   parentPort?: {
     postMessage: (m: unknown) => void;
-    on: (e: string, cb: (ev: { data: unknown }) => void) => void;
+    on: (e: string, cb: (ev?: { data: unknown }) => void) => void;
     start?: () => void;
   };
 }).parentPort;
@@ -170,28 +170,48 @@ function getStackScripts(): { fn: string; script: string }[] {
 function resolveCallerExt(
   parentFile?: string,
   trustParentWithoutStack = false
-): { ext: LoadedExt | null; hasHostFrame: boolean; stackExt: LoadedExt | null } {
+): { ext: LoadedExt | null; hasHostFrame: boolean; stackExt: LoadedExt | null; isNodeInternalOnly: boolean; directNodeInternal: boolean } {
   const frames = getStackScripts();
   const normSelf = normCase(selfFilePath);
+  let sawNodeInternal = false;
+  let sawUnknownScript = false;
+  let firstNonWrapperFrameSeen = false;
+  let directNodeInternal = false;
   // Skip frames 0..2: getStackScripts -> resolveCallerExt -> immediate sandbox wrapper hook (immune to bundler renaming).
   for (let i = 3; i < frames.length; i++) {
     const frame = frames[i];
     if (SANDBOX_WRAPPER_FNS.has(frame.fn)) continue;
     const raw = frame.script;
-    if (!raw || raw.startsWith("node:")) continue;
+    if (!firstNonWrapperFrameSeen) {
+      firstNonWrapperFrameSeen = true;
+      if (raw && raw.startsWith("node:") && raw !== "node:util" && !raw.startsWith("node:internal/util/inspect")) {
+        directNodeInternal = true;
+      }
+    }
+    if (!raw) {
+      sawUnknownScript = true;
+      continue;
+    }
+    if (raw.startsWith("node:")) {
+      sawNodeInternal = true;
+      continue;
+    }
     const clean = raw.split(/[?#]/)[0];
-    if (clean.startsWith("data:") || clean.startsWith("blob:")) continue;
+    if (clean.startsWith("data:") || clean.startsWith("blob:")) {
+      sawUnknownScript = true;
+      continue;
+    }
     const fsPath = toFsPath(raw);
     const matched = extByFile(fsPath);
-    if (matched) return { ext: matched, hasHostFrame: false, stackExt: matched };
-    if (normCase(fsPath) === normSelf) return { ext: null, hasHostFrame: true, stackExt: null };
+    if (matched) return { ext: matched, hasHostFrame: false, stackExt: matched, isNodeInternalOnly: false, directNodeInternal };
+    if (normCase(fsPath) === normSelf) return { ext: null, hasHostFrame: true, stackExt: null, isNodeInternalOnly: false, directNodeInternal };
   }
 
   if (trustParentWithoutStack) {
     const direct = extByFile(parentFile);
-    if (direct) return { ext: direct, hasHostFrame: false, stackExt: null };
+    if (direct) return { ext: direct, hasHostFrame: false, stackExt: null, isNodeInternalOnly: false, directNodeInternal };
   }
-  return { ext: null, hasHostFrame: false, stackExt: null };
+  return { ext: null, hasHostFrame: false, stackExt: null, isNodeInternalOnly: sawNodeInternal && !sawUnknownScript, directNodeInternal };
 }
 
 function lockProp(obj: object, prop: string, value: unknown): void {
@@ -532,6 +552,15 @@ if (typeof OrigWebSocket === "function") {
   lockProp(globalThis, "WebSocket", HardenedWebSocket);
 }
 
+const { origExit: origProcessExit } = installProcessSandbox(
+  hc,
+  UNATTRIBUTED_EXT,
+  resolveCallerExt,
+  registerWrapperName,
+  lockProp,
+  process
+);
+
 // Galat tak tertangkap dari kode ekstensi tidak boleh menjatuhkan host.
 process.on("uncaughtException", (e) => hc.log(null, `uncaughtException: ${e instanceof Error ? e.stack ?? e.message : String(e)}`));
 process.on("unhandledRejection", (e) => hc.log(null, `unhandledRejection: ${e instanceof Error ? e.stack ?? e.message : String(e)}`));
@@ -673,8 +702,9 @@ interface WireChange {
   text: string;
 }
 
-rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]> }) => {
-  // Bersihkan registrasi lama bila host di-init ulang.
+rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest; webviewHost?: string }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]>; webviewHostFallback?: string }) => {
+  // Bersihkan cache API & registrasi lama bila host di-init ulang agar tidak menahan closure basi.
+  clearHostApis(hc);
   for (const prev of hc.extensions.values()) {
     for (const s of prev.subscriptions.splice(0).reverse()) {
       try {
@@ -703,6 +733,7 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.userData = p.userData;
   hc.settings = p.settings ?? {};
   hc.core = p.core ?? {};
+  hc.webviewHostFallback = typeof p.webviewHostFallback === "string" ? p.webviewHostFallback : undefined;
   if (p.capabilities) {
     hc.capabilities = new Map(Object.entries(p.capabilities).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
   }
@@ -714,7 +745,7 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
     } catch {
       /* pakai apa adanya */
     }
-    hc.extensions.set(e.id, { id: e.id, dir: real, manifest: e.manifest, active: false, activating: null, exports: undefined, context: undefined, subscriptions: [] });
+    hc.extensions.set(e.id, { id: e.id, dir: real, manifest: e.manifest, active: false, activating: null, exports: undefined, context: undefined, subscriptions: [], webviewHost: typeof e.webviewHost === "string" ? e.webviewHost : undefined });
     const conf = e.manifest.contributes?.configuration;
     for (const block of Array.isArray(conf) ? conf : conf ? [conf] : []) for (const [k, v] of Object.entries((block as { properties?: Record<string, { default?: unknown }> }).properties ?? {})) if (v && "default" in v) hc.defaults.set(k, v.default);
   }
@@ -1085,10 +1116,11 @@ rpc.requests.set("shutdown", async () => {
 });
 
 if (parentPort) {
-  parentPort.on("message", (ev) => rpc.receive(ev.data as Msg));
+  parentPort.on("message", (ev) => rpc.receive(ev?.data as Msg));
+  parentPort.on("close", () => origProcessExit(0));
   parentPort.start?.();
 } else {
   process.on("message", (m: Msg) => rpc.receive(m));
-  process.on("disconnect", () => process.exit(0));
+  process.on("disconnect", () => origProcessExit(0));
 }
 rpc.notify("ready", { pid: process.pid });

@@ -7,10 +7,8 @@ import {
   markWebviewReloading,
   notifyWebviewViewState,
   registerFrame,
-  useWebviews,
-  webviewSrc,
-  webviewTabId,
 } from "../exthost/webview";
+import { useWebviews, webviewSrc, webviewTabId } from "../exthost/webviewState";
 import { useStore } from "../state/store";
 
 export default function WebviewFrame({ id, className = "webview-frame" }: { id: number; className?: string }) {

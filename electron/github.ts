@@ -410,6 +410,7 @@ export async function ghPrList(ctx: Ctx, dir: string, state?: string): Promise<G
       body: p.body,
     }));
   }
+  requireTrustedForGhCli(ctx, dir);
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI untuk melihat Pull Request.");
   const r = await runCapture(
@@ -430,6 +431,12 @@ export async function ghPrList(ctx: Ctx, dir: string, state?: string): Promise<G
     updatedAt: string;
   }[];
   return list.map((p) => ({ ...p, author: p.author?.login ?? "" }));
+}
+
+function requireTrustedForGhCli(ctx: Ctx, dir: string): void {
+  if (!dir || !isTrustedWorkspace(ctx, dir)) {
+    throw new Error("Workspace belum dipercaya. Masuk ke GitHub dengan token atau percayai folder terlebih dahulu untuk menjalankan gh CLI.");
+  }
 }
 
 export async function ghPrView(ctx: Ctx, dir: string, num: number | string): Promise<GitHubPrSummary> {
@@ -462,6 +469,7 @@ export async function ghPrView(ctx: Ctx, dir: string, num: number | string): Pro
       body: p.body,
     };
   }
+  requireTrustedForGhCli(ctx, dir);
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI.");
   const r = await runCapture(
@@ -494,6 +502,7 @@ export async function ghPrDiff(ctx: Ctx, dir: string, num: number | string): Pro
       headers: { Accept: "application/vnd.github.v3.diff" },
     });
   }
+  requireTrustedForGhCli(ctx, dir);
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI.");
   const r = await runCapture(ghBin, ["pr", "diff", n], { cwd: dir, timeoutMs: 20_000 });
@@ -562,6 +571,7 @@ export async function ghIssueList(ctx: Ctx, dir: string, state?: string): Promis
         body: i.body,
       }));
   }
+  requireTrustedForGhCli(ctx, dir);
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI untuk melihat Issues.");
   const r = await runCapture(
@@ -608,6 +618,7 @@ export async function ghIssueView(ctx: Ctx, dir: string, num: number | string): 
       body: i.body,
     };
   }
+  requireTrustedForGhCli(ctx, dir);
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI.");
   const r = await runCapture(
@@ -643,6 +654,7 @@ export async function ghPrComment(ctx: Ctx, dir: string, num: number | string, b
     });
     return { ok: true, url: res.html_url };
   }
+  requireTrustedForGhCli(ctx, dir);
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke GitHub atau pasang gh CLI untuk mengirim komentar PR.");
   const r = await runCapture(ghBin, ["pr", "comment", n, "--body", text], { cwd: dir, timeoutMs: 20_000 });

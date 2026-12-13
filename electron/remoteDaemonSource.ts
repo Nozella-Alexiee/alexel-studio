@@ -17,6 +17,87 @@ const { StringDecoder } = require("node:string_decoder");
 const channels = new Map();
 const watchers = new Map();
 let seq = 0;
+let workspaceRoot = process.env.ALEXEL_REMOTE_ROOT ? path.resolve(process.env.ALEXEL_REMOTE_ROOT) : null;
+const IS_WIN = process.platform === "win32";
+
+const SENSITIVE_ALLOW_ENV = new Set([".env.example", ".env.sample", ".env.template", ".env.dist", ".env.schema"]);
+
+function resolveReal(p) {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    const parts = [];
+    let cur = abs;
+    for (let i = 0; i < 64; i++) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      parts.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(fs.realpathSync(cur), ...parts);
+      } catch {}
+    }
+    return abs;
+  }
+}
+
+function isWithinRoot(target, root) {
+  const realTarget = resolveReal(target);
+  const realRoot = resolveReal(root);
+  const a = IS_WIN ? realTarget.toLowerCase() : realTarget;
+  const b = IS_WIN ? realRoot.toLowerCase() : realRoot;
+  const prefix = b.endsWith(path.sep) ? b : b + path.sep;
+  return a === b || a.startsWith(prefix);
+}
+
+function isSensitivePath(filePath) {
+  const norm = String(filePath || "").replace(/\\/g, "/");
+  const lower = norm.toLowerCase();
+  const base = path.basename(lower);
+  if (!base) return false;
+  if (/(?:^|\/)\.ssh\/(id_[^/]+|authorized_keys|config|known_hosts)$/i.test(lower) && !base.endsWith(".pub")) return true;
+  if (/(?:^|\/)\.aws\/(credentials|config)$/i.test(lower)) return true;
+  if (/(?:^|\/)\.gnupg(?:\/|$)/i.test(lower)) return true;
+  if (/(?:^|\/)\.kube\/config$/i.test(lower)) return true;
+  if (/(?:^|\/)\.docker\/config\.json$/i.test(lower)) return true;
+  if (base === ".git-credentials") return true;
+  if (base === ".env" || (base.startsWith(".env.") && !SENSITIVE_ALLOW_ENV.has(base))) return true;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base)) return true;
+  if (/^(id_rsa|id_ed25519|id_ecdsa|id_dsa)$/.test(base)) return true;
+  if (base === ".npmrc" || base === ".netrc" || base === ".pypirc" || base === "http-client.private.env.json") return true;
+  if (/^(secrets?|credentials?)\.(json|ya?ml|toml|ini|txt|env)$/.test(base)) return true;
+  if (base === "kubeconfig" || /^kubeconfig\./.test(base)) return true;
+  return false;
+}
+
+function assertNotSensitive(filePath) {
+  if (isSensitivePath(filePath) || isSensitivePath(resolveReal(filePath))) {
+    throw new Error("Access to sensitive file path is blocked.");
+  }
+}
+
+function effectiveScopeRoot(overrideRoot) {
+  if (typeof overrideRoot === "string" && overrideRoot.trim()) {
+    const reqRoot = path.resolve(overrideRoot.trim());
+    if (workspaceRoot && !isWithinRoot(reqRoot, workspaceRoot)) {
+      throw new Error("Requested root escapes session workspace root.");
+    }
+    return reqRoot;
+  }
+  return workspaceRoot;
+}
+
+function resolveScopedPath(raw, overrideRoot) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s || s.includes("\0")) throw new Error("Invalid path.");
+  const scope = effectiveScopeRoot(overrideRoot);
+  const resolved = path.isAbsolute(s) ? path.resolve(s) : path.resolve(scope || process.cwd(), s);
+  if (scope && !isWithinRoot(resolved, scope)) {
+    throw new Error("Path escapes workspace root.");
+  }
+  return resolved;
+}
 
 function send(obj) {
   try {
@@ -44,8 +125,8 @@ function loadParcelWatcher() {
   }
 }
 
-async function startWatch(dir) {
-  const root = path.resolve(dir);
+async function startWatch(dir, overrideRoot) {
+  const root = resolveScopedPath(dir || ".", overrideRoot);
   const watchId = "w-" + (++seq);
   const parcel = loadParcelWatcher();
   if (parcel && typeof parcel.subscribe === "function") {
@@ -70,22 +151,20 @@ async function startWatch(dir) {
     pending.clear();
     if (paths.length) notify("watch.event", { watchId, root, paths, backend: "fs.watch" });
   };
+  const onWatchEvent = (_ev, filename) => {
+    if (!filename) return;
+    const full = path.join(root, String(filename));
+    if (full.includes("node_modules") || full.includes(".git")) return;
+    pending.add(full);
+    if (!timer) timer = setTimeout(flush, 120);
+  };
   let watcher;
   try {
-    watcher = fs.watch(root, { recursive: true }, (_ev, filename) => {
-      if (!filename) return;
-      const full = path.join(root, String(filename));
-      if (full.includes("node_modules") || full.includes(".git")) return;
-      pending.add(full);
-      if (!timer) timer = setTimeout(flush, 120);
-    });
+    watcher = fs.watch(root, { recursive: true }, onWatchEvent);
   } catch {
-    watcher = fs.watch(root, (_ev, filename) => {
-      if (!filename) return;
-      pending.add(path.join(root, String(filename)));
-      if (!timer) timer = setTimeout(flush, 120);
-    });
+    watcher = fs.watch(root, onWatchEvent);
   }
+  watcher.on("error", (e) => notify("watch.error", { watchId, message: e && e.message ? e.message : String(e) }));
   watchers.set(watchId, {
     close: () => {
       if (timer) clearTimeout(timer);
@@ -100,7 +179,12 @@ function spawnChannel(params) {
   const command = String(params.command || "");
   if (!command) throw new Error("Missing command for remote channel.");
   const args = Array.isArray(params.args) ? params.args.map(String) : [];
-  const cwd = params.cwd && fs.existsSync(String(params.cwd)) ? String(params.cwd) : process.cwd();
+  const scope = effectiveScopeRoot(params.root);
+  let cwd = scope || process.cwd();
+  if (params.cwd) {
+    const candidate = resolveScopedPath(String(params.cwd), scope);
+    if (fs.existsSync(candidate)) cwd = candidate;
+  }
   const extraEnv = params.env && typeof params.env === "object" ? params.env : {};
   const channelId = kind + "-" + (++seq);
 
@@ -145,7 +229,12 @@ async function execCommand(params) {
   const command = String(params.command || "");
   if (!command) throw new Error("Missing command.");
   const args = Array.isArray(params.args) ? params.args.map(String) : [];
-  const cwd = params.cwd && fs.existsSync(String(params.cwd)) ? String(params.cwd) : process.cwd();
+  const scope = effectiveScopeRoot(params.root);
+  let cwd = scope || process.cwd();
+  if (params.cwd) {
+    const candidate = resolveScopedPath(String(params.cwd), scope);
+    if (fs.existsSync(candidate)) cwd = candidate;
+  }
   const timeoutMs = Math.min(120000, Math.max(1000, Number(params.timeoutMs) || 30000));
   return await new Promise((resolve) => {
     const child = spawn(command, args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -215,15 +304,26 @@ async function handle(method, params) {
         cwd: process.cwd(),
         capabilities: ["fs", "watch", "lsp", "dap", "exthost", "agent", "exec"],
       };
+    case "sys.setRoot": {
+      const r = typeof p.root === "string" ? p.root.trim() : "";
+      if (!r || r.includes("\0")) throw new Error("Invalid workspace root.");
+      const resolved = resolveReal(r);
+      if (workspaceRoot && !isWithinRoot(resolved, workspaceRoot)) {
+        throw new Error("Cannot widen existing workspace root.");
+      }
+      workspaceRoot = resolved;
+      return { root: workspaceRoot };
+    }
     case "fs.list": {
-      const dir = path.resolve(String(p.dir || "."));
+      const dir = resolveScopedPath(String(p.dir || p.path || "."), p.root);
       const entries = await fsp.readdir(dir, { withFileTypes: true });
       return entries.map((e) => ({ name: e.name, dir: e.isDirectory() }));
     }
     case "fs.read": {
       const raw = typeof p.path === "string" ? p.path.trim() : "";
       if (!raw) throw new Error("Missing path.");
-      const file = path.resolve(raw);
+      const file = resolveScopedPath(raw, p.root);
+      assertNotSensitive(file);
       const st = await fsp.stat(file);
       if (!st.isFile()) throw new Error("Path is not a file.");
       if (st.size > MAX_READ_BYTES) {
@@ -235,7 +335,8 @@ async function handle(method, params) {
     case "fs.write": {
       const raw = typeof p.path === "string" ? p.path.trim() : "";
       if (!raw) throw new Error("Missing path.");
-      const file = path.resolve(raw);
+      const file = resolveScopedPath(raw, p.root);
+      assertNotSensitive(file);
       const expectedMtime =
         typeof p.expectedMtime === "number" && Number.isFinite(p.expectedMtime)
           ? p.expectedMtime
@@ -274,16 +375,22 @@ async function handle(method, params) {
     case "fs.mkdir": {
       const raw = typeof p.path === "string" ? p.path.trim() : "";
       if (!raw) throw new Error("Missing path.");
-      await fsp.mkdir(path.resolve(raw), { recursive: true });
+      const dir = resolveScopedPath(raw, p.root);
+      await fsp.mkdir(dir, { recursive: true });
       return { ok: true };
     }
     case "fs.rm": {
       const target = assertSafeRmPath(p.path);
+      const scope = effectiveScopeRoot(p.root);
+      if (scope && !isWithinRoot(target, scope)) {
+        throw new Error("Path escapes workspace root.");
+      }
+      assertNotSensitive(target);
       await fsp.rm(target, { recursive: true, force: true });
       return { ok: true };
     }
     case "watch.start":
-      return startWatch(String(p.dir || "."));
+      return startWatch(String(p.dir || "."), p.root);
     case "watch.stop": {
       const w = watchers.get(String(p.watchId || ""));
       if (w) {

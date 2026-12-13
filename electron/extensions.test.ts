@@ -218,18 +218,18 @@ describe("batas ukuran sebelum mengembang (zip bomb)", () => {
 
   it("entri yang terkembang melebihi batas ditolak sebelum dikembang", () => {
     const f = boundedFilter(() => true, 1024 * 1024);
-    expect(() => f({ name: "x", size: 10, originalSize: 5 * 1024 * 1024, compression: 8 })).toThrow(/terlalu besar/);
+    expect(() => f({ name: "x", size: 10, originalSize: 5 * 1024 * 1024, compression: 8, mtime: new Date(0), attrs: 0 })).toThrow(/terlalu besar/);
   });
 
   it("batas kumulatif: beberapa entri kecil yang jumlahnya melebihi batas", () => {
     const f = boundedFilter(() => true, 100, 100);
-    expect(f({ name: "a", size: 1, originalSize: 60, compression: 8 })).toBe(true);
-    expect(() => f({ name: "b", size: 1, originalSize: 60, compression: 8 })).toThrow();
+    expect(f({ name: "a", size: 1, originalSize: 60, compression: 8, mtime: new Date(0), attrs: 0 })).toBe(true);
+    expect(() => f({ name: "b", size: 1, originalSize: 60, compression: 8, mtime: new Date(0), attrs: 0 })).toThrow();
   });
 
   it("entri yang tidak lolos pola tidak dihitung", () => {
     const f = boundedFilter((n) => n.endsWith(".json"), 10);
-    expect(f({ name: "besar.bin", size: 1, originalSize: 1e9, compression: 8 })).toBe(false);
+    expect(f({ name: "besar.bin", size: 1, originalSize: 1e9, compression: 8, mtime: new Date(0), attrs: 0 })).toBe(false);
   });
 
   it("zip kecil yang mengembang jadi 6 MB ditolak extractCode lewat filter (tanpa menulis apa pun)", () => {
@@ -311,5 +311,43 @@ describe("[BE-B5-010/011] browser-only compat alignment, 5xx no-fallback, and se
     );
     await expect(extInstall(ctxFor(tmp()), "pub", "ext")).rejects.toThrow(/503/);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("[V4-SEC-002] symlink escape rejection in extReadFile and extAsset", () => {
+  it("rejects symlinks escaping the extension directory with error / 403", async () => {
+    const { extAsset, extReadFile } = await import("./extensions");
+    const ud = tmp();
+    const outside = tmp();
+    const extDir = path.join(ud, "extensions", "pub.symext");
+    fs.mkdirSync(path.join(extDir, "icons"), { recursive: true });
+    fs.writeFileSync(path.join(extDir, "ok.json"), '{"ok":true}');
+    fs.writeFileSync(path.join(extDir, "icons", "ok.svg"), "<svg/>");
+
+    const secretJson = path.join(outside, "secret.json");
+    const secretSvg = path.join(outside, "secret.svg");
+    fs.writeFileSync(secretJson, '{"secret":1}');
+    fs.writeFileSync(secretSvg, "<svg>secret</svg>");
+
+    fs.symlinkSync(secretJson, path.join(extDir, "escape.json"));
+    fs.symlinkSync(secretSvg, path.join(extDir, "icons", "escape.svg"));
+    fs.symlinkSync(outside, path.join(extDir, "escape-dir"));
+
+    const ctx = ctxFor(ud);
+    expect(extReadFile(ctx, "pub.symext", "ok.json")).toBe('{"ok":true}');
+    expect(() => extReadFile(ctx, "pub.symext", "escape.json")).toThrow(/di luar folder ekstensi/);
+    expect(() => extReadFile(ctx, "pub.symext", "escape-dir/secret.json")).toThrow(/di luar folder ekstensi/);
+
+    expect(extAsset(ctx, "/pub.symext/icons/ok.svg").status).toBe(200);
+    expect(extAsset(ctx, "/pub.symext/icons/escape.svg").status).toBe(403);
+    expect(extAsset(ctx, "/pub.symext/escape-dir/secret.svg").status).toBe(403);
+  });
+});
+
+describe("extAsset malformed URI handling", () => {
+  it("returns 400 Bad request instead of throwing URIError on malformed percent-encoding in extAsset", async () => {
+    const { extAsset } = await import("./extensions");
+    const res = extAsset(ctxFor(tmp()), "/icons/ext/%E0%A4%A");
+    expect(res).toEqual({ status: 400, body: "Bad request", mime: "text/plain" });
   });
 });

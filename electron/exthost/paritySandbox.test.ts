@@ -7,7 +7,7 @@ import path from "node:path";
 import util from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setSecret } from "../secrets";
-import { buildApi, buildContext } from "./api";
+import { buildApi, buildContext, clearHostApis } from "./api";
 import { newEvents, type HostCtx, type LoadedExt } from "./context";
 import { Rpc } from "./rpc";
 import { wrapNodeModuleForExtension } from "./sandbox";
@@ -23,7 +23,7 @@ vi.mock("electron", () => ({
   BrowserWindow: class {},
 }));
 
-import { handleMainAuthGetSession } from "./manager";
+import { buildExtHostEnv, handleMainAuthGetSession } from "./manager";
 
 const temps: string[] = [];
 
@@ -419,5 +419,35 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
     const ok = await vscode.debug.startDebugging(undefined, { type: "node", name: "Broken" });
     expect(ok).toBe(false);
     expect(vscode.debug.activeDebugSession).toBeUndefined();
+  });
+
+  it("[V4-SEC-001][V4-SEC-003][V4-BE-006] strips host secrets from ExtHost allowlist env and clears apisByHost on re-init", () => {
+    const env = buildExtHostEnv(
+      { NOZEL_WIN_ID: "3", NOZEL_WEBVIEW_SECRET: "injected-secret" },
+      {
+        PATH: "/usr/bin",
+        HOME: "/home/dev",
+        LANG: "en_US.UTF-8",
+        NOZEL_WEBVIEW_SECRET: "host-webview-secret",
+        OPENAI_API_KEY: "sk-secret",
+        GITHUB_TOKEN: "ghp_secret",
+        AWS_SECRET_ACCESS_KEY: "aws-secret",
+      }
+    );
+    expect(env.HOME).toBe("/home/dev");
+    expect(env.LANG).toBe("en_US.UTF-8");
+    expect(env.NOZEL_WIN_ID).toBe("3");
+    expect(env.PATH).toBeTruthy();
+    expect(env.NOZEL_WEBVIEW_SECRET).toBeUndefined();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+    expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+
+    const { hc, ext } = makeHostAndExt(["env"]);
+    const api1 = buildApi(hc, ext);
+    expect(buildApi(hc, ext)).toBe(api1);
+    clearHostApis(hc);
+    const api2 = buildApi(hc, ext);
+    expect(api2).not.toBe(api1);
   });
 });

@@ -525,3 +525,215 @@ export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null
   perExt.set(norm, wrapped);
   return wrapped as T;
 }
+
+const HIDDEN_ENV_KEYS = new Set(["NOZEL_WEBVIEW_SECRET"]);
+
+/** Node runtime flags safe to expose read-only to non-inspect `node:` internal frames on behalf of extensions lacking `'env'`. */
+const NODE_RUNTIME_ENV_KEYS = new Set([
+  "NODE_DEBUG",
+  "NODE_ENV",
+  "NO_COLOR",
+  "FORCE_COLOR",
+  "NODE_DISABLE_COLORS",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "NODE_EXTRA_CA_CERTS",
+  "TZ",
+  "LC_ALL",
+  "LANG",
+  "TERM",
+  "COLORTERM",
+  "UV_THREADPOOL_SIZE",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+]);
+
+export interface CallerResolution {
+  ext: LoadedExt | null;
+  hasHostFrame: boolean;
+  isNodeInternalOnly?: boolean;
+  directNodeInternal?: boolean;
+}
+
+/**
+ * Wrap `process.env` with a Proxy enforcing `'env'` capability (and always hiding `NOZEL_WEBVIEW_SECRET`)
+ * and block `process.kill`, `process.exit`, `process.abort`, `process.chdir` from extension frames.
+ */
+export function installProcessSandbox(
+  hc: HostCtx,
+  unattributedExt: LoadedExt,
+  resolveCaller: () => CallerResolution,
+  registerWrapperName: (name: string) => void,
+  lockProp: (obj: object, prop: string, value: unknown) => void,
+  targetProc: NodeJS.Process = process
+): { origExit: (code?: number) => never } {
+  const rawEnv = targetProc.env;
+  const isHiddenEnvKey = (prop: string | symbol): boolean =>
+    typeof prop === "string" && HIDDEN_ENV_KEYS.has(prop.toUpperCase());
+  const hasEnvCapability = (ext: LoadedExt): boolean =>
+    !hc.capabilities || (hc.capabilities.get(ext.id.toLowerCase())?.has("env") ?? false);
+
+  function resolveEnvCaller(): { ext: LoadedExt | null; directNodeInternal: boolean } {
+    const { ext, hasHostFrame, isNodeInternalOnly, directNodeInternal } = resolveCaller();
+    if (ext) return { ext, directNodeInternal: !!directNodeInternal };
+    if (hasHostFrame || isNodeInternalOnly) return { ext: null, directNodeInternal: !!directNodeInternal };
+    return { ext: hc.extensions.size > 0 ? unattributedExt : null, directNodeInternal: !!directNodeInternal };
+  }
+
+  function envProxyGet(_target: NodeJS.ProcessEnv, prop: string | symbol) {
+    const { ext: effExt, directNodeInternal } = resolveEnvCaller();
+    if (effExt) {
+      if (directNodeInternal && !hasEnvCapability(effExt)) {
+        if (typeof prop === "string" && NODE_RUNTIME_ENV_KEYS.has(prop) && !isHiddenEnvKey(prop)) {
+          return Reflect.get(rawEnv, prop, rawEnv);
+        }
+        return undefined;
+      }
+      requireCapability(hc, effExt, "env");
+      if (isHiddenEnvKey(prop)) return undefined;
+    } else if (isHiddenEnvKey(prop)) {
+      return undefined;
+    }
+    return Reflect.get(rawEnv, prop, rawEnv);
+  }
+  function envProxyHas(_target: NodeJS.ProcessEnv, prop: string | symbol) {
+    const { ext: effExt, directNodeInternal } = resolveEnvCaller();
+    if (effExt) {
+      if (directNodeInternal && !hasEnvCapability(effExt)) {
+        if (typeof prop === "string" && NODE_RUNTIME_ENV_KEYS.has(prop) && !isHiddenEnvKey(prop)) {
+          return Reflect.has(rawEnv, prop);
+        }
+        return false;
+      }
+      requireCapability(hc, effExt, "env");
+      if (isHiddenEnvKey(prop)) return false;
+    } else if (isHiddenEnvKey(prop)) {
+      return false;
+    }
+    return Reflect.has(rawEnv, prop);
+  }
+  function envProxyOwnKeys() {
+    const { ext: effExt } = resolveEnvCaller();
+    if (effExt) {
+      requireCapability(hc, effExt, "env");
+      return Reflect.ownKeys(rawEnv).filter((k) => !isHiddenEnvKey(k));
+    }
+    return Reflect.ownKeys(rawEnv).filter((k) => !isHiddenEnvKey(k));
+  }
+  function envProxyGetOwnPropertyDescriptor(_target: NodeJS.ProcessEnv, prop: string | symbol) {
+    const { ext: effExt } = resolveEnvCaller();
+    if (effExt) {
+      requireCapability(hc, effExt, "env");
+      if (isHiddenEnvKey(prop)) return undefined;
+    } else if (isHiddenEnvKey(prop)) {
+      return undefined;
+    }
+    const desc = Reflect.getOwnPropertyDescriptor(rawEnv, prop);
+    return desc ? { ...desc, configurable: true } : undefined;
+  }
+  function envProxySet(_target: NodeJS.ProcessEnv, prop: string | symbol, value: unknown) {
+    const { ext: effExt } = resolveEnvCaller();
+    if (effExt) {
+      requireCapability(hc, effExt, "env");
+      if (isHiddenEnvKey(prop)) return false;
+    }
+    return Reflect.set(rawEnv, prop, value, rawEnv);
+  }
+  function envProxyDeleteProperty(_target: NodeJS.ProcessEnv, prop: string | symbol) {
+    const { ext: effExt } = resolveEnvCaller();
+    if (effExt) {
+      requireCapability(hc, effExt, "env");
+      if (isHiddenEnvKey(prop)) return false;
+    }
+    return Reflect.deleteProperty(rawEnv, prop);
+  }
+  function envProxyDefineProperty(_target: NodeJS.ProcessEnv, prop: string | symbol, descriptor: PropertyDescriptor) {
+    const { ext: effExt } = resolveEnvCaller();
+    if (effExt) {
+      requireCapability(hc, effExt, "env");
+      if (isHiddenEnvKey(prop)) return false;
+    }
+    return Reflect.defineProperty(rawEnv, prop, descriptor);
+  }
+
+  for (const fn of [
+    resolveEnvCaller,
+    envProxyGet,
+    envProxyHas,
+    envProxyOwnKeys,
+    envProxyGetOwnPropertyDescriptor,
+    envProxySet,
+    envProxyDeleteProperty,
+    envProxyDefineProperty,
+  ]) {
+    registerWrapperName(fn.name);
+  }
+
+  // Use a blank target object so Node's C++ `util.inspect` (`getProxyDetails`) cannot unwrap `rawEnv`.
+  const envProxy = new Proxy({} as NodeJS.ProcessEnv, {
+    get: envProxyGet,
+    has: envProxyHas,
+    ownKeys: envProxyOwnKeys,
+    getOwnPropertyDescriptor: envProxyGetOwnPropertyDescriptor,
+    set: envProxySet,
+    deleteProperty: envProxyDeleteProperty,
+    defineProperty: envProxyDefineProperty,
+  });
+  lockProp(targetProc, "env", envProxy);
+
+  const origExit = targetProc.exit.bind(targetProc) as (code?: number) => never;
+
+  const origKill = targetProc.kill.bind(targetProc);
+  function hardenedProcessKill(pid: number, signal?: string | number): true {
+    const { ext, hasHostFrame } = resolveCaller();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.kill'.`);
+    }
+    return origKill(pid, signal);
+  }
+  registerWrapperName(hardenedProcessKill.name);
+  lockProp(targetProc, "kill", hardenedProcessKill);
+
+  function hardenedProcessExit(code?: number): never {
+    const { ext, hasHostFrame } = resolveCaller();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.exit'.`);
+    }
+    return origExit(code);
+  }
+  registerWrapperName(hardenedProcessExit.name);
+  lockProp(targetProc, "exit", hardenedProcessExit);
+
+  if (typeof targetProc.abort === "function") {
+    const origAbort = targetProc.abort.bind(targetProc);
+    function hardenedProcessAbort(): never {
+      const { ext, hasHostFrame } = resolveCaller();
+      if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+        throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.abort'.`);
+      }
+      return origAbort();
+    }
+    registerWrapperName(hardenedProcessAbort.name);
+    lockProp(targetProc, "abort", hardenedProcessAbort);
+  }
+
+  if (typeof targetProc.chdir === "function") {
+    const origChdir = targetProc.chdir.bind(targetProc);
+    function hardenedProcessChdir(directory: string): void {
+      const { ext, hasHostFrame } = resolveCaller();
+      if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+        throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.chdir'.`);
+      }
+      return origChdir(directory);
+    }
+    registerWrapperName(hardenedProcessChdir.name);
+    lockProp(targetProc, "chdir", hardenedProcessChdir);
+  }
+
+  return { origExit };
+}

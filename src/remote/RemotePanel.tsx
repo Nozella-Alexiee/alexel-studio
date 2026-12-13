@@ -34,12 +34,20 @@ const remoteForwardAdd = (hostId: string, localPort: number, remotePort: number,
 const remoteForwardRemove = (id: string) => call<{ ok: boolean }>("remote_forward_remove", { id });
 const notifyForwardsChanged = () => window.dispatchEvent(new CustomEvent("alexel:remote-forwards"));
 
+export interface RemoteChannelHandle {
+  channelId: string;
+  kind: string;
+  pid: number | null;
+}
+
 export const useRemote = create<{
   conns: Record<string, Conn>;
   dirs: Record<string, { name: string; dir: boolean }[] | undefined>;
   dirErrors: Record<string, string | undefined>;
   open: Record<string, boolean>;
-}>(() => ({ conns: {}, dirs: {}, dirErrors: {}, open: {} }));
+  watches: Record<string, string>;
+  channels: Record<string, RemoteChannelHandle>;
+}>(() => ({ conns: {}, dirs: {}, dirErrors: {}, open: {}, watches: {}, channels: {} }));
 const key = (t: string, p: string) => `${t}\u0000${p}`;
 const joinR = (a: string, b: string) => (a.endsWith("/") ? a + b : `${a}/${b}`);
 const parentR = (p: string) => p.replace(/\/[^/]+\/?$/, "") || "/";
@@ -417,8 +425,8 @@ type RemoteServerSession = Awaited<ReturnType<typeof api.remoteServerList>>[numb
 function RemoteServerV4Section({ hosts }: { hosts: Host[] }) {
   const [sessions, setSessions] = useState<RemoteServerSession[]>([]);
   const [busy, setBusy] = useState(false);
-  const [watches, setWatches] = useState<Record<string, string>>({});
-  const [channels, setChannels] = useState<Record<string, { channelId: string; kind: string; pid: number | null }>>({});
+  const watches = useRemote((s) => s.watches);
+  const channels = useRemote((s) => s.channels);
   const [probeText, setProbeText] = useState<Record<string, string>>({});
 
   const refreshSessions = useCallback(async () => {
@@ -464,8 +472,8 @@ function RemoteServerV4Section({ hosts }: { hosts: Host[] }) {
 
   const probeFs = async (sessionId: string) => {
     try {
-      const info = await api.remoteServerRpc<{ entries?: { name: string }[] }>(sessionId, "fs.list", { path: "." });
-      const count = Array.isArray(info?.entries) ? info.entries.length : 0;
+      const info = await api.remoteServerRpc<{ name: string; dir: boolean }[] | { entries?: { name: string }[] }>(sessionId, "fs.list", { path: "." });
+      const count = Array.isArray(info) ? info.length : Array.isArray(info?.entries) ? info.entries.length : 0;
       setProbeText((cur) => ({ ...cur, [sessionId]: tl("RPC OK ({n} entri di CWD)", { n: count }) }));
     } catch (e) {
       setProbeText((cur) => ({ ...cur, [sessionId]: errMsg(e) }));
@@ -473,19 +481,19 @@ function RemoteServerV4Section({ hosts }: { hosts: Host[] }) {
   };
 
   const toggleWatch = async (sessionId: string) => {
-    const existing = watches[sessionId];
+    const existing = useRemote.getState().watches[sessionId];
     try {
       if (existing) {
         await api.remoteServerUnwatch(sessionId, existing);
-        setWatches((cur) => {
-          const next = { ...cur };
+        useRemote.setState((s) => {
+          const next = { ...s.watches };
           delete next[sessionId];
-          return next;
+          return { watches: next };
         });
         toast(tl("Watcher remote dihentikan."), "info");
       } else {
         const w = await api.remoteServerWatch(sessionId, ".");
-        setWatches((cur) => ({ ...cur, [sessionId]: w.watchId }));
+        useRemote.setState((s) => ({ watches: { ...s.watches, [sessionId]: w.watchId } }));
         toast(tl("Watcher remote aktif ({backend}).", { backend: w.backend }), "success");
       }
     } catch (e) {
@@ -494,20 +502,20 @@ function RemoteServerV4Section({ hosts }: { hosts: Host[] }) {
   };
 
   const toggleService = async (sessionId: string) => {
-    const existing = channels[sessionId];
+    const existing = useRemote.getState().channels[sessionId];
     try {
       if (existing) {
         await api.remoteServerWrite(sessionId, existing.channelId, "\n").catch(() => {});
         await api.remoteServerKill(sessionId, existing.channelId);
-        setChannels((cur) => {
-          const next = { ...cur };
+        useRemote.setState((s) => {
+          const next = { ...s.channels };
           delete next[sessionId];
-          return next;
+          return { channels: next };
         });
         toast(tl("Layanan remote dihentikan."), "info");
       } else {
         const ch = await api.remoteServerSpawn(sessionId, { kind: "lsp", command: "typescript-language-server", args: ["--stdio"] });
-        setChannels((cur) => ({ ...cur, [sessionId]: ch }));
+        useRemote.setState((s) => ({ channels: { ...s.channels, [sessionId]: ch } }));
         toast(tl("Layanan LSP remote aktif (channel {id}).", { id: ch.channelId }), "success");
       }
     } catch (e) {
@@ -546,7 +554,21 @@ function RemoteServerV4Section({ hosts }: { hosts: Host[] }) {
             <span className="spacer" />
             <IconButton
               label={tl("Putuskan")}
-              onClick={() => void api.remoteServerDisconnect(s.sessionId).then(refreshSessions).catch((e) => toast(errMsg(e), "error"))}
+              onClick={() =>
+                void api
+                  .remoteServerDisconnect(s.sessionId)
+                  .then(() => {
+                    useRemote.setState((st) => {
+                      const nextW = { ...st.watches };
+                      const nextC = { ...st.channels };
+                      delete nextW[s.sessionId];
+                      delete nextC[s.sessionId];
+                      return { watches: nextW, channels: nextC };
+                    });
+                    return refreshSessions();
+                  })
+                  .catch((e) => toast(errMsg(e), "error"))
+              }
             >
               <Unplug size={12} />
             </IconButton>

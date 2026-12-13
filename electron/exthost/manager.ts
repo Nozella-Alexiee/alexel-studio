@@ -7,11 +7,91 @@ import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
 import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
-import { getExtCapabilities, hasExtCapability, isTrustedExtension, type Ctx } from "../util";
+import { augmentedPath, getExtCapabilities, hasExtCapability, isTrustedExtension, killTree, type Ctx } from "../util";
 import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
-import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml, webviewSessionSecret } from "./webviews";
+import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml } from "./webviews";
+
+const EXTHOST_SAFE_ENV_KEYS = new Set([
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "TERM",
+  "COLORTERM",
+  "SHELL",
+  "SYSTEMROOT",
+  "COMSPEC",
+  "PATHEXT",
+  "WINDIR",
+  "NODE_ENV",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+]);
+
+/** Build a minimal allowlisted environment for the Extension Host child process (never leaks host secrets). */
+export function buildExtHostEnv(extra: Record<string, string> = {}, sourceEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sourceEnv)) {
+    if (v === undefined) continue;
+    const upper = k.toUpperCase();
+    if (!EXTHOST_SAFE_ENV_KEYS.has(upper)) continue;
+    if (upper === "PATH") continue;
+    out[k] = v;
+  }
+  out.PATH = augmentedPath();
+  for (const [k, v] of Object.entries(extra)) {
+    if (v !== undefined && k.toUpperCase() !== "NOZEL_WEBVIEW_SECRET") out[k] = v;
+  }
+  return out;
+}
+
+function forceKillWorkerTree(child: IpcWorkerHandle): void {
+  if (child.pid && child.pid > 0) {
+    killTree(
+      {
+        pid: child.pid,
+        exitCode: child.exitCode,
+        kill: (sig) => {
+          if (sig === "SIGKILL" && child.pid && child.pid > 0) {
+            try {
+              process.kill(child.pid, "SIGKILL");
+              return true;
+            } catch {
+              /* fallback */
+            }
+          }
+          try {
+            child.kill();
+          } catch {
+            /* ignore */
+          }
+          return true;
+        },
+      },
+      "SIGKILL",
+      0
+    );
+    return;
+  }
+  try {
+    child.kill();
+  } catch {
+    /* ignore */
+  }
+}
 
 interface ExtEnvEntry {
   variable: string;
@@ -285,12 +365,12 @@ export class ExtHostManager {
     if (!fs.existsSync(this.script)) throw new Error("Extension host tidak ditemukan di build ini.");
     this.stopping = false;
     const child = forkIpcWorker(this.script, [], {
-      env: {
-        NOZEL_WEBVIEW_SECRET: webviewSessionSecret(),
+      env: buildExtHostEnv({
         ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}),
         ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}),
         ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}),
-      },
+      }),
+      replaceEnv: true,
       cwd: o.root && fs.existsSync(o.root) ? o.root : undefined,
       serviceName: "Alexel Extension Host",
     });
@@ -380,7 +460,16 @@ export class ExtHostManager {
       capabilities[e.id.toLowerCase()] = caps;
       this.runningCapabilities.set(e.id.toLowerCase(), new Set(caps));
     }
-    await rpc.request("init", { extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest })), root: o.root, folders: o.folders ?? [], userData: this.ctx.userData, settings: o.settings, core: o.core, capabilities });
+    await rpc.request("init", {
+      extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest, webviewHost: ownerHost(e.id, this.winId) })),
+      webviewHostFallback: ownerHost(undefined, this.winId),
+      root: o.root,
+      folders: o.folders ?? [],
+      userData: this.ctx.userData,
+      settings: o.settings,
+      core: o.core,
+      capabilities,
+    });
     void rpc.request("startup").catch(() => {});
     return { count: exts.length };
   }
@@ -399,11 +488,7 @@ export class ExtHostManager {
     for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
     this.pending.clear();
     if (forceImmediate) {
-      try {
-        child.kill();
-      } catch {
-        /* ignore */
-      }
+      forceKillWorkerTree(child);
       return;
     }
     try {
@@ -422,7 +507,8 @@ export class ExtHostManager {
             });
           });
     child.kill();
-    await waitExit;
+    const exited = await waitExit;
+    if (!exited) forceKillWorkerTree(child);
   }
 
   call(m: string, p?: unknown): Promise<unknown> {

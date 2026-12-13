@@ -10,7 +10,7 @@ import { getSecret, setSecret } from "../secrets";
 import type { Driver } from "./driver";
 import { decodeHexBlobDisplay, isBinaryColumnType, isTruncatedBlobDisplay, placeholder, quoteIdent } from "./driver";
 import { isWrite, riskOf, type SqlDialect } from "./risk";
-import type { DbConnection, DbKind, DbSchema, QueryOptions, QueryResult } from "./types";
+import type { DbConnection, DbKind, DbSchema, QueryColumn, QueryOptions, QueryResult } from "./types";
 
 const KINDS: DbKind[] = ["postgres", "mysql", "sqlite", "mongodb", "redis"];
 const DEFAULT_PORT: Record<DbKind, number> = { postgres: 5432, mysql: 3306, sqlite: 0, mongodb: 27017, redis: 6379 };
@@ -34,6 +34,26 @@ function writeConnections(ctx: Ctx, list: DbConnection[]) {
   fs.renameSync(tmp, file(ctx));
 }
 
+const MULTI_HOST_PW_RE = /^([a-z+]+:\/\/[^/:@#?]+:)([^@]+)(@.+)$/i;
+const MULTI_HOST_USER_RE = /^([a-z+]+:\/\/[^/:@#?]+)(@.+)$/i;
+
+/** Ekstrak nama database dari segmen path URI (mendukung URI standar maupun multi-host). */
+export function extractDbFromUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  try {
+    const p = new URL(url).pathname.replace(/^\/+/, "");
+    return p ? decodeURIComponent(p.split("/")[0]) : undefined;
+  } catch {
+    const m = /^[a-z+]+:\/\/[^/]+\/([^?#/]+)/i.exec(url);
+    if (!m?.[1]) return undefined;
+    try {
+      return decodeURIComponent(m[1]);
+    } catch {
+      return m[1];
+    }
+  }
+}
+
 /** Pisahkan password dari URL (`postgres://u:p@h/db` → url tanpa p, password p). */
 export function splitUrlPassword(url: string): { url: string; password?: string } {
   try {
@@ -43,7 +63,15 @@ export function splitUrlPassword(url: string): { url: string; password?: string 
     u.password = "";
     return { url: u.toString(), password };
   } catch {
-    return { url };
+    const m = MULTI_HOST_PW_RE.exec(url);
+    if (!m) return { url };
+    let password = m[2];
+    try {
+      password = decodeURIComponent(m[2]);
+    } catch {
+      /* gunakan nilai mentah bila bukan percent-encoded valid */
+    }
+    return { url: `${m[1].slice(0, -1)}${m[3]}`, password };
   }
 }
 
@@ -69,13 +97,20 @@ export function saveConnection(ctx: Ctx, input: Partial<DbConnection> & { passwo
   }
   if (rest.kind === "sqlite" && !rest.file && rest.url) rest.file = rest.url.replace(/^(file|sqlite):(\/\/)?/i, "");
   const list = listConnections(ctx);
-  const id = rest.id && list.some((c) => c.id === rest.id) ? rest.id : randomUUID();
+  const prev = rest.id ? list.find((c) => c.id === rest.id) : undefined;
+  const id = prev ? prev.id : randomUUID();
+  const hostChanged = !!prev && (
+    (rest.host !== undefined && rest.host !== prev.host) ||
+    (rest.port !== undefined && rest.port !== prev.port) ||
+    (rest.url !== undefined && urlOriginKey(rest.url) !== urlOriginKey(prev.url))
+  );
   const conn: DbConnection = { ...rest, id, name: (rest.name || defaultName(rest as DbConnection)).slice(0, 120), kind: rest.kind };
   const i = list.findIndex((c) => c.id === id);
   if (i >= 0) list[i] = conn;
   else list.push(conn);
   writeConnections(ctx, list);
   if (pw !== undefined) setSecret(ctx, secretKey(id), pw || null);
+  else if (hostChanged) setSecret(ctx, secretKey(id), null);
   void closeDriver(id);
   return { ...conn, hasPassword: !!getSecret(ctx, secretKey(id)) };
 }
@@ -115,10 +150,19 @@ export async function closeAll() {
 /** URL lengkap (dengan password) untuk driver berbasis URL. */
 function fullUrl(c: DbConnection, password: string | null): string {
   const scheme = c.kind === "postgres" ? "postgresql" : c.kind === "mongodb" ? "mongodb" : c.kind;
-  const u = new URL(c.url || `${scheme}://${c.host || "localhost"}:${c.port || DEFAULT_PORT[c.kind]}/${c.kind === "redis" ? "" : c.database ?? ""}`);
-  if (!c.url && c.user) u.username = c.user;
-  if (password) u.password = password;
-  return u.toString();
+  const raw = c.url || `${scheme}://${c.host || "localhost"}:${c.port || DEFAULT_PORT[c.kind]}/${c.kind === "redis" ? "" : c.database ?? ""}`;
+  try {
+    const u = new URL(raw);
+    if (!c.url && c.user) u.username = c.user;
+    if (password) u.password = password;
+    return u.toString();
+  } catch {
+    if (c.url && password) {
+      const m = MULTI_HOST_USER_RE.exec(c.url);
+      if (m) return `${m[1]}:${encodeURIComponent(password)}${m[2]}`;
+    }
+    return raw;
+  }
 }
 
 export function postgresSslConfig(c: Pick<DbConnection, "ssl" | "sslVerify" | "sslCa">): { rejectUnauthorized: boolean; ca?: string } | undefined {
@@ -144,7 +188,10 @@ async function makeDriver(ctx: Ctx, c: DbConnection, opts?: { password?: string 
     }
     case "mysql": {
       const { mysqlDriver } = await import("./drivers/mysql");
-      const conf = c.url ? { uri: fullUrl(c, pw) } : { host: c.host || "localhost", port: c.port || 3306, user: c.user, password: pw ?? undefined, database: c.database };
+      const db = c.database || extractDbFromUrl(c.url);
+      const conf = c.url
+        ? { uri: fullUrl(c, pw), ...(db ? { database: db } : {}) }
+        : { host: c.host || "localhost", port: c.port || 3306, user: c.user, password: pw ?? undefined, database: c.database };
       return mysqlDriver({ ...conf, ...(c.ssl ? { ssl: { rejectUnauthorized: c.sslVerify !== false } } : {}) }, ro, onError);
     }
     case "sqlite": {
@@ -155,7 +202,7 @@ async function makeDriver(ctx: Ctx, c: DbConnection, opts?: { password?: string 
     case "mongodb": {
       const { mongoDriver } = await import("./drivers/mongo");
       const url = fullUrl(c, pw);
-      const db = c.database || (new URL(url).pathname.slice(1) || undefined);
+      const db = c.database || extractDbFromUrl(url);
       return mongoDriver(url, db, ro);
     }
     case "redis": {
@@ -501,60 +548,114 @@ export function toJson(r: Pick<QueryResult, "columns" | "rows">): string {
 }
 
 async function writeChunk(ws: fs.WriteStream, chunk: string): Promise<void> {
+  if (ws.errored) throw ws.errored;
+  if (ws.destroyed || ws.closed) throw new Error("Stream ekspor telah ditutup.");
   if (!ws.write(chunk)) {
     await new Promise<void>((res, rej) => {
-      const onDrain = () => {
+      const cleanup = () => {
+        ws.off("drain", onDrain);
         ws.off("error", onErr);
+        ws.off("close", onClose);
+      };
+      const onDrain = () => {
+        cleanup();
         res();
       };
       const onErr = (e: Error) => {
-        ws.off("drain", onDrain);
+        cleanup();
         rej(e);
+      };
+      const onClose = () => {
+        cleanup();
+        rej(ws.errored ?? new Error("Stream ekspor ditutup sebelum selesai."));
       };
       ws.once("drain", onDrain);
       ws.once("error", onErr);
+      ws.once("close", onClose);
     });
   }
 }
 
-/** Jalankan query lagi tanpa batas tampilan (maks 1 juta baris) dan tulis ke berkas secara streaming. */
+const EXPORT_MAX_ROWS = 1_000_000;
+const EXPORT_BATCH_SIZE = 2_000;
+
+/** Jalankan query lagi tanpa batas tampilan (maks 1 juta baris) dan tulis ke berkas secara streaming bertahap. */
 export async function exportQuery(ctx: Ctx, id: string, text: string, format: "csv" | "json", target: string): Promise<{ rows: number }> {
   const c = connection(ctx, id);
   // Ekspor menjalankan query tanpa konfirmasi: perintah tulis MongoDB/Redis juga ditolak, bukan hanya SQL.
   const writes = await isWriteFor(c.kind, text);
   if (writes) throw new Error("Ekspor hanya untuk query baca.");
-  const r = await (await driverFor(ctx, id)).query(text, { limit: 1_000_000, timeoutMs: 600_000 });
+  const drv = await driverFor(ctx, id);
   const ws = fs.createWriteStream(target, { encoding: "utf8" });
   const done = new Promise<void>((res, rej) => {
     ws.once("finish", res);
     ws.once("error", rej);
   });
-  try {
+  // Attach rejection handler early so stream open/write errors before `await done` never trigger UnhandledPromiseRejection.
+  done.catch(() => {});
+  let totalRows = 0;
+  let wroteHeader = false;
+  let jsonNames: string[] = [];
+  let colsSeen: QueryColumn[] = [];
+
+  const writeBatch = async (columns: QueryColumn[], rows: unknown[][]) => {
+    if (columns.length && !colsSeen.length) colsSeen = columns;
     if (format === "csv") {
-      await writeChunk(ws, r.columns.map((col) => csvCell(col.name)).join(",") + "\n");
-      for (const row of r.rows) {
+      if (!wroteHeader && colsSeen.length) {
+        await writeChunk(ws, colsSeen.map((col) => csvCell(col.name)).join(",") + "\n");
+        wroteHeader = true;
+      }
+      for (const row of rows) {
         await writeChunk(ws, row.map(csvCell).join(",") + "\n");
+        totalRows++;
       }
-    } else if (r.rows.length === 0) {
-      await writeChunk(ws, "[]\n");
     } else {
-      const names = uniqueColumnNames(r.columns);
-      await writeChunk(ws, "[\n");
-      for (let idx = 0; idx < r.rows.length; idx++) {
-        const row = r.rows[idx];
-        const obj = Object.fromEntries(names.map((name, i) => [name, row[i]]));
-        const entry = JSON.stringify(obj, null, 2).replace(/^/gm, "  ");
-        await writeChunk(ws, (idx > 0 ? ",\n" : "") + entry);
+      if (!wroteHeader && colsSeen.length) {
+        jsonNames = uniqueColumnNames(colsSeen);
+        wroteHeader = true;
       }
-      await writeChunk(ws, "\n]\n");
+      for (const row of rows) {
+        if (totalRows === 0) await writeChunk(ws, "[\n");
+        const obj = Object.fromEntries(jsonNames.map((name, i) => [name, row[i]]));
+        const entry = JSON.stringify(obj, null, 2).replace(/^/gm, "  ");
+        await writeChunk(ws, (totalRows > 0 ? ",\n" : "") + entry);
+        totalRows++;
+      }
+    }
+  };
+
+  try {
+    if (drv.queryStream) {
+      const res = await drv.queryStream(
+        text,
+        { limit: EXPORT_MAX_ROWS, batchSize: EXPORT_BATCH_SIZE, timeoutMs: 600_000 },
+        (batch) => writeBatch(batch.columns, batch.rows)
+      );
+      if (res.columns.length && !colsSeen.length) colsSeen = res.columns;
+    } else {
+      const r = await drv.query(text, { limit: EXPORT_MAX_ROWS, timeoutMs: 600_000 });
+      await writeBatch(r.columns, r.rows);
+    }
+    if (format === "csv") {
+      if (!wroteHeader) await writeChunk(ws, colsSeen.map((col) => csvCell(col.name)).join(",") + "\n");
+    } else {
+      await writeChunk(ws, totalRows === 0 ? "[]\n" : "\n]\n");
     }
     ws.end();
     await done;
   } catch (e) {
+    const closed = ws.closed
+      ? Promise.resolve()
+      : new Promise<void>((r) => {
+          ws.once("close", r);
+          setTimeout(r, 200).unref?.();
+        });
     ws.destroy();
+    await closed;
+    await fs.promises.unlink(target).catch(() => {});
     throw e;
   }
-  return { rows: r.rows.length };
+  return { rows: totalRows };
 }
 
 export interface HistoryEntry {

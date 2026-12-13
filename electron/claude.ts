@@ -224,6 +224,7 @@ interface Live {
 }
 /** Satu proses CLI per percakapan, tetap hidup di antara giliran (stdin stream-json). */
 const sessions = new Map<string, Live>();
+const skOf = (key: string, winId?: number) => (winId && winId > 0 ? `w${winId}:${key}` : key);
 
 const MAX_CONTENT_BYTES = 24 * 1024 * 1024;
 const validId = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9-]{1,80}$/.test(s);
@@ -302,8 +303,9 @@ function startSession(ctx: Ctx, key: string, cfg: SessionCfg): Live {
   if (!cli) throw new Error("Claude Code CLI belum terpasang.");
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const child = spawnCli(cli, sessionArgs(cfg), cwd);
+  const sk = skOf(key, ctx.windowId);
   const live: Live = { child, cfg, seq: 0, bin: cli };
-  sessions.set(key, live);
+  sessions.set(sk, live);
   let stderr = "";
   child.stderr?.on("data", (b: Buffer) => {
     if (stderr.length < 8000) stderr += b.toString("utf8");
@@ -316,9 +318,9 @@ function startSession(ctx: Ctx, key: string, cfg: SessionCfg): Live {
   const finish = (code: number | null) => {
     if (done) return;
     done = true;
-    if (sessions.get(key) === live) sessions.delete(key);
+    if (sessions.get(sk) === live) sessions.delete(sk);
     // replaced: proses baru dengan kunci yang sama sudah berjalan (effort/folder diganti).
-    ctx.emit("agent-done", { run_id: key, code, stderr: stderr.slice(0, 4000), replaced: sessions.has(key) });
+    ctx.emit("agent-done", { run_id: key, code, stderr: stderr.slice(0, 4000), replaced: sessions.has(sk) });
   };
   child.on("error", (e) => {
     stderr += e.message;
@@ -354,11 +356,12 @@ export function claudeSessionSend(ctx: Ctx, key: string, rawCfg: Partial<Session
   }
   if (Buffer.byteLength(JSON.stringify(blocks)) > MAX_CONTENT_BYTES) throw new Error("Pesan terlalu besar untuk dikirim (maks 24 MB).");
   const cfg = sanitizeCfg(rawCfg);
-  let live = sessions.get(key);
+  const sk = skOf(key, ctx.windowId);
+  let live = sessions.get(sk);
   // Folder atau izin mode berbahaya berubah: proses harus dimulai ulang (flag peluncuran). Effort & Ultracode
   // diterapkan langsung lewat apply_flag_settings, tanpa mengganggu percakapan.
   if (live && (live.cfg.cwd !== cfg.cwd || !!live.cfg.allowDangerous !== !!cfg.allowDangerous)) {
-    claudeSessionClose(key);
+    claudeSessionClose(key, ctx.windowId);
     live = undefined;
   }
   if (!live) live = startSession(ctx, key, cfg);
@@ -384,7 +387,7 @@ export function claudeSessionWarm(ctx: Ctx, key: string, rawCfg: Partial<Session
     helpCache.delete(cli);
     void cliChoices(cli).catch(() => {});
   }
-  const live = sessions.get(key);
+  const live = sessions.get(skOf(key, ctx.windowId));
   if (live) {
     if (force) {
       writeLine(live, { type: "control_request", request_id: `init-${key}`, request: { subtype: "initialize" } });
@@ -399,8 +402,8 @@ export function claudeSessionWarm(ctx: Ctx, key: string, rawCfg: Partial<Session
  * Pesan kontrol dari renderer ke CLI: jawaban izin (control_response) atau interrupt /
  * set_model / set_permission_mode (control_request). Mengembalikan false bila sesi tidak hidup.
  */
-export function claudeSessionControl(key: string, msg: unknown): boolean {
-  const live = sessions.get(key);
+export function claudeSessionControl(key: string, msg: unknown, winId?: number): boolean {
+  const live = sessions.get(skOf(key, winId));
   if (!live) return false;
   const m = msg as { type?: string; request_id?: string; request?: { subtype?: string; mode?: string; model?: string; settings?: Record<string, unknown> }; response?: { request_id?: string } };
   if (m?.type === "control_response") {
@@ -438,10 +441,11 @@ export function claudeSessionControl(key: string, msg: unknown): boolean {
 }
 
 /** Tutup proses sesi (stdin ditutup, lalu dimatikan bila belum keluar). */
-export function claudeSessionClose(key: string) {
-  const live = sessions.get(key);
+export function claudeSessionClose(key: string, winId?: number) {
+  const sk = skOf(key, winId);
+  const live = sessions.get(sk);
   if (!live) return;
-  sessions.delete(key);
+  sessions.delete(sk);
   try {
     live.child.stdin?.end();
   } catch {

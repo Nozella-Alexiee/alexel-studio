@@ -33,15 +33,28 @@ interface Item {
   run: (side?: boolean) => void;
 }
 
-const MODES: Record<string, { placeholder: string; label: string }> = {
-  "": { placeholder: tl("Cari berkas…  (ketik > perintah, : baris, @ simbol, # simbol project, ! run, ? agen AI)"), label: tl("Berkas") },
-  ">": { placeholder: tl("Ketik perintah…"), label: tl("Perintah") },
-  ":": { placeholder: tl("Nomor baris, mis. 42 atau 42:10"), label: tl("Pergi ke baris") },
-  "@": { placeholder: tl("Simbol di berkas ini…"), label: tl("Simbol") },
-  "#": { placeholder: tl("Simbol di seluruh project…"), label: tl("Simbol project") },
-  "!": { placeholder: tl("Target Smart Run…"), label: "Smart Run" },
-  "?": { placeholder: tl("Tanya agen AI tentang project ini…"), label: tl("Agen AI") },
-};
+function modeMeta(prefix: string): { placeholder: string; label: string } {
+  switch (prefix) {
+    case ">":
+      return { placeholder: tl("Ketik perintah…"), label: tl("Perintah") };
+    case ":":
+      return { placeholder: tl("Nomor baris, mis. 42 atau 42:10"), label: tl("Pergi ke baris") };
+    case "@":
+      return { placeholder: tl("Simbol di berkas ini…"), label: tl("Simbol") };
+    case "#":
+      return { placeholder: tl("Simbol di seluruh project…"), label: tl("Simbol project") };
+    case "!":
+      return { placeholder: tl("Target Smart Run…"), label: "Smart Run" };
+    case "?":
+      return { placeholder: tl("Tanya agen AI tentang project ini…"), label: tl("Agen AI") };
+    default:
+      return {
+        placeholder: tl("Cari berkas…  (ketik > perintah, : baris, @ simbol, # simbol project, ! run, ? agen AI)"),
+        label: tl("Berkas"),
+      };
+  }
+}
+const PREFIXES = new Set([">", ":", "@", "#", "!", "?"]);
 
 /** Deduplicate workspace symbols by path:line:name across indexed, LSP, and open-doc fallbacks. */
 export function mergeWorkspaceSymbols(
@@ -81,9 +94,11 @@ export function CommandPalette() {
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef(true);
 
   useEffect(() => {
     if (!palette.open) return;
+    restoreFocusRef.current = true;
     setValue(palette.initial);
     setSel(0);
     requestAnimationFrame(() => input.current?.focus());
@@ -92,7 +107,7 @@ export function CommandPalette() {
     else setExtraFiles([]);
   }, [palette.open, palette.initial, root, extraRoots]);
 
-  const prefix = MODES[value[0]] && value[0] !== "" ? value[0] : "";
+  const prefix = PREFIXES.has(value[0]) ? value[0] : "";
   const query = prefix ? value.slice(1).trimStart() : value;
   const [wsSyms, setWsSyms] = useState<WorkspaceSymbol[]>([]);
   useEffect(() => {
@@ -129,7 +144,7 @@ export function CommandPalette() {
   }, [palette.open, prefix, query, root, extraRoots]);
   const close = () => setState({ palette: { open: false, initial: "" } });
   const boxRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(boxRef, close, palette.open);
+  useFocusTrap(boxRef, close, palette.open, () => restoreFocusRef.current);
 
   const items: Item[] = useMemo(() => {
     if (!palette.open) return [];
@@ -165,7 +180,7 @@ export function CommandPalette() {
         icon: <SquareFunction size={14} aria-hidden />,
         label: x.name,
         positions,
-        detail: `${x.kind} · baris ${x.line}`,
+        detail: `${x.kind} · ${tl("baris {line}", { line: x.line })}`,
         run: () => docs.revealPosition(s.focusedGroup, x.line),
       }));
     }
@@ -271,6 +286,8 @@ export function CommandPalette() {
   const choose = (i: number, side = false) => {
     const it = items[i];
     if (!it) return;
+    restoreFocusRef.current = false;
+    setValue("");
     close();
     it.run(side);
   };
@@ -278,6 +295,7 @@ export function CommandPalette() {
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       close();
     } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
       e.preventDefault();
@@ -287,6 +305,7 @@ export function CommandPalette() {
       setSel((v) => Math.max(0, v - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
+      e.stopPropagation();
       choose(sel, modKey(e));
     } else if (e.key === "Backspace" && value.length === 1 && prefix) {
       e.preventDefault();
@@ -294,7 +313,7 @@ export function CommandPalette() {
     }
   };
 
-  const mode = MODES[prefix];
+  const mode = modeMeta(prefix);
   return (
     <div className="scrim scrim-top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="palette" ref={boxRef} role="dialog" aria-modal="true" aria-label={mode.label}>
@@ -302,6 +321,7 @@ export function CommandPalette() {
           {prefix && <span className="pal-mode">{mode.label}</span>}
           <input
             ref={input}
+            autoFocus
             aria-label={mode.label}
             className="pal-input"
             value={value}
@@ -331,6 +351,8 @@ export function CommandPalette() {
                   onMouseDown={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    restoreFocusRef.current = false;
+                    setValue("");
                     close();
                     it.action!.run();
                   }}

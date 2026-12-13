@@ -60,7 +60,9 @@ describe("fuzzy", () => {
 });
 
 describe("format", () => {
-  it("memformat ukuran, waktu, dan membuang ANSI", () => {
+  it("memformat ukuran, waktu, dan membuang ANSI", async () => {
+    const { ensureI18n } = await import("../i18n");
+    await ensureI18n();
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(2048)).toBe("2.0 KB");
     // Tes berjalan di Node (navigator.language en-US): teks Inggris.
@@ -72,7 +74,8 @@ describe("format", () => {
 
 describe("terjemahan", () => {
   it("bentuk tunggal/jamak bahasa Inggris dipilih dari {n}", async () => {
-    const { tl } = await import("../i18n");
+    const { ensureI18n, tl } = await import("../i18n");
+    await ensureI18n();
     expect(tl("{n} berkas", { n: 1 })).toBe("1 file");
     expect(tl("{n} berkas", { n: 3 })).toBe("3 files");
     expect(tl("Nama tidak boleh berisi \\ < > : \" | ? *")).toContain("|");

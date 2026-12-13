@@ -15,8 +15,8 @@ const shared = {
   define: {
     __ALEXEL_UPDATE_PUBKEY__: JSON.stringify(embeddedUpdatePubKey),
   },
-  // Driver database & bundled-typescript dimuat lazy dari node_modules (termasuk asarUnpack).
-  external: ["electron", "node-pty", "@parcel/watcher", "bundled-typescript", "pg", "pg-cursor", "mysql2", "mongodb", "ioredis"],
+  // Driver database, ws, & bundled-typescript dimuat lazy dari node_modules (termasuk asarUnpack).
+  external: ["electron", "node-pty", "@parcel/watcher", "bundled-typescript", "pg", "pg-cursor", "mysql2", "mongodb", "ioredis", "ws"],
 };
 
 export const entries = [

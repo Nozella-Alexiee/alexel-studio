@@ -96,7 +96,19 @@ export function setCodebaseUserData(userDataDir: string | null): void {
 
 function cacheDir(): string {
   if (customUserDataDir) return path.join(customUserDataDir, "codebase-index");
-  return path.join(os.tmpdir(), "alexel-codebase-index");
+  const uid = typeof process.getuid === "function" ? String(process.getuid()) : "u";
+  const base = path.join(os.tmpdir(), `alexel-tmp-${uid}`);
+  const dir = path.join(base, "codebase-index");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(base, 0o700);
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      /* abaikan bila bukan pemilik */
+    }
+  }
+  return dir;
 }
 
 function shouldUseWorker(): boolean {

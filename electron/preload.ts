@@ -11,6 +11,21 @@ const parsedWinId = winIdArg ? Number(winIdArg.slice("--nozel-win-id=".length)) 
 const windowId = Number.isInteger(parsedWinId) && parsedWinId > 0 ? parsedWinId : 0;
 const noRestore = argv.includes("--nozel-no-restore=1");
 
+const eventListeners = new Map<string, Set<(payload: unknown) => void>>();
+let eventListenerAttached = false;
+
+const dispatchNozelEvent = (_e: unknown, name: string, payload: unknown) => {
+  const listeners = eventListeners.get(name);
+  if (!listeners || listeners.size === 0) return;
+  for (const cb of [...listeners]) {
+    try {
+      cb(payload);
+    } catch (err) {
+      console.error(`[nozel:event] listener error for '${name}':`, err);
+    }
+  }
+};
+
 contextBridge.exposeInMainWorld("nozel", {
   platform: process.platform,
   windowId,
@@ -21,11 +36,22 @@ contextBridge.exposeInMainWorld("nozel", {
     return r.value;
   },
   on: (event: string, cb: (payload: unknown) => void) => {
-    const listener = (_e: unknown, name: string, payload: unknown) => {
-      if (name === event) cb(payload);
+    if (!eventListenerAttached) {
+      ipcRenderer.on("nozel:event", dispatchNozelEvent);
+      eventListenerAttached = true;
+    }
+    let set = eventListeners.get(event);
+    if (!set) {
+      set = new Set();
+      eventListeners.set(event, set);
+    }
+    set.add(cb);
+    return () => {
+      const current = eventListeners.get(event);
+      if (!current) return;
+      current.delete(cb);
+      if (current.size === 0) eventListeners.delete(event);
     };
-    ipcRenderer.on("nozel:event", listener);
-    return () => ipcRenderer.removeListener("nozel:event", listener);
   },
   /** Path asli berkas yang di-drop dari Finder. */
   pathForFile: (file: File) => {

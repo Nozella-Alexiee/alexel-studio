@@ -1,9 +1,9 @@
 {
   "name": "alexel-studio",
   "private": true,
-  "version": "3.1.0",
+  "version": "4.0.0",
   "type": "module",
-  "description": "Alexel Studio: a free, open source code editor with a real terminal, language servers, a debugger and your choice of AI agents (Claude Code, Codex, Antigravity, BYOK, Custom ACP).",
+  "description": "Alexel Studio: a minimalist, fast, local-first code editor with a real terminal, language servers, debugger, Git, built-in dev tools, and optional AI agents.",
   "author": {
     "name": "Alexel Studio contributors"
   },
@@ -25,15 +25,16 @@
   "dependencies": {
     "@parcel/watcher": "^2.6.0",
     "bundled-typescript": "npm:typescript@^5.9.3",
+    "fflate": "^0.8.4",
+    "ignore": "^7.0.17",
     "ioredis": "^5.11.1",
-    "mongodb": "^6.21.0",
-    "mysql2": "^3.24.6",
+    "mongodb": "^7.10.0",
+    "mysql2": "^3.26.6",
     "node-pty": "^1.1.0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
-    "prettier": "^3.9.10",
-    "typescript-language-server": "^6.0.2",
-    "ws": "^8.22.0"
+    "typescript-language-server": "^6.1.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.3",
@@ -88,28 +89,29 @@
     "electron-builder": "^26.15.3",
     "emmet": "^2.4.11",
     "esbuild": "^0.28.2",
-    "eslint": "^10.13.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "fflate": "^0.8.3",
-    "globals": "^17.13.0",
-    "ignore": "^7.0.12",
-    "lucide-react": "^1.55.0",
-    "marked": "^18.1.1",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
+    "globals": "^17.15.0",
+    "happy-dom": "^20.0.11",
+    "lucide-react": "^1.91.0",
+    "marked": "^18.4.1",
+    "prettier": "^3.10.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "@testing-library/react": "^16.3.2",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.1",
-    "vite": "^8.0.16",
-    "vitest": "^5.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
     "vscode-oniguruma": "^2.0.1",
-    "vscode-textmate": "^9.3.2",
-    "zustand": "^5.0.15"
+    "vscode-textmate": "^9.4.1",
+    "zustand": "^5.1.0"
   },
   "allowScripts": {
-    "electron@44.7.2": true,
     "node-pty@1.1.0": true,
     "@parcel/watcher@2.6.0": true,
-    "esbuild@0.28.2": true
+    "esbuild@0.28.2": true,
+    "electron@44.12.1": true
   },
   "build": {
     "appId": "dev.alexel.studio",
@@ -236,7 +238,7 @@
       "icon": "build/icon.png",
       "category": "Development",
       "maintainer": "Alexel Studio contributors <noreply@alexel.dev>",
-      "synopsis": "Open source code editor with AI agents",
+      "synopsis": "Minimalist, fast, local-first code editor and IDE",
       "executableName": "alexel-studio"
     },
     "appImage": {

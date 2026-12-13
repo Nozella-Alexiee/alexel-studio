@@ -24,9 +24,16 @@ function getFocusables(el: HTMLElement): HTMLElement[] {
  * Listener dipasang di document dengan stack modal teratas agar Escape & Tab langsung bekerja
  * segera setelah modal dibuka meski fokus belum berada di dalam kotak modal.
  */
-export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape: () => void, active: unknown) {
+export function useFocusTrap(
+  ref: React.RefObject<HTMLElement | null>,
+  onEscape: () => void,
+  active: unknown,
+  restoreFocus: boolean | (() => boolean) = true
+) {
   const esc = useRef(onEscape);
   esc.current = onEscape;
+  const restore = useRef(restoreFocus);
+  restore.current = restoreFocus;
   useEffect(() => {
     const el = ref.current;
     if (!active || !el) return;
@@ -78,7 +85,17 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape:
       document.removeEventListener("keydown", onKey);
       const idx = trapStack.lastIndexOf(el);
       if (idx >= 0) trapStack.splice(idx, 1);
-      prev?.focus?.();
+      const r = restore.current;
+      const shouldRestore = typeof r === "function" ? r() : r;
+      if (shouldRestore && prev && prev.isConnected) {
+        requestAnimationFrame(() => {
+          if (!prev.isConnected) return;
+          const cur = document.activeElement;
+          if (!cur || cur === document.body || cur === document.documentElement) {
+            prev.focus();
+          }
+        });
+      }
     };
   }, [ref, active]);
 }

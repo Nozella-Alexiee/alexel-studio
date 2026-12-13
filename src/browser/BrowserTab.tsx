@@ -8,7 +8,7 @@ import { insertIntoComposer } from "../claude/claude";
 import { focusComposer } from "../claude/Composer";
 import { IconButton } from "../components/ui";
 import { api, errMsg, openExternal } from "../lib/ipc";
-import { setLayout, toast } from "../state/store";
+import { getState, setLayout, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
 import { browserClearTelemetryCall, browserInspectModeCall, ensureView, useBrowser } from "./state";
 
@@ -20,10 +20,25 @@ export const DEVICES: Record<string, { label: string; width: number; height: num
   laptop: { label: "Laptop 1280", width: 1280, height: 800, mobile: false, scale: 1 },
 };
 
-const OVERLAY = ".scrim, .palette, .ctx-menu, .mb-menu, .tour, .cz-pop, .cz-suggest, .drop-overlay, .nozi-bubble, [role='dialog'][aria-modal='true']";
+const OVERLAY = ".scrim, .palette, .ctx-menu, .mb-menu, .tour, .cz-pop, .ch-suggest, .toasts:not(:empty), .drop-overlay, .nozi-bubble, [role='dialog'][aria-modal='true']";
 
-export default function BrowserTab({ tabId }: { tabId: string }) {
+function hasVisibleOverlay(): boolean {
+  const nodes = document.querySelectorAll(OVERLAY);
+  for (const el of nodes) {
+    if (el instanceof HTMLElement && (el.hidden || el.style.display === "none" || el.style.visibility === "hidden")) continue;
+    return true;
+  }
+  return false;
+}
+
+export default function BrowserTab({ tabId, group }: { tabId: string; group?: number }) {
   const b = useBrowser((s) => s.tabs[tabId]);
+  const isOwner = useStore((s) => {
+    if (group === undefined) return true;
+    const activeGroups = s.groups.map((g, i) => (g.active === tabId ? i : -1)).filter((i) => i >= 0);
+    if (activeGroups.length <= 1) return true;
+    return s.focusedGroup === group || (!activeGroups.includes(s.focusedGroup) && activeGroups[0] === group);
+  });
   const area = useRef<HTMLDivElement>(null);
   const [addr, setAddr] = useState(b?.url ?? "");
   const [editing, setEditing] = useState(false);
@@ -38,19 +53,23 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
     if (!editing && url !== undefined) setAddr(url === "about:blank" ? "" : url);
   }, [url, editing]);
 
-  // Overlay (dialog, menu, palette, popover) → sembunyikan view supaya tidak menutupi.
+  // Overlay (dialog, menu, palette, popover, toast) → sembunyikan view supaya tidak menutupi.
   useEffect(() => {
-    const check = () => setBlocked(!!document.querySelector(OVERLAY));
+    const check = () => setBlocked(hasVisibleOverlay());
     check();
     const mo = new MutationObserver(check);
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
     return () => mo.disconnect();
   }, []);
 
-  // Tempel view ke area tab: posisi diperbarui saat ukuran/tata letak berubah.
+  // Tempel view ke area tab: hanya pane aktif/pemilik yang menyinkronkan bounds (cegah konflik split).
+  const device = b?.device;
+  const inspectMode = b?.inspectMode;
+  const inspected = b?.inspected;
+  const error = b?.error;
   useEffect(() => {
     const el = area.current;
-    if (!el || view === null) return;
+    if (!el || view === null || !isOwner) return;
     let last = "";
     const send = () => {
       const r = el.getBoundingClientRect();
@@ -69,9 +88,13 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
       ro.disconnect();
       window.removeEventListener("resize", send);
       clearInterval(timer);
-      void api.browserBounds(view, { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => {});
+      const s = getState();
+      const stillOpenElsewhere = group !== undefined && s.groups.some((g, i) => i !== group && g.active === tabId);
+      if (!stillOpenElsewhere) {
+        void api.browserBounds(view, { x: 0, y: 0, width: 0, height: 0, visible: false }).catch(() => {});
+      }
     };
-  }, [view, blocked]);
+  }, [view, blocked, isOwner, tabId, group, device, inspectMode, inspected, error]);
 
   if (!b) return null;
   const go = () => {

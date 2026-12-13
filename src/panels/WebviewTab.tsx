@@ -1,6 +1,6 @@
 // Isi tab webview ekstensi.
 
-import { useWebviews, webviewIdOf } from "../exthost/webview";
+import { useWebviews, webviewIdOf } from "../exthost/webviewState";
 import WebviewFrame from "./WebviewFrame";
 
 export default function WebviewTab({ tabId }: { tabId: string }) {

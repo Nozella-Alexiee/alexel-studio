@@ -152,6 +152,7 @@ vi.mock("./preview", () => mocks.preview);
 vi.mock("./watcher", () => mocks.watcher);
 vi.mock("./ide", () => ({ ideServer: vi.fn(), stopIde: mocks.stopIde }));
 vi.mock("./agents", () => mocks.agents);
+vi.mock("./agents/mcp", () => mocks.agents);
 vi.mock("./git", () => mocks.git);
 vi.mock("./github", () => mocks.github);
 vi.mock("./http", () => mocks.http);
@@ -269,12 +270,12 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     expect(mocks.agents.listByokModels).toHaveBeenCalledWith(ctx1, { byokProfileId: "p1" });
     expect(mocks.agents.testByokConnection).toHaveBeenCalledWith(ctx1, { byokProfileId: "p1" });
 
-    cmds.mcp_list({ root: "/ws" }, win2);
-    cmds.mcp_save_global({ servers: [{ id: "s1" }] }, win2);
-    cmds.mcp_save_project({ root: "/ws", servers: [{ id: "s2" }] }, win2);
-    cmds.mcp_probe({ server: { id: "s1" }, cwd: "/ws" }, win2);
-    cmds.mcp_tools({ cwd: "/ws" }, win2);
-    cmds.mcp_call_tool({ serverId: "s1", toolName: "ping", args: { a: 1 }, cwd: "/ws" }, win2);
+    await cmds.mcp_list({ root: "/ws" }, win2);
+    await cmds.mcp_save_global({ servers: [{ id: "s1" }] }, win2);
+    await cmds.mcp_save_project({ root: "/ws", servers: [{ id: "s2" }] }, win2);
+    await cmds.mcp_probe({ server: { id: "s1" }, cwd: "/ws" }, win2);
+    await cmds.mcp_tools({ cwd: "/ws" }, win2);
+    await cmds.mcp_call_tool({ serverId: "s1", toolName: "ping", args: { a: 1 }, cwd: "/ws" }, win2);
     expect(mocks.agents.loadMcpServers).toHaveBeenCalledWith(ctx2, "/ws");
     expect(mocks.agents.saveGlobalMcpServers).toHaveBeenCalledWith(ctx2, [{ id: "s1" }]);
     expect(mocks.agents.saveProjectMcpServers).toHaveBeenCalledWith("/ws", [{ id: "s2" }], ctx2);

@@ -1,10 +1,10 @@
 // PostgreSQL lewat `pg` (+ pg-cursor untuk membatasi baris tanpa memuat seluruh hasil).
 
 import type { Client as PgClient, ClientConfig } from "pg";
-import type { Driver } from "../driver";
+import type { Driver, QueryStreamBatch } from "../driver";
 import { cell, withTimeout } from "../driver";
 import { isReadQuery, splitStatements } from "../risk";
-import type { DbSchema, QueryResult } from "../types";
+import type { DbSchema, QueryColumn, QueryResult } from "../types";
 
 // OID tipe umum → nama (selebihnya ditampilkan sebagai angka OID).
 const TYPES: Record<number, string> = { 16: "bool", 17: "bytea", 20: "int8", 21: "int2", 23: "int4", 25: "text", 114: "json", 700: "float4", 701: "float8", 1042: "char", 1043: "varchar", 1082: "date", 1083: "time", 1114: "timestamp", 1184: "timestamptz", 1700: "numeric", 2950: "uuid", 3802: "jsonb" };
@@ -39,12 +39,15 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
 
   const runOne = async (sql: string, limit: number): Promise<QueryResult> => {
     const t0 = Date.now();
-    if (isReadQuery(sql)) {
+    if (isReadQuery(sql, "postgres")) {
       const cursor = client.query(new Cursor(sql, [], { rowMode: "array" }));
-      const rows: unknown[][] = await new Promise((res, rej) => cursor.read(limit + 1, (e: Error | undefined, r: unknown[][]) => (e ? rej(e) : res(r))));
-      const fields = ((cursor as unknown as { _result?: { fields?: { name: string; dataTypeID: number }[] } })._result?.fields ?? []);
-      await new Promise<void>((res) => cursor.close(() => res()));
-      return { columns: fields.map((f) => ({ name: f.name, type: TYPES[f.dataTypeID] ?? String(f.dataTypeID) })), rows: rows.slice(0, limit).map((r) => r.map(cell)), truncated: rows.length > limit, ms: Date.now() - t0 };
+      try {
+        const rows: unknown[][] = await new Promise((res, rej) => cursor.read(limit + 1, (e: Error | undefined, r: unknown[][]) => (e ? rej(e) : res(r))));
+        const fields = ((cursor as unknown as { _result?: { fields?: { name: string; dataTypeID: number }[] } })._result?.fields ?? []);
+        return { columns: fields.map((f) => ({ name: f.name, type: TYPES[f.dataTypeID] ?? String(f.dataTypeID) })), rows: rows.slice(0, limit).map((r) => r.map(cell)), truncated: rows.length > limit, ms: Date.now() - t0 };
+      } finally {
+        await new Promise<void>((res) => cursor.close(() => res()));
+      }
     }
     const r = await client.query({ text: sql, rowMode: "array" });
     const res = Array.isArray(r) ? r[r.length - 1] : r;
@@ -78,7 +81,7 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
       return buildSchema(tables.rows, cols.rows, pks.rows, fks.rows);
     },
     async query(text, o) {
-      const stmts = splitStatements(text);
+      const stmts = splitStatements(text, "postgres");
       if (!stmts.length) return { columns: [], rows: [], truncated: false, ms: 0, message: "Tidak ada statement." };
       busy = true;
       try {
@@ -86,6 +89,60 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
         let last: QueryResult | null = null;
         for (const s of stmts) last = await withTimeout(runOne(s, o.limit), o.timeoutMs + 2000, cancel);
         return last!;
+      } finally {
+        busy = false;
+      }
+    },
+    async queryStream(text, o, onBatch: (batch: QueryStreamBatch) => Promise<void> | void) {
+      const stmts = splitStatements(text, "postgres");
+      if (!stmts.length) return { columns: [], rowCount: 0, truncated: false };
+      busy = true;
+      try {
+        await client.query(`SET statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`);
+        for (let i = 0; i < stmts.length - 1; i++) {
+          await withTimeout(runOne(stmts[i], 1), o.timeoutMs + 2000, cancel);
+        }
+        const sql = stmts[stmts.length - 1];
+        if (!isReadQuery(sql, "postgres")) {
+          const r = await withTimeout(runOne(sql, o.limit), o.timeoutMs + 2000, cancel);
+          if (r.rows.length) await onBatch({ columns: r.columns, rows: r.rows });
+          return { columns: r.columns, rowCount: r.rows.length, truncated: r.truncated };
+        }
+        const streamRead = async () => {
+          const cursor = client.query(new Cursor(sql, [], { rowMode: "array" }));
+          const batchSize = Math.max(1, o.batchSize);
+          let columns: QueryColumn[] = [];
+          let rowCount = 0;
+          let truncated = false;
+          try {
+            while (rowCount < o.limit) {
+              const remaining = o.limit - rowCount;
+              const want = remaining <= batchSize ? remaining + 1 : batchSize;
+              const rawRows: unknown[][] = await new Promise((res, rej) =>
+                cursor.read(want, (e: Error | undefined, r: unknown[][]) => (e ? rej(e) : res(r)))
+              );
+              if (!columns.length) {
+                const fields = ((cursor as unknown as { _result?: { fields?: { name: string; dataTypeID: number }[] } })._result?.fields ?? []);
+                columns = fields.map((f) => ({ name: f.name, type: TYPES[f.dataTypeID] ?? String(f.dataTypeID) }));
+              }
+              if (!rawRows.length) break;
+              let slice = rawRows;
+              if (rawRows.length > remaining) {
+                slice = rawRows.slice(0, remaining);
+                truncated = true;
+              }
+              if (slice.length) {
+                await onBatch({ columns, rows: slice.map((r) => r.map(cell)) });
+                rowCount += slice.length;
+              }
+              if (truncated || rawRows.length < want) break;
+            }
+          } finally {
+            await new Promise<void>((res) => cursor.close(() => res()));
+          }
+          return { columns, rowCount, truncated };
+        };
+        return await withTimeout(streamRead(), o.timeoutMs + 2000, cancel);
       } finally {
         busy = false;
       }
@@ -140,6 +197,7 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
     version: () => serial(() => d.version()),
     schema: () => serial(() => d.schema()),
     query: (t, o) => serial(() => d.query(t, o)),
+    queryStream: (t, o, onBatch) => serial(() => d.queryStream!(t, o, onBatch)),
     browse: (sql, params) => serial(() => d.browse!(sql, params)),
     exec: (sql, params) => serial(() => d.exec(sql, params)),
     execTx: (sql, params, opts) => serial(() => d.execTx!(sql, params, opts)),
