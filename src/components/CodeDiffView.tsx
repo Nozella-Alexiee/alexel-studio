@@ -3,9 +3,11 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { Columns2, Rows2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { designById } from "../design/designs";
 import { languageFor } from "../editor/languages";
-import { nozelEditorTheme } from "../editor/theme";
+import { nozelEditorThemeFor } from "../editor/theme";
 import { tl } from "../i18n";
+import { useStore } from "../state/store";
 
 export interface DiffFile {
   path: string;
@@ -14,21 +16,45 @@ export interface DiffFile {
   patch: string;
 }
 
+function cleanDiffPath(p: string): string {
+  const s = p.trim();
+  if (s.startsWith("\"") && s.endsWith("\"") && s.length >= 2) return s.slice(1, -1);
+  return s;
+}
+
 export function parseUnifiedDiff(diffText: string): DiffFile[] {
-  const chunks = diffText.split(/^diff --git /m).filter((c) => c.trim());
+  const startIdx = diffText.search(/^diff --git /m);
+  if (startIdx < 0) return [];
+  const body = diffText.slice(startIdx);
+  const chunks = body.split(/^diff --git /m).filter((c) => c.trim());
   const out: DiffFile[] = [];
   for (const chunk of chunks) {
-    const firstLine = chunk.split(/\r?\n/, 1)[0] ?? "";
-    const m = /b\/(.+)$/.exec(firstLine);
-    const plusM = /^\+\+\+ (?:b\/)?(.+)$/m.exec(chunk);
-    const rawPath = (plusM?.[1] && plusM[1] !== "/dev/null" ? plusM[1] : m?.[1]) ?? "unknown";
+    const firstLine = (chunk.split(/\r?\n/, 1)[0] ?? "").trim();
+    const plusM = /^\+\+\+ (?:b\/|"b\/)?(.+?)(?:"?)$/m.exec(chunk);
+    const minusM = /^--- (?:a\/|"a\/)?(.+?)(?:"?)$/m.exec(chunk);
+    const renameToM = /^rename to (.+)$/m.exec(chunk);
+    const renameFromM = /^rename from (.+)$/m.exec(chunk);
+    const plusPath = plusM?.[1] ? cleanDiffPath(plusM[1]) : "";
+    const minusPath = minusM?.[1] ? cleanDiffPath(minusM[1]) : "";
+    const samePairM = /^a\/(.+) b\/\1$/.exec(firstLine);
+    const pairM = samePairM ? null : /^(?:"a\/(.+?)"|a\/(.+?)) (?:"b\/(.+?)"|b\/(.+?))$/.exec(firstLine);
+    const headerPath = samePairM
+      ? samePairM[1]
+      : (pairM?.[3] ?? pairM?.[4] ?? pairM?.[1] ?? pairM?.[2] ?? "");
+    const rawPath =
+      (plusPath && plusPath !== "/dev/null" ? plusPath : "") ||
+      (minusPath && minusPath !== "/dev/null" ? minusPath : "") ||
+      (renameToM?.[1] ? cleanDiffPath(renameToM[1]) : "") ||
+      (renameFromM?.[1] ? cleanDiffPath(renameFromM[1]) : "") ||
+      (headerPath ? cleanDiffPath(headerPath) : "") ||
+      "unknown";
     let additions = 0;
     let deletions = 0;
     for (const line of chunk.split(/\r?\n/)) {
       if (line.startsWith("+") && !line.startsWith("+++")) additions++;
       else if (line.startsWith("-") && !line.startsWith("---")) deletions++;
     }
-    out.push({ path: rawPath.trim(), additions, deletions, patch: `diff --git ${chunk}` });
+    out.push({ path: rawPath, additions, deletions, patch: `diff --git ${chunk}` });
   }
   return out;
 }
@@ -78,7 +104,7 @@ export function reconstructBeforeAfter(patch: string): ReconstructedDiff {
   }
 
   if (hunkCount === 0) {
-    return { original: patch, modified: patch, isBinary: false };
+    return { original: "", modified: "", isBinary: false };
   }
   return {
     original: origLines.join("\n"),
@@ -103,6 +129,8 @@ export function CodeDiffView({
   maxHeight?: number | string;
 }) {
   const [mode, setMode] = useState<"unified" | "split">(defaultMode);
+  const design = useStore((s) => s.settings.design);
+  const isDark = designById(design).scheme === "dark";
   const hostRef = useRef<HTMLDivElement>(null);
 
   const buffers = useMemo<ReconstructedDiff>(() => {
@@ -118,7 +146,7 @@ export function CodeDiffView({
     el.innerHTML = "";
     const langA = new Compartment();
     const langB = new Compartment();
-    const baseExts = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), nozelEditorTheme];
+    const baseExts = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), nozelEditorThemeFor(isDark)];
 
     let alive = true;
     let destroy: () => void;
@@ -172,7 +200,7 @@ export function CodeDiffView({
       alive = false;
       destroy();
     };
-  }, [buffers, filePath, mode]);
+  }, [buffers, filePath, mode, isDark]);
 
   if (buffers.isBinary) {
     return <div className="hint pad">{tl("(berkas biner atau kosong)")}</div>;

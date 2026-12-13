@@ -4,6 +4,145 @@
 import type { ClaudeModel, FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
 
 const demoPending = new Map<string, () => void>();
+const demoTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+const DEMO_EXTENSIONS = [
+  {
+    id: "dracula-theme.theme-dracula",
+    namespace: "dracula-theme",
+    name: "theme-dracula",
+    version: "2.25.1",
+    displayName: "Dracula Official",
+    description: "Official Dracula Theme. A dark theme for many editors, shells, and more.",
+    downloads: 7850000,
+    icon: null,
+    verified: true,
+    rating: 4.8,
+    reviews: 412,
+    manifestUrl: null,
+    categories: ["Themes"],
+  },
+  {
+    id: "Catppuccin.catppuccin-vsc",
+    namespace: "Catppuccin",
+    name: "catppuccin-vsc",
+    version: "3.15.2",
+    displayName: "Catppuccin for VS Code",
+    description: "Soothing pastel theme for VS Code & Alexel Studio.",
+    downloads: 3420000,
+    icon: null,
+    verified: true,
+    rating: 4.9,
+    reviews: 289,
+    manifestUrl: null,
+    categories: ["Themes"],
+  },
+  {
+    id: "PKief.material-icon-theme",
+    namespace: "PKief",
+    name: "material-icon-theme",
+    version: "5.14.0",
+    displayName: "Material Icon Theme",
+    description: "Material Design Icons for Visual Studio Code & Open VSX.",
+    downloads: 24900000,
+    icon: null,
+    verified: true,
+    rating: 4.9,
+    reviews: 1204,
+    manifestUrl: null,
+    categories: ["Themes"],
+  },
+  {
+    id: "svelte.svelte-vscode",
+    namespace: "svelte",
+    name: "svelte-vscode",
+    version: "109.2.0",
+    displayName: "Svelte for VS Code",
+    description: "Svelte language support, syntax highlighting, and diagnostics.",
+    downloads: 2180000,
+    icon: null,
+    verified: true,
+    rating: 4.7,
+    reviews: 158,
+    manifestUrl: null,
+    categories: ["Programming Languages"],
+  },
+  {
+    id: "Vue.volar",
+    namespace: "Vue",
+    name: "volar",
+    version: "2.1.10",
+    displayName: "Vue - Official",
+    description: "Language support for Vue 3 single-file components.",
+    downloads: 5400000,
+    icon: null,
+    verified: true,
+    rating: 4.6,
+    reviews: 310,
+    manifestUrl: null,
+    categories: ["Programming Languages"],
+  },
+  {
+    id: "dsznajder.es7-react-js-snippets",
+    namespace: "dsznajder",
+    name: "es7-react-js-snippets",
+    version: "4.4.3",
+    displayName: "ES7+ React/Redux/React-Native snippets",
+    description: "Extensions for React, React-Native and Redux in JS/TS with ES7+ syntax.",
+    downloads: 11200000,
+    icon: null,
+    verified: true,
+    rating: 4.8,
+    reviews: 520,
+    manifestUrl: null,
+    categories: ["Snippets"],
+  },
+  {
+    id: "esbenp.prettier-vscode",
+    namespace: "esbenp",
+    name: "prettier-vscode",
+    version: "11.0.0",
+    displayName: "Prettier - Code formatter",
+    description: "Code formatter using prettier for JS, TS, JSON, CSS, HTML, and Markdown.",
+    downloads: 45000000,
+    icon: null,
+    verified: true,
+    rating: 4.7,
+    reviews: 1890,
+    manifestUrl: null,
+    categories: ["Formatters"],
+  },
+  {
+    id: "dbaeumer.vscode-eslint",
+    namespace: "dbaeumer",
+    name: "vscode-eslint",
+    version: "3.0.10",
+    displayName: "ESLint",
+    description: "Integrates ESLint JavaScript into your editor.",
+    downloads: 34200000,
+    icon: null,
+    verified: true,
+    rating: 4.6,
+    reviews: 970,
+    manifestUrl: null,
+    categories: ["Linters"],
+  },
+  {
+    id: "vscodevim.vim",
+    namespace: "vscodevim",
+    name: "vim",
+    version: "1.28.1",
+    displayName: "Vim",
+    description: "Vim emulation keymap for your editor.",
+    downloads: 6800000,
+    icon: null,
+    verified: true,
+    rating: 4.7,
+    reviews: 640,
+    manifestUrl: null,
+    categories: ["Keymaps"],
+  },
+];
 const ROOT = "/Users/demo/nozel-project";
 const DEMO_PROJECTS = [
   { path: ROOT, name: "alexel-demo", kind: "React / Vite", git: true },
@@ -143,7 +282,7 @@ Content-Type: application/json
 
 {
   "studio": "Alexel Studio",
-  "version": "1.5.0"
+  "version": "3.1.0"
 }
 `,
   "README.md": `# Alexel Studio Demo
@@ -208,7 +347,33 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     { sha: "1175bf73", short: "1175bf7", subject: "feat: panel Git Bot", author: "Alexel", time_s: Date.now() / 1000 - 172800, refs: "" },
   ];
   const stashes: { ref: string; message: string; time_s: number }[] = [];
-  const tags: { name: string; sha: string; message?: string }[] = [{ name: "v1.5.0", sha: "c2fb9e0a", message: "Alexel Studio v1.5.0" }];
+  const tags: { name: string; sha: string; subject: string }[] = [{ name: "v3.1.0", sha: "c2fb9e0a", subject: "Alexel Studio v3.1.0" }];
+  let embedConfig: {
+    provider: string;
+    model: string;
+    baseUrl: string;
+    autoEmbed: boolean;
+    hasKey: boolean;
+    hasKeyByProvider: Record<string, boolean>;
+    persistentSecrets: boolean;
+  } = {
+    provider: "none",
+    model: "",
+    baseUrl: "",
+    autoEmbed: false,
+    hasKey: false,
+    hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
+    persistentSecrets: false,
+  };
+  const stopDemoRun = (key?: string) => {
+    if (!key) return;
+    demoPending.delete(key);
+    const t = demoTimers.get(key);
+    if (t) {
+      clearInterval(t);
+      demoTimers.delete(key);
+    }
+  };
 
   const now = () => Date.now();
   const clean = (p: string) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -519,8 +684,13 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       adoptRoot(root);
       if (!query) return { matches: [], files_searched: 0, truncated: false };
       let src = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (wholeWord) src = `\\b(?:${src})\\b`;
-      const re = new RegExp(src, caseSensitive ? "g" : "gi");
+      if (wholeWord) src = `(?<!\\w)(?:${src})(?!\\w)`;
+      let re: RegExp;
+      try {
+        re = new RegExp(src, caseSensitive ? "g" : "gi");
+      } catch (e) {
+        throw new Error(`Regex tidak valid: ${(e as Error).message}`, { cause: e });
+      }
       const matches: SearchMatch[] = [];
       for (const [r, c] of files) {
         c.split("\n").forEach((line, i) => {
@@ -532,17 +702,27 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       }
       return { matches, files_searched: files.size, truncated: false };
     },
-    replace_in_files: ({ paths, query, replacement, isRegex, caseSensitive }) => {
-      const re = new RegExp(isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "g" : "gi");
+    replace_in_files: ({ paths, query, replacement, isRegex, caseSensitive, wholeWord }) => {
+      if (!query) return 0;
+      let src = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (wholeWord) src = `(?<!\\w)(?:${src})(?!\\w)`;
+      let re: RegExp;
+      try {
+        re = new RegExp(src, caseSensitive ? "gm" : "gim");
+      } catch (e) {
+        throw new Error(`Regex tidak valid: ${(e as Error).message}`, { cause: e });
+      }
       let n = 0;
       for (const p of paths) {
         const r = toRel(p);
         const c = files.get(r);
-        if (!c) continue;
-        n += [...c.matchAll(re)].length;
-        files.set(r, c.replace(re, replacement));
+        if (c === undefined) continue;
+        const count = [...c.matchAll(re)].length;
+        if (!count) continue;
+        n += count;
+        files.set(r, isRegex ? c.replace(re, replacement) : c.replace(re, () => replacement));
       }
-      changed(paths);
+      if (n > 0) changed(paths);
       return n;
     },
     scan_todos: ({ root } = {}) => {
@@ -574,41 +754,62 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     codebase_symbols: () => [],
     codebase_call_hierarchy: ({ symbol = "" } = {}) => ({ symbol: String(symbol), definitions: [], incoming: [], outgoing: [] }),
     codebase_embed_config_get: () => ({
-      provider: "none",
-      model: "",
-      baseUrl: "",
-      autoEmbed: false,
-      hasKey: false,
-      hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
-      persistentSecrets: false,
+      ...embedConfig,
+      hasKeyByProvider: { ...embedConfig.hasKeyByProvider },
     }),
-    codebase_embed_config_save: () => ({
-      provider: "none",
-      model: "",
-      baseUrl: "",
-      autoEmbed: false,
-      hasKey: false,
-      hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
-      persistentSecrets: false,
-    }),
+    codebase_embed_config_save: ({ config } = {}) => {
+      const c = (config ?? {}) as { provider?: string; model?: string; baseUrl?: string; autoEmbed?: boolean; apiKey?: string | null };
+      const provider = typeof c.provider === "string" ? c.provider : embedConfig.provider;
+      const hasKeyByProvider = { ...embedConfig.hasKeyByProvider };
+      if (c.apiKey === null) hasKeyByProvider[provider] = false;
+      else if (typeof c.apiKey === "string" && c.apiKey.trim()) hasKeyByProvider[provider] = true;
+      embedConfig = {
+        provider,
+        model: typeof c.model === "string" ? c.model.trim() : embedConfig.model,
+        baseUrl: typeof c.baseUrl === "string" ? c.baseUrl.trim().replace(/\/+$/, "") : embedConfig.baseUrl,
+        autoEmbed: typeof c.autoEmbed === "boolean" ? c.autoEmbed : embedConfig.autoEmbed,
+        hasKey: !!hasKeyByProvider[provider],
+        hasKeyByProvider,
+        persistentSecrets: false,
+      };
+      return { ...embedConfig, hasKeyByProvider: { ...embedConfig.hasKeyByProvider } };
+    },
     codebase_embed_test: () => ({ ok: true, provider: "none", model: "", latencyMs: 1 }),
     codebase_embed_sync: () => ({ embedded: 0, skipped: 0, total: files.size, provider: "none", model: "" }),
     orchestrator_list: () => [],
+    orchestrator_start: () => {
+      throw new Error("Orchestrator v2 membutuhkan aplikasi desktop Alexel Studio.");
+    },
+    orchestrator_diff: () => ({ branch: "main", dirty: [], committed: [], stat: "", patch: "", hasChanges: false }),
+    orchestrator_retest: () => {
+      throw new Error("Orchestrator v2 membutuhkan aplikasi desktop Alexel Studio.");
+    },
+    orchestrator_merge: () => ({ ok: false, conflicts: false, output: "Mode pratinjau browser." }),
+    orchestrator_cancel: () => false,
+    orchestrator_cleanup: () => false,
     mcp_resources: () => ({ resources: [], errors: [] }),
     mcp_read_resource: () => [],
     mcp_prompts: () => ({ prompts: [], errors: [] }),
     mcp_get_prompt: () => ({ messages: [] }),
     mcp_builtin_status: () => ({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
     remote_server_list: () => [],
+    remote_server_connect: () => {
+      throw new Error("Remote Server v4 membutuhkan aplikasi desktop Alexel Studio.");
+    },
     remote_server_disconnect: () => false,
-    liveshare_host_start: () => ({
-      roomId: "demo-room",
-      token: "demo-token",
-      relayUrl: "ws://127.0.0.1:0",
-      joinUrl: "alexel://liveshare/127.0.0.1:0/demo-room?token=demo-token",
-      iceServers: [],
-      peers: [],
-    }),
+    remote_server_rpc: () => ({}),
+    remote_server_spawn: () => {
+      throw new Error("Remote Server v4 membutuhkan aplikasi desktop Alexel Studio.");
+    },
+    remote_server_write: () => ({ ok: false }),
+    remote_server_kill: () => ({ ok: false }),
+    remote_server_watch: () => {
+      throw new Error("Remote Server v4 membutuhkan aplikasi desktop Alexel Studio.");
+    },
+    remote_server_unwatch: () => ({ ok: false }),
+    liveshare_host_start: () => {
+      throw new Error("Live Share membutuhkan aplikasi desktop Alexel Studio.");
+    },
     liveshare_host_status: () => null,
     liveshare_host_stop: () => false,
     project_overview: ({ root } = {}) => {
@@ -702,7 +903,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
             "@@ -1,4 +1,5 @@",
             ' import { App } from "./App";',
             "-export const version = \"2.5.0\";",
-            "+export const version = \"3.0.0\";",
+            "+export const version = \"3.1.0\";",
             "+export const engine = \"codemirror-merge\";",
             " export default App;",
           ].join("\n"),
@@ -717,7 +918,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     git_branch_rename: () => undefined,
     git_tags: () => tags,
     git_tag_create: ({ name, target, message }) => {
-      tags.unshift({ name, sha: target || commits[0]?.sha || "c2fb9e0a", message });
+      tags.unshift({ name, sha: target || commits[0]?.sha || "c2fb9e0a", subject: message || name });
     },
     git_tag_delete: ({ name }) => {
       const i = tags.findIndex((t) => t.name === name);
@@ -1011,6 +1212,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     git_pull_safe: () => ({ ok: true, output: "Already up to date." }),
     worktree_cleanup_tab: () => ({ removed: true, hadChanges: false }),
     agent_send: ({ key, content }) => {
+      stopDemoRun(key);
       const sid = "demo-session";
       const text = (content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("");
       const send = (o: unknown) => emit("agent-event", { run_id: key, line: JSON.stringify(o) });
@@ -1065,6 +1267,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         820
       );
       demoPending.set(key, () => {
+        demoPending.delete(key);
         send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }] } });
         let i = 0;
         const words = reply.split(" ");
@@ -1073,19 +1276,26 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
           send({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: (i ? " " : "") + words[i] } } });
           if (++i >= words.length) {
             clearInterval(tick);
+            demoTimers.delete(key);
             send({ type: "assistant", message: { id: "a3", content: [{ type: "text", text: reply }] } });
             send({ type: "result", subtype: "success", session_id: sid, duration_ms: 2100, num_turns: 3, total_cost_usd: 0.012, result: reply, modelUsage: { "claude-opus-5-5": { contextWindow: 200000 } } });
           }
         }, 35);
+        demoTimers.set(key, tick);
       });
     },
     agent_control: ({ key, msg }) => {
       const m = msg as { type: string; request?: { subtype?: string } };
       if (m.type === "control_response") demoPending.get(key)?.();
-      if (m.type === "control_request" && m.request?.subtype === "interrupt") emit("agent-event", { run_id: key, line: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "interrupted" }) });
+      if (m.type === "control_request" && m.request?.subtype === "interrupt") {
+        stopDemoRun(key);
+        emit("agent-event", { run_id: key, line: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "interrupted" }) });
+      }
       return true;
     },
-    agent_close: () => undefined,
+    agent_close: ({ key } = {}) => {
+      stopDemoRun(key);
+    },
     agent_status: ({ agent }) => {
       if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" };
       if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: true, plan: "plus", source: "system" };
@@ -1510,7 +1720,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { pid: 5170, process: "php", port: 8000, address: "127.0.0.1", command: "php artisan serve" },
     ],
     kill_process: () => undefined,
-    app_info: () => ({ version: "1.5.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
+    app_info: () => ({ version: "3.1.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
     security_status: ({ root }) => {
       let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
@@ -1556,7 +1766,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     security_audit_clear: () => {
       securityAudit = [];
     },
-    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "1.5.0", latest: "1.5.0", url: null, newer: false }),
+    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "3.1.0", latest: "3.1.0", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),
     path_is_dir: ({ path }) => {
@@ -1576,11 +1786,46 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     lsp_status: () => [],
     dap_status: ({ kind }) => ({ kind, available: false, installable: false, detail: "Mode pratinjau browser" }),
     jupyter_specs: () => ({ default: "python3", specs: [{ name: "python3", display: "Python 3 (preview)", language: "python" }] }),
+    path_exists: ({ path }) => {
+      adoptRoot(path);
+      const r = toRel(path);
+      return r === "" || files.has(r) || allDirs().has(r);
+    },
+    edit_action: () => undefined,
+    clipboard_write_image: () => undefined,
     ext_list: () => [],
-    ext_search: () => [],
+    ext_search: ({ query = "", category = null, offset = 0, size = 20 } = {}) => {
+      const q = String(query ?? "").trim().toLowerCase();
+      const cat = category ? String(category).toLowerCase() : null;
+      const filtered = DEMO_EXTENSIONS.filter((e) => {
+        if (cat && !e.categories.some((c) => c.toLowerCase() === cat)) return false;
+        if (!q) return true;
+        return `${e.displayName} ${e.description} ${e.namespace} ${e.name}`.toLowerCase().includes(q);
+      });
+      const start = Math.max(0, Number(offset) || 0);
+      const count = Math.max(1, Number(size) || 20);
+      const items = filtered.slice(start, start + count).map(({ categories: _c, ...rest }) => rest);
+      return { items, total: filtered.length, offset: start };
+    },
+    ext_lookup: ({ ids = [] } = {}) => {
+      const wanted = new Set((ids as string[]).map((x) => x.toLowerCase()));
+      return DEMO_EXTENSIONS.filter((e) => wanted.has(e.id.toLowerCase())).map(({ categories: _c, ...rest }) => rest);
+    },
     ide_status: () => ({ running: false }),
-    store_load: ({ key }) => localStorage.getItem(`nozel-demo:${key}`),
-    store_save: ({ key, json }) => localStorage.setItem(`nozel-demo:${key}`, json),
+    store_load: ({ key }) => {
+      try {
+        return localStorage.getItem(`nozel-demo:${key}`);
+      } catch {
+        return null;
+      }
+    },
+    store_save: ({ key, json }) => {
+      try {
+        localStorage.setItem(`nozel-demo:${key}`, json);
+      } catch {
+        /* abaikan saat storage penuh / diblokir */
+      }
+    },
     watch_project: () => undefined,
     unwatch_project: () => undefined,
     preview_set_root: () => undefined,

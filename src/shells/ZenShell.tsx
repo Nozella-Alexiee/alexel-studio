@@ -1,7 +1,7 @@
 // Desain B — Zen Paper: terang hangat, tanpa activity bar & tab bar. Navigator di kiri
 // (berkas terbuka, ringkasan simbol, tree), satu kolom fokus, omnibar di bawah.
 
-import { Boxes, Bug, ChevronDown, Database, FlaskConical, ListTree, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
+import { Boxes, Bug, ChevronDown, Database, FlaskConical, ListTree, PanelLeft, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import { Suspense, lazy, useState, type ReactNode } from "react";
 import * as A from "../app/actions";
@@ -17,7 +17,7 @@ import { basename, relative } from "../lib/paths";
 import { PanelContent, PanelTabs } from "../panels/BottomPanel";
 const Outline = lazy(() => import("../panels/OutlinePanel").then((m) => ({ default: m.Outline })));
 import { FileTree } from "../panels/Explorer";
-import { activeTab, isFileTab, setLayout, useStore, type SideView } from "../state/store";
+import { activeTab, isFileTab, setLayout, setState, useStore, type SideView } from "../state/store";
 import { EditorGroups, RightContent, SideContent, SideResizer, StatusBar, openProjectMenu, useFitLayout } from "./common";
 import { prettyKeys } from "../lib/keys";
 import { tl } from "../i18n";
@@ -52,15 +52,32 @@ function OpenFiles() {
       {ids.map((id) => {
         const t = tabs[id];
         if (!t) return null;
+        const gIdx = groups.findIndex((g) => g.tabs.includes(id));
+        const groupIdx = gIdx >= 0 ? gIdx : focused;
         return (
-          <li key={id}>
-            <div className={`zen-item ${id === active ? "is-on" : ""} ${t.dirty ? "is-dirty" : ""}`} role="button" tabIndex={0} onClick={() => A.activateTab(id, groups.findIndex((g) => g.tabs.includes(id)))} onKeyDown={(e) => e.key === "Enter" && A.activateTab(id)}>
+          <li key={id} className={`zen-item ${id === active ? "is-on" : ""} ${t.dirty ? "is-dirty" : ""}`}>
+            <button
+              type="button"
+              className="zen-item-btn"
+              onClick={() => A.activateTab(id, groupIdx)}
+              onKeyDown={(e) => {
+                if (e.key === " " || e.key === "Enter") {
+                  e.preventDefault();
+                  A.activateTab(id, groupIdx);
+                }
+              }}
+            >
               <FileIcon filename={t.name} size={14} />
               <span className="zen-name">{t.name}</span>
-              <button className="zen-x" aria-label={tl("Tutup {name}", { name: t.name })} onClick={(e) => { e.stopPropagation(); void A.closeTab(id, groups.findIndex((g) => g.tabs.includes(id))); }}>
-                {t.dirty ? <span className="tab-dot" /> : <X size={12} />}
-              </button>
-            </div>
+            </button>
+            <button
+              type="button"
+              className="zen-x"
+              aria-label={tl("Tutup {name}", { name: t.name })}
+              onClick={() => void A.closeTab(id, groupIdx)}
+            >
+              {t.dirty ? <span className="tab-dot" /> : <X size={12} />}
+            </button>
           </li>
         );
       })}
@@ -119,6 +136,9 @@ export default function ZenShell() {
           )}
         </div>
         <div className="titlebar-actions">
+          <IconButton label="Navigator" keys="Mod+B" active={l.sidebar} onClick={() => A.toggleSidebar()}>
+            <PanelLeft size={15} />
+          </IconButton>
           {/* Zen menyembunyikan tab strip, jadi pratinjau Markdown/HTML dan belah editor dipasang di sini. */}
           {tab && <PreviewToggle tab={tab} />}
           <IconButton label={tl("Belah editor")} keys="Mod+\" active={split} onClick={A.splitEditor}>
@@ -141,7 +161,20 @@ export default function ZenShell() {
           <IconButton label={tl("Pengaturan")} keys="Mod+," onClick={() => A.openSettings()}>
             <Settings size={15} />
           </IconButton>
-          <IconButton label={tl("Mode fokus")} active={!l.sidebar && !l.right} onClick={() => setLayout(!l.sidebar && !l.right ? { sidebar: true } : { sidebar: false, right: false, panel: false })}>
+          <IconButton
+            label={tl("Mode fokus")}
+            active={!l.sidebar && !l.right}
+            onClick={() => {
+              const narrow = typeof window !== "undefined" && window.innerWidth < 960;
+              if (!l.sidebar && !l.right) {
+                if (narrow) setState({ narrowPanel: "side" });
+                else setLayout({ sidebar: true });
+              } else {
+                if (narrow) setState({ narrowPanel: "none" });
+                setLayout({ ...(narrow ? {} : { sidebar: false, right: false }), panel: false });
+              }
+            }}
+          >
             <Focus size={15} />
           </IconButton>
         </div>

@@ -2,7 +2,7 @@
 // dibanding .env.example, peringatan bila .env tidak di-.gitignore, dan "Buat .env.example".
 
 import { AlertTriangle, Eye, EyeOff, FileCode2, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { openFile, registerTabSaver, showTab } from "../app/actions";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import * as docs from "../editor/documents";
@@ -14,6 +14,39 @@ import { envKeys, exampleFrom, looksSecret, parseEnvLines, serializeEnv, setEnvV
 
 export const ENV_PREFIX = "nozel:env:";
 export const isEnvFile = (p: string) => /(^|[\\/])\.env(\.[\w.-]+)?$/.test(p) && !/\.(example|sample|template|dist)$/i.test(p);
+
+const envDrafts = new Map<string, EnvLine[]>();
+
+function setEnvDirty(tabId: string, dirty: boolean) {
+  setState((s) => {
+    const tab = s.tabs[tabId];
+    if (!tab || tab.dirty === dirty) return {};
+    return { tabs: { ...s.tabs, [tabId]: { ...tab, dirty } } };
+  });
+}
+
+export function discardEnvDraft(tabId: string) {
+  envDrafts.delete(tabId);
+}
+
+export async function saveEnvTab(tabId: string, opts?: { quiet?: boolean }): Promise<boolean> {
+  const path = tabId.slice(ENV_PREFIX.length);
+  const lines = envDrafts.get(tabId);
+  if (!lines) return !getState().tabs[tabId]?.dirty;
+  const editorDirty = getState().tabs[path]?.dirty;
+  if (editorDirty && !(await confirmDialog(tl("Berkas punya editan yang belum disimpan"), tl("Simpan dari tabel akan menimpa editan di tab {name}.", { name: basename(path) }), tl("Timpa"), true))) return false;
+  try {
+    await api.writeText(path, serializeEnv(lines));
+    envDrafts.delete(tabId);
+    setEnvDirty(tabId, false);
+    if (docs.getDoc(path)) await docs.reloadFromDisk(path);
+    if (!opts?.quiet) toast(tl("Tersimpan: {name}", { name: basename(path) }), "success");
+    return true;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
+}
 
 export function openEnvTab(path: string) {
   const id = ENV_PREFIX + path;
@@ -76,32 +109,33 @@ export async function writeExample(path: string, lines: EnvLine[]) {
 
 export default function EnvTab({ tabId }: { tabId: string }) {
   const path = tabId.slice(ENV_PREFIX.length);
-  const [lines, setLines] = useState<EnvLine[] | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [lines, setLines] = useState<EnvLine[] | null>(() => envDrafts.get(tabId) ?? null);
+  const dirty = useStore((s) => !!s.tabs[tabId]?.dirty);
   const [shown, setShown] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState<EnvStatus | null>(null);
   const [newKey, setNewKey] = useState("");
   const [filter, setFilter] = useState("");
-  const editorDirty = useStore((s) => s.tabs[path]?.dirty);
 
   const load = async () => {
+    const draft = envDrafts.get(tabId);
+    if (draft) {
+      setLines(draft);
+      setEnvDirty(tabId, true);
+      setStatus(await envStatus(path, envKeys(draft)));
+      return;
+    }
     const t = await readText(path);
     const l = parseEnvLines(t ?? "");
     setLines(l);
-    setDirty(false);
+    setEnvDirty(tabId, false);
     setStatus(await envStatus(path, envKeys(l)));
   };
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
-  useEffect(() => {
-    const tab = getState().tabs[tabId];
-    if (tab && tab.dirty !== dirty) setState((s) => ({ tabs: { ...s.tabs, [tabId]: { ...tab, dirty } } }));
-  }, [dirty, tabId]);
 
-  const saveRef = useRef<() => Promise<boolean>>(async () => true);
-  useEffect(() => registerTabSaver(tabId, () => saveRef.current()), [tabId]);
+  useEffect(() => registerTabSaver(tabId, (opts) => saveEnvTab(tabId, opts), { persistWhileOpen: true }), [tabId]);
 
   const pairs = useMemo(() => (lines ?? []).flatMap((l, i) => (l.kind === "pair" ? [{ ...l, i }] : [])), [lines]);
   if (!lines)
@@ -112,23 +146,14 @@ export default function EnvTab({ tabId }: { tabId: string }) {
     );
   const update = (next: EnvLine[]) => {
     setLines(next);
-    setDirty(true);
+    envDrafts.set(tabId, next);
+    setEnvDirty(tabId, true);
   };
   const save = async (): Promise<boolean> => {
-    if (editorDirty && !(await confirmDialog(tl("Berkas punya editan yang belum disimpan"), tl("Simpan dari tabel akan menimpa editan di tab {name}.", { name: basename(path) }), tl("Timpa"), true))) return false;
-    try {
-      await api.writeText(path, serializeEnv(lines));
-      setDirty(false);
-      if (docs.getDoc(path)) await docs.reloadFromDisk(path);
-      setStatus(await envStatus(path, envKeys(lines)));
-      toast(tl("Tersimpan: {name}", { name: basename(path) }), "success");
-      return true;
-    } catch (e) {
-      toast(errMsg(e), "error");
-      return false;
-    }
+    const ok = await saveEnvTab(tabId);
+    if (ok) setStatus(await envStatus(path, envKeys(lines)));
+    return ok;
   };
-  saveRef.current = save;
   const add = (key: string, value = "") => {
     const k = key.trim();
     if (!/^[A-Za-z_][\w.-]*$/.test(k)) return toast(tl("Nama kunci tidak valid."), "error");

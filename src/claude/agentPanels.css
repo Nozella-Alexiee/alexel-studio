@@ -623,7 +623,7 @@
 
 /* ---------- Visual Agent Switcher Popover ---------- */
 .ag-picker-pop {
-  width: 292px;
+  width: 320px;
   max-width: calc(100vw - 16px);
   max-height: min(74vh, 460px);
   display: flex;
@@ -688,10 +688,10 @@
 }
 .ag-picker-vendor {
   font-size: 10.5px;
+  line-height: 1.25;
   color: var(--fg-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
 }
 .ag-picker-status {
   display: inline-flex;

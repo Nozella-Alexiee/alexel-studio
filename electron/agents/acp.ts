@@ -20,13 +20,62 @@ interface Launch {
   env: NodeJS.ProcessEnv;
   /** Skrip JS paket npm yang dijalankan lewat utilityProcess tanpa ELECTRON_RUN_AS_NODE. */
   nodeScript?: string;
-  shell?: boolean;
   /** Windows .cmd lewat cmd.exe: argumen sudah di-quote sendiri. */
   verbatim?: boolean;
   /** Perintah asli (tanpa pembungkus cmd.exe) untuk cek versi. */
   probe?: { cmd: string; args: string[] };
   source: "extension" | "system";
   display: string;
+}
+
+/** Pecah string perintah ACP kustom menjadi [executable, ...argv] dengan dukungan kutip tanpa shell:true. */
+export function tokenizeAcpCommand(raw: string): string[] {
+  if (!raw || /[\0\r\n]/.test(raw)) return [];
+  const out: string[] = [];
+  let cur = "";
+  let inToken = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\" && i + 1 < raw.length && (raw[i + 1] === '"' || raw[i + 1] === "\\")) {
+        cur += raw[++i];
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+      continue;
+    }
+    if (ch === "\\" && process.platform !== "win32" && i + 1 < raw.length) {
+      cur += raw[++i];
+      inToken = true;
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      if (inToken) {
+        out.push(cur);
+        cur = "";
+        inToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    inToken = true;
+  }
+  if (quote !== null) return [];
+  if (inToken) out.push(cur);
+  return out;
 }
 
 /** Cara menjalankan agen: Gemini dari paket npm (Node bawaan Electron) atau dari PATH; ACP dari Pengaturan. */
@@ -45,8 +94,13 @@ export function launchFor(ctx: Ctx, agent: Agent, command?: string): Launch | nu
   }
   const c = (command ?? "").trim();
   if (!c) return null;
-  // Perintah ditulis pengguna sendiri di Pengaturan; dijalankan lewat shell seperti tugas terminal.
-  return { cmd: c, args: [], env: childEnv(), shell: true, source: "system", display: c };
+  const argv = tokenizeAcpCommand(c);
+  if (!argv.length || !argv[0]) return null;
+  const rawBin = argv[0];
+  const bin = path.isAbsolute(rawBin) || rawBin.includes("/") || rawBin.includes("\\") ? rawBin : (findExecutable(rawBin) ?? rawBin);
+  const args = argv.slice(1);
+  const sp = spawnable(bin, args);
+  return { cmd: sp.cmd, args: sp.args, verbatim: sp.verbatim, env: childEnv(), probe: { cmd: bin, args }, source: "system", display: c };
 }
 
 function geminiLoggedIn(): boolean {
@@ -221,7 +275,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   const cwd = cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : os.homedir();
   const child: StdioProcessLike = l.nodeScript
     ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd, serviceName: "Alexel Gemini ACP" })
-    : spawn(l.cmd, l.args, { cwd, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+    : spawn(l.cmd, l.args, { cwd, env: l.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, defaultModel: null, defaultMode: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
   sessions.set(key, s);
@@ -481,7 +535,7 @@ export async function acpLogin(ctx: Ctx, agent: Agent, command?: string): Promis
   if (!l) throw new Error("Agen belum terpasang.");
   const child: StdioProcessLike = l.nodeScript
     ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd: os.homedir(), serviceName: "Alexel Gemini Login" })
-    : spawn(l.cmd, l.args, { cwd: os.homedir(), env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+    : spawn(l.cmd, l.args, { cwd: os.homedir(), env: l.env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   const rpc = new LineRpc(child, { onNotify: () => {}, onRequest: (id) => rpc.respondError(id, "Tidak didukung.") }, true);
   try {
     const init = await rpc.request<{ authMethods?: { id: string; name: string }[] }>("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
@@ -503,7 +557,7 @@ export async function acpOnce(ctx: Ctx, agent: Agent, runId: string, cwd: string
   const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
   const child: StdioProcessLike = l.nodeScript
     ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd: dir, serviceName: "Alexel Gemini ACP" })
-    : spawn(l.cmd, l.args, { cwd: dir, env: l.env, shell: l.shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
+    : spawn(l.cmd, l.args, { cwd: dir, env: l.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
   let text = "";
   let stderr = "";
   child.stderr?.on("data", (b: Buffer) => {

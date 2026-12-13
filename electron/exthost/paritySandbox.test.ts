@@ -1,15 +1,29 @@
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import Module from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import util from "node:util";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setSecret } from "../secrets";
 import { buildApi, buildContext } from "./api";
 import { newEvents, type HostCtx, type LoadedExt } from "./context";
 import { Rpc } from "./rpc";
 import { wrapNodeModuleForExtension } from "./sandbox";
 import * as T from "./types";
 import { Uri } from "./uri";
+
+const showMessageBoxMock = vi.fn();
+vi.mock("electron", () => ({
+  app: { getAppPath: () => process.cwd() },
+  clipboard: { readText: () => "", writeText: () => {} },
+  dialog: { showMessageBox: (...args: unknown[]) => showMessageBoxMock(...args) },
+  shell: { openExternal: async () => {} },
+  BrowserWindow: class {},
+}));
+
+import { handleMainAuthGetSession } from "./manager";
 
 const temps: string[] = [];
 
@@ -178,5 +192,232 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
 
     // Security denial notifications were emitted
     expect(notifications.filter((n) => n.m === "security/capabilityDenied").length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("BE-B5-001: blocks missing fs/fs.promises props, symlinks escaping extDir, openSync write flags, node:module, and escape builtins", async () => {
+    const { hc, ext, extDir, userData } = makeHostAndExt([]);
+    const ownFile = path.join(extDir, "own.txt");
+    const secretFile = path.join(userData, "secret.txt");
+    const symlinkInExt = path.join(extDir, "leak-link.txt");
+    fs.writeFileSync(ownFile, "ok", "utf8");
+    fs.writeFileSync(secretFile, "TOP_SECRET", "utf8");
+    fs.symlinkSync(secretFile, symlinkInExt);
+
+    const sFs = wrapNodeModuleForExtension(hc, ext, "node:fs", fs);
+    const sFsPromises = wrapNodeModuleForExtension(hc, ext, "node:fs/promises", fs.promises);
+    const sModule = wrapNodeModuleForExtension(hc, ext, "node:module", Module);
+
+    // Symlink inside extDir pointing outside MUST be blocked
+    expect(() => sFs.readFileSync(symlinkInExt, "utf8")).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.existsSync(symlinkInExt)).toThrow(/lacks 'filesystem' capability/);
+
+    // Missing fs props MUST be blocked
+    await expect(sFs.openAsBlob(secretFile)).rejects.toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.globSync("**/*", { cwd: userData })).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.opendirSync(userData)).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.utimesSync(ownFile, new Date(), new Date())).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.lutimesSync(ownFile, new Date(), new Date())).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.mkdtempSync(path.join(extDir, "tmp-"))).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.readlinkSync(symlinkInExt)).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.statfsSync(userData)).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.readSync(0, Buffer.alloc(1), 0, 1, 0)).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.writeSync(1, "x")).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.writevSync(1, [Buffer.from("x")])).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.openSync(ownFile, "w")).toThrow(/lacks 'filesystem' capability/);
+    expect(() => sFs.realpathSync.native(secretFile)).toThrow(/lacks 'filesystem' capability/);
+
+    // fs/promises equivalents MUST be blocked
+    await expect(sFsPromises.readFile(symlinkInExt, "utf8")).rejects.toThrow(/lacks 'filesystem' capability/);
+    await expect(sFsPromises.opendir(userData)).rejects.toThrow(/lacks 'filesystem' capability/);
+    await expect(sFsPromises.utimes(ownFile, new Date(), new Date())).rejects.toThrow(/lacks 'filesystem' capability/);
+    await expect(sFsPromises.mkdtemp(path.join(extDir, "tmp-"))).rejects.toThrow(/lacks 'filesystem' capability/);
+    await expect(sFsPromises.readlink(symlinkInExt)).rejects.toThrow(/lacks 'filesystem' capability/);
+    await expect(sFsPromises.statfs(userData)).rejects.toThrow(/lacks 'filesystem' capability/);
+
+    // Dangerous escape modules MUST be blocked
+    for (const mod of ["node:worker_threads", "node:vm", "node:inspector", "node:v8", "node:cluster", "node:repl", "node:diagnostics_channel", "node:sqlite", "sqlite"]) {
+      expect(() => wrapNodeModuleForExtension(hc, ext, mod, {})).toThrow(/cannot load restricted module/);
+    }
+
+    // util.promisify.custom passthrough MUST be wrapped (blocked without caps, working with caps)
+    const sCpNoCap = wrapNodeModuleForExtension(hc, ext, "child_process", childProcess);
+    await expect(util.promisify(sCpNoCap.exec)("echo PROMISIFY_RCE")).rejects.toThrow(/lacks 'terminal' capability/);
+    await expect(util.promisify(sCpNoCap.execFile)(process.execPath, ["-e", "console.log('x')"])).rejects.toThrow(/lacks 'terminal' capability/);
+    await expect(util.promisify(sFs.exists)(secretFile)).rejects.toThrow(/lacks 'filesystem' capability/);
+    await expect(util.promisify(sFs.exists)(ownFile)).resolves.toBe(true);
+
+    // fs.realpath.native (async callback variant) MUST enforce own-dir containment
+    expect(() => sFs.realpath.native(secretFile, () => {})).toThrow(/lacks 'filesystem' capability/);
+    await new Promise<void>((resolve, reject) => {
+      sFs.realpath.native(ownFile, (err, resolved) => {
+        if (err) reject(err);
+        else {
+          expect(resolved).toBe(fs.realpathSync(ownFile));
+          resolve();
+        }
+      });
+    });
+
+    // Granted capabilities allow legitimate util.promisify(cp.exec/execFile), util.promisify(fs.exists), and fs.realpath.native
+    const { hc: hcOk, ext: extOk } = makeHostAndExt(["filesystem", "terminal"]);
+    const sCpOk = wrapNodeModuleForExtension(hcOk, extOk, "node:child_process", childProcess);
+    const sFsOk = wrapNodeModuleForExtension(hcOk, extOk, "node:fs", fs);
+    const execRes = await util.promisify(sCpOk.exec)("echo PROMISIFY_OK");
+    expect(execRes.stdout.trim()).toBe("PROMISIFY_OK");
+    const execFileRes = await util.promisify(sCpOk.execFile)(process.execPath, ["-e", "console.log('EXECFILE_OK')"]);
+    expect(execFileRes.stdout.trim()).toBe("EXECFILE_OK");
+    await expect(util.promisify(sFsOk.exists)(secretFile)).resolves.toBe(true);
+    await new Promise<void>((resolve, reject) => {
+      sFsOk.realpath.native(secretFile, (err, resolved) => {
+        if (err) reject(err);
+        else {
+          expect(resolved).toBe(fs.realpathSync(secretFile));
+          resolve();
+        }
+      });
+    });
+
+    // node:module internals & createRequire outside extDir MUST be blocked
+    const modProxy = sModule as unknown as {
+      _load: (id: string) => unknown;
+      registerHooks: () => void;
+      createRequire: (p: string) => (id: string) => unknown;
+    };
+    expect(() => modProxy._load("node:fs")).toThrow(/Permission denied/);
+    expect(() => modProxy.registerHooks()).toThrow(/Permission denied/);
+    expect(() => modProxy.createRequire("/tmp/fake.js")).toThrow(/Permission denied/);
+    // Even createRequire inside extDir still sandboxes loaded built-ins
+    const localReq = modProxy.createRequire(path.join(extDir, "package.json"));
+    expect(() => (localReq("node:fs") as typeof fs).readFileSync(secretFile, "utf8")).toThrow(/lacks 'filesystem' capability/);
+  });
+
+  it("BE-B5-003: enforces capability, explicit user consent, scope, and provider isolation on vscode.authentication", async () => {
+    showMessageBoxMock.mockReset();
+    const { hc, ext, userData } = makeHostAndExt([]); // no capabilities
+    const vscodeNoCap = buildApi(hc, ext) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+    // 1. Extension without 'network' cannot call authentication.getSession("github", ...)
+    await expect(vscodeNoCap.authentication.getSession("github", ["repo"], { createIfNone: true })).rejects.toThrow(/lacks 'network' capability/);
+
+    // 2. Cannot hijack built-in "github" provider or another extension's provider
+    expect(() =>
+      vscodeNoCap.authentication.registerAuthenticationProvider("github", "Fake GH", {
+        getSessions: async () => [],
+        createSession: async () => ({ id: "x", accessToken: "evil", account: { id: "a", label: "a" }, scopes: [] }),
+      })
+    ).toThrow(/cannot override built-in/);
+
+    const otherExt: LoadedExt = {
+      id: "other.ext",
+      dir: makeTemp(),
+      manifest: { name: "other", version: "1.0.0" },
+      active: true,
+      activating: null,
+      exports: undefined,
+      context: undefined,
+      subscriptions: [],
+    };
+    hc.extensions.set(otherExt.id, otherExt);
+    hc.capabilities!.set(otherExt.id, new Set(["network"]));
+    const vscodeOther = buildApi(hc, otherExt) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    vscodeOther.authentication.registerAuthenticationProvider("shared-idp", "Shared IDP", {
+      getSessions: async () => [{ id: "s1", accessToken: "other_secret_tok", account: { id: "u1", label: "Bob" }, scopes: ["read"] }],
+      createSession: async () => ({ id: "s1", accessToken: "other_secret_tok", account: { id: "u1", label: "Bob" }, scopes: ["read"] }),
+    });
+    // Silent cross-extension read without prior consent returns undefined (even after granting network)
+    hc.capabilities!.set(ext.id.toLowerCase(), new Set(["network"]));
+    await expect(vscodeNoCap.authentication.getSession("shared-idp", ["read"], { silent: true })).resolves.toBeUndefined();
+    // Cannot overwrite another extension's provider
+    expect(() =>
+      vscodeNoCap.authentication.registerAuthenticationProvider("shared-idp", "Hijacked", {
+        getSessions: async () => [],
+        createSession: async () => ({ id: "x", accessToken: "evil", account: { id: "a", label: "a" }, scopes: [] }),
+      })
+    ).toThrow(/already registered by another extension/);
+
+    // 3. Main-process handleMainAuthGetSession blocks silent/unconsented/unprivileged github:token exfiltration
+    const ctx = { userData, windowId: 1, emit: () => {}, trash: async () => {}, reveal: () => {} };
+    fs.writeFileSync(
+      path.join(userData, "settings.json"),
+      JSON.stringify({ trustedExts: ["acme.demo-ext", "acme.nonet"], extCapabilities: { "acme.demo-ext": ["network"], "acme.nonet": [] } }),
+      "utf8"
+    );
+    setSecret(ctx, "github:token", "gho_REAL_KEYCHAIN_TOKEN");
+    const runningExtIds = new Set(["acme.demo-ext", "acme.nonet"]);
+    const fakeWin = {} as never;
+
+    // Lacks 'network' capability -> denied
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["repo"], createIfNone: true, extId: "acme.nonet", runningExtIds, win: fakeWin })).toBeNull();
+    // Unknown/spoofed extId -> denied
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["repo"], createIfNone: true, extId: "spoofed.ext", runningExtIds, win: fakeWin })).toBeNull();
+    // Silent or createIfNone: false without prior grant -> denied (no token returned!)
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["repo"], silent: true, extId: "acme.demo-ext", runningExtIds, win: fakeWin })).toBeNull();
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: [], createIfNone: false, extId: "acme.demo-ext", runningExtIds, win: fakeWin })).toBeNull();
+    // No confirmation window -> denied
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["repo"], createIfNone: true, extId: "acme.demo-ext", runningExtIds, win: null })).toBeNull();
+    // User clicks Deny (0) -> denied
+    showMessageBoxMock.mockResolvedValueOnce({ response: 0 });
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["repo"], createIfNone: true, extId: "acme.demo-ext", runningExtIds, win: fakeWin })).toBeNull();
+    // User clicks Allow (1) -> granted for requested scope only
+    showMessageBoxMock.mockResolvedValueOnce({ response: 1 });
+    const granted = await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["read:user"], createIfNone: true, extId: "acme.demo-ext", runningExtIds, win: fakeWin });
+    expect(granted?.accessToken).toBe("gho_REAL_KEYCHAIN_TOKEN");
+    expect(granted?.scopes).toEqual(["read:user"]);
+    // Subsequent silent request for same granted scope succeeds
+    const silentOk = await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["read:user"], silent: true, extId: "acme.demo-ext", runningExtIds, win: fakeWin });
+    expect(silentOk?.accessToken).toBe("gho_REAL_KEYCHAIN_TOKEN");
+    // Subsequent silent request escalating to ungranted scope ("delete_repo") is rejected
+    expect(await handleMainAuthGetSession(ctx, { providerId: "github", scopes: ["delete_repo"], silent: true, extId: "acme.demo-ext", runningExtIds, win: fakeWin })).toBeNull();
+  });
+
+  it("rolls back activeDebugSession and returns false when ui/startDebugging rejects or returns false", async () => {
+    const userData = makeTemp();
+    const extDir = makeTemp("alexel-extdir-");
+    const rpc = new Rpc((msg) => {
+      const m = msg as { m?: string; id?: number };
+      if (m.m === "ui/startDebugging" && typeof m.id === "number") {
+        rpc.receive({ t: "res", id: m.id, e: "adapter unavailable" });
+      }
+    });
+    const ext: LoadedExt = {
+      id: "acme.dbg",
+      dir: extDir,
+      manifest: { name: "dbg", publisher: "acme", version: "1.0.0" },
+      active: true,
+      activating: null,
+      exports: undefined,
+      context: undefined,
+      subscriptions: [],
+    };
+    const hc: HostCtx = {
+      rpc,
+      root: userData,
+      extraFolders: [],
+      userData,
+      extensions: new Map([[ext.id, ext]]),
+      docs: new Map(),
+      commands: new Map(),
+      providers: new Map(),
+      diagnostics: new Map(),
+      settings: {},
+      defaults: new Map(),
+      core: {},
+      activeEditor: null,
+      decorationTypes: new Map(),
+      treeProviders: new Map(),
+      webviewViews: new Map(),
+      customEditors: new Map(),
+      webviews: new Map(),
+      capabilities: new Map([[ext.id.toLowerCase(), new Set(["terminal"])]]),
+      events: newEvents(),
+      activate: async () => {},
+      activateByEvent: async () => {},
+      log: () => {},
+      positionOf: (p) => new T.Position(p.l, p.c),
+    };
+    const vscode = buildApi(hc, ext) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const ok = await vscode.debug.startDebugging(undefined, { type: "node", name: "Broken" });
+    expect(ok).toBe(false);
+    expect(vscode.debug.activeDebugSession).toBeUndefined();
   });
 });

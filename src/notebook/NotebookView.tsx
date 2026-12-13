@@ -6,21 +6,95 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { ArrowDown, ArrowUp, ChevronsDown, Code2, Eraser, FileText, Play, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import * as A from "../app/actions";
 import { runInTerminal } from "../app/run";
 import { IconButton, Spinner } from "../components/ui";
 import { MiniEditor } from "../db/MiniEditor";
 import * as docs from "../editor/documents";
 import { api, openExternal } from "../lib/ipc";
 
-const isWin = navigator.userAgent.includes("Windows");
+const isWin = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 import { dirname } from "../lib/paths";
-import { toast, useStore } from "../state/store";
+import { setState, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
-import { ensureKernel, interruptKernel, NOTEBOOK_CLOSED, restartKernel, runCell, useKernels } from "./kernel";
+import { ensureKernel, interruptKernel, NOTEBOOK_CLOSED, restartKernel, runCell, switchKernel, useKernels } from "./kernel";
 import { appendOutput, newId, parseNotebook, serializeNotebook, stripAnsi, textOf, type NbCell, type NbOutput, type Notebook } from "./model";
 
-const md = (s: string) => DOMPurify.sanitize(marked.parse(s, { async: false, gfm: true }) as string, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "script", "iframe"], FORBID_ATTR: ["style"] });
-const html = (s: string) => DOMPurify.sanitize(s, { USE_PROFILES: { html: true, svg: true }, FORBID_TAGS: ["style", "script", "iframe", "form", "input", "button"], FORBID_ATTR: ["style"] });
+const EXTERNAL_MEDIA_URL_RE = /^(?:https?:|\/\/|ftp:)/i;
+let purifyRestrictedMode = false;
+let purifyHookInstalled = false;
+
+function ensurePurifyHook() {
+  if (purifyHookInstalled || typeof DOMPurify?.addHook !== "function") return;
+  purifyHookInstalled = true;
+  DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
+    if (!purifyRestrictedMode) return;
+    const attr = data.attrName.toLowerCase();
+    const val = (data.attrValue ?? "").trim();
+    const tag = node.tagName ? node.tagName.toLowerCase() : "";
+    if (attr === "src" || attr === "poster" || attr === "background") {
+      if (EXTERNAL_MEDIA_URL_RE.test(val)) {
+        data.keepAttr = false;
+        data.attrValue = "";
+      }
+      return;
+    }
+    if (attr === "srcset") {
+      const candidates = val.split(",").map((c) => c.trim()).filter(Boolean);
+      if (candidates.some((c) => EXTERNAL_MEDIA_URL_RE.test(c.split(/\s+/)[0] ?? ""))) {
+        data.keepAttr = false;
+        data.attrValue = "";
+      }
+      return;
+    }
+    if (attr === "href" || attr === "xlink:href") {
+      // Allow regular HTML <a href> hyperlinks (require click), but strip external SVG/media resource fetches.
+      const isHtmlAnchor = tag === "a" && node.namespaceURI !== "http://www.w3.org/2000/svg";
+      if (!isHtmlAnchor && EXTERNAL_MEDIA_URL_RE.test(val)) {
+        data.keepAttr = false;
+        data.attrValue = "";
+      }
+    }
+  });
+}
+
+function stripRestrictedMediaFallback(markup: string): string {
+  // Defense-in-depth regex pass if DOMPurify runs in a headless/mock environment without DOM hooks.
+  return markup
+    .replace(/<(video|audio|source|track)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(video|audio|source|track)\b[^>]*\/?>/gi, "")
+    .replace(/(<img\b[^>]*?)\s+(?:src|srcset)\s*=\s*(?:"(?:https?:|\/\/|ftp:)[^"]*"|'(?:https?:|\/\/|ftp:)[^']*'|[^\s>]+)/gi, "$1")
+    .replace(/(<(?:image|use|feimage)\b[^>]*?)\s+(?:xlink:)?href\s*=\s*(?:"(?:https?:|\/\/|ftp:)[^"]*"|'(?:https?:|\/\/|ftp:)[^']*'|[^\s>]+)/gi, "$1");
+}
+
+export function sanitizeNotebookMarkdown(s: string, restricted: boolean): string {
+  ensurePurifyHook();
+  const raw = marked.parse(s, { async: false, gfm: true }) as string;
+  const forbidTags = restricted
+    ? ["style", "form", "input", "button", "script", "iframe", "video", "audio", "source", "track"]
+    : ["style", "form", "input", "button", "script", "iframe"];
+  purifyRestrictedMode = restricted;
+  try {
+    const clean = DOMPurify.sanitize(raw, { USE_PROFILES: { html: true }, FORBID_TAGS: forbidTags, FORBID_ATTR: ["style"] });
+    return restricted ? stripRestrictedMediaFallback(clean) : clean;
+  } finally {
+    purifyRestrictedMode = false;
+  }
+}
+
+export function sanitizeNotebookHtml(s: string, restricted: boolean): string {
+  ensurePurifyHook();
+  const forbidTags = restricted
+    ? ["style", "script", "iframe", "form", "input", "button", "video", "audio", "source", "track"]
+    : ["style", "script", "iframe", "form", "input", "button"];
+  purifyRestrictedMode = restricted;
+  try {
+    const clean = DOMPurify.sanitize(s, { USE_PROFILES: { html: true, svg: true }, FORBID_TAGS: forbidTags, FORBID_ATTR: ["style"] });
+    return restricted ? stripRestrictedMediaFallback(clean) : clean;
+  } finally {
+    purifyRestrictedMode = false;
+  }
+}
 
 /** Tautan di markdown/HTML output: http(s)/mailto dibuka di browser sistem; tautan relatif/lain tidak boleh menavigasi jendela aplikasi. */
 const onLinkClick = (e: React.MouseEvent) => {
@@ -36,7 +110,7 @@ const pythonLang = () => (pyLang ??= import("@codemirror/lang-python").then((m) 
 let mdLang: Promise<import("@codemirror/state").Extension> | null = null;
 const markdownLang = () => (mdLang ??= import("@codemirror/lang-markdown").then((m) => m.markdown()));
 
-function Output({ o }: { o: NbOutput }) {
+function Output({ o, restricted }: { o: NbOutput; restricted: boolean }) {
   if (o.output_type === "stream") return <pre className={`nb-stream ${o.name === "stderr" ? "is-err" : ""}`}>{stripAnsi(textOf(o.text))}</pre>;
   if (o.output_type === "error") return <pre className="nb-stream is-err">{stripAnsi((o.traceback ?? []).join("\n") || `${o.ename}: ${o.evalue}`)}</pre>;
   const d = o.data ?? {};
@@ -44,18 +118,19 @@ function Output({ o }: { o: NbOutput }) {
   if (d["image/png"]) return <img className="nb-img" alt="" src={`data:image/png;base64,${t("image/png").replace(/\s/g, "")}`} />;
   if (d["image/jpeg"]) return <img className="nb-img" alt="" src={`data:image/jpeg;base64,${t("image/jpeg").replace(/\s/g, "")}`} />;
   if (d["image/svg+xml"]) return <img className="nb-img" alt="" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(t("image/svg+xml"))}`} />;
-  if (d["text/html"]) return <div className="nb-html" dangerouslySetInnerHTML={{ __html: html(t("text/html")) }} />;
-  if (d["text/markdown"]) return <div className="nb-md" dangerouslySetInnerHTML={{ __html: md(t("text/markdown")) }} />;
+  if (d["text/html"]) return <div className="nb-html" dangerouslySetInnerHTML={{ __html: sanitizeNotebookHtml(t("text/html"), restricted) }} />;
+  if (d["text/markdown"]) return <div className="nb-md" dangerouslySetInnerHTML={{ __html: sanitizeNotebookMarkdown(t("text/markdown"), restricted) }} />;
   if (d["application/json"]) return <pre className="nb-stream">{JSON.stringify(d["application/json"], null, 2)}</pre>;
   if (d["text/plain"]) return <pre className="nb-stream">{stripAnsi(t("text/plain"))}</pre>;
   return <div className="hint nb-stream">{tl("(output {types} tidak didukung)", { types: Object.keys(d).join(", ") })}</div>;
 }
 
-function Cell({ cell, index, selected, running, lang, mdl, onSelect, onChange, onRun, onRunNext, onMove, onDelete, onToggle, onInsert }: {
+function Cell({ cell, index, selected, running, restricted, lang, mdl, onSelect, onChange, onRun, onRunNext, onMove, onDelete, onToggle, onInsert }: {
   cell: NbCell;
   index: number;
   selected: boolean;
   running: boolean;
+  restricted: boolean;
   lang: import("@codemirror/state").Extension;
   mdl: import("@codemirror/state").Extension;
   onSelect: () => void;
@@ -114,12 +189,12 @@ function Cell({ cell, index, selected, running, lang, mdl, onSelect, onChange, o
             placeholder={isCode ? tl("Kode…") : tl("Markdown… (Shift+Enter untuk tampilkan)")}
           />
         ) : (
-          <div className="nb-md" onDoubleClick={() => setEditingMd(true)} title={tl("Klik ganda untuk mengedit")} dangerouslySetInnerHTML={{ __html: md(cell.source) || `<p class="hint">${tl("Sel markdown kosong — klik ganda untuk mengedit")}</p>` }} />
+          <div className="nb-md" onDoubleClick={() => setEditingMd(true)} title={tl("Klik ganda untuk mengedit")} dangerouslySetInnerHTML={{ __html: sanitizeNotebookMarkdown(cell.source, restricted) || `<p class="hint">${tl("Sel markdown kosong — klik ganda untuk mengedit")}</p>` }} />
         )}
         {isCode && (cell.outputs?.length ?? 0) > 0 && (
           <div className="nb-outputs">
             {cell.outputs!.map((o, i) => (
-              <Output key={i} o={o} />
+              <Output key={i} o={o} restricted={restricted} />
             ))}
           </div>
         )}
@@ -138,6 +213,7 @@ function Cell({ cell, index, selected, running, lang, mdl, onSelect, onChange, o
 
 export default function NotebookView({ path }: { path: string }) {
   const root = useStore((s) => s.root) ?? dirname(path);
+  const restricted = useStore((s) => s.restricted);
   const kernel = useKernels((s) => s.byPath[path]);
   const [nb, setNb] = useState<Notebook | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -149,6 +225,20 @@ export default function NotebookView({ path }: { path: string }) {
   const nbRef = useRef<Notebook | null>(null);
   const lastText = useRef<string>("");
   const writeTimer = useRef<number>(0);
+  const pendingWrite = useRef<(() => void) | null>(null);
+  const runTokens = useRef<Map<string, number>>(new Map());
+
+  const flushPendingWrite = () => {
+    if (writeTimer.current) {
+      clearTimeout(writeTimer.current);
+      writeTimer.current = 0;
+    }
+    const fn = pendingWrite.current;
+    if (fn) {
+      pendingWrite.current = null;
+      fn();
+    }
+  };
 
   useEffect(() => {
     void pythonLang().then(setLang);
@@ -170,24 +260,42 @@ export default function NotebookView({ path }: { path: string }) {
   useEffect(() => {
     load();
     const off = docs.onDocTextChange((p) => p === path && load());
-    return () => void off();
+    const offSaver = A.registerTabSaver(path, async (opts) => {
+      flushPendingWrite();
+      return docs.saveDocument(path, opts);
+    });
+    const onBlur = () => flushPendingWrite();
+    window.addEventListener("blur", onBlur);
+    return () => {
+      flushPendingWrite();
+      window.removeEventListener("blur", onBlur);
+      offSaver();
+      off();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
-  useEffect(() => () => {
-    clearTimeout(writeTimer.current);
-  }, []);
 
   const commit = (n: Notebook, immediate = false) => {
     nbRef.current = n;
     setNb(n);
     clearTimeout(writeTimer.current);
+    writeTimer.current = 0;
+    const targetPath = path;
     const write = () => {
-      const text = serializeNotebook(nbRef.current!);
+      pendingWrite.current = null;
+      if (!nbRef.current) return;
+      const text = serializeNotebook(nbRef.current);
       lastText.current = text;
-      docs.editDocumentText(path, text);
+      docs.editDocumentText(targetPath, text);
     };
-    if (immediate) write();
-    else writeTimer.current = window.setTimeout(write, 250);
+    if (immediate) {
+      pendingWrite.current = null;
+      write();
+    } else {
+      pendingWrite.current = write;
+      setState((s) => (s.tabs[targetPath] && !s.tabs[targetPath].dirty ? { tabs: { ...s.tabs, [targetPath]: { ...s.tabs[targetPath], dirty: true } } } : {}));
+      writeTimer.current = window.setTimeout(write, 250);
+    }
   };
   const patchCell = (id: string, f: (c: NbCell) => NbCell, immediate = true) => {
     const cur = nbRef.current;
@@ -202,25 +310,33 @@ export default function NotebookView({ path }: { path: string }) {
       n.delete(id);
       return n;
     });
-  /** Jalankan satu sel; selesai saat kernel membalas execute_reply. Hasil: berhasil atau tidak. */
+  /** Jalankan satu sel; selesai saat kernel membalas execute_reply atau berhenti/restart. */
   const run = (cell: NbCell): Promise<boolean> =>
     new Promise((resolve) => {
       if (cell.cell_type !== "code" || !cell.source.trim()) return resolve(true);
+      const token = (runTokens.current.get(cell.id) ?? 0) + 1;
+      runTokens.current.set(cell.id, token);
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (runTokens.current.get(cell.id) === token) stopRunning(cell.id);
+        resolve(ok);
+      };
       setRunning((r) => new Set(r).add(cell.id));
       patchCell(cell.id, (c) => ({ ...c, outputs: [] }));
       runCell(path, root, kname, cell.id, cell.source, (e) => {
-        if (e.type === "output") patchCell(cell.id, (c) => ({ ...c, outputs: appendOutput(c.outputs ?? [], e.output) }), false);
-        else if (e.type === "clear") patchCell(cell.id, (c) => ({ ...c, outputs: [] }), false);
-        else if (e.type === "count") patchCell(cell.id, (c) => ({ ...c, execution_count: e.count }), false);
+        const isCurrent = runTokens.current.get(cell.id) === token;
+        if (e.type === "output" && isCurrent) patchCell(cell.id, (c) => ({ ...c, outputs: appendOutput(c.outputs ?? [], e.output) }), false);
+        else if (e.type === "clear" && isCurrent) patchCell(cell.id, (c) => ({ ...c, outputs: [] }), false);
+        else if (e.type === "count" && isCurrent) patchCell(cell.id, (c) => ({ ...c, execution_count: e.count }), false);
         else if (e.type === "done") {
-          stopRunning(cell.id);
-          if (e.count !== undefined) patchCell(cell.id, (c) => ({ ...c, execution_count: e.count }));
-          resolve(e.status === "ok");
+          if (isCurrent && e.count !== undefined) patchCell(cell.id, (c) => ({ ...c, execution_count: e.count }));
+          finish(e.status === "ok");
         }
       }).catch((err: Error) => {
-        stopRunning(cell.id);
         if (err.message !== "JUPYTER_MISSING" && err.message !== NOTEBOOK_CLOSED) toast(err.message, "error");
-        resolve(false);
+        finish(false);
       });
     });
   const runAll = async () => {
@@ -265,7 +381,15 @@ export default function NotebookView({ path }: { path: string }) {
         <IconButton label={tl("Interupsi kernel")} onClick={() => void interruptKernel(path).catch((e: Error) => toast(e.message, "error"))} disabled={status !== "busy"}>
           <Square size={12} />
         </IconButton>
-        <IconButton label={tl("Mulai ulang kernel")} onClick={() => void restartKernel(path).catch((e: Error) => toast(e.message, "error"))} disabled={!kernel?.id}>
+        <IconButton
+          label={tl("Mulai ulang kernel")}
+          onClick={() =>
+            void restartKernel(path, root, kname).catch((e: Error) => {
+              if (e.message !== "JUPYTER_MISSING" && e.message !== NOTEBOOK_CLOSED) toast(e.message, "error");
+            })
+          }
+          disabled={status === "starting" || (status === "none" && !kernel?.id)}
+        >
           <RotateCcw size={12} />
         </IconButton>
         <IconButton label={tl("Hapus semua output")} onClick={() => commit({ ...nb, cells: nb.cells.map((c) => (c.cell_type === "code" ? { ...c, outputs: [], execution_count: null } : c)) }, true)}>
@@ -278,7 +402,12 @@ export default function NotebookView({ path }: { path: string }) {
         </span>
         <select className="input select db-copy" value={kname ?? ""} aria-label={tl("Kernel")} onChange={(e) => {
           const s = specs.find((x) => x.name === e.target.value);
-          if (s) commit({ ...nb, metadata: { ...nb.metadata, kernelspec: { name: s.name, display_name: s.display, language: "python" } } }, true);
+          if (s) {
+            commit({ ...nb, metadata: { ...nb.metadata, kernelspec: { name: s.name, display_name: s.display, language: "python" } } }, true);
+            void switchKernel(path, root, s.name).catch((err: Error) => {
+              if (err.message !== "JUPYTER_MISSING" && err.message !== NOTEBOOK_CLOSED) toast(err.message, "error");
+            });
+          }
         }} onFocus={() => !specs.length && void api.jupyterSpecs(root).then((r) => setSpecs(r.specs)).catch(() => {})}>
           <option value={kname ?? ""}>{(nb.metadata.kernelspec as { display_name?: string } | undefined)?.display_name ?? kname ?? "Python 3"}</option>
           {specs.filter((s) => s.name !== kname).map((s) => (
@@ -287,8 +416,15 @@ export default function NotebookView({ path }: { path: string }) {
             </option>
           ))}
         </select>
-        {status === "none" && (
-          <button className="btn btn-sm" onClick={() => void ensureKernel(path, root, kname).catch(() => {})}>
+        {(status === "none" || status === "dead" || status === "error") && (
+          <button
+            className="btn btn-sm"
+            onClick={() =>
+              void ensureKernel(path, root, kname).catch((err: Error) => {
+                if (err.message !== "JUPYTER_MISSING" && err.message !== NOTEBOOK_CLOSED) toast(err.message, "error");
+              })
+            }
+          >
             {tl("Mulai kernel")}
           </button>
         )}
@@ -310,6 +446,7 @@ export default function NotebookView({ path }: { path: string }) {
             index={i}
             selected={sel === i}
             running={running.has(c.id)}
+            restricted={restricted}
             lang={lang}
             mdl={mdl}
             onSelect={() => setSel(i)}

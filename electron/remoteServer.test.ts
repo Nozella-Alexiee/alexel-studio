@@ -15,6 +15,7 @@ import {
   remoteWatchStart,
   remoteWatchStop,
   stopAllRemoteServers,
+  stopWindowRemoteServers,
 } from "./remoteServer";
 import type { Ctx } from "./util";
 
@@ -152,6 +153,48 @@ describe("Phase 4: True Remote Server Architecture (SSH / WSL / Devcontainer v4)
     offNotif();
     offProc();
     expect(disconnectRemoteServer(session.sessionId)).toBe(true);
+    expect(listRemoteServers()).toHaveLength(0);
+  });
+
+  it("[BE-B3-007] guards fs.rm, enforces fs.read size cap, supports atomic fs.write expectedMtime, and stops per-window sessions", async () => {
+    const ws = makeTemp();
+    const ud = makeTemp();
+    const ctx1 = { ...makeCtx(ud), windowId: 101 };
+    const ctx2 = { ...makeCtx(ud), windowId: 202 };
+
+    const s1 = await connectRemoteServer(ctx1, { kind: "local", cwd: ws });
+    const s2 = await connectRemoteServer(ctx2, { kind: "local", cwd: ws });
+
+    // Unsafe fs.rm paths rejected
+    await expect(remoteDaemonCall(s1.sessionId, "fs.rm", { path: "" })).rejects.toThrow(/unsafe|empty/i);
+    await expect(remoteDaemonCall(s1.sessionId, "fs.rm", { path: "." })).rejects.toThrow(/unsafe|empty/i);
+    await expect(remoteDaemonCall(s1.sessionId, "fs.rm", { path: "/" })).rejects.toThrow(/root/i);
+    await expect(remoteDaemonCall(s1.sessionId, "fs.rm", { path: os.homedir() })).rejects.toThrow(/home/i);
+    await expect(remoteDaemonCall(s1.sessionId, "fs.rm", { path: "relative/file.txt" })).rejects.toThrow(/relative/i);
+
+    // Safe fs.write + expectedMtime conflict check + safe fs.rm
+    const f = path.join(ws, "conflict.txt");
+    const w1 = await remoteDaemonCall<{ mtimeMs: number; size: number }>(s1.sessionId, "fs.write", { path: f, content: "v1" });
+    await expect(
+      remoteDaemonCall(s1.sessionId, "fs.write", { path: f, content: "v2", expectedMtime: w1.mtimeMs - 5000 })
+    ).rejects.toThrow(/conflict/i);
+    const w2 = await remoteDaemonCall<{ mtimeMs: number; size: number }>(s1.sessionId, "fs.write", { path: f, content: "v2", expectedMtime: w1.mtimeMs });
+    expect(w2.size).toBe(2);
+    expect((await remoteDaemonCall<{ content: string }>(s1.sessionId, "fs.read", { path: f })).content).toBe("v2");
+    await remoteDaemonCall(s1.sessionId, "fs.rm", { path: f });
+    expect(fs.existsSync(f)).toBe(false);
+
+    // Oversized fs.read (> 20 MiB) rejected
+    const big = path.join(ws, "big.bin");
+    fs.writeFileSync(big, Buffer.alloc(20 * 1024 * 1024 + 16));
+    await expect(remoteDaemonCall(s1.sessionId, "fs.read", { path: big })).rejects.toThrow(/20 MiB/i);
+    fs.unlinkSync(big);
+
+    // stopWindowRemoteServers stops only sessions belonging to that windowId
+    expect(listRemoteServers()).toHaveLength(2);
+    stopWindowRemoteServers(101);
+    expect(listRemoteServers().map((s) => s.sessionId)).toEqual([s2.sessionId]);
+    stopWindowRemoteServers(202);
     expect(listRemoteServers()).toHaveLength(0);
   });
 });

@@ -8,11 +8,23 @@ import { evaluateRepl } from "../debug/debug";
 import { setDbg, useDebug } from "../debug/state";
 import { tl } from "../i18n";
 
+let savedHist: string[] = [];
+const lineKeys = new WeakMap<object, number>();
+let nextLineKey = 1;
+const lineKey = (l: object) => {
+  let k = lineKeys.get(l);
+  if (!k) {
+    k = nextLineKey++;
+    lineKeys.set(l, k);
+  }
+  return k;
+};
+
 export default function DebugConsole() {
   const lines = useDebug((s) => s.console);
   const status = useDebug((s) => s.status);
   const [expr, setExpr] = useState("");
-  const [hist, setHist] = useState<string[]>([]);
+  const [hist, setHist] = useState<string[]>(() => savedHist);
   const [hi, setHi] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -32,8 +44,8 @@ export default function DebugConsole() {
         </IconButton>
       </div>
       <div className="dbg-console-lines selectable" ref={box} role="log" aria-label={tl("Debug console")} onContextMenu={(e) => openTextMenu(e, [{ label: tl("Bersihkan"), disabled: !lines.length, run: () => setDbg({ console: [] }) }])}>
-        {lines.map((l, i) => (
-          <div key={i} className={`dbg-line k-${l.kind}`}>
+        {lines.map((l) => (
+          <div key={lineKey(l)} className={`dbg-line k-${l.kind}`}>
             {l.kind === "in" ? "› " : l.kind === "result" ? "‹ " : ""}
             {l.text}
           </div>
@@ -43,9 +55,13 @@ export default function DebugConsole() {
         className="dbg-console-input"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!expr.trim()) return;
+          if (status !== "paused" || !expr.trim()) return;
           void evaluateRepl(expr);
-          setHist((h) => [...h.slice(-50), expr]);
+          setHist((h) => {
+            const next = [...h.slice(-50), expr];
+            savedHist = next;
+            return next;
+          });
           setHi(-1);
           setExpr("");
         }}
@@ -54,6 +70,7 @@ export default function DebugConsole() {
         <input
           className="input"
           value={expr}
+          disabled={status !== "paused"}
           placeholder={status === "paused" ? tl("Evaluasi ekspresi…") : tl("Tersedia saat program berhenti")}
           onChange={(e) => setExpr(e.target.value)}
           onKeyDown={(e) => {

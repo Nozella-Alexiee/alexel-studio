@@ -6,8 +6,9 @@ import { FileIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
 import { IconButton, Segmented } from "../components/ui";
 import { errMsg } from "../lib/ipc";
-import { basename, relative } from "../lib/paths";
-import { isFileTab, setState, toast, useStore, type Tab } from "../state/store";
+import { basename, isInside, relative } from "../lib/paths";
+import { activeTabId, getState, isFileTab, setState, toast, useStore, type Tab } from "../state/store";
+import { sendPresence, useCollabStore } from "../collab/liveShareClient";
 import { CodeEditor } from "./CodeEditor";
 import * as docs from "./documents";
 import { findMergeConflicts, nextConflictLine, prevConflictLine, resolveAllConflicts, resolveAllConflictsWithAi } from "./mergeConflict";
@@ -426,7 +427,51 @@ function useDropZone(group: number) {
   return { props, overlay };
 }
 
+/** Publish active file + cursor line/col to Live Share peers so Follow Mode works. */
+function useLiveSharePresence(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    let lastKey = "";
+    const emit = () => {
+      if (!useCollabStore.getState().connected) {
+        lastKey = "";
+        return;
+      }
+      const s = getState();
+      const id = activeTabId(s);
+      const tab = id ? s.tabs[id] : undefined;
+      const file =
+        tab && isFileTab(tab.kind)
+          ? s.root && isInside(s.root, tab.id)
+            ? relative(s.root, tab.id)
+            : tab.id
+          : null;
+      const line = file ? s.cursor.line : undefined;
+      const col = file ? s.cursor.col : undefined;
+      const key = `${file ?? ""}:${line ?? ""}:${col ?? ""}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      sendPresence(file, line, col);
+    };
+    emit();
+    const offStore = useStore.subscribe(emit);
+    const offCollab = useCollabStore.subscribe((cur, prev) => {
+      if (cur.connected && !prev.connected) {
+        lastKey = "";
+        emit();
+      } else if (!cur.connected && prev.connected) {
+        lastKey = "";
+      }
+    });
+    return () => {
+      offStore();
+      offCollab();
+    };
+  }, [enabled]);
+}
+
 export function EditorBody({ group, breadcrumb = true }: { group: number; breadcrumb?: boolean }) {
+  useLiveSharePresence(group === 0);
   const drop = useDropZone(group);
   const activeId = useStore((s) => s.groups[group]?.active ?? null);
   const tab = useStore((s) => (activeId ? s.tabs[activeId] : undefined));
@@ -526,7 +571,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     return (
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
-          <ExtensionDetail id={tab.id.replace(/^nozel:ext:/, "")} />
+          <ExtensionDetail key={tab.id} id={tab.id.replace(/^nozel:ext:/, "")} />
         </Suspense>
         {drop.overlay}
       </div>

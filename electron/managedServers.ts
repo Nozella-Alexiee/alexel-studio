@@ -281,7 +281,17 @@ export function detectManagedServer(ctx: Ctx, id: string): DetectedServer | null
 /** Ekstrak hanya awalan yang diizinkan; path di luar folder tujuan ditolak. Mengembalikan jumlah berkas. */
 export function extractServer(buf: Uint8Array, dir: string, prefixes: string[]): number {
   const want = prefixes.map((p) => `extension/${p}`);
-  const files = unzipSync(buf, { filter: (f) => !f.name.endsWith("/") && want.some((p) => f.name.startsWith(p)) });
+  let filterFiles = 0;
+  let filterBytes = 0;
+  const files = unzipSync(buf, {
+    filter: (f) => {
+      if (f.name.endsWith("/") || !want.some((p) => f.name.startsWith(p))) return false;
+      if (++filterFiles > MAX_FILES || f.originalSize > MAX_BYTES || (filterBytes += f.originalSize) > MAX_BYTES) {
+        throw new Error("Paket server terlalu besar.");
+      }
+      return true;
+    },
+  });
   const names = Object.keys(files);
   if (!names.length) throw new Error("Paket tidak berisi berkas server.");
   if (names.length > MAX_FILES) throw new Error("Paket server terlalu besar.");
@@ -443,7 +453,9 @@ export async function managedInstall(ctx: Ctx, id: string): Promise<{ version: s
   const final = dirOf(ctx, s);
   if (managedInstalled(ctx, s)) return { version: s.vsix.version };
   const { namespace, name, version, sha256 } = s.vsix;
-  const meta = (await (await fetch(`${API}/${namespace}/${name}/${version}`, { signal: AbortSignal.timeout(20_000) })).json()) as { files?: { download?: string } };
+  const metaRes = await fetch(`${API}/${namespace}/${name}/${version}`, { signal: AbortSignal.timeout(20_000) });
+  if (!metaRes.ok) throw new Error(`Open VSX menjawab ${metaRes.status}.`);
+  const meta = (await metaRes.json()) as { files?: { download?: string } };
   const url = meta.files?.download;
   if (!url?.startsWith("https://open-vsx.org/")) throw new Error("Paket server tidak tersedia.");
   const r = await fetch(url, { signal: AbortSignal.timeout(120_000) });

@@ -81,4 +81,47 @@ describe("Agent Arena worktree lifecycle", () => {
     expect(fs.existsSync(wt1.path)).toBe(false);
     expect(fs.existsSync(wt2.path)).toBe(false);
   });
+
+  it("[BE-B2b-005] preserves losing contenders' worktrees and branches when winner merge has conflicts", async () => {
+    const { ctx, repo } = setupRepo();
+    const wtClaude = await createAgentWorktree(ctx, repo, "arena-claude");
+    const wtCodex = await createAgentWorktree(ctx, repo, "arena-codex");
+
+    // Winner edits app.txt, main branch also advances with a conflicting edit to app.txt
+    fs.writeFileSync(path.join(wtClaude.path, "app.txt"), "claude conflict change\n", "utf8");
+    fs.writeFileSync(path.join(wtCodex.path, "app.txt"), "codex clean alt\n", "utf8");
+
+    fs.writeFileSync(path.join(repo, "app.txt"), "main conflicting change\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+    execFileSync("git", ["commit", "-m", "main conflict"], { cwd: repo });
+
+    _registerTestArenaRun({
+      id: "run-conflict-1",
+      repoDir: repo,
+      prompt: "conflict test",
+      createdAt: Date.now(),
+      contenders: {
+        claude: { agent: "claude", sessionKey: "kc1", worktree: wtClaude, status: "done", output: "ok", startedAt: Date.now() },
+        codex: { agent: "codex", sessionKey: "kc2", worktree: wtCodex, status: "done", output: "ok", startedAt: Date.now() },
+      },
+    });
+
+    const res = await pickArenaWinner(ctx, "run-conflict-1", "claude");
+    expect(res.ok).toBe(false);
+    expect(res.conflicts).toBe(true);
+    expect(res.cleanedLosers).toEqual([]);
+
+    // Losing contender's worktree, branch, and diff must remain intact!
+    expect(fs.existsSync(wtCodex.path)).toBe(true);
+    expect(fs.existsSync(wtClaude.path)).toBe(true);
+    const branches = execFileSync("git", ["branch", "--list", wtCodex.branch], { cwd: repo, encoding: "utf8" });
+    expect(branches).toContain(wtCodex.branch);
+    const loserDiff = await getArenaDiff("run-conflict-1", "codex");
+    expect(loserDiff.hasChanges).toBe(true);
+    expect(loserDiff.patch).toContain("codex clean alt");
+
+    // Clean up conflicted merge state and arena run
+    execFileSync("git", ["merge", "--abort"], { cwd: repo });
+    await cleanupArenaRun("run-conflict-1");
+  });
 });

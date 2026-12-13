@@ -31,7 +31,11 @@ export function parseEnvLines(text: string): EnvLine[] {
       }
       if (end < 0) end = body.length;
       value = body.slice(0, end);
-      if (q === '"') value = value.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      if (q === '"') {
+        value = value.replace(/\\([\\"nrt])/g, (_, ch: string) =>
+          ch === "n" ? "\n" : ch === "r" ? "\r" : ch === "t" ? "\t" : ch
+        );
+      }
       quote = q;
       const after = body.slice(end + 1);
       comment = /^\s*(#.*)$/.exec(after)?.[1] ?? "";

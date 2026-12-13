@@ -16,6 +16,7 @@ import { confirmDialog, getState, setState, toast } from "../state/store";
 import { prettyKeys } from "../lib/keys";
 import { tl } from "../i18n";
 import { stripFences } from "../lib/text";
+import { getDoc, shownPath, viewOf } from "./documents";
 
 interface InlineHunk {
   id: number;
@@ -28,6 +29,7 @@ interface InlineHunk {
 }
 
 interface InlineState {
+  sessionId: number;
   phase: "prompt" | "busy" | "diff";
   /** Awal & akhir wilayah yang diseleksi (baris penuh). */
   from: number;
@@ -42,6 +44,7 @@ const setInline = StateEffect.define<InlineState | null>();
 const dropHunk = StateEffect.define<number>();
 
 let seq = 0;
+const activeInlineRuns = new Set<string>();
 
 export const inlineField = StateField.define<InlineState | null>({
   create: () => null,
@@ -71,7 +74,7 @@ class PanelWidget extends WidgetType {
     super();
   }
   eq(o: PanelWidget) {
-    return o.st.phase === this.st.phase && o.st.hunks.length === this.st.hunks.length;
+    return o.st.phase === this.st.phase && o.st.prompt === this.st.prompt && o.st.hunks.length === this.st.hunks.length;
   }
   root: Root | null = null;
   toDOM(view: EditorView) {
@@ -201,17 +204,19 @@ export function openInline(view: EditorView) {
   const sel = view.state.selection.main;
   const from = view.state.doc.lineAt(sel.from).from;
   const to = view.state.doc.lineAt(sel.empty ? sel.from : sel.to - (sel.to > sel.from && view.state.doc.lineAt(sel.to).from === sel.to ? 1 : 0)).to;
-  view.dispatch({ effects: setInline.of({ phase: "prompt", from, to, prompt: "", hunks: [], accepted: 0, runId: null }) });
+  view.dispatch({ effects: setInline.of({ sessionId: ++seq, phase: "prompt", from, to, prompt: "", hunks: [], accepted: 0, runId: null }) });
 }
 
 function cancelInline(view: EditorView) {
   const st = get(view);
-  if (st?.runId) void agentOnceCancelCall(st.runId).catch(() => {});
-  setState({ inlineClaudeBusy: false });
+  if (st?.runId) {
+    activeInlineRuns.delete(st.runId);
+    void agentOnceCancelCall(st.runId).catch(() => {});
+  }
+  setState({ inlineClaudeBusy: activeInlineRuns.size > 0 });
   view.dispatch({ effects: setInline.of(null) });
   view.focus();
 }
-
 
 async function runInline(view: EditorView, prompt: string) {
   const st = get(view);
@@ -222,15 +227,65 @@ async function runInline(view: EditorView, prompt: string) {
   const tabByokId = activeSessionTab()?.byokProfileId ?? byokProfileId;
   const meta = agentMeta(activeAgent, byokProfileName);
   const cwd = effectiveCwd() || s.root || "";
-  const tab = s.tabs[s.groups[s.focusedGroup]?.active ?? ""];
-  const path = tab?.id ?? "";
+  const originGroup = viewOf(0) === view ? 0 : viewOf(1) === view ? 1 : -1;
+  const originPath = originGroup >= 0 ? shownPath(originGroup) : null;
+  const originDocObj = originPath ? getDoc(originPath) ?? null : null;
+  const originSessionId = st.sessionId;
+  const tab = s.tabs[originPath || (s.groups[s.focusedGroup]?.active ?? "")];
+  const path = originPath || tab?.id || "";
   const rel = cwd ? relative(cwd, path) : path;
   const original = view.state.sliceDoc(st.from, st.to);
   const startLine = view.state.doc.lineAt(st.from).number;
   const endLine = view.state.doc.lineAt(st.to).number;
-  if (!(await ensureConsent())) return;
-  if (s.settings.claudeConfirm && !(await confirmDialog(tl("Kirim ke {name}?", { name: meta.name }), tl("Baris {from}–{to} dari {file} (plus isi berkas sebagai konteks) dan permintaanmu akan dikirim ke {name}. Agen tidak mengubah berkas apa pun; kamu yang memilih perubahan.", { from: startLine, to: endLine, file: rel || tl("berkas ini"), name: meta.name }), tl("Kirim")))) return;
   const full = view.state.doc.toString();
+
+  type InlineTarget =
+    | { kind: "view"; view: EditorView; state: EditorState }
+    | { kind: "bg"; doc: NonNullable<typeof originDocObj>; group: number; state: EditorState };
+
+  const locateTarget = (): InlineTarget | null => {
+    if (originDocObj && originGroup >= 0) {
+      if (getDoc(originDocObj.path) !== originDocObj) return null;
+      const curView = viewOf(originGroup);
+      if (curView && shownPath(originGroup) === originDocObj.path) {
+        const cur = curView.state.field(inlineField, false);
+        return cur?.sessionId === originSessionId ? { kind: "view", view: curView, state: curView.state } : null;
+      }
+      const otherGroup = originGroup === 0 ? 1 : 0;
+      const otherView = viewOf(otherGroup);
+      if (otherView && shownPath(otherGroup) === originDocObj.path) {
+        const cur = otherView.state.field(inlineField, false);
+        if (cur?.sessionId === originSessionId) return { kind: "view", view: otherView, state: otherView.state };
+      }
+      for (const g of [originGroup, otherGroup]) {
+        const bg = originDocObj.states[g];
+        if (bg?.field(inlineField, false)?.sessionId === originSessionId) {
+          return { kind: "bg", doc: originDocObj, group: g, state: bg };
+        }
+      }
+      return null;
+    }
+    const cur = view.state.field(inlineField, false);
+    return cur?.sessionId === originSessionId ? { kind: "view", view, state: view.state } : null;
+  };
+
+  const applyToTarget = (target: InlineTarget, next: InlineState | null) => {
+    const effects = setInline.of(next);
+    if (target.kind === "view") {
+      target.view.dispatch({ effects });
+    } else {
+      target.doc.states[target.group] = target.state.update({ effects }).state;
+    }
+  };
+
+  if (!(await ensureConsent())) return;
+  if (!locateTarget()) return;
+  if (s.settings.claudeConfirm && !(await confirmDialog(tl("Kirim ke {name}?", { name: meta.name }), tl("Baris {from}–{to} dari {file} (plus isi berkas sebagai konteks) dan permintaanmu akan dikirim ke {name}. Agen tidak mengubah berkas apa pun; kamu yang memilih perubahan.", { from: startLine, to: endLine, file: rel || tl("berkas ini"), name: meta.name }), tl("Kirim")))) return;
+
+  const beforeBusy = locateTarget();
+  const curBefore = beforeBusy?.state.field(inlineField, false) ?? null;
+  if (!beforeBusy || !curBefore || curBefore.phase !== "prompt") return;
+
   const context = full.length > 40_000 ? full.slice(0, 40_000) + "\n…(dipotong)" : full;
   const payload = [
     `You are helping edit the file ${rel || "(untitled)"}. Replace ONLY the marked part, as requested.`,
@@ -240,7 +295,8 @@ async function runInline(view: EditorView, prompt: string) {
     `### Permintaan\n${prompt}`,
   ].join("\n\n");
   const runId = `inline-${Date.now()}-${++seq}`;
-  view.dispatch({ effects: setInline.of({ ...st, phase: "busy", prompt, runId }) });
+  applyToTarget(beforeBusy, { ...curBefore, phase: "busy", prompt, runId });
+  activeInlineRuns.add(runId);
   setState({ inlineClaudeBusy: true });
   const cfg =
     activeAgent === "claude"
@@ -252,31 +308,37 @@ async function runInline(view: EditorView, prompt: string) {
           : undefined;
   try {
     const result = stripFences(await agentOnceCall(activeAgent, runId, cwd, payload, cfg));
-    const cur = get(view);
-    if (!cur || cur.runId !== runId) return; // dibatalkan
+    const afterCall = locateTarget();
+    const cur = afterCall?.state.field(inlineField, false) ?? null;
+    if (!afterCall || !cur || cur.runId !== runId) return; // dibatalkan atau tab ditutup
+    const targetDoc = afterCall.state.doc;
+    const curStartLine = targetDoc.lineAt(Math.min(cur.from, targetDoc.length)).number;
+    const curEndLine = targetDoc.lineAt(Math.min(cur.to, targetDoc.length)).number;
     const hunks: InlineHunk[] = lineHunks(original, result).map((h) => {
-      const first = view.state.doc.line(Math.min(startLine + h.oldStart, view.state.doc.lines));
+      const first = targetDoc.line(Math.min(curStartLine + h.oldStart, targetDoc.lines));
       if (h.oldCount === 0) {
         // Sisipan murni: sebelum baris oldStart (atau setelah baris terakhir wilayah).
-        const at = startLine + h.oldStart <= endLine ? first.from : view.state.doc.line(endLine).to;
+        const at = curStartLine + h.oldStart <= curEndLine ? first.from : targetDoc.line(Math.min(curEndLine, targetDoc.lines)).to;
         return { id: ++seq, from: at, to: at, oldCount: 0, newLines: h.newLines };
       }
-      const last = view.state.doc.line(startLine + h.oldStart + h.oldCount - 1);
+      const last = targetDoc.line(Math.min(curStartLine + h.oldStart + h.oldCount - 1, targetDoc.lines));
       return { id: ++seq, from: first.from, to: last.to, oldCount: h.oldCount, newLines: h.newLines };
     });
     if (!hunks.length) {
       toast(tl("{name} tidak menyarankan perubahan untuk bagian ini.", { name: meta.short }));
-      view.dispatch({ effects: setInline.of(null) });
+      applyToTarget(afterCall, null);
     } else {
-      view.dispatch({ effects: setInline.of({ ...cur, phase: "diff", hunks, runId: null }) });
+      applyToTarget(afterCall, { ...cur, phase: "diff", hunks, runId: null });
     }
   } catch (e) {
-    if (get(view)?.runId === runId) {
+    const onErr = locateTarget();
+    if (onErr?.state.field(inlineField, false)?.runId === runId) {
       toast(`${meta.short}: ${errMsg(e)}`, "error");
-      view.dispatch({ effects: setInline.of(null) });
+      applyToTarget(onErr, null);
     }
   } finally {
-    setState({ inlineClaudeBusy: false });
+    activeInlineRuns.delete(runId);
+    setState({ inlineClaudeBusy: activeInlineRuns.size > 0 });
   }
 }
 
@@ -356,3 +418,5 @@ export function inlineClaude(): Extension {
     ),
   ];
 }
+
+export const _test = { PanelWidget, runInline, cancelInline };

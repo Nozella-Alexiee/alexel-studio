@@ -27,13 +27,26 @@ try {
   // Jika properti tidak dapat dikonfigurasi, biarkan stdin apa adanya.
 }
 
-type StdinMsg = { t?: string; data?: string | Uint8Array };
+type StdinMsg = { t?: string; data?: string | Uint8Array | ArrayBuffer | ArrayBufferView | { type?: string; data?: number[] } };
 
 function handleMsg(raw: unknown) {
   if (!raw || typeof raw !== "object") return;
   const msg = raw as StdinMsg;
   if (msg.t === "stdin" && msg.data !== undefined) {
-    const buf = typeof msg.data === "string" ? Buffer.from(msg.data, "utf8") : Buffer.from(msg.data);
+    let buf: Buffer;
+    if (typeof msg.data === "string") {
+      buf = Buffer.from(msg.data, "utf8");
+    } else if (msg.data instanceof Uint8Array) {
+      buf = Buffer.from(msg.data.buffer, msg.data.byteOffset, msg.data.byteLength);
+    } else if (msg.data instanceof ArrayBuffer) {
+      buf = Buffer.from(msg.data);
+    } else if (ArrayBuffer.isView(msg.data)) {
+      buf = Buffer.from(msg.data.buffer, msg.data.byteOffset, msg.data.byteLength);
+    } else if (typeof msg.data === "object" && msg.data !== null && msg.data.type === "Buffer" && Array.isArray(msg.data.data)) {
+      buf = Buffer.from(msg.data.data);
+    } else {
+      return;
+    }
     virtualStdin.write(buf);
   } else if (msg.t === "eof") {
     virtualStdin.end();

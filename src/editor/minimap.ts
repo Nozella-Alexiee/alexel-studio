@@ -6,6 +6,7 @@ import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { gitField } from "./gitGutter";
 
 const WIDTH = 72;
+const MIN_EDITOR_WIDTH_FOR_MINIMAP = 420;
 
 function cssVar(el: HTMLElement, name: string, fallback: string) {
   return getComputedStyle(el).getPropertyValue(name).trim() || fallback;
@@ -77,6 +78,9 @@ const plugin = ViewPlugin.fromClass(
 
     draw() {
       const { view, canvas } = this;
+      const tooNarrow = view.dom.clientWidth > 0 && view.dom.clientWidth < MIN_EDITOR_WIDTH_FOR_MINIMAP;
+      view.dom.classList.toggle("cm-nozel-minimap-hidden", tooNarrow);
+      if (tooNarrow) return;
       const dpr = window.devicePixelRatio || 1;
       const { h, lines, lineH } = this.metrics();
       if (canvas.width !== WIDTH * dpr || canvas.height !== Math.round(h * dpr)) {
@@ -149,6 +153,7 @@ const plugin = ViewPlugin.fromClass(
       clearTimeout(this.timer);
       this.ro.disconnect();
       this.view.scrollDOM.removeEventListener("scroll", this.schedule);
+      this.view.dom.classList.remove("cm-nozel-minimap-hidden");
       this.canvas.remove();
     }
   }

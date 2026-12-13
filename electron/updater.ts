@@ -6,21 +6,115 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { app, shell } from "electron";
 import { feedName, parseFeed, pickInstaller, safeName, updatePubKey, updaterSecurityStatus, verifyFeedSignature, type UpdateKind } from "./updateFeed";
 import { newerThan, repoSlug } from "./update";
 import type { Ctx } from "./util";
 
+const HASH_CHUNK = 256 * 1024;
+
+function hashFileSync(filePath: string, algo: "sha256" | "sha512", encoding: "hex" | "base64"): string {
+  const h = createHash(algo);
+  const fd = fs.openSync(filePath, "r");
+  const buf = Buffer.allocUnsafe(HASH_CHUNK);
+  try {
+    let n: number;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      h.update(n === buf.length ? buf : buf.subarray(0, n));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return h.digest(encoding);
+}
+
+async function hashFileAsync(filePath: string, algo: "sha256" | "sha512", encoding: "hex" | "base64"): Promise<string> {
+  const h = createHash(algo);
+  const fh = await fsp.open(filePath, "r");
+  const buf = Buffer.allocUnsafe(HASH_CHUNK);
+  try {
+    while (true) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+      if (bytesRead <= 0) break;
+      h.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+    }
+  } finally {
+    await fh.close();
+  }
+  return h.digest(encoding);
+}
+
+const cmpCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Compute deterministic SHA-256 manifest digest of an extracted `.app` bundle without following symlinks. */
+export async function hashBundleAsync(rootDir: string): Promise<string> {
+  const rootStat = await fsp.lstat(rootDir);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("Bundel .app bukan direktori biasa.");
+  const manifest = createHash("sha256");
+  const walk = async (dir: string, relBase: string) => {
+    const names = (await fsp.readdir(dir)).sort(cmpCodePoint);
+    for (const name of names) {
+      const full = path.join(dir, name);
+      const rel = relBase ? `${relBase}/${name}` : name;
+      const st = await fsp.lstat(full);
+      if (st.isSymbolicLink()) {
+        const target = await fsp.readlink(full);
+        manifest.update(`L\0${rel}\0${target}\n`);
+      } else if (st.isDirectory()) {
+        manifest.update(`D\0${rel}\n`);
+        await walk(full, rel);
+      } else if (st.isFile()) {
+        const digest = await hashFileAsync(full, "sha256", "hex");
+        manifest.update(`F\0${rel}\0${st.size}\0${st.mode & 0o777}\0${digest}\n`);
+      } else {
+        throw new Error(`Entri bundel tidak didukung: ${rel}`);
+      }
+    }
+  };
+  await walk(rootDir, "");
+  return manifest.digest("hex");
+}
+
+/** Synchronous twin of `hashBundleAsync` used in Electron's synchronous `quit` hook. */
+export function hashBundleSync(rootDir: string): string {
+  const rootStat = fs.lstatSync(rootDir);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("Bundel .app bukan direktori biasa.");
+  const manifest = createHash("sha256");
+  const walk = (dir: string, relBase: string) => {
+    const names = fs.readdirSync(dir).sort(cmpCodePoint);
+    for (const name of names) {
+      const full = path.join(dir, name);
+      const rel = relBase ? `${relBase}/${name}` : name;
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) {
+        const target = fs.readlinkSync(full);
+        manifest.update(`L\0${rel}\0${target}\n`);
+      } else if (st.isDirectory()) {
+        manifest.update(`D\0${rel}\n`);
+        walk(full, rel);
+      } else if (st.isFile()) {
+        const digest = hashFileSync(full, "sha256", "hex");
+        manifest.update(`F\0${rel}\0${st.size}\0${st.mode & 0o777}\0${digest}\n`);
+      } else {
+        throw new Error(`Entri bundel tidak didukung: ${rel}`);
+      }
+    }
+  };
+  walk(rootDir, "");
+  return manifest.digest("hex");
+}
+
 /**
- * Skrip yang menunggu aplikasi keluar lalu mengganti bundel .app: `sh skrip <pid> <baru.app> <lama.app>`.
+ * Skrip yang menunggu aplikasi keluar lalu mengganti bundel .app: `sh skrip <pid> <baru.app> <lama.app> [stageDir]`.
  * Bila penggantian gagal di tengah jalan, bundel lama dikembalikan; aplikasi dibuka lagi apa pun hasilnya.
  */
 export const macSwapScript = () =>
   [
     "#!/bin/sh",
     'while kill -0 "$1" 2>/dev/null; do sleep 0.3; done',
-    'NEW="$2"; OLD="$3"; BAK="$OLD.old-$$"',
+    'NEW="$2"; OLD="$3"; STAGE="$4"; BAK="$OLD.old-$$"',
     'if mv "$OLD" "$BAK"; then',
     '  if ditto "$NEW" "$OLD"; then rm -rf "$BAK"; else rm -rf "$OLD"; mv "$BAK" "$OLD"; fi',
     "fi",
@@ -28,6 +122,7 @@ export const macSwapScript = () =>
     'xattr -dr com.apple.quarantine "$OLD" 2>/dev/null',
     'open "$OLD"',
     'rm -f "$0"',
+    'case "$STAGE" in */alexel-update-*) rm -rf "$STAGE" ;; esac',
   ].join("\n");
 
 export interface UpdateOffer {
@@ -42,12 +137,40 @@ export interface UpdateOffer {
 interface Prepared {
   version: string;
   kind: UpdateKind;
+  stageDir: string;
   file: string;
   sha512: string;
   size: number;
+  appPath?: string;
+  bundleHash?: string;
 }
 let prepared: Prepared | null = null;
 let scheduled: Prepared | null = null;
+
+/** Remove leftover `userData/updates/alexel-update-*` staging directories (post-apply NSIS or aborted updates). */
+export function cleanupStaleUpdates(userData?: string): void {
+  try {
+    const base = userData || app.getPath("userData");
+    if (!base) return;
+    const updatesDir = path.join(base, "updates");
+    if (!fs.existsSync(updatesDir)) return;
+    const keep = new Set(
+      [prepared?.stageDir, scheduled?.stageDir].filter((d): d is string => !!d).map((d) => path.resolve(d))
+    );
+    for (const ent of fs.readdirSync(updatesDir, { withFileTypes: true })) {
+      if (!ent.name.startsWith("alexel-update-")) continue;
+      const full = path.resolve(updatesDir, ent.name);
+      if (keep.has(full)) continue;
+      try {
+        fs.rmSync(full, { recursive: true, force: true });
+      } catch {
+        /* ignore locked installer dirs */
+      }
+    }
+  } catch {
+    /* ignore in mock/minimal test environments */
+  }
+}
 
 const UA = { "User-Agent": "Alexel-Studio", Accept: "application/vnd.github+json" };
 
@@ -95,6 +218,7 @@ function findFeedAsset(assets: { name: string; url: string }[]) {
 }
 
 export async function updateCheck(): Promise<UpdateOffer> {
+  cleanupStaleUpdates();
   const repo = repoSlug();
   if (!repo) return { version: null, kind: null, manualReason: "no-repo", url: null };
   const rel = await latestRelease(repo);
@@ -138,11 +262,21 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   if (!asset?.url.startsWith(`https://github.com/${repo}/releases/download/`)) throw new Error("Berkas pembaruan tidak ada di rilis.");
 
   const stageBase = ctx.userData ? path.join(ctx.userData, "updates") : app.getPath("temp");
-  if (ctx.userData) fs.mkdirSync(stageBase, { recursive: true, mode: 0o700 });
+  if (ctx.userData) {
+    fs.mkdirSync(stageBase, { recursive: true, mode: 0o700 });
+    cleanupStaleUpdates(ctx.userData);
+  }
   const dir = path.join(stageBase, `alexel-update-${feed.version}`);
+  // Guard re-preparing the same version while already scheduled so its staging directory is never deleted.
+  if (scheduled && (scheduled.version === feed.version || path.resolve(scheduled.stageDir) === path.resolve(dir))) {
+    ctx.emit("update-progress", { pct: 100 });
+    return { version: scheduled.version, kind: scheduled.kind };
+  }
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const dest = path.join(dir, name);
+  let appPath: string | undefined;
+  let bundleHash: string | undefined;
   try {
     // Unduhan macet tidak boleh mengunci pembaruan selamanya: batas total 30 menit.
     const res = await fetch(asset.url, { headers: { "User-Agent": "Alexel-Studio" }, signal: AbortSignal.timeout(30 * 60_000) });
@@ -180,20 +314,27 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
     if (pick.kind === "mac-zip") {
       // ditto = pengekstrak zip bawaan macOS yang menjaga atribut & symlink bundel .app.
       // Asinkron: pembukaan zip ±130 MB tidak membekukan jendela.
+      const extractDir = path.join(dir, "app");
       const code = await new Promise<number | null>((resolve) => {
-        const p = spawn("/usr/bin/ditto", ["-x", "-k", dest, path.join(dir, "app")], { stdio: "ignore" });
+        const p = spawn("/usr/bin/ditto", ["-x", "-k", dest, extractDir], { stdio: "ignore" });
         p.on("error", () => resolve(-1));
         p.on("close", resolve);
       });
       if (code !== 0) {
         throw new Error("Gagal mengekstrak pembaruan.");
       }
+      const fresh = fs.readdirSync(extractDir).find((n) => n.endsWith(".app"));
+      if (!fresh) throw new Error("Bundel .app tidak ditemukan di pembaruan.");
+      appPath = path.join(extractDir, fresh);
+      bundleHash = await hashBundleAsync(appPath);
+      // Hapus arsip zip segera setelah ekstraksi & digest bundel selesai untuk hemat ruang disk.
+      fs.rmSync(dest, { force: true });
     }
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;
   }
-  prepared = { version: feed.version, kind: pick.kind, file: dest, sha512: pick.file.sha512, size: pick.file.size };
+  prepared = { version: feed.version, kind: pick.kind, stageDir: dir, file: dest, sha512: pick.file.sha512, size: pick.file.size, appPath, bundleHash };
   ctx.emit("update-progress", { pct: 100 });
   return { version: feed.version, kind: pick.kind };
 }
@@ -222,7 +363,7 @@ export function runScheduledUpdate() {
     // Bersihkan direktori unduhan sementara bila pembaruan sudah diunduh tapi tidak jadi dipasang.
     if (prepared) {
       try {
-        fs.rmSync(path.dirname(prepared.file), { recursive: true, force: true });
+        fs.rmSync(prepared.stageDir, { recursive: true, force: true });
       } catch {
         /* abaikan */
       }
@@ -231,18 +372,42 @@ export function runScheduledUpdate() {
     return;
   }
   prepared = null;
+  let integrityFailed = false;
   try {
-    const st = fs.statSync(u.file);
-    if (!st.isFile() || st.size !== u.size) throw new Error("Ukuran berkas pembaruan berubah.");
-    const rehash = createHash("sha512").update(fs.readFileSync(u.file)).digest("base64");
-    if (rehash !== u.sha512) throw new Error("Checksum berkas pembaruan tidak cocok saat pemasangan.");
+    if (u.kind === "mac-zip") {
+      const bundle = macBundle();
+      if (!bundle) throw new Error("Aplikasi tidak berjalan dari bundel .app.");
+      if (!u.appPath || !u.bundleHash) {
+        integrityFailed = true;
+        throw new Error("Metadata verifikasi bundel .app tidak lengkap.");
+      }
+      const actualBundleHash = hashBundleSync(u.appPath);
+      if (actualBundleHash !== u.bundleHash) {
+        integrityFailed = true;
+        throw new Error("Integritas bundel .app berubah sebelum pemasangan; dibatalkan.");
+      }
+      const script = path.join(u.stageDir, `alexel-update-${process.pid}.sh`);
+      fs.writeFileSync(script, macSwapScript(), { mode: 0o700 });
+      spawn("/bin/sh", [script, String(process.pid), u.appPath, bundle, u.stageDir], { detached: true, stdio: "ignore" }).unref();
+      return;
+    }
+    const st = fs.lstatSync(u.file);
+    if (st.isSymbolicLink() || !st.isFile() || st.size !== u.size) {
+      integrityFailed = true;
+      throw new Error("Ukuran berkas pembaruan berubah.");
+    }
+    const rehash = hashFileSync(u.file, "sha512", "base64");
+    if (rehash !== u.sha512) {
+      integrityFailed = true;
+      throw new Error("Checksum berkas pembaruan tidak cocok saat pemasangan.");
+    }
     if (u.kind === "nsis") {
       // Opsi yang sama dengan electron-updater: senyap, tandai sebagai pembaruan, jalankan lagi setelahnya.
       const p = spawn(u.file, ["/S", "--updated", "--force-run"], { detached: true, stdio: "ignore" });
       // Kegagalan asinkron (EACCES/ENOENT) jangan jadi uncaught exception di handler quit.
       p.on("error", (e) => {
         console.error("Pemasang pembaruan gagal dijalankan:", e);
-        void shell.openPath(path.dirname(u.file));
+        void shell.openPath(u.stageDir);
       });
       p.unref();
     } else if (u.kind === "appimage") {
@@ -253,21 +418,22 @@ export function runScheduledUpdate() {
       fs.chmodSync(`${cur}.new`, 0o755);
       fs.renameSync(`${cur}.new`, cur);
       try {
-        fs.rmSync(path.dirname(u.file), { recursive: true, force: true });
+        fs.rmSync(u.stageDir, { recursive: true, force: true });
       } catch {
         /* abaikan */
       }
       spawn(cur, [], { detached: true, stdio: "ignore" }).unref();
-    } else {
-      const bundle = macBundle()!;
-      const fresh = fs.readdirSync(path.join(path.dirname(u.file), "app")).find((n) => n.endsWith(".app"));
-      if (!fresh) throw new Error("Bundel .app tidak ditemukan di pembaruan.");
-      const script = path.join(path.dirname(u.file), `alexel-update-${process.pid}.sh`);
-      fs.writeFileSync(script, macSwapScript(), { mode: 0o700 });
-      spawn("/bin/sh", [script, String(process.pid), path.join(path.dirname(u.file), "app", fresh), bundle], { detached: true, stdio: "ignore" }).unref();
     }
   } catch (e) {
     console.error("Pembaruan gagal dipasang:", e);
-    void shell.openPath(path.dirname(u.file));
+    if (integrityFailed) {
+      try {
+        fs.rmSync(u.stageDir, { recursive: true, force: true });
+      } catch {
+        /* abaikan */
+      }
+    } else {
+      void shell.openPath(u.stageDir);
+    }
   }
 }

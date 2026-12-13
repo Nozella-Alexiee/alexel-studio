@@ -47,6 +47,10 @@ export interface ExtHostState {
   languageConfigs: Record<string, unknown>;
   fileDecorationsVersion: number;
   fileDecorations: Record<string, { badge?: string; tooltip?: string; color?: string }>;
+  scmControllers: Record<string, { id: string; label?: string; owner?: string; count?: number; groups?: unknown[] }>;
+  commentThreads: Record<string, { id: string; uri?: string; range?: unknown; comments?: unknown[]; label?: string; canReply?: boolean; owner?: string }>;
+  debugProviders: Record<number, { id: number; kind: string; debugType: string; owner?: string }>;
+  envCollections: Record<string, { persistent: boolean; description?: string; entries: { variable: string; type: 1 | 2 | 3; value: string }[] }>;
 }
 
 const initial: ExtHostState = {
@@ -65,6 +69,10 @@ const initial: ExtHostState = {
   languageConfigs: {},
   fileDecorationsVersion: 0,
   fileDecorations: {},
+  scmControllers: {},
+  commentThreads: {},
+  debugProviders: {},
+  envCollections: {},
 };
 
 export const useExtHost = create<ExtHostState>(() => initial);

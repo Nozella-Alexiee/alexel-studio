@@ -81,10 +81,16 @@ export interface InstalledExt {
 const extRoot = (ctx: Ctx) => path.join(ctx.userData, "extensions");
 const validId = (id: string) => /^[A-Za-z0-9][\w.-]*$/.test(id) && !id.includes("..");
 
+class HttpStatusError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 async function getJson(url: string) {
   try {
     const r = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-    if (!r.ok) throw new Error(`Open VSX menjawab ${r.status}`);
+    if (!r.ok) throw new HttpStatusError(r.status, `Open VSX menjawab ${r.status}`);
     return await r.json();
   } catch (e) {
     if (isTimeout(e)) throw new Error("Open VSX tidak merespons (batas waktu). Coba lagi.", { cause: e });
@@ -351,23 +357,64 @@ export function extractCode(buf: Uint8Array, dest: string): number {
   return names.length;
 }
 
-/** Pasang atomik: tulis ke folder sementara, baru gantikan versi lama setelah semuanya sukses. */
-export async function extInstall(ctx: Ctx, namespace: string, name: string, version?: string | null): Promise<InstalledExt> {
-  if (!validId(namespace) || !validId(name)) throw new Error("Nama ekstensi tidak valid.");
+const installLocks = new Map<string, Promise<unknown>>();
+
+async function doExtInstall(ctx: Ctx, namespace: string, name: string, version?: string | null): Promise<InstalledExt> {
   const id = `${namespace}.${name}`;
-  fs.mkdirSync(extRoot(ctx), { recursive: true });
-  const tmp = path.join(extRoot(ctx), `.tmp-${id}-${process.pid}-${Date.now()}`);
+  const root = extRoot(ctx);
+  fs.mkdirSync(root, { recursive: true });
+  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmp = path.join(root, `.tmp-${id}-${suffix}`);
+  const backup = path.join(root, `.tmp-bak-${id}-${suffix}`);
   fs.mkdirSync(tmp, { recursive: true });
+  let hadOld = false;
   try {
     const m = await installInto(tmp, namespace, name, version);
-    const finalDir = path.join(extRoot(ctx), id);
-    fs.rmSync(finalDir, { recursive: true, force: true });
-    fs.renameSync(tmp, finalDir);
+    const finalDir = path.join(root, id);
+    if (fs.existsSync(finalDir)) {
+      fs.renameSync(finalDir, backup);
+      hadOld = true;
+    }
+    try {
+      fs.renameSync(tmp, finalDir);
+    } catch (renameErr) {
+      if (hadOld && fs.existsSync(backup) && !fs.existsSync(finalDir)) {
+        try {
+          fs.renameSync(backup, finalDir);
+          hadOld = false;
+        } catch {
+          /* rollback terbaik */
+        }
+      }
+      throw renameErr;
+    }
+    if (hadOld) {
+      fs.rmSync(backup, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+    nlsCache.delete(id);
     return m;
   } catch (e) {
     fs.rmSync(tmp, { recursive: true, force: true });
     throw e;
   }
+}
+
+/** Pasang atomik & terurut per ekstensi: tulis ke folder sementara, tukar dengan cadangan (rollback bila gagal). */
+export async function extInstall(ctx: Ctx, namespace: string, name: string, version?: string | null): Promise<InstalledExt> {
+  if (!validId(namespace) || !validId(name)) throw new Error("Nama ekstensi tidak valid.");
+  const id = `${namespace}.${name}`;
+  const lockKey = `${path.resolve(extRoot(ctx))}::${id.toLowerCase()}`;
+  const prev = installLocks.get(lockKey) ?? Promise.resolve();
+  const run = prev.then(() => doExtInstall(ctx, namespace, name, version));
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  installLocks.set(lockKey, settled);
+  void settled.then(() => {
+    if (installLocks.get(lockKey) === settled) installLocks.delete(lockKey);
+  });
+  return run;
 }
 
 const SHA_TIMEOUT_MS = 20_000;
@@ -396,15 +443,42 @@ export async function expectedSha256(files: { sha256?: unknown } | undefined, ti
   }
 }
 
-async function download(url: string, timeoutMs = DOWNLOAD_TIMEOUT_MS): Promise<Uint8Array> {
+export async function downloadVsix(url: string, timeoutMs = DOWNLOAD_TIMEOUT_MS, maxBytes = MAX_VSIX): Promise<Uint8Array> {
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) throw new Error(`Gagal mengunduh ekstensi (${r.status}).`);
     const len = Number(r.headers.get("content-length") ?? 0);
-    if (len > MAX_VSIX) throw new Error("Ekstensi terlalu besar.");
-    const buf = new Uint8Array(await r.arrayBuffer());
-    if (buf.length > MAX_VSIX) throw new Error("Ekstensi terlalu besar.");
-    return buf;
+    if (Number.isFinite(len) && len > maxBytes) throw new Error("Ekstensi terlalu besar.");
+    if (!r.body) {
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length > maxBytes) throw new Error("Ekstensi terlalu besar.");
+      return buf;
+    }
+    const reader = r.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || !value.byteLength) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error("Ekstensi terlalu besar.");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
   } catch (e) {
     if (isTimeout(e)) throw new Error("Unduhan ekstensi melebihi batas waktu. Coba lagi.", { cause: e });
     throw e;
@@ -418,18 +492,21 @@ async function installInto(dir: string, namespace: string, name: string, version
   const target = `${process.platform}-${process.arch}`;
   const base = `${API}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
   const tail = version ? `/${encodeURIComponent(version)}` : "";
-  let meta: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let meta: Record<string, any> | null = null; // eslint-disable-line @typescript-eslint/no-explicit-any
   try {
-    meta = (await getJson(`${base}/${target}${tail}`)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-    if (meta.targetPlatform !== target) throw new Error("bukan paket platform ini");
-  } catch {
+    const platMeta = (await getJson(`${base}/${target}${tail}`)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (platMeta.targetPlatform === target) meta = platMeta;
+  } catch (e) {
+    if (!(e instanceof HttpStatusError && e.status === 404)) throw e;
+  }
+  if (!meta) {
     meta = (await getJson(`${base}${tail}`)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   }
   const url: string | undefined = meta.files?.download;
   if (!url?.startsWith("https://")) throw new Error("Berkas ekstensi tidak tersedia.");
   // Checksum diambil sebelum mengunduh (berkasnya kecil): kalau gagal, pemasangan batal tanpa membuang waktu mengunduh vsix.
   const expectSha = await expectedSha256(meta.files);
-  const buf = await download(url);
+  const buf = await downloadVsix(url);
   if (expectSha && createHash("sha256").update(buf).digest("hex") !== expectSha) throw new Error("Checksum ekstensi tidak cocok, pemasangan dibatalkan.");
   const files = unzipSync(buf, { filter: boundedFilter((n) => n === "extension/package.json" || DATA_EXT.test(n), 300 * 1024 * 1024, 60 * 1024 * 1024) });
   const pkgRaw = files["extension/package.json"];
@@ -519,15 +596,19 @@ async function installInto(dir: string, namespace: string, name: string, version
   // Ikon ekstensi (png/svg) disalin supaya tampil di daftar terpasang lewat nozelext://.
   let icon: string | undefined;
   if (typeof pkg.icon === "string" && /\.(png|svg)$/i.test(pkg.icon)) {
-    try {
-      const raw = unzipSync(buf, { filter: (f) => f.name === inPkg(pkg.icon) })[inPkg(pkg.icon)];
-      if (raw && raw.length < 2_000_000) {
-        const rel = `icon${path.extname(pkg.icon).toLowerCase()}`;
-        fs.writeFileSync(path.join(dir, rel), raw);
-        icon = rel;
+    const iconKey = path.posix.normalize(inPkg(pkg.icon));
+    if (iconKey.startsWith("extension/")) {
+      try {
+        const raw = unzipSync(buf, { filter: boundedFilter((n) => n === iconKey, 2_000_000, 2_000_000) })[iconKey];
+        if (raw && raw.length < 2_000_000) {
+          const rel = `icon${path.extname(pkg.icon).toLowerCase()}`;
+          fs.writeFileSync(path.join(dir, rel), raw);
+          icon = rel;
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message.includes("terlalu besar")) throw e;
+        /* tanpa ikon */
       }
-    } catch {
-      /* tanpa ikon */
     }
   }
   const hasCode = typeof pkg.main === "string" && !!pkg.main;
@@ -616,6 +697,7 @@ export function extList(ctx: Ctx, lang = "en"): InstalledExt[] {
 
 export function extRemove(ctx: Ctx, id: string) {
   if (!validId(id)) throw new Error("ID ekstensi tidak valid.");
+  nlsCache.delete(id);
   fs.rmSync(path.join(extRoot(ctx), id), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 

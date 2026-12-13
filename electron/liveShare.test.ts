@@ -1,6 +1,7 @@
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
-import { LiveShareRelayServer } from "./liveShare";
+import { LiveShareRelayServer, startLiveShareHost, stopLiveShareHost } from "./liveShare";
+import type { Ctx } from "./util";
 
 let relay: LiveShareRelayServer | null = null;
 const sockets: WebSocket[] = [];
@@ -57,6 +58,7 @@ afterEach(async () => {
     await relay.stop();
     relay = null;
   }
+  await stopLiveShareHost();
 });
 
 describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid WebRTC Signaling)", () => {
@@ -72,10 +74,11 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     });
     expect(badCode).toBe(4001);
 
-    // 2. Connect Host & Guest
-    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=HostAlice&role=host`);
+    // 2. Connect Host (with hostSecret) & Guest
+    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=HostAlice&role=host&hostSecret=${room.hostSecret}`);
     const hostWelcome = await host.nextMsg((m) => m.t === "room.welcome");
     const hostId = String(hostWelcome.peerId);
+    expect((hostWelcome.self as { role: string }).role).toBe("host");
 
     const guest = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=GuestBob&role=guest`);
     const guestWelcome = await guest.nextMsg((m) => m.t === "room.welcome");
@@ -132,5 +135,139 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     const prop = voted.proposal as { votes: Record<string, string>; comments: { body: string }[] };
     expect(prop.votes[guestId]).toBe("approve");
     expect(prop.comments[0]?.body).toBe("Looks clean!");
+  });
+
+  it("[BE-B3-001] handles oversized WebSocket frames and bind errors without crashing", async () => {
+    const occupied = new LiveShareRelayServer();
+    const bound = await occupied.start({ host: "127.0.0.1", port: 0 });
+    try {
+      relay = new LiveShareRelayServer();
+      await expect(relay.start({ host: "127.0.0.1", port: bound.port })).rejects.toThrow();
+      // Subsequent start after failed bind must succeed on a fresh port (not return port 0).
+      const started = await relay.start({ host: "127.0.0.1", port: 0 });
+      expect(started.port).toBeGreaterThan(0);
+
+      const room = relay.createRoom();
+      const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
+      await host.nextMsg((m) => m.t === "room.welcome");
+
+      const badGuest = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=BadPeer`);
+      const badWelcome = await badGuest.nextMsg((m) => m.t === "room.welcome");
+      const badId = String(badWelcome.peerId);
+      // Prevent client-side uncaught error when relay terminates the oversized connection.
+      badGuest.ws.on("error", () => {});
+
+      // Send > 2 MiB payload to trigger maxPayload error inside ws on the relay server.
+      badGuest.ws.send("x".repeat(2 * 1024 * 1024 + 1024));
+
+      const left = await host.nextMsg((m) => m.t === "peer.left" && m.peerId === badId);
+      expect(left.peerId).toBe(badId);
+    } finally {
+      await occupied.stop();
+    }
+  });
+
+  it("[BE-B3-002 / BE-B3-005] enforces baseVersion, applies delta changes for room.welcome, restricts snapshot overwrites, and blocks role spoofing", async () => {
+    relay = new LiveShareRelayServer();
+    await relay.start({ host: "127.0.0.1", port: 0 });
+    const room = relay.createRoom();
+
+    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
+    await host.nextMsg((m) => m.t === "room.welcome");
+
+    // Guest attempting ?role=host without hostSecret must be downgraded to guest.
+    const spoofer = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Spoofer&role=host`);
+    const spooferWelcome = await spoofer.nextMsg((m) => m.t === "room.welcome");
+    expect((spooferWelcome.self as { role: string }).role).toBe("guest");
+
+    const guestB = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=GuestB`);
+    await guestB.nextMsg((m) => m.t === "room.welcome");
+
+    // Host initializes snapshot v1
+    host.ws.send(JSON.stringify({ t: "doc.snapshot", docPath: "main.ts", content: "const a = 1;" }));
+    const ack1 = await host.nextMsg((m) => m.t === "doc.ack" && m.docPath === "main.ts");
+    expect(ack1.version).toBe(1);
+    await spoofer.nextMsg((m) => m.t === "doc.snapshot");
+    await guestB.nextMsg((m) => m.t === "doc.snapshot");
+
+    // Guest cannot overwrite existing snapshot or wipe history
+    spoofer.ws.send(JSON.stringify({ t: "doc.snapshot", docPath: "main.ts", content: "WIPED" }));
+    const snapDenied = await spoofer.nextMsg((m) => m.t === "doc.conflict");
+    expect(snapDenied.version).toBe(1);
+    expect(snapDenied.content).toBe("const a = 1;");
+
+    // Delta-only doc.update (structured ops, no msg.content) advances version to 2 and updates server content
+    spoofer.ws.send(JSON.stringify({ t: "doc.update", docPath: "main.ts", baseVersion: 1, changes: [{ from: 11, to: 12, insert: ";\nconst b = 2;" }] }));
+    const ack2 = await spoofer.nextMsg((m) => m.t === "doc.ack" && m.docPath === "main.ts");
+    expect(ack2.version).toBe(2);
+    await guestB.nextMsg((m) => m.t === "doc.update");
+
+    // Stale baseVersion: 1 from guestB is rejected with doc.conflict containing authoritative v2 content
+    guestB.ws.send(JSON.stringify({ t: "doc.update", docPath: "main.ts", baseVersion: 1, changes: [{ from: 10, to: 11, insert: "999" }] }));
+    const conflict = await guestB.nextMsg((m) => m.t === "doc.conflict" && m.docPath === "main.ts");
+    expect(conflict.version).toBe(2);
+    expect(conflict.content).toBe("const a = 1;\nconst b = 2;");
+
+    // CodeMirror ChangeSet JSON delta-only update (baseVersion: 2 -> version 3)
+    // "const a = 1;\nconst b = 2;" has length 25; replace "2" at index 23..24 with "3" => [23, [1, "3"], 1]
+    guestB.ws.send(JSON.stringify({ t: "doc.update", docPath: "main.ts", baseVersion: 2, changes: [23, [1, "3"], 1] }));
+    const ack3 = await guestB.nextMsg((m) => m.t === "doc.ack" && m.docPath === "main.ts");
+    expect(ack3.version).toBe(3);
+
+    // Late-joining peer receives up-to-date v3 content in room.welcome docs
+    const lateJoiner = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Late`);
+    const lateWelcome = await lateJoiner.nextMsg((m) => m.t === "room.welcome");
+    const docs = lateWelcome.docs as { docPath: string; version: number; content: string }[];
+    expect(docs).toEqual([{ docPath: "main.ts", version: 3, content: "const a = 1;\nconst b = 3;" }]);
+  });
+
+  it("[BE-B3-005 / BE-B3-006] blocks terminal hijack, review overwrite, enforces bounds, and closes prior hostedRoom", async () => {
+    relay = new LiveShareRelayServer();
+    await relay.start({ host: "127.0.0.1", port: 0 });
+    const room = relay.createRoom();
+
+    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
+    const hostWelcome = await host.nextMsg((m) => m.t === "room.welcome");
+    const hostId = String(hostWelcome.peerId);
+    const guest = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Guest`);
+    await guest.nextMsg((m) => m.t === "room.welcome");
+
+    // Host shares terminal; guest cannot hijack same terminalId
+    host.ws.send(JSON.stringify({ t: "term.share", terminalId: "term-1", title: "Host Shell", readOnly: true }));
+    await guest.nextMsg((m) => m.t === "term.shared" && (m.terminal as { terminalId: string }).terminalId === "term-1");
+    guest.ws.send(JSON.stringify({ t: "term.share", terminalId: "term-1", title: "Hijacked", readOnly: false }));
+    const denied = await guest.nextMsg((m) => m.t === "term.denied");
+    expect(denied.terminalId).toBe("term-1");
+
+    // Host creates review; guest cannot overwrite same review id
+    host.ws.send(JSON.stringify({ t: "review.propose", id: "rev-own", title: "Original", file: "a.ts", diffText: "+ok" }));
+    await guest.nextMsg((m) => m.t === "review.proposed");
+    guest.ws.send(JSON.stringify({ t: "review.propose", id: "rev-own", title: "Overwritten", file: "a.ts", diffText: "+bad" }));
+    const revDenied = await guest.nextMsg((m) => m.t === "review.denied");
+    expect(revDenied.id).toBe("rev-own");
+
+    // Verify original review author & title are intact on welcome
+    const late = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Check`);
+    const w = await late.nextMsg((m) => m.t === "room.welcome");
+    const revs = w.reviews as { id: string; title: string; authorPeerId: string }[];
+    expect(revs).toHaveLength(1);
+    expect(revs[0].title).toBe("Original");
+    expect(revs[0].authorPeerId).toBe(hostId);
+
+    // Overlong docPath is ignored
+    host.ws.send(JSON.stringify({ t: "doc.snapshot", docPath: "a".repeat(600), content: "x" }));
+    host.ws.send(JSON.stringify({ t: "doc.snapshot", docPath: "ok.ts", content: "y" }));
+    const okAck = await host.nextMsg((m) => m.t === "doc.ack");
+    expect(okAck.docPath).toBe("ok.ts");
+
+    // startLiveShareHost closes previous hostedRoom cleanly when called again
+    const dummyCtx = { userData: "", emit: () => {}, trash: async () => {}, reveal: () => {} } as Ctx;
+    const r1 = await startLiveShareHost(dummyCtx, { host: "127.0.0.1", port: 0 });
+    const c1 = await connectClient(`${r1.relayUrl}?room=${r1.roomId}&token=${r1.token}&name=P1`);
+    await c1.nextMsg((m) => m.t === "room.welcome");
+    const closedPromise = new Promise<number>((res) => c1.ws.once("close", (code) => res(code)));
+    const r2 = await startLiveShareHost(dummyCtx, { host: "127.0.0.1", port: 0 });
+    expect(r2.roomId).not.toBe(r1.roomId);
+    await expect(closedPromise).resolves.toBeTypeOf("number");
   });
 });

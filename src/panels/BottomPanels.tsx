@@ -2,7 +2,7 @@
 
 import { AlertCircle, AlertTriangle, ExternalLink, Globe, Info, RefreshCw, Square, Trash2, Unplug, Wand2, Zap } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { explainProblem } from "../claude/claude";
 import * as docs from "../editor/documents";
@@ -90,43 +90,58 @@ export function PortsPanel() {
   const [forwards, setForwards] = useState<SshForwardEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const load = async () => {
+  const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const load = useCallback(async () => {
+    if (inFlightRef.current || !aliveRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     try {
       const [localPorts, sshForwards] = await Promise.all([
         api.ports(),
         call<SshForwardEntry[]>("remote_forward_list", {}).catch(() => [] as SshForwardEntry[]),
       ]);
+      if (!aliveRef.current) return;
       setPorts(localPorts);
       setForwards(Array.isArray(sshForwards) ? sshForwards : []);
       setLoadErr(null);
     } catch (e) {
+      if (!aliveRef.current) return;
       // Ditampilkan di panel, bukan toast: pemanggilan ini diulang tiap beberapa detik.
       setLoadErr(errMsg(e));
       setPorts([]);
       const sshForwards = await call<SshForwardEntry[]>("remote_forward_list", {}).catch(() => [] as SshForwardEntry[]);
+      if (!aliveRef.current) return;
       setForwards(Array.isArray(sshForwards) ? sshForwards : []);
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      if (aliveRef.current) setBusy(false);
     }
-  };
+  }, []);
+
   useEffect(() => {
+    aliveRef.current = true;
     void load();
     const onFwd = () => void load();
     window.addEventListener("alexel:remote-forwards", onFwd);
     const t = setInterval(() => void load(), isSaver() ? 30000 : 8000);
     return () => {
+      aliveRef.current = false;
       window.removeEventListener("alexel:remote-forwards", onFwd);
       clearInterval(t);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
-  }, []);
+  }, [load]);
 
   const stop = async (p: ListeningPort, force = false) => {
     if (!(await confirmDialog(tl("Hentikan {name} (port {port})?", { name: p.process, port: p.port }), p.command || `PID ${p.pid}`, force ? tl("Paksa berhenti") : tl("Hentikan"), true))) return;
     try {
       await api.kill(p.pid, force);
       toast(tl("Proses {pid} dihentikan", { pid: p.pid }), "success");
-      setTimeout(() => void load(), 600);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = setTimeout(() => void load(), 600);
     } catch (e) {
       toast(errMsg(e), "error");
     }

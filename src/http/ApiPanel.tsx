@@ -50,12 +50,14 @@ function Secrets() {
           </IconButton>
         </div>
       ))}
-      <div className="http-secret-add">
-        <input className="input mono" placeholder={tl("NAMA")} value={name} onChange={(e) => setName(e.target.value.replace(/[^\w.-]/g, "_"))} aria-label={tl("Nama rahasia")} />
-        <input className="input" type="password" placeholder={tl("nilai")} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void add()} aria-label={tl("Nilai rahasia")} autoComplete="new-password" />
-        <IconButton label={tl("Simpan rahasia")} onClick={() => void add()} disabled={!name.trim() || !value}>
-          <Plus size={13} />
-        </IconButton>
+      <div className="http-secret-add" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+        <input className="input mono" style={{ flex: 1, minWidth: 0 }} placeholder={tl("NAMA")} value={name} onChange={(e) => setName(e.target.value.replace(/[^\w.-]/g, "_"))} aria-label={tl("Nama rahasia")} />
+        <input className="input" style={{ flex: 1, minWidth: 0 }} type="password" placeholder={tl("nilai")} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void add()} aria-label={tl("Nilai rahasia")} autoComplete="new-password" />
+        <span style={{ flexShrink: 0 }}>
+          <IconButton label={tl("Simpan rahasia")} onClick={() => void add()} disabled={!name.trim() || !value}>
+            <Plus size={13} />
+          </IconButton>
+        </span>
       </div>
     </section>
   );
@@ -142,8 +144,8 @@ export default function ApiPanel() {
               </IconButton>
             )}
           </div>
-          {history.slice(0, 40).map((h) => (
-            <button key={h.at} className="tree-row http-hist" onClick={() => {
+          {history.slice(0, 40).map((h, idx) => (
+            <button key={`${h.at}-${h.req.method}-${h.req.url}-${idx}`} className="tree-row http-hist" onClick={() => {
                 openBuilder(h.req);
                 if (historyHasBlankSecrets(h.req)) toast(tl("Nilai rahasia (token, password, API key) tidak disimpan di riwayat. Isi lagi sebelum mengirim, atau pakai variabel seperti {{token}}."));
               }}

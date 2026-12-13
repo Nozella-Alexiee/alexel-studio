@@ -200,6 +200,9 @@ function fetcher(path: string) {
       hlTimer = 0;
       ghostTimer = 0;
       seq = 0;
+      hlSeq = 0;
+      ghostSeq = 0;
+      destroyed = false;
       constructor(readonly view: EditorView) {
         this.schedule(400);
       }
@@ -210,17 +213,22 @@ function fetcher(path: string) {
       }
       schedule(ms: number) {
         clearTimeout(this.timer);
+        if (this.destroyed) return;
         this.timer = window.setTimeout(() => void this.fetchAll(), ms);
       }
       scheduleHighlight() {
         clearTimeout(this.hlTimer);
+        if (this.destroyed) return;
         this.hlTimer = window.setTimeout(() => void this.fetchHighlight(), 250);
       }
       scheduleGhost() {
         clearTimeout(this.ghostTimer);
+        if (this.destroyed) return;
         this.ghostTimer = window.setTimeout(() => void this.fetchGhost(), 350);
       }
       async fetchAll() {
+        if (this.destroyed) return;
+        const mySeq = ++this.seq;
         const view = this.view;
         const doc = view.state.doc;
         const uri = fileUri(path);
@@ -233,6 +241,7 @@ function fetcher(path: string) {
           ask<HostColor[]>("color"),
           ask<{ start: number; end: number }[]>("foldingRange"),
         ]);
+        if (this.destroyed || mySeq !== this.seq) return;
         const cur = view.state.field(extrasField);
         const none = [lenses, hints, links, colors, folds].every((x) => !x?.length);
         if (none && !cur.lenses.length && !cur.hints.length && !cur.links.length && !cur.colors.length && !cur.folds.length) return;
@@ -241,23 +250,25 @@ function fetcher(path: string) {
         view.dispatch({ effects: setExtras.of({ lenses: (lenses ?? []).slice(0, 300), hints: (hints ?? []).slice(0, 2000), links: links ?? [], colors: colors ?? [], folds: folds ?? [] }) });
       }
       async fetchHighlight() {
-        if (!hostProviders("documentHighlight", path).length) return;
+        if (this.destroyed || !hostProviders("documentHighlight", path).length) return;
+        const mySeq = ++this.hlSeq;
         const view = this.view;
         const doc = view.state.doc;
         const sel = view.state.selection.main;
         if (!sel.empty) return view.dispatch({ effects: setHighlights.of([]) });
         const r = await hostCall<{ range: JRange }[]>("provide", { kind: "documentHighlight", uri: fileUri(path), pos: posOf(view.state, sel.head) }).catch(() => null);
-        if (view.state.doc !== doc || view.state.selection.main.head !== sel.head) return;
+        if (this.destroyed || mySeq !== this.hlSeq || view.state.doc !== doc || view.state.selection.main.head !== sel.head) return;
         view.dispatch({ effects: setHighlights.of((r ?? []).length > 1 ? r!.map((x) => x.range) : []) });
       }
       async fetchGhost() {
-        if (!hostProviders("inlineCompletion", path).length) return;
+        if (this.destroyed || !hostProviders("inlineCompletion", path).length) return;
+        const mySeq = ++this.ghostSeq;
         const view = this.view;
         const doc = view.state.doc;
         const head = view.state.selection.main.head;
         if (!view.state.selection.main.empty) return;
         const r = await hostCall<{ text: string; range: JRange | null; command?: Ghost["command"] } | null>("provide", { kind: "inlineCompletion", uri: fileUri(path), pos: posOf(view.state, head) }).catch(() => null);
-        if (!r || view.state.doc !== doc || view.state.selection.main.head !== head) return;
+        if (this.destroyed || mySeq !== this.ghostSeq || !r || view.state.doc !== doc || view.state.selection.main.head !== head) return;
         // Bagian saran yang sudah diketik (rentang dari awal kata sampai kursor) dilewati.
         const from = r.range ? offsetOf(view.state, r.range.s) : head;
         const typed = view.state.doc.sliceString(from, head);
@@ -265,6 +276,10 @@ function fetcher(path: string) {
         if (text) view.dispatch({ effects: setGhost.of({ pos: head, text, command: r.command }) });
       }
       destroy() {
+        this.destroyed = true;
+        this.seq++;
+        this.hlSeq++;
+        this.ghostSeq++;
         clearTimeout(this.timer);
         clearTimeout(this.hlTimer);
         clearTimeout(this.ghostTimer);

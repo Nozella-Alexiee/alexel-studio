@@ -272,4 +272,47 @@ describe("checkpoint agen", () => {
     expect(fs.readFileSync(fA, "utf8")).toBe("A0\n");
     expect(fs.readFileSync(fB, "utf8")).toBe("B1\n");
   });
+
+  it("[BE-B2b-002] menolak symlinked parent directories dan broken symlinks saat record & restore", async () => {
+    const { root, ctx } = setup();
+    const outside = tmp("outside");
+    const outsideSecret = path.join(outside, "secret.txt");
+    const outsideDangling = path.join(outside, "new-outside.txt");
+    fs.writeFileSync(outsideSecret, "DO_NOT_TOUCH\n");
+
+    const symParent = path.join(root, "sub");
+    fs.symlinkSync(outside, symParent);
+    const brokenLeaf = path.join(root, "dangling.txt");
+    fs.symlinkSync(outsideDangling, brokenLeaf);
+
+    await beginTurn(ctx, "chat-sym", "t1", root);
+    observe("chat-sym", line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: path.join(symParent, "secret.txt") } }] } }));
+    observe("chat-sym", line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: brokenLeaf, content: "pwn" } }] } }));
+    await endTurn("chat-sym");
+
+    // Neither symlinked parent nor broken symlink should be recorded
+    expect(checkpointList(ctx, root, "chat-sym")).toEqual([]);
+    expect(checkpointPre(ctx, root, "chat-sym", path.join(symParent, "secret.txt"))).toBeNull();
+
+    // Also test restore-time symlink parent swap: recorded while real dir, swapped to symlink before restore
+    const swapDir = path.join(root, "swap");
+    fs.mkdirSync(swapDir, { recursive: true });
+    const swapTarget = path.join(swapDir, "secret.txt");
+    fs.writeFileSync(swapTarget, "orig-inside\n");
+
+    await beginTurn(ctx, "chat-swap", "t1", root);
+    observe("chat-swap", line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: swapTarget, content: "edited" } }] } }));
+    fs.writeFileSync(swapTarget, "edited\n");
+    await endTurn("chat-swap");
+
+    fs.rmSync(swapDir, { recursive: true, force: true });
+    fs.symlinkSync(outside, swapDir);
+
+    const restoreRes = await checkpointRestore(ctx, root, "chat-swap", "t1");
+    expect(restoreRes.restored).toEqual([]);
+    expect(restoreRes.failed).toEqual([swapTarget]);
+    expect(fs.readFileSync(outsideSecret, "utf8")).toBe("DO_NOT_TOUCH\n");
+
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
 });

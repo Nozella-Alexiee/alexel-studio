@@ -43,10 +43,13 @@ export const webviewClear = (winId = 0) => {
 
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".wasm": "application/wasm", ".map": "application/json", ".txt": "text/plain", ".md": "text/markdown", ".ico": "image/x-icon", ".mp4": "video/mp4", ".webm": "video/webm" };
 
+const stripHtmlComments = (html: string) => html.replace(/<!--[\s\S]*?-->/g, "");
+
 /** Ekstrak nonce dari meta Content-Security-Policy (prioritas directive script-src) atau tag script. */
 export function extractNonce(html: string): string | undefined {
+  const clean = stripHtmlComments(html);
   const metaRegex = /<meta\s+[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi;
-  for (const m of html.matchAll(metaRegex)) {
+  for (const m of clean.matchAll(metaRegex)) {
     const tag = m[0];
     const content = (tag.match(/\bcontent="([^"]*)"/i) || tag.match(/\bcontent='([^']*)'/i) || tag.match(/\bcontent=([^\s>]+)/i) || [])[1] || tag;
     const scriptSrcMatch = content.match(/\bscript-src(?:-elem)?\s+([^;]+)/i);
@@ -60,9 +63,9 @@ export function extractNonce(html: string): string | undefined {
       if (n) return n;
     }
   }
-  const scriptMatch = html.match(/<script\s+[^>]*\bnonce=["']([A-Za-z0-9+/=_-]+)["']/i);
+  const scriptMatch = clean.match(/<script\s+[^>]*\bnonce=["']([A-Za-z0-9+/=_-]+)["']/i);
   if (scriptMatch) return scriptMatch[1];
-  const generalMatch = html.match(/'nonce-([A-Za-z0-9+/=_-]+)'/i);
+  const generalMatch = clean.match(/'nonce-([A-Za-z0-9+/=_-]+)'/i);
   if (generalMatch) return generalMatch[1];
   return undefined;
 }
@@ -73,9 +76,10 @@ export function extractNonce(html: string): string | undefined {
  * (hanya font, bukan skrip) supaya ikon tidak hilang.
  */
 export function allowDataFonts(html: string): string {
-  return html.replace(/<meta\s+[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, (tag) =>
-    tag.replace(/(\bfont-src\s+)([^;"']*)/i, (m, pre: string, list: string) => (/(^|\s)data:(\s|$)/.test(list) ? m : `${pre}${list.trim()} data: `))
-  );
+  return html.replace(/<!--[\s\S]*?-->|<meta\s+[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, (tag) => {
+    if (tag.startsWith("<!--")) return tag;
+    return tag.replace(/(\bfont-src\s+)([^;"']*)/i, (m, pre: string, list: string) => (/(^|\s)data:(\s|$)/.test(list) ? m : `${pre}${list.trim()} data: `));
+  });
 }
 
 /**
@@ -87,9 +91,10 @@ export function prepareWebviewHtml(id: number, html: string): string {
   html = allowDataFonts(html);
   let nonce = extractNonce(html);
   const metaRegex = /<meta\s+[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/i;
+  const clean = stripHtmlComments(html);
 
-  if (!nonce && metaRegex.test(html)) {
-    const metaTag = html.match(metaRegex)?.[0] || "";
+  if (!nonce && metaRegex.test(clean)) {
+    const metaTag = clean.match(metaRegex)?.[0] || "";
     const content = (metaTag.match(/\bcontent="([^"]*)"/i) || metaTag.match(/\bcontent='([^']*)'/i) || [])[1] || metaTag;
     const scriptSrc = (content.match(/\bscript-src(?:-elem)?\s+([^;]+)/i) || [])[1] || (content.match(/\bdefault-src\s+([^;]+)/i) || [])[1] || "";
     const allowsUnsafeInline = /'unsafe-inline'/i.test(scriptSrc);
@@ -98,8 +103,8 @@ export function prepareWebviewHtml(id: number, html: string): string {
       const gen = randomBytes(16).toString("base64url");
       nonce = gen;
       let patched = false;
-      html = html.replace(metaRegex, (tag) => {
-        if (patched) return tag;
+      html = html.replace(/<!--[\s\S]*?-->|<meta\s+[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, (tag) => {
+        if (patched || tag.startsWith("<!--")) return tag;
         if (/\bscript-src\b/i.test(tag)) {
           patched = true;
           return tag.replace(/(\bscript-src\s+)/i, `$1'nonce-${gen}' `);
@@ -115,10 +120,15 @@ export function prepareWebviewHtml(id: number, html: string): string {
   }
 
   const boot = DEFAULT_STYLES(nonce) + bootstrap(id, nonce);
-  const headRe = /<head(?:\s[^>]*)?>/i; // bukan <header>
-  if (headRe.test(html)) return html.replace(headRe, (m) => m + boot);
+  let inserted = false;
+  const withHead = html.replace(/<!--[\s\S]*?-->|<head(?:\s[^>]*)?>/gi, (m) => {
+    if (inserted || m.startsWith("<!--")) return m;
+    inserted = true;
+    return m + boot;
+  });
+  if (inserted) return withHead;
   // Tanpa <head>: sisipkan setelah doctype/<html> supaya halaman tidak jatuh ke quirks mode.
-  const m = /^\s*(?:<!doctype[^>]*>\s*)?(?:<html(?:\s[^>]*)?>\s*)?/i.exec(html);
+  const m = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<html(?:\s[^>]*)?>\s*)?/i.exec(html);
   const at = m ? m[0].length : 0;
   return html.slice(0, at) + boot + html.slice(at);
 }
@@ -132,7 +142,7 @@ export const DEFAULT_STYLES = (nonce?: string) =>
 
 /** Skrip awal: API acquireVsCodeApi + penerapan tema dari aplikasi (variabel --vscode-*). */
 export const bootstrap = (id: number, nonce?: string) =>
-  `<script${nonce ? ` nonce="${nonce}"` : ""}>(function(){var id=${id};var state;var api={postMessage:function(m){parent.postMessage({__alexelWebview:id,type:"msg",message:m},"*")},getState:function(){return state},setState:function(s){state=s;parent.postMessage({__alexelWebview:id,type:"state",state:s},"*");return s}};window.acquireVsCodeApi=function(){return api};var send=function(l,a){try{parent.postMessage({__alexelWebview:id,type:"log",level:l,text:Array.prototype.map.call(a,function(x){try{return x instanceof Error?(x.stack||x.message):typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["error","warn"].forEach(function(l){var o=console[l];console[l]=function(){send(l,arguments);return o.apply(console,arguments)}});window.addEventListener("error",function(e){send("error",[e.message+" ("+(e.filename||"")+":"+e.lineno+")"])});window.addEventListener("unhandledrejection",function(e){send("error",["unhandledrejection: ",e.reason])});var seen={};var scan=function(){var found=[];var add=function(t){var re=/--vscode-[A-Za-z0-9.-]+/g,m;while((m=re.exec(t))){if(!seen[m[0]]){seen[m[0]]=1;found.push(m[0])}}};try{for(var i=0;i<document.styleSheets.length;i++){var sh=document.styleSheets[i];try{for(var j=0;j<sh.cssRules.length;j++)add(sh.cssRules[j].cssText)}catch(x){}}}catch(x){}document.querySelectorAll("[style]").forEach(function(el){add(el.getAttribute("style")||"")});if(found.length)parent.postMessage({__alexelWebview:id,type:"vars",names:found},"*")};var scanSoon=function(){clearTimeout(scan.t);scan.t=setTimeout(scan,300)};window.addEventListener("load",function(){scan();try{new MutationObserver(function(ms){for(var k=0;k<ms.length;k++){var n=ms[k].addedNodes;for(var q=0;q<n.length;q++){var nn=n[q];if(nn.nodeName==="STYLE"||nn.nodeName==="LINK"){scanSoon();return}}}}).observe(document.head||document.documentElement,{childList:true,subtree:true})}catch(x){}});window.addEventListener("message",function(e){if(e.source!==window.parent)return;var d=e.data;if(d&&d.__alexelPost){e.stopImmediatePropagation();window.dispatchEvent(new MessageEvent("message",{data:d.message,origin:location.origin,source:window}));return}if(d&&d.__alexelTheme){var r=document.documentElement;for(var k in d.vars)r.style.setProperty(k,d.vars[k]);var kind=d.dark?"vscode-dark":"vscode-light";r.style.colorScheme=d.dark?"dark":"light";var apply=function(el){if(!el)return;el.classList.remove("vscode-dark","vscode-light");el.classList.add(kind);if(el===document.body){el.setAttribute("data-vscode-theme-kind",kind);el.setAttribute("data-vscode-theme-name",d.dark?"Dark Modern":"Light Modern");el.setAttribute("data-vscode-theme-id",d.dark?"Default Dark Modern":"Default Light Modern")}};apply(r);if(document.body)apply(document.body);else document.addEventListener("DOMContentLoaded",function(){apply(document.body)});e.stopImmediatePropagation()}},true)})();</script>`;
+  `<script${nonce ? ` nonce="${nonce}"` : ""}>(function(){var id=${id};var state;var targetOrigin=(function(){try{return document.referrer?new URL(document.referrer).origin:"*"}catch(e){return "*"}})();var api={postMessage:function(m){parent.postMessage({__alexelWebview:id,type:"msg",message:m},targetOrigin)},getState:function(){return state},setState:function(s){state=s;parent.postMessage({__alexelWebview:id,type:"state",state:s},targetOrigin);return s}};window.acquireVsCodeApi=function(){return api};var send=function(l,a){try{parent.postMessage({__alexelWebview:id,type:"log",level:l,text:Array.prototype.map.call(a,function(x){try{return x instanceof Error?(x.stack||x.message):typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},targetOrigin)}catch(e){}};["error","warn"].forEach(function(l){var o=console[l];console[l]=function(){send(l,arguments);return o.apply(console,arguments)}});window.addEventListener("error",function(e){send("error",[e.message+" ("+(e.filename||"")+":"+e.lineno+")"])});window.addEventListener("unhandledrejection",function(e){send("error",["unhandledrejection: ",e.reason])});var seen={};var scan=function(){var found=[];var add=function(t){var re=/--vscode-[A-Za-z0-9.-]+/g,m;while((m=re.exec(t))){if(!seen[m[0]]){seen[m[0]]=1;found.push(m[0])}}};try{for(var i=0;i<document.styleSheets.length;i++){var sh=document.styleSheets[i];try{for(var j=0;j<sh.cssRules.length;j++)add(sh.cssRules[j].cssText)}catch(x){}}}catch(x){}document.querySelectorAll("[style]").forEach(function(el){add(el.getAttribute("style")||"")});if(found.length)parent.postMessage({__alexelWebview:id,type:"vars",names:found},targetOrigin)};var scanSoon=function(){clearTimeout(scan.t);scan.t=setTimeout(scan,300)};window.addEventListener("load",function(){scan();try{new MutationObserver(function(ms){for(var k=0;k<ms.length;k++){var n=ms[k].addedNodes;for(var q=0;q<n.length;q++){var nn=n[q];if(nn.nodeName==="STYLE"||nn.nodeName==="LINK"){scanSoon();return}}}}).observe(document.head||document.documentElement,{childList:true,subtree:true})}catch(x){}});window.addEventListener("message",function(e){if(e.source!==window.parent)return;var d=e.data;if(d&&d.__alexelPost){e.stopImmediatePropagation();window.dispatchEvent(new MessageEvent("message",{data:d.message,origin:location.origin,source:window}));return}if(d&&d.__alexelState){state=d.state;e.stopImmediatePropagation();return}if(d&&d.__alexelTheme){var r=document.documentElement;for(var k in d.vars)r.style.setProperty(k,d.vars[k]);var kind=d.dark?"vscode-dark":"vscode-light";r.style.colorScheme=d.dark?"dark":"light";var apply=function(el){if(!el)return;el.classList.remove("vscode-dark","vscode-light");el.classList.add(kind);if(el===document.body){el.setAttribute("data-vscode-theme-kind",kind);el.setAttribute("data-vscode-theme-name",d.dark?"Dark Modern":"Light Modern");el.setAttribute("data-vscode-theme-id",d.dark?"Default Dark Modern":"Default Light Modern")}};apply(r);if(document.body)apply(document.body);else document.addEventListener("DOMContentLoaded",function(){apply(document.body)});e.stopImmediatePropagation()}},true)})();</script>`;
 
 export interface WebResponse {
   status: number;
@@ -171,6 +181,9 @@ export function resolveWebview(url: string): WebResponse {
       return { status: 400, body: "Bad request", mime: "text/plain" };
     }
     if (rel.includes("\0")) return { status: 400, body: "Bad request", mime: "text/plain" };
+    // Reject Windows UNC paths (//host/share or \\host\share) before touching fs.realpathSync to prevent outbound SMB/NTLM leaks.
+    if (/^(?:\/\/|\\\\)/.test(rel)) return { status: 403, body: "Forbidden", mime: "text/plain" };
+    if (!panel.roots.length) return { status: 403, body: "Forbidden", mime: "text/plain" };
     // Bentuk yang dikenali: "/abs/path" (encode utuh), "abs/path" (posix tanpa "/" awal), "C:/path" (Windows).
     const file = path.resolve(/^[A-Za-z]:[\\/]/.test(rel) || rel.startsWith("/") ? rel : "/" + rel);
     // Dicek pada path asli (realpath) di kedua sisi: symlink di dalam root yang menunjuk ke luar root

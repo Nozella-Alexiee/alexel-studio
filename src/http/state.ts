@@ -130,10 +130,30 @@ export function historySafe(req: SimpleRequest, legacy = false): SimpleRequest {
   return { method: req.method, url: safeUrl(req.url), headers: req.headers.map(([k, v]) => [k, safeHeaderValue(k, v)] as [string, string]), body };
 }
 
-/** Ada header rahasia yang nilainya dikosongkan saat disimpan ke riwayat? */
+/** Ada header/query/form/body rahasia yang nilainya dikosongkan saat disimpan ke riwayat? */
 export function historyHasBlankSecrets(req: SimpleRequest): boolean {
   if (req.headers.some(([k, v]) => SENSITIVE_HEADER.test(k) && !v.trim())) return true;
   for (const m of (req.body ?? "").matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*(""|null)/g)) if (SENSITIVE_KEY.test(m[1])) return true;
+  // Check blank query params (?token=&api_key=)
+  const qIdx = req.url.indexOf("?");
+  if (qIdx >= 0) {
+    const qs = req.url.slice(qIdx + 1).split("#")[0];
+    for (const part of qs.split("&")) {
+      const [k, v = ""] = part.split("=");
+      if (k && SENSITIVE_KEY.test(decodeURIComponent(k)) && !v.trim()) return true;
+    }
+  }
+  // Check blank urlencoded form body params (password=&token=)
+  if (req.body && !req.body.trim().startsWith("{")) {
+    for (const part of req.body.split("&")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) {
+        const k = part.slice(0, eq).trim();
+        const v = part.slice(eq + 1).trim();
+        if (SENSITIVE_KEY.test(k) && !v) return true;
+      }
+    }
+  }
   return false;
 }
 
@@ -223,6 +243,9 @@ export async function send(key: string, input: SendInput): Promise<Exchange | nu
   if (missing.length) {
     toast(tl("Variabel belum diisi: {names}", { names: missing.join(", ") }), "error");
     return null;
+  }
+  if (get().exchanges[key]?.running) {
+    void api.httpCancel(key).catch(() => {});
   }
   const token = (sendSeq.get(key) ?? 0) + 1;
   sendSeq.set(key, token);

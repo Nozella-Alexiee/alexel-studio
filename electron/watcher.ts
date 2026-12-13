@@ -37,7 +37,10 @@ export async function watchProject(ctx: Ctx, root: string, debounceMs: number, e
   const slot = slotOf(winId);
   const my = ++slot.token;
   await release(slot);
-  if (!root) return;
+  if (!root) {
+    if (slots.get(winId) === slot && slot.token === my && slot.subs.length === 0) slots.delete(winId);
+    return;
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const watcher = require("@parcel/watcher") as typeof import("@parcel/watcher");
   const paths = new Set<string>();
@@ -84,8 +87,11 @@ export async function unwatch(target?: Ctx | number) {
   const winId = typeof target === "number" ? target : (target?.windowId ?? 0);
   const slot = slots.get(winId);
   if (!slot) return;
-  slot.token++;
+  const my = ++slot.token;
   await release(slot);
+  if (slots.get(winId) === slot && slot.token === my && slot.subs.length === 0) {
+    slots.delete(winId);
+  }
 }
 
 /** Berhenti memantau semua jendela. */

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.1.0
+
+Comprehensive post-audit hardening, full end-to-end UI wiring for v3.0.0 pillars, and responsive UI/UX polish resolving **207 audit findings** (25 Critical, 77 High, 80 Medium, 25 Low) and **17 live UI/UX issues**:
+
+- **End-to-End v3.0.0 Feature Wiring**:
+  - **Orchestrator v2**: Wired all 7 IPC handlers & `orchestrator-event` live updates into `AgentArena` (mode tab + Command Palette) with Worktree Test-Gate verification and guarded merges.
+  - **Remote Server v4**: Wired all 9 multiplexed daemon IPC channels (SSH, WSL, Docker, remote RPC, remote LSP & file watcher) directly into `RemotePanel` with proper error/retry handling and cache cleanup.
+  - **Full MCP & ExtHost Parity**: Exposed Built-in IDE MCP status, MCP Resources & Prompts browser in `McpManager`; wired all 7 Phase 5 ExtHost RPC channels (`vscode.scm`, `vscode.comments`, `vscode.debug`, `environmentVariableCollection` -> PTY env); and implemented CRDT Live Share document/terminal/presence/review sync.
+- **Security, Sandbox & Workspace Trust Hardening**:
+  - Closed all 8 Node capability sandbox escape vectors in Extension Host (`process.getBuiltinModule`, ESM hooks, `node:module`, `worker_threads`/`vm`, `fs`, `__alexelVscode`), added `requireCapability` to `vscode.*` APIs, isolated GitHub keychain auth & `safeStorage` per extension, and enforced disk-backed `extCapabilities`/`trustedExts` authority.
+  - Hardened BYOK (`auto` mode `Bash` policy, `isSensitiveFilePath` + symlink checks, `redirect: "error"` SSRF protection, fixed `/compact` IPC), Worktree/Git/HTTP/Jupyter/LSP/DAP/Rules Workspace Trust gates, SQL/Mongo/Redis destructive risk detection, CSV formula neutralization, and build-time Ed25519 update key embedding.
+- **Data Integrity, Concurrency & Stability**:
+  - Added SQLite `PRAGMA busy_timeout` + serialized embeddings (preventing WAL deletion on `SQLITE_BUSY`), transactional `editRow` multi-row rollback, WebSocket `error` & `baseVersion` conflict checks in Live Share, atomic extension install swap, per-document `saveDocument` mutex, `flushPersist()` on quit, `EnvTab` persistent drafts, and `NotebookView` unmount flush + kernel death recovery.
+- **Responsive UI/UX, Accessibility & i18n Polish**:
+  - Pure `computeFitLayout()` + ephemeral narrow-panel state (no longer destroying desktop sidebar/AI state on resize), auto-hide minimap on narrow panes (`<420px`), `ZenShell`/`AuroraShell` sidebar toggles & visible Settings close button, upgraded `useFocusTrap()` across all modals, WCAG AA contrast fixes across all 8 designs, inline `.demo-ribbon` in `StatusBar`, full EN/ID i18n parity, and curated browser-preview Extensions catalog.
+
 ## 3.0.0
 
 Major hybrid local-first + optional cloud architecture release across 6 core pillars:

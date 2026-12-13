@@ -15,7 +15,16 @@ import { formatDuration, stripAnsi } from "../lib/format";
 import { basename } from "../lib/paths";
 import { clearProblemsByPrefix, clearProblemsFrom, getState, setProblemsFrom, setState, toast, useStore, type TermSession } from "../state/store";
 import { TerminalProblemMatcher } from "./problemMatcher";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
+import {
+  isLiveShareConnected,
+  onLiveShareTerminalEvent,
+  sendSharedTerminalData,
+  sendSharedTerminalInput,
+  shareTerminal,
+  useCollabStore,
+  type CollabSharedTerminal,
+} from "../collab/liveShareClient";
 
 interface Runtime {
   key: string;
@@ -28,13 +37,21 @@ interface Runtime {
   ro: ResizeObserver | null;
   /** Variabel lingkungan tambahan untuk proses (dipakai ulang saat Run ulang). */
   env?: Record<string, string>;
+  /** Target eksekusi (WSL / devcontainer) agar dipertahankan saat rerun. */
+  target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string };
 }
 
 const runtimes = new Map<string, Runtime>();
 const byPty = new Map<number, string>();
 const pending = new Map<number, string[]>();
+const sharedLocalTerminals = new Map<string, { terminalId: string; readOnly: boolean; title: string }>();
+const bySharedTerminalId = new Map<string, string>();
+const remoteTerminals = new Map<string, CollabSharedTerminal>();
+const remoteByTerminalId = new Map<string, string>();
+const remoteBuffers = new Map<string, string>();
 let counter = 0;
 let initialized = false;
+let collabWired = false;
 
 function cssVar(name: string, fallback: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -79,14 +96,71 @@ function feed(rt: Runtime, data: string) {
 /** Nomor build Windows (dibutuhkan xterm untuk perilaku ConPTY); 0 = tidak diketahui. */
 let winBuild = 0;
 
+function ensureCollabTerminalListener() {
+  if (collabWired) return;
+  collabWired = true;
+  onLiveShareTerminalEvent((ev) => {
+    if (ev.type === "shared") {
+      const rKey = remoteByTerminalId.get(ev.terminal.terminalId);
+      if (rKey) {
+        remoteTerminals.set(rKey, ev.terminal);
+        patch(rKey, { title: ev.terminal.title });
+      }
+      return;
+    }
+    if (ev.type === "data") {
+      const rKey = remoteByTerminalId.get(ev.terminalId);
+      const rt = rKey ? runtimes.get(rKey) : undefined;
+      if (rt) {
+        feed(rt, ev.data);
+      } else if (!bySharedTerminalId.has(ev.terminalId)) {
+        remoteBuffers.set(ev.terminalId, ((remoteBuffers.get(ev.terminalId) ?? "") + ev.data).slice(-24_000));
+      }
+      return;
+    }
+    if (ev.type === "input") {
+      const localKey = bySharedTerminalId.get(ev.terminalId) ?? (sharedLocalTerminals.has(ev.terminalId) ? ev.terminalId : undefined);
+      if (!localKey) return;
+      const shared = sharedLocalTerminals.get(localKey);
+      if (!shared || shared.readOnly) return;
+      writeToKey(localKey, ev.data);
+      return;
+    }
+    if (ev.type === "denied") {
+      toast(ev.reason || (lang === "en" ? "Shared terminal is read-only." : "Terminal bersama hanya-baca."), "info");
+    }
+  });
+  let prevConnected = useCollabStore.getState().connected;
+  useCollabStore.subscribe((st) => {
+    if (prevConnected && !st.connected) {
+      sharedLocalTerminals.clear();
+      bySharedTerminalId.clear();
+      remoteBuffers.clear();
+      for (const rKey of remoteTerminals.keys()) {
+        patch(rKey, { status: "exited" });
+      }
+    }
+    prevConnected = st.connected;
+  });
+}
+
+ensureCollabTerminalListener();
+
 function init() {
+  ensureCollabTerminalListener();
   if (initialized) return;
   initialized = true;
   if (isWindows) void api.appInfo().then((i) => (winBuild = Number((i as { osBuild?: string }).osBuild) || 0)).catch(() => {});
   void on<{ id: number; data: string }>("pty-data", ({ id, data }) => {
     const key = byPty.get(id);
     const rt = key ? runtimes.get(key) : undefined;
-    if (rt) feed(rt, data);
+    if (rt) {
+      feed(rt, data);
+      const shared = sharedLocalTerminals.get(key!);
+      if (shared && isLiveShareConnected()) {
+        sendSharedTerminalData(shared.terminalId, data);
+      }
+    }
     // Data bisa tiba sebelum spawn() sempat mencatat id; simpan sebentar saja.
     else if ((pending.get(id)?.length ?? 0) < 200) pending.set(id, [...(pending.get(id) ?? []), data]);
   });
@@ -202,6 +276,16 @@ function createRuntime(key: string): Runtime {
     });
   }
   term.onData((d) => {
+    const remote = remoteTerminals.get(key);
+    if (remote) {
+      const liveMeta = useCollabStore.getState().terminals.find((t) => t.terminalId === remote.terminalId) ?? remote;
+      if (liveMeta.readOnly) {
+        toast(lang === "en" ? "Shared terminal is read-only." : "Terminal bersama hanya-baca.", "info");
+        return;
+      }
+      sendSharedTerminalInput(remote.terminalId, d);
+      return;
+    }
     if (rt.ptyId !== null) void api.ptyWrite(rt.ptyId, d).catch(() => {});
   });
   term.onResize(({ cols, rows }) => {
@@ -259,6 +343,7 @@ export async function newTerminal(opts: {
   const rt = createRuntime(key);
   // `claude` di terminal mana pun otomatis tersambung ke editor (seleksi, diagnostik, diff), seperti di VS Code.
   rt.env = { ...ideEnv(), ...opts.env };
+  rt.target = opts.target;
   if (opts.command && kind !== "shell") rt.term.write(`\x1b[36m$ ${opts.command}\x1b[0m\r\n`);
   const l = getState().layouts[getState().settings.design];
   if (!l.panel || l.panelTab !== "terminal") A.togglePanel("terminal");
@@ -281,7 +366,7 @@ export async function runCommand(command: string, cwd: string, title: string, op
   }
   if (same) {
     const rt = runtimes.get(same.key);
-    if (rt) rt.env = opts.env;
+    if (rt) rt.env = { ...ideEnv(), ...opts.env };
     await rerun(same.key);
     return same.key;
   }
@@ -289,6 +374,7 @@ export async function runCommand(command: string, cwd: string, title: string, op
 }
 
 export async function rerun(key: string) {
+  if (remoteTerminals.has(key)) return;
   const sess = getState().terminals.find((t) => t.key === key);
   const rt = runtimes.get(key);
   if (!sess || !rt) return;
@@ -306,7 +392,7 @@ export async function rerun(key: string) {
   rt.matcher.reset();
   rt.term.write(`\r\n\x1b[36m$ ${sess.command ?? ""}\x1b[0m\r\n`);
   setState({ activeTerminal: key });
-  await spawn(rt, sess.cwd, sess.command);
+  await spawn(rt, sess.cwd, sess.command, rt.target);
 }
 
 export async function stopTerminal(key: string) {
@@ -318,6 +404,16 @@ export async function stopTerminal(key: string) {
 }
 
 export async function closeTerminal(key: string) {
+  const shared = sharedLocalTerminals.get(key);
+  if (shared) {
+    sharedLocalTerminals.delete(key);
+    bySharedTerminalId.delete(shared.terminalId);
+  }
+  const remote = remoteTerminals.get(key);
+  if (remote) {
+    remoteTerminals.delete(key);
+    remoteByTerminalId.delete(remote.terminalId);
+  }
   const rt = runtimes.get(key);
   if (rt) {
     if (rt.ptyId !== null) {
@@ -334,7 +430,9 @@ export async function closeTerminal(key: string) {
   }
   setState((s) => {
     const terminals = s.terminals.filter((t) => t.key !== key);
-    return { terminals, activeTerminal: s.activeTerminal === key ? terminals[terminals.length - 1]?.key ?? null : s.activeTerminal };
+    const activeTerminal = s.activeTerminal === key ? terminals[terminals.length - 1]?.key ?? null : s.activeTerminal;
+    const terminalSplit = s.terminalSplit === key || s.terminalSplit === activeTerminal || terminals.length < 2 ? null : s.terminalSplit;
+    return { terminals, activeTerminal, terminalSplit };
   });
 }
 
@@ -382,8 +480,7 @@ export function recentOutput(key: string, max = 6000): string {
 
 export function writeToActive(text: string) {
   const key = getState().activeTerminal;
-  const rt = key ? runtimes.get(key) : undefined;
-  if (rt?.ptyId != null) void api.ptyWrite(rt.ptyId, text).catch(() => {});
+  if (key) writeToKey(key, text);
 }
 
 export function hasRunning(): boolean {
@@ -392,8 +489,79 @@ export function hasRunning(): boolean {
 
 /** Kirim teks ke terminal tertentu (dipakai ekstensi: Terminal.sendText). */
 export function writeToKey(key: string, text: string) {
+  const remote = remoteTerminals.get(key);
+  if (remote) {
+    const liveMeta = useCollabStore.getState().terminals.find((t) => t.terminalId === remote.terminalId) ?? remote;
+    if (!liveMeta.readOnly) sendSharedTerminalInput(remote.terminalId, text);
+    else toast(lang === "en" ? "Shared terminal is read-only." : "Terminal bersama hanya-baca.", "info");
+    return;
+  }
   const rt = runtimes.get(key);
   if (rt?.ptyId != null) void api.ptyWrite(rt.ptyId, text).catch(() => {});
+}
+
+export function shareLiveShareTerminal(key: string, readOnly = true): string | null {
+  init();
+  if (remoteTerminals.has(key)) return null;
+  const sess = getState().terminals.find((t) => t.key === key);
+  if (!sess) return null;
+  const selfId = useCollabStore.getState().selfPeerId;
+  const existing = sharedLocalTerminals.get(key);
+  const terminalId = existing?.terminalId ?? (selfId ? `${selfId}:${key}` : key);
+  sharedLocalTerminals.set(key, { terminalId, readOnly, title: sess.title });
+  bySharedTerminalId.set(terminalId, key);
+  shareTerminal(terminalId, sess.title, readOnly);
+  return terminalId;
+}
+
+export async function openRemoteSharedTerminal(terminal: CollabSharedTerminal): Promise<string> {
+  init();
+  const key = remoteByTerminalId.get(terminal.terminalId) ?? `remote:${terminal.terminalId}`;
+  remoteTerminals.set(key, terminal);
+  remoteByTerminalId.set(terminal.terminalId, key);
+
+  let rt = runtimes.get(key);
+  if (!rt) {
+    const sess: TermSession = {
+      key,
+      ptyId: null,
+      title: terminal.title,
+      kind: "shell",
+      cwd: "",
+      status: "running",
+      startedAt: Date.now(),
+    };
+    setState((st) => ({
+      terminals: [...st.terminals.filter((t) => t.key !== key), sess],
+      activeTerminal: key,
+    }));
+    rt = createRuntime(key);
+    const buffered = remoteBuffers.get(terminal.terminalId);
+    if (buffered) {
+      feed(rt, buffered);
+      remoteBuffers.delete(terminal.terminalId);
+    }
+  } else {
+    setState({ activeTerminal: key });
+  }
+
+  const l = getState().layouts[getState().settings.design];
+  if (!l.panel || l.panelTab !== "terminal") A.togglePanel("terminal");
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  safeFit(rt);
+  rt.term.focus();
+  return key;
+}
+
+export function getSharedTerminalInfo(key: string): { mode: "host" | "remote"; terminalId: string; readOnly: boolean } | null {
+  const local = sharedLocalTerminals.get(key);
+  if (local) return { mode: "host", terminalId: local.terminalId, readOnly: local.readOnly };
+  const remote = remoteTerminals.get(key);
+  if (remote) {
+    const live = useCollabStore.getState().terminals.find((t) => t.terminalId === remote.terminalId) ?? remote;
+    return { mode: "remote", terminalId: remote.terminalId, readOnly: live.readOnly };
+  }
+  return null;
 }
 
 /** Belah terminal: shell baru tampil di kanan terminal aktif; dipanggil lagi = gabung. */

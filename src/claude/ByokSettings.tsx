@@ -80,11 +80,18 @@ export function ByokSettings({ onClose }: { onClose: () => void }) {
 
   const saveProfile = async (activate = false) => {
     if (!cfg || !draft) return;
+    if (!draft.name.trim()) return toast(tl("Nama tidak boleh kosong."), "error");
     if (!/^https?:\/\/\S+$/i.test(draft.baseUrl.trim())) return toast(tl("Base URL harus diawali http:// atau https://."), "error");
     if (!draft.model.trim()) return toast(tl("Nama model tidak boleh kosong."), "error");
-    const updatedProfiles = cfg.profiles.some((p) => p.id === draft.id)
-      ? cfg.profiles.map((p) => (p.id === draft.id ? draft : p))
-      : [...cfg.profiles, draft];
+    const cleanDraft: ByokProfile = {
+      ...draft,
+      name: draft.name.trim(),
+      baseUrl: draft.baseUrl.trim(),
+      model: draft.model.trim(),
+    };
+    const updatedProfiles = cfg.profiles.some((p) => p.id === cleanDraft.id)
+      ? cfg.profiles.map((p) => (p.id === cleanDraft.id ? cleanDraft : p))
+      : [...cfg.profiles, cleanDraft];
     try {
       await byokSaveConfig({
         activeProfileId: activate ? draft.id : cfg.activeProfileId,

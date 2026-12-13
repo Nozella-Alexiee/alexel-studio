@@ -79,6 +79,7 @@ export function startSync() {
           break;
         case "rename": {
           hostNotify("doc/close", { uri: fileUri(e.from) });
+          versions.delete(e.from);
           const d = docs.getDoc(e.to);
           if (d) open(d);
           break;

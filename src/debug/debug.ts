@@ -138,9 +138,15 @@ export function autoConfig(): LaunchConfig | null {
 // ---------------- Sesi ----------------
 
 const clients = new Map<string, DapClient>();
+const sessionCaps = new Map<string, Record<string, unknown>>();
 let rootId: string | null = null;
 let lastConfig: LaunchConfig | null = null;
-let caps: Record<string, unknown> = {};
+let startInFlight = false;
+let sessionSeq = 0;
+let stopSeq = 0;
+let frameSeq = 0;
+
+export const nextDebugSessionId = () => `dbg-${Date.now().toString(36)}-${++sessionSeq}`;
 
 const activeClient = () => clients.get(dbg().active ?? "") ?? clients.get(rootId ?? "") ?? null;
 const normPath = (p: unknown) => (typeof p === "string" ? (isWindows ? p.replace(/\\/g, "/").replace(/^[a-z]:/, (d) => d.toUpperCase()) : p) : null);
@@ -167,6 +173,8 @@ async function ensureAdapter(kind: Kind): Promise<boolean> {
 }
 
 function resetSessionState() {
+  stopSeq++;
+  frameSeq++;
   setDbg({ active: null, threadId: null, frames: [], frameId: null, scopes: [], vars: {}, stopReason: null, stoppedAt: null });
   showDebugLine(null);
 }
@@ -177,46 +185,52 @@ export async function startDebug(config?: LaunchConfig) {
     if (dbg().status === "paused") return continueRun();
     return;
   }
-  let cfg = config ?? (await launchJsonConfigs(true))[0] ?? autoConfig();
-  if (!cfg) return toast(tl("Buka berkas JavaScript, TypeScript, Python, C/C++, atau Go, atau tambahkan .vscode/launch.json."));
-  const kind = kindOf(cfg.type);
-  if (!kind) return toast(tl("Tipe debug \"{type}\" belum didukung.", { type: cfg.type }));
-  if (!(await ensureAdapter(kind))) return;
-  for (const t of Object.values(getState().tabs)) if (t.dirty && t.kind === "text") await docs.saveDocument(t.id, { quiet: true });
-  cfg = substitute(cfg, varsNow());
-  if (typeof cfg.__buildFile === "string") {
+  if (startInFlight) return;
+  startInFlight = true;
+  try {
+    let cfg = config ?? (await launchJsonConfigs(true))[0] ?? autoConfig();
+    if (!cfg) return toast(tl("Buka berkas JavaScript, TypeScript, Python, C/C++, atau Go, atau tambahkan .vscode/launch.json."));
+    const kind = kindOf(cfg.type);
+    if (!kind) return toast(tl("Tipe debug \"{type}\" belum didukung.", { type: cfg.type }));
+    if (!(await ensureAdapter(kind))) return;
+    for (const t of Object.values(getState().tabs)) if (t.dirty && t.kind === "text") await docs.saveDocument(t.id, { quiet: true });
+    cfg = substitute(cfg, varsNow());
+    if (typeof cfg.__buildFile === "string") {
+      try {
+        consoleLine("info", tl("Mengompilasi {file}…", { file: basename(cfg.__buildFile) }));
+        cfg = { ...cfg, program: await api.dapBuild(cfg.__buildFile) };
+      } catch (e) {
+        consoleLine("err", errMsg(e));
+        setLayout({ panel: true, panelTab: "debug" });
+        return;
+      }
+    }
+    lastConfig = config ?? null;
+    setDbg({ status: "starting", name: cfg.name, console: [] });
+    resetSessionState();
+    setLayout({ panel: true, panelTab: "debug", sidebar: true, sideView: "run" });
+    consoleLine("info", tl("Memulai {name}…", { name: cfg.name }));
+    const id = nextDebugSessionId();
     try {
-      consoleLine("info", tl("Mengompilasi {file}…", { file: basename(cfg.__buildFile) }));
-      cfg = { ...cfg, program: await api.dapBuild(cfg.__buildFile) };
+      await api.dapStart(id, kind, getState().root ?? "");
     } catch (e) {
+      setDbg({ status: "idle" });
       consoleLine("err", errMsg(e));
-      setLayout({ panel: true, panelTab: "debug" });
       return;
     }
+    rootId = id;
+    const c = new DapClient(id);
+    clients.set(id, c);
+    await runSession(c, kind, cfg, true);
+  } finally {
+    startInFlight = false;
   }
-  lastConfig = config ?? null;
-  setDbg({ status: "starting", name: cfg.name, console: [] });
-  resetSessionState();
-  setLayout({ panel: true, panelTab: "debug", sidebar: true, sideView: "run" });
-  consoleLine("info", tl("Memulai {name}…", { name: cfg.name }));
-  const id = `dbg-${Date.now().toString(36)}`;
-  try {
-    await api.dapStart(id, kind, getState().root ?? "");
-  } catch (e) {
-    setDbg({ status: "idle" });
-    consoleLine("err", errMsg(e));
-    return;
-  }
-  rootId = id;
-  const c = new DapClient(id);
-  clients.set(id, c);
-  await runSession(c, kind, cfg, true);
 }
 
 async function runSession(c: DapClient, kind: Kind, cfg: LaunchConfig, isRoot: boolean) {
   wire(c, isRoot);
   try {
-    caps = await c.request("initialize", {
+    const caps = await c.request<Record<string, unknown>>("initialize", {
       clientID: "alexel-studio",
       clientName: "Alexel Studio",
       adapterID: ADAPTER_TYPE[kind],
@@ -229,6 +243,7 @@ async function runSession(c: DapClient, kind: Kind, cfg: LaunchConfig, isRoot: b
       supportsStartDebuggingRequest: true,
       locale: "id",
     });
+    sessionCaps.set(c.id, caps ?? {});
     const args = { ...cfg, type: kind === "node" && cfg.type === "node" ? "pwa-node" : cfg.type };
     delete (args as Record<string, unknown>).__buildFile;
     const initialized = c.once("initialized");
@@ -237,13 +252,29 @@ async function runSession(c: DapClient, kind: Kind, cfg: LaunchConfig, isRoot: b
     await Promise.race([initialized, launched.then(() => initialized)]);
     await sendAllBreakpoints(c);
     await c.request("setExceptionBreakpoints", { filters: [] }).catch(() => {});
-    if (caps.supportsConfigurationDoneRequest !== false) await c.request("configurationDone").catch(() => {});
+    if (sessionCaps.get(c.id)?.supportsConfigurationDoneRequest !== false) await c.request("configurationDone").catch(() => {});
     await launched;
     if (dbg().status === "starting") setDbg({ status: "running" });
   } catch (e) {
     // Dihentikan pengguna saat masih memulai: request yang tertunda ditolak, bukan error yang perlu ditampilkan.
     if (!c.stopped) consoleLine("err", errMsg(e));
-    if (isRoot) await stopDebug();
+    if (isRoot) {
+      await stopDebug();
+    } else {
+      cleanupChildSession(c);
+    }
+  }
+}
+
+function cleanupChildSession(c: DapClient) {
+  clients.delete(c.id);
+  sessionCaps.delete(c.id);
+  c.stop();
+  if (dbg().active === c.id) {
+    resetSessionState();
+    if (rootId && clients.has(rootId)) {
+      setDbg({ status: "running", active: rootId });
+    }
   }
 }
 
@@ -256,6 +287,8 @@ function wire(c: DapClient, isRoot: boolean) {
   c.on("stopped", (b) => void onStopped(c, b));
   c.on("continued", () => {
     if (dbg().active === c.id) {
+      stopSeq++;
+      frameSeq++;
       setDbg({ status: "running", frames: [], scopes: [], vars: {}, stoppedAt: null });
       showDebugLine(null);
     }
@@ -269,15 +302,17 @@ function wire(c: DapClient, isRoot: boolean) {
   c.on("exited", (b) => consoleLine("info", tl("Program selesai (kode keluar {code}).", { code: b.exitCode ?? "?" })));
   c.on("terminated", () => {
     if (isRoot) void stopDebug();
-    else {
-      clients.delete(c.id);
-      c.stop();
-    }
+    else cleanupChildSession(c);
   });
   c.onExit = (code, stderr) => {
     clients.delete(c.id);
+    sessionCaps.delete(c.id);
     if (stderr.trim() && code) consoleLine("err", stderr.trim());
     if (isRoot && isDebugging()) void endDebug();
+    else if (!isRoot && dbg().active === c.id) {
+      resetSessionState();
+      if (rootId && clients.has(rootId)) setDbg({ status: "running", active: rootId });
+    }
   };
   c.onReverse = async (command, args) => {
     if (command === "runInTerminal") {
@@ -290,7 +325,7 @@ function wire(c: DapClient, isRoot: boolean) {
       return {};
     }
     if (command === "startDebugging") {
-      const id = `dbg-${Date.now().toString(36)}-${clients.size}`;
+      const id = nextDebugSessionId();
       await api.dapStartChild(c.id, id);
       const child = new DapClient(id);
       clients.set(id, child);
@@ -303,17 +338,21 @@ function wire(c: DapClient, isRoot: boolean) {
 }
 
 async function onStopped(c: DapClient, b: { reason?: string; threadId?: number; description?: string; text?: string }) {
+  const seq = ++stopSeq;
   let threadId = b.threadId ?? null;
   if (threadId == null) {
     const t = await c.request<{ threads?: { id: number }[] }>("threads").catch(() => ({ threads: [] }));
+    if (seq !== stopSeq || c.stopped || !clients.has(c.id)) return;
     threadId = t.threads?.[0]?.id ?? 1;
   }
   setDbg({ status: "paused", active: c.id, threadId, stopReason: b.reason ?? null });
   const st = await c.request<{ stackFrames?: { id: number; name: string; line: number; column: number; source?: { path?: string } }[] }>("stackTrace", { threadId, startFrame: 0, levels: 60 }).catch(() => ({ stackFrames: [] }));
+  if (seq !== stopSeq || dbg().status !== "paused" || dbg().active !== c.id) return;
   const frames: Frame[] = (st.stackFrames ?? []).map((f) => ({ id: f.id, name: f.name, path: normPath(f.source?.path), line: f.line, col: f.column }));
   setDbg({ frames });
   const first = frames.find((f) => f.path) ?? frames[0];
   if (first) await selectFrame(first);
+  if (seq !== stopSeq) return;
   const why: Record<string, string> = { breakpoint: "breakpoint", step: tl("langkah"), exception: "exception", pause: tl("dijeda"), entry: tl("awal program") };
   consoleLine("info", `${tl("Berhenti ({why})", { why: why[b.reason ?? ""] ?? b.reason ?? "?" })}${b.text ? `: ${b.text}` : ""}${first?.path ? ` ${tl("di {loc}", { loc: `${basename(first.path)}:${first.line}` })}` : ""}`);
   void refreshWatch();
@@ -322,21 +361,31 @@ async function onStopped(c: DapClient, b: { reason?: string; threadId?: number; 
 export async function selectFrame(f: Frame) {
   const c = activeClient();
   if (!c) return;
+  const seq = ++frameSeq;
+  const activeStop = stopSeq;
   setDbg({ frameId: f.id, stoppedAt: f.path ? { path: f.path, line: f.line } : null });
   if (f.path) {
     await A.openFile(f.path, { line: f.line, col: f.col });
+    if (seq !== frameSeq || activeStop !== stopSeq || dbg().status !== "paused") return;
     showDebugLine(f.path, f.line);
   }
   const sc = await c.request<{ scopes?: { name: string; variablesReference: number; expensive?: boolean }[] }>("scopes", { frameId: f.id }).catch(() => ({ scopes: [] }));
+  if (seq !== frameSeq || activeStop !== stopSeq || dbg().status !== "paused") return;
   const scopes = (sc.scopes ?? []).map((s) => ({ name: s.name, ref: s.variablesReference, expensive: !!s.expensive }));
   setDbg({ scopes, vars: {} });
-  for (const s of scopes.filter((x) => !x.expensive).slice(0, 2)) await loadVars(s.ref);
+  for (const s of scopes.filter((x) => !x.expensive).slice(0, 2)) {
+    if (seq !== frameSeq || activeStop !== stopSeq) return;
+    await loadVars(s.ref, seq);
+  }
 }
 
-export async function loadVars(ref: number) {
+export async function loadVars(ref: number, expectedFrameSeq?: number) {
   const c = activeClient();
   if (!c || !ref) return;
+  const seq = expectedFrameSeq ?? frameSeq;
+  const activeStop = stopSeq;
   const r = await c.request<{ variables?: { name: string; value: string; type?: string; variablesReference: number }[] }>("variables", { variablesReference: ref }).catch(() => ({ variables: [] }));
+  if (seq !== frameSeq || activeStop !== stopSeq || dbg().status !== "paused") return;
   setDbg((s) => ({ vars: { ...s.vars, [ref]: (r.variables ?? []).slice(0, 500).map((v) => ({ name: v.name, value: v.value, type: v.type, ref: v.variablesReference })) } }));
 }
 
@@ -346,6 +395,8 @@ async function step(command: "continue" | "next" | "stepIn" | "stepOut") {
   const c = activeClient();
   const threadId = dbg().threadId;
   if (!c || dbg().status !== "paused" || threadId == null) return;
+  stopSeq++;
+  frameSeq++;
   setDbg({ status: "running", frames: [], scopes: [], vars: {}, stoppedAt: null });
   showDebugLine(null);
   await c.request(command, { threadId }).catch((e) => consoleLine("err", errMsg(e)));
@@ -366,6 +417,7 @@ export async function pauseRun() {
 async function endDebug() {
   for (const c of clients.values()) c.stop();
   clients.clear();
+  sessionCaps.clear();
   rootId = null;
   resetSessionState();
   setDbg({ status: "idle" });
@@ -384,6 +436,13 @@ export async function restartDebug() {
   const cfg = lastConfig;
   await stopDebug();
   await startDebug(cfg ?? undefined);
+}
+
+/** Forward a custom DAP request from an extension (`vscode.debug.activeDebugSession.customRequest`). */
+export async function debugCustomRequest(command: string, args?: unknown): Promise<unknown> {
+  const c = activeClient();
+  if (!c) throw new Error("Tidak ada sesi debug aktif.");
+  return c.request(command, args as Record<string, unknown> | undefined);
 }
 
 // ---------------- Breakpoint ----------------

@@ -294,10 +294,13 @@ export function ghostCompleteExtension(options: GhostCompleteOptions): Extension
       private abort: AbortController | null = null;
       private inFlightId: string | null = null;
       private lastActive = false;
+      private destroyed = false;
+      private cacheSeq = 0;
 
       constructor(private readonly view: EditorView) {}
 
       private cancelInFlight() {
+        this.cacheSeq++;
         if (this.timer) {
           clearTimeout(this.timer);
           this.timer = null;
@@ -344,17 +347,25 @@ export function ghostCompleteExtension(options: GhostCompleteOptions): Extension
         const suffix = doc.sliceString(pos, Math.min(doc.length, pos + SUFFIX_WINDOW));
         if (!prefix.trim()) return;
 
+        const expectedDoc = doc;
         const cacheKey = makeGhostCacheKey(ctx.filePath, prefix, suffix);
         const cached = cache.get(cacheKey);
         if (cached) {
-          this.view.dispatch({ effects: setGhostEffect.of({ pos, text: cached }) });
+          const seq = ++this.cacheSeq;
+          queueMicrotask(() => {
+            if (this.destroyed || this.cacheSeq !== seq) return;
+            if (!options.isEnabled()) return;
+            const now = this.view.state;
+            if (now.doc !== expectedDoc || now.selection.main.head !== pos || !now.selection.main.empty) return;
+            if (completionStatus(now) === "active") return;
+            this.view.dispatch({ effects: setGhostEffect.of({ pos, text: cached }) });
+          });
           return;
         }
 
-        const expectedDoc = doc;
         this.timer = setTimeout(() => {
           this.timer = null;
-          if (!options.isEnabled()) return;
+          if (this.destroyed || !options.isEnabled()) return;
           const cur = this.view.state;
           if (cur.doc !== expectedDoc || cur.selection.main.head !== pos || !cur.selection.main.empty) return;
           if (completionStatus(cur) === "active") return;
@@ -382,7 +393,7 @@ export function ghostCompleteExtension(options: GhostCompleteOptions): Extension
                 this.inFlightId = null;
                 this.abort = null;
               }
-              if (ctrl.signal.aborted || !text) return;
+              if (this.destroyed || ctrl.signal.aborted || !text) return;
               const now = this.view.state;
               if (now.doc !== expectedDoc || now.selection.main.head !== pos || !now.selection.main.empty) return;
               if (!options.isEnabled() || completionStatus(now) === "active") return;
@@ -399,6 +410,7 @@ export function ghostCompleteExtension(options: GhostCompleteOptions): Extension
       }
 
       destroy() {
+        this.destroyed = true;
         this.cancelInFlight();
         if (this.lastActive) {
           this.lastActive = false;

@@ -70,7 +70,7 @@ export default function ControlShell() {
   const hasTests = useTests((s) => s.controllers.length > 0) || Boolean(root);
   const rail: [string, ReactNode, string, () => void, boolean, number?][] = [
     ["files", <Files size={19} />, `Explorer (${prettyKeys("Mod+Shift+E")})`, () => A.toggleSidebar("files"), l.sidebar && l.sideView === "files"],
-    ["search", <Search size={19} />, `Cari (${prettyKeys("Mod+Shift+F")})`, () => A.toggleSidebar("search"), l.sidebar && l.sideView === "search"],
+    ["search", <Search size={19} />, `${tl("Cari")} (${prettyKeys("Mod+Shift+F")})`, () => A.toggleSidebar("search"), l.sidebar && l.sideView === "search"],
     ["git", <GitBranch size={19} />, `Source control (${prettyKeys("Ctrl+Shift+G")})`, () => A.toggleRight("git"), l.right && l.rightView === "git", git?.files.length || undefined],
     ["run", <Bug size={19} />, `Run & Debug (${prettyKeys("Mod+Shift+D")})`, () => A.toggleSidebar("run"), l.sidebar && l.sideView === "run"],
     ["todo", <ListTodo size={19} />, "TODO", () => A.toggleSidebar("todo"), l.sidebar && l.sideView === "todo"],
@@ -78,11 +78,11 @@ export default function ControlShell() {
     ["api", <Send size={18} />, tl("API (klien HTTP)"), () => A.toggleSidebar("api"), l.sidebar && l.sideView === "api"],
     ["docker", <Boxes size={19} />, "Docker", () => A.toggleSidebar("docker"), l.sidebar && l.sideView === "docker"],
     ["remote", <Server size={18} />, "Remote SSH", () => A.toggleSidebar("remote"), l.sidebar && l.sideView === "remote"],
-    ["ext", <Puzzle size={19} />, "Ekstensi", () => A.toggleSidebar("ext"), l.sidebar && l.sideView === "ext"],
+    ["ext", <Puzzle size={19} />, tl("Ekstensi"), () => A.toggleSidebar("ext"), l.sidebar && l.sideView === "ext"],
     ...(hasTests ? ([["tests", <FlaskConical size={19} />, "Tests", () => A.toggleSidebar("tests"), l.sidebar && l.sideView === "tests"]] as typeof rail) : []),
     ...sideContainers.map((c) => [`ext:${c.id}`, <ContainerIcon c={c} size={19} />, c.title, () => A.toggleSidebar(`ext:${c.id}`), l.sidebar && l.sideView === `ext:${c.id}`] as (typeof rail)[number]),
     ...(hasVisibleRightViews ? ([["exviews", <Layers size={19} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof rail) : []),
-    ["ports", <Network size={19} />, "Port & proses", () => A.togglePanel("ports"), l.panel && l.panelTab === "ports"],
+    ["ports", <Network size={19} />, tl("Port & proses"), () => A.togglePanel("ports"), l.panel && l.panelTab === "ports"],
     ["claude", <ActiveAgentIcon size={21} />, `${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`, () => A.toggleRight("claude"), l.right && l.rightView === "claude"],
   ];
 

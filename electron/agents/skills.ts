@@ -94,6 +94,20 @@ function safeReadMarkdown(allowedBase: string, filePath: string): string | null 
   }
 }
 
+function hasSymlinkComponent(rootDir: string, targetPath: string): boolean {
+  const absRoot = path.resolve(rootDir);
+  const absTarget = path.resolve(targetPath);
+  const rel = path.relative(absRoot, absTarget);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  let cur = absRoot;
+  for (const seg of rel.split(path.sep).filter(Boolean)) {
+    cur = path.join(cur, seg);
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) return true;
+  }
+  return false;
+}
+
 function scanScope(baseDir: string, scope: SkillScope): CustomSkillEntry[] {
   const out: CustomSkillEntry[] = [];
   const skillsDir = path.join(baseDir, "skills");
@@ -105,20 +119,48 @@ function scanScope(baseDir: string, scope: SkillScope): CustomSkillEntry[] {
         if (!isRealPathWithin(skillsDir, skillDir)) continue;
         const mdPath = path.join(skillDir, "SKILL.md");
         const content = safeReadMarkdown(skillDir, mdPath);
-        if (content == null) continue;
-        const parsed = parseSkillFrontmatter(content);
-        const slug = entry.name.toLowerCase();
-        out.push({
-          id: `${scope}:skill:${slug}`,
-          name: (parsed.name || slug).trim(),
-          kind: "skill",
-          scope,
-          description: parsed.description || "Custom skill",
-          argumentHint: parsed.argumentHint,
-          body: parsed.body,
-          filePath: mdPath,
-          trusted: true,
-        });
+        if (content != null) {
+          const parsed = parseSkillFrontmatter(content);
+          const slug = entry.name.toLowerCase();
+          out.push({
+            id: `${scope}:skill:${slug}`,
+            name: (parsed.name || slug).trim(),
+            kind: "skill",
+            scope,
+            description: parsed.description || "Custom skill",
+            argumentHint: parsed.argumentHint,
+            body: parsed.body,
+            filePath: mdPath,
+            trusted: true,
+          });
+        }
+        // Support nested skill pack layout: skills/<pack>/<skill>/SKILL.md
+        try {
+          for (const sub of fs.readdirSync(skillDir, { withFileTypes: true })) {
+            if (sub.isSymbolicLink() || !sub.isDirectory()) continue;
+            const nestedDir = path.join(skillDir, sub.name);
+            if (!isRealPathWithin(skillDir, nestedDir)) continue;
+            const nestedMd = path.join(nestedDir, "SKILL.md");
+            const nestedContent = safeReadMarkdown(nestedDir, nestedMd);
+            if (nestedContent == null) continue;
+            const parsed = parseSkillFrontmatter(nestedContent);
+            const packSlug = entry.name.toLowerCase();
+            const skillSlug = sub.name.toLowerCase();
+            out.push({
+              id: `${scope}:skill:${packSlug}/${skillSlug}`,
+              name: (parsed.name || skillSlug).trim(),
+              kind: "skill",
+              scope,
+              description: parsed.description || "Custom skill",
+              argumentHint: parsed.argumentHint,
+              body: parsed.body,
+              filePath: nestedMd,
+              trusted: true,
+            });
+          }
+        } catch {
+          /* abaikan sub-folder yang tidak bisa dibaca */
+        }
       }
     } catch {
       /* abaikan folder yang tidak bisa dibaca */
@@ -173,12 +215,20 @@ export function saveCustomSkillOrCommand(ctx: Ctx, root: string | null | undefin
       throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk menyimpan skill/command proyek.");
     }
   }
+  const scopeRoot = input.scope === "global" ? ctx.userData : root!;
   const baseDir = input.scope === "global" ? ctx.userData : path.join(root!, ".alexel");
   const subDir = input.kind === "skill" ? path.join(baseDir, "skills", slug) : path.join(baseDir, "commands");
-  fs.mkdirSync(subDir, { recursive: true });
   const target = input.kind === "skill" ? path.join(subDir, "SKILL.md") : path.join(subDir, `${slug}.md`);
-  if (!isRealPathWithin(baseDir, subDir)) {
+  if (!isRealPathWithin(scopeRoot, subDir, true) || hasSymlinkComponent(scopeRoot, target)) {
     throw new Error("Path target berada di luar direktori yang diizinkan.");
+  }
+  fs.mkdirSync(subDir, { recursive: true });
+  if (!isRealPathWithin(baseDir, subDir, true) || !isRealPathWithin(baseDir, target)) {
+    throw new Error("Path target berada di luar direktori yang diizinkan.");
+  }
+  const existingTarget = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (existingTarget?.isSymbolicLink()) {
+    throw new Error("Path target tidak boleh berupa symlink.");
   }
   const headerLines = [`---`, `name: ${slug}`];
   if (input.description?.trim()) headerLines.push(`description: ${input.description.trim().replace(/\r?\n/g, " ")}`);
@@ -200,23 +250,26 @@ export function saveCustomSkillOrCommand(ctx: Ctx, root: string | null | undefin
 }
 
 export function deleteCustomSkillOrCommand(ctx: Ctx, root: string | null | undefined, id: string): boolean {
-  const m = /^(global|project):(skill|command):([a-z0-9_-]+)$/i.exec(id.trim());
+  const m = /^(global|project):(skill|command):([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)$/i.exec(id.trim());
   if (!m) throw new Error("ID skill/command tidak valid.");
   const scope = m[1].toLowerCase() as SkillScope;
   const kind = m[2].toLowerCase() as SkillKind;
   const slug = m[3];
+  if (kind === "command" && slug.includes("/")) throw new Error("ID skill/command tidak valid.");
   if (scope === "project" && (!root || !isTrustedWorkspace(ctx, root))) {
     throw new Error("Workspace belum dipercaya.");
   }
   const baseDir = scope === "global" ? ctx.userData : path.join(root!, ".alexel");
   if (kind === "skill") {
-    const dir = path.join(baseDir, "skills", slug);
-    if (!fs.existsSync(dir) || !isRealPathWithin(baseDir, dir)) return false;
+    const dir = path.join(baseDir, "skills", ...slug.split("/"));
+    const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !isRealPathWithin(path.join(baseDir, "skills"), dir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     return true;
   }
   const file = path.join(baseDir, "commands", `${slug}.md`);
-  if (!fs.existsSync(file) || !isRealPathWithin(baseDir, file)) return false;
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !isRealPathWithin(path.join(baseDir, "commands"), file)) return false;
   fs.unlinkSync(file);
   return true;
 }

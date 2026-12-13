@@ -30,7 +30,7 @@ export interface EncryptedSyncEnvelope {
   ciphertext: string;
 }
 
-const SENSITIVE_KEY_RE = /^(?:apiKey|token|password|secret|auth|credentials|byokKeys|mcpEnvSecrets|privateKey)$/i;
+const SENSITIVE_KEY_RE = /^(?:apiKey|api[_-]?key|x-api-key|x-goog-api-key|token|password|secret|auth|authorization|proxy-authorization|credentials|byokKeys|mcpEnvSecrets|privateKey)$/i;
 const GIST_ID_RE = /^[a-f0-9]{8,64}$/i;
 
 /** Hapus seluruh field rahasia dari objek konfigurasi secara rekursif sebelum sinkronisasi. */
@@ -128,25 +128,49 @@ export function buildSyncBundle(ctx: Ctx): SyncBundle {
   };
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+function isSymlinkTarget(p: string): boolean {
+  const st = fs.lstatSync(p, { throwIfNoEntry: false });
+  return !!st?.isSymbolicLink();
+}
+
 export function applySyncBundle(ctx: Ctx, bundle: SyncBundle): { settingsApplied: boolean; skillsRestored: number; commandsRestored: number } {
-  if (!bundle || bundle.version !== 1 || typeof bundle.settings !== "object") {
+  if (!isPlainObject(bundle) || bundle.version !== 1 || !isPlainObject(bundle.settings)) {
     throw new Error("Format bundle sync tidak valid.");
   }
+  if (bundle.profiles !== null && bundle.profiles !== undefined && !isPlainObject(bundle.profiles)) {
+    throw new Error("Format profiles sync tidak valid.");
+  }
   fs.mkdirSync(ctx.userData, { recursive: true });
+  const settingsPath = path.join(ctx.userData, "settings.json");
+  if (isSymlinkTarget(settingsPath) || !isRealPathWithin(ctx.userData, settingsPath)) {
+    throw new Error("Target settings.json tidak valid.");
+  }
   const safeSettings = redactSyncData(bundle.settings);
-  fs.writeFileSync(path.join(ctx.userData, "settings.json"), JSON.stringify(safeSettings, null, 2) + "\n", "utf8");
+  fs.writeFileSync(settingsPath, JSON.stringify(safeSettings, null, 2) + "\n", "utf8");
   if (bundle.profiles) {
-    fs.writeFileSync(path.join(ctx.userData, "profiles.json"), JSON.stringify(redactSyncData(bundle.profiles), null, 2) + "\n", "utf8");
+    const profilesPath = path.join(ctx.userData, "profiles.json");
+    if (isSymlinkTarget(profilesPath) || !isRealPathWithin(ctx.userData, profilesPath)) {
+      throw new Error("Target profiles.json tidak valid.");
+    }
+    fs.writeFileSync(profilesPath, JSON.stringify(redactSyncData(bundle.profiles), null, 2) + "\n", "utf8");
   }
 
   let skillsRestored = 0;
   const skillsBase = path.join(ctx.userData, "skills");
-  for (const s of bundle.skills ?? []) {
+  const skillsList = Array.isArray(bundle.skills) ? bundle.skills : [];
+  for (const s of skillsList) {
+    if (!isPlainObject(s) || typeof s.rel !== "string" || typeof s.content !== "string") continue;
     const cleanRel = path.posix.normalize(s.rel).replace(/^\/+/, "");
-    if (!cleanRel || cleanRel.includes("..")) continue;
+    if (!cleanRel || cleanRel === "." || cleanRel.includes("..") || cleanRel.includes("\0")) continue;
     const target = path.join(skillsBase, ...cleanRel.split("/"));
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (isRealPathWithin(ctx.userData, path.dirname(target))) {
+    const targetDir = path.dirname(target);
+    if (!isRealPathWithin(ctx.userData, targetDir, true) || isSymlinkTarget(skillsBase)) continue;
+    fs.mkdirSync(targetDir, { recursive: true });
+    if (isRealPathWithin(skillsBase, targetDir, true) && !isSymlinkTarget(target) && isRealPathWithin(skillsBase, target)) {
       fs.writeFileSync(target, s.content, "utf8");
       skillsRestored++;
     }
@@ -154,12 +178,16 @@ export function applySyncBundle(ctx: Ctx, bundle: SyncBundle): { settingsApplied
 
   let commandsRestored = 0;
   const cmdsBase = path.join(ctx.userData, "commands");
-  for (const c of bundle.commands ?? []) {
+  const cmdsList = Array.isArray(bundle.commands) ? bundle.commands : [];
+  for (const c of cmdsList) {
+    if (!isPlainObject(c) || typeof c.rel !== "string" || typeof c.content !== "string") continue;
     const cleanRel = path.posix.normalize(c.rel).replace(/^\/+/, "");
-    if (!cleanRel || cleanRel.includes("..") || !cleanRel.endsWith(".md")) continue;
-    const target = path.join(cmdsBase, cleanRel);
-    fs.mkdirSync(cmdsBase, { recursive: true });
-    if (isRealPathWithin(ctx.userData, cmdsBase)) {
+    if (!cleanRel || cleanRel === "." || cleanRel.includes("..") || cleanRel.includes("\0") || !cleanRel.endsWith(".md")) continue;
+    const target = path.join(cmdsBase, ...cleanRel.split("/"));
+    const targetDir = path.dirname(target);
+    if (!isRealPathWithin(ctx.userData, targetDir, true) || isSymlinkTarget(cmdsBase)) continue;
+    fs.mkdirSync(targetDir, { recursive: true });
+    if (isRealPathWithin(cmdsBase, targetDir, true) && !isSymlinkTarget(target) && isRealPathWithin(cmdsBase, target)) {
       fs.writeFileSync(target, c.content, "utf8");
       commandsRestored++;
     }
@@ -221,6 +249,7 @@ export async function syncPushGist(ctx: Ctx, opts?: { gistId?: string; passphras
 
   const ghBin = findExecutable("gh");
   if (!ghBin) throw new Error("Masuk ke akun GitHub atau pasang gh CLI untuk memakai Gist Sync.");
+  fs.mkdirSync(ctx.userData, { recursive: true });
   const tmp = path.join(ctx.userData, GIST_FILENAME);
   fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
   try {
@@ -268,6 +297,15 @@ function validateSyncGitUrl(url: string): string {
   return u;
 }
 
+async function ensureSyncOrigin(syncDir: string, repoUrl: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const cur = await runCapture("git", ["remote", "get-url", "origin"], { cwd: syncDir, env, timeoutMs: 10_000 }).catch(() => null);
+  if (cur?.success && cur.stdout.trim() === repoUrl) return;
+  const updated = await runCapture("git", ["remote", "set-url", "origin", repoUrl], { cwd: syncDir, env, timeoutMs: 10_000 });
+  if (updated.success) return;
+  const added = await runCapture("git", ["remote", "add", "origin", repoUrl], { cwd: syncDir, env, timeoutMs: 10_000 });
+  if (!added.success) throw new Error(updated.stderr.trim() || added.stderr.trim() || "Gagal memperbarui remote origin sync.");
+}
+
 export async function syncPushGit(ctx: Ctx, repoUrlRaw: string, passphrase?: string): Promise<{ ok: boolean }> {
   const repoUrl = validateSyncGitUrl(repoUrlRaw);
   const syncDir = path.join(ctx.userData, "sync-repo");
@@ -277,6 +315,7 @@ export async function syncPushGit(ctx: Ctx, repoUrlRaw: string, passphrase?: str
     const cl = await runCapture("git", ["clone", "--", repoUrl, syncDir], { env, timeoutMs: 30_000 });
     if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
   } else {
+    await ensureSyncOrigin(syncDir, repoUrl, env);
     await runCapture("git", ["pull", "--ff-only"], { cwd: syncDir, env, timeoutMs: 30_000 }).catch(() => null);
   }
   fs.writeFileSync(path.join(syncDir, GIST_FILENAME), syncExportBundle(ctx, passphrase), { encoding: "utf8", mode: 0o600 });
@@ -296,6 +335,7 @@ export async function syncPullGit(ctx: Ctx, repoUrlRaw: string, passphrase?: str
     const cl = await runCapture("git", ["clone", "--", repoUrl, syncDir], { env, timeoutMs: 30_000 });
     if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
   } else {
+    await ensureSyncOrigin(syncDir, repoUrl, env);
     const pull = await runCapture("git", ["pull", "--ff-only"], { cwd: syncDir, env, timeoutMs: 30_000 });
     if (!pull.success) throw new Error(pull.stderr.trim() || "Gagal pull repo sync.");
   }

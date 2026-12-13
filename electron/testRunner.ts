@@ -92,30 +92,95 @@ export function detectTestFrameworks(root: string): DetectedTestFramework[] {
   return out;
 }
 
+interface VitestOrJestReport {
+  numPassedTests?: number;
+  numFailedTests?: number;
+  numPendingTests?: number;
+  numTotalTests?: number;
+  numTotalTestSuites?: number;
+  startTime?: number;
+  testResults?: {
+    name?: string;
+    status?: string;
+    message?: string;
+    assertionResults?: {
+      fullName?: string;
+      title?: string;
+      status?: string;
+      duration?: number;
+      failureMessages?: string[];
+      location?: { line?: number };
+    }[];
+  }[];
+}
+
+function isVitestOrJestReport(v: unknown): v is VitestOrJestReport {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return Array.isArray(o.testResults) || typeof o.numPassedTests === "number" || typeof o.numTotalTests === "number" || typeof o.numTotalTestSuites === "number";
+}
+
+function extractVitestOrJestJson(jsonText: string): VitestOrJestReport | null {
+  const trimmed = jsonText.trim();
+  if (!trimmed) return null;
+  // Fast path: clean JSON output
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isVitestOrJestReport(parsed)) return parsed;
+    } catch {
+      /* fall through to line/brace scan */
+    }
+  }
+  // Line scan from bottom: reporters normally emit a single JSON line at the end of stdout
+  const lines = jsonText.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i].trim();
+    if (!l.startsWith("{") || !l.endsWith("}")) continue;
+    try {
+      const parsed = JSON.parse(l);
+      if (isVitestOrJestReport(parsed)) return parsed;
+    } catch {
+      /* keep scanning */
+    }
+  }
+  // Fallback for multi-line JSON surrounded by stray stdout braces: try candidate `{` starts paired with `}` ends
+  const starts: number[] = [];
+  for (let i = 0; i < jsonText.length; i++) {
+    if (jsonText[i] === "{" && (i === 0 || jsonText[i - 1] === "\n" || jsonText[i - 1] === "\r")) {
+      starts.push(i);
+    }
+  }
+  if (!starts.length) {
+    for (let i = jsonText.indexOf("{"); i >= 0 && starts.length < 32; i = jsonText.indexOf("{", i + 1)) {
+      starts.push(i);
+    }
+  }
+  const ends: number[] = [];
+  for (let i = jsonText.lastIndexOf("}"); i >= 0 && ends.length < 16; i = jsonText.lastIndexOf("}", i - 1)) {
+    ends.push(i);
+  }
+  let attempts = 0;
+  for (let si = starts.length - 1; si >= 0; si--) {
+    const s = starts[si];
+    for (const e of ends) {
+      if (e <= s) break;
+      if (++attempts > 64) return null;
+      try {
+        const parsed = JSON.parse(jsonText.slice(s, e + 1));
+        if (isVitestOrJestReport(parsed)) return parsed;
+      } catch {
+        /* continue */
+      }
+    }
+  }
+  return null;
+}
+
 export function parseVitestOrJestJson(framework: "vitest" | "jest", jsonText: string, rawOutput: string): TestRunResult | null {
   try {
-    const start = jsonText.indexOf("{");
-    const end = jsonText.lastIndexOf("}");
-    if (start < 0 || end <= start) return null;
-    const data = JSON.parse(jsonText.slice(start, end + 1)) as {
-      numPassedTests?: number;
-      numFailedTests?: number;
-      numPendingTests?: number;
-      startTime?: number;
-      testResults?: {
-        name?: string;
-        status?: string;
-        message?: string;
-        assertionResults?: {
-          fullName?: string;
-          title?: string;
-          status?: string;
-          duration?: number;
-          failureMessages?: string[];
-          location?: { line?: number };
-        }[];
-      }[];
-    };
+    const data = extractVitestOrJestJson(jsonText);
+    if (!data) return null;
     const cases: TestCaseResult[] = [];
     for (const suite of data.testResults ?? []) {
       const file = suite.name;
@@ -250,12 +315,52 @@ export function parseCargoTestOutput(raw: string): TestRunResult {
   };
 }
 
+function resolveLocalNodeBin(root: string, pkgName: string, binName: string): string | null {
+  let cur = path.resolve(root);
+  for (let depth = 0; depth < 6; depth++) {
+    const pkgDir = path.join(cur, "node_modules", pkgName);
+    const pkgPath = path.join(pkgDir, "package.json");
+    try {
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { bin?: string | Record<string, string> };
+        const rel = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.[binName];
+        if (typeof rel === "string" && rel) {
+          const abs = path.resolve(pkgDir, rel);
+          if (fs.existsSync(abs)) return abs;
+        }
+      }
+    } catch {
+      /* lanjut ke induk */
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+function buildNodeRunnerCommand(root: string, pkgName: string, binName: string, frameworkArgs: string[]): { cmd: string; args: string[] } {
+  const nodeBin = findExecutable("node");
+  if (nodeBin) {
+    const localBin = resolveLocalNodeBin(root, pkgName, binName);
+    if (localBin) return { cmd: nodeBin, args: [localBin, ...frameworkArgs] };
+    if (process.platform === "win32") {
+      const npxPath = findExecutable("npx");
+      if (npxPath) {
+        const npxCli = path.join(path.dirname(npxPath), "node_modules", "npm", "bin", "npx-cli.js");
+        if (fs.existsSync(npxCli)) return { cmd: nodeBin, args: [npxCli, binName, ...frameworkArgs] };
+      }
+    }
+  }
+  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+  return { cmd: npx, args: [binName, ...frameworkArgs] };
+}
+
 function buildCommand(
   root: string,
   framework: TestFramework,
   opts?: { filePath?: string; testName?: string }
 ): { cmd: string; args: string[] } {
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
   const relFile = opts?.filePath ? path.relative(root, path.resolve(root, opts.filePath)) : undefined;
   if (relFile && (relFile.startsWith("..") || path.isAbsolute(relFile))) {
     throw new Error("Path berkas test harus berada di dalam workspace.");
@@ -264,21 +369,21 @@ function buildCommand(
   if (testName && /[\r\n\0]/.test(testName)) throw new Error("Nama test tidak valid.");
 
   if (framework === "vitest") {
-    const args = ["vitest", "run", "--reporter=json"];
-    if (relFile) args.push(relFile);
+    const args = ["run", "--reporter=json"];
     if (testName) args.push("-t", testName);
-    return { cmd: npx, args };
+    if (relFile) args.push("--", relFile);
+    return buildNodeRunnerCommand(root, "vitest", "vitest", args);
   }
   if (framework === "jest") {
-    const args = ["jest", "--json"];
-    if (relFile) args.push(relFile);
+    const args = ["--json"];
     if (testName) args.push("-t", testName);
-    return { cmd: npx, args };
+    if (relFile) args.push("--", relFile);
+    return buildNodeRunnerCommand(root, "jest", "jest", args);
   }
   if (framework === "pytest") {
     const args = ["-m", "pytest", "-v"];
-    if (relFile) args.push(relFile);
     if (testName) args.push("-k", testName);
+    if (relFile) args.push("--", relFile);
     if (process.platform === "win32") {
       const py = findExecutable("python");
       if (py && !/\\WindowsApps\\python\.exe$/i.test(py)) return { cmd: py, args };
@@ -289,12 +394,13 @@ function buildCommand(
     return { cmd: findExecutable("python3") ?? "python3", args };
   }
   if (framework === "go") {
-    const args = ["test", "-json", "./..."];
+    const args = ["test", "-json"];
     if (testName) args.push("-run", testName);
+    args.push("./...");
     return { cmd: "go", args };
   }
   const args = ["test"];
-  if (testName) args.push(testName);
+  if (testName) args.push("--", testName);
   return { cmd: "cargo", args };
 }
 
@@ -339,11 +445,11 @@ export async function runBuiltInTests(
       stderr += String(d);
     });
     child.on("error", (err) => {
-      activeRuns.delete(root);
+      if (activeRuns.get(root) === child) activeRuns.delete(root);
       reject(err);
     });
     child.on("close", (_code, signal) => {
-      activeRuns.delete(root);
+      if (activeRuns.get(root) === child) activeRuns.delete(root);
       if (signal === "SIGTERM" || signal === "SIGKILL" || cancelledRuns.has(child)) cancelled = true;
       const rawOutput = `${stdout}\n${stderr}`.trim();
       let result: TestRunResult;

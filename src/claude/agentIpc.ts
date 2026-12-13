@@ -217,7 +217,8 @@ export async function byokTestConnection(cfg?: Record<string, unknown>): Promise
 }
 
 export async function byokCompact(key: string, cwd?: string | null): Promise<{ ok: boolean; summary?: string; error?: string }> {
-  return await invokeOrCall<{ ok: boolean; summary?: string; error?: string }>("byokCompact", "byok_compact", { key, ...(cwd ? { cwd } : {}) }, [key, cwd]);
+  const opts = { key, ...(cwd ? { cwd } : {}) };
+  return await invokeOrCall<{ ok: boolean; summary?: string; error?: string }>("byokCompact", "byok_compact", opts, [opts]);
 }
 
 // ---------------- MCP Server Manager ----------------

@@ -22,7 +22,7 @@ export function sanitizeRemoteNode(node: Element, imageBase?: string): void {
         src = "";
       }
     }
-    if (!/^(https:\/\/|data:image\/)/i.test(src)) {
+    if (!/^(https:\/\/|data:image\/(?:png|jpeg|jpg|gif|webp);)/i.test(src)) {
       if (alt) {
         const em = node.ownerDocument.createElement("em");
         em.textContent = alt;

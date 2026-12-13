@@ -2,11 +2,13 @@
 // Supports Incoming Calls (callers) and Outgoing Calls (callees) with lazy recursive expansion.
 
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronRight, RefreshCw, Search } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { tl } from "../i18n";
 import { api, errMsg, type CallHierarchyItem, type CallHierarchyResult, type WorkspaceSymbolHit } from "../lib/ipc";
 import { setState, toast, useStore } from "../state/store";
+
+const ancestorKey = (filePath: string | null | undefined, name: string) => `${filePath ?? ""}:${name}`;
 
 function CallTreeNode({
   item,
@@ -23,10 +25,25 @@ function CallTreeNode({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [children, setChildren] = useState<CallHierarchyItem[] | null>(item.children ?? null);
 
-  const isCycle = ancestors.has(item.name);
+  const selfKey = ancestorKey(item.path, item.name);
+  const isCycle = ancestors.has(selfKey);
   const canExpand = depth < 4 && !isCycle && item.kind !== "unknown";
+
+  const loadChildren = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.codebaseCallHierarchy(root, item.name, item.path, 1);
+      setChildren(direction === "incoming" ? res.incoming : res.outgoing);
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const toggleExpand = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -36,20 +53,12 @@ function CallTreeNode({
       return;
     }
     setExpanded(true);
-    if (children !== null) return;
-    setLoading(true);
-    try {
-      const res = await api.codebaseCallHierarchy(root, item.name, item.path, 1);
-      setChildren(direction === "incoming" ? res.incoming : res.outgoing);
-    } catch {
-      setChildren([]);
-    } finally {
-      setLoading(false);
-    }
+    if (children !== null && !error) return;
+    await loadChildren();
   };
 
   const nextAncestors = new Set(ancestors);
-  nextAncestors.add(item.name);
+  nextAncestors.add(selfKey);
 
   return (
     <li className="ch-node">
@@ -79,6 +88,20 @@ function CallTreeNode({
           {loading ? (
             <li className="ch-empty" style={{ paddingLeft: 20 + depth * 12 }}>
               {tl("Memuat…")}
+            </li>
+          ) : error ? (
+            <li className="ch-empty tone-danger-fg" role="alert" style={{ paddingLeft: 20 + depth * 12 }}>
+              <span>{error}</span>{" "}
+              <button
+                type="button"
+                className="link-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void loadChildren();
+                }}
+              >
+                {tl("Coba lagi")}
+              </button>
             </li>
           ) : children && children.length > 0 ? (
             children.map((c, idx) => (
@@ -111,22 +134,35 @@ export function CallHierarchyView() {
   const [suggestions, setSuggestions] = useState<WorkspaceSymbolHit[]>([]);
   const [loading, setLoading] = useState(false);
   const [reindexing, setReindexing] = useState(false);
+  const aliveRef = useRef(true);
+  const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const loadHierarchy = useCallback(
     async (symbol: string, filePath?: string | null) => {
+      const seq = ++reqSeqRef.current;
       if (!root || !symbol.trim()) {
         setResult(null);
+        setLoading(false);
         return;
       }
       setLoading(true);
       try {
         const res = await api.codebaseCallHierarchy(root, symbol.trim(), filePath ?? null, 1);
+        if (!aliveRef.current || reqSeqRef.current !== seq) return;
         setResult(res);
       } catch (e) {
+        if (!aliveRef.current || reqSeqRef.current !== seq) return;
         toast(errMsg(e), "error");
         setResult(null);
       } finally {
-        setLoading(false);
+        if (aliveRef.current && reqSeqRef.current === seq) setLoading(false);
       }
     },
     [root]
@@ -167,7 +203,6 @@ export function CallHierarchyView() {
     setQuery(sym);
     setSuggestions([]);
     setState({ callHierarchy: { symbol: sym, filePath: filePath ?? null, direction } });
-    void loadHierarchy(sym, filePath);
   };
 
   const reindex = async () => {
@@ -293,16 +328,22 @@ export function CallHierarchyView() {
             </div>
           ) : (
             <ul className="ch-list" role="tree" aria-label="Call Hierarchy">
-              {activeItems.map((it, idx) => (
-                <CallTreeNode
-                  key={`${it.path}:${it.name}:${it.callSiteLine}:${idx}`}
-                  item={it}
-                  root={root}
-                  direction={direction}
-                  depth={0}
-                  ancestors={new Set([result.symbol])}
-                />
-              ))}
+              {(() => {
+                const rootAncestors = new Set<string>();
+                for (const d of result.definitions) rootAncestors.add(ancestorKey(d.path, d.name));
+                if (req?.filePath) rootAncestors.add(ancestorKey(req.filePath, result.symbol));
+                if (rootAncestors.size === 0) rootAncestors.add(ancestorKey("", result.symbol));
+                return activeItems.map((it, idx) => (
+                  <CallTreeNode
+                    key={`${it.path}:${it.name}:${it.callSiteLine}:${idx}`}
+                    item={it}
+                    root={root}
+                    direction={direction}
+                    depth={0}
+                    ancestors={rootAncestors}
+                  />
+                ));
+              })()}
             </ul>
           )}
         </div>

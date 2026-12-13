@@ -179,14 +179,14 @@ export interface Layout {
 }
 
 export const DEFAULT_LAYOUTS: Record<DesignId, Layout> = {
-  studio: { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: true, rightW: 360, rightView: "claude" },
-  "studio-light": { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: true, rightW: 360, rightView: "claude" },
-  aurora: { sidebar: true, sidebarW: 248, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
-  zen: { sidebar: true, sidebarW: 232, sideView: "files", panel: false, panelH: 180, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
-  control: { sidebar: true, sidebarW: 252, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
-  antartika: { sidebar: true, sidebarW: 236, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
-  tuxedo: { sidebar: true, sidebarW: 224, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
-  kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: true, rightW: 340, rightView: "claude" },
+  studio: { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  "studio-light": { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  aurora: { sidebar: true, sidebarW: 248, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  zen: { sidebar: true, sidebarW: 232, sideView: "files", panel: false, panelH: 180, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  control: { sidebar: true, sidebarW: 252, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  antartika: { sidebar: true, sidebarW: 236, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  tuxedo: { sidebar: true, sidebarW: 224, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
+  kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: true, rightW: 368, rightView: "claude" },
 };
 
 export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser" | "arena" | "review";
@@ -349,6 +349,9 @@ interface State {
   ready: boolean;
   settings: Settings;
   layouts: Record<DesignId, Layout>;
+  /** Ephemeral responsive panel override on narrow viewports (<960px); never persisted. */
+  narrowPanel: "side" | "right" | "none" | null;
+  demoRibbonDismissed: boolean;
 
   root: string | null;
   recents: string[];
@@ -486,6 +489,8 @@ export const useStore = create<State>(() => ({
   penguinTip: 0,
   prReview: null,
   callHierarchy: null,
+  narrowPanel: null,
+  demoRibbonDismissed: false,
 }));
 
 export const getState = useStore.getState;

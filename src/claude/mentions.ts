@@ -30,13 +30,16 @@ export const MENTIONS: ContextMention[] = [
 ];
 
 const BUILTIN_IDS = new Set<string>(MENTIONS.map((m) => m.id));
-const MENTION_RE = /(^|\s)@(codebase|memory|test-fail|pr|issue|problems|terminal|git-diff|git-log|open-editors|db|browser)(?=$|[\s.,;:!?)])/g;
+const MENTION_RE = /(^|\s)@(?:(pr|issue)(?:#\d+)?|(codebase|memory|test-fail|problems|terminal|git-diff|git-log|open-editors|db|browser))(?=$|[\s.,;:!?)])/g;
 const PATH_MENTION_RE = /(^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g;
 
 /** Mention konteks bawaan di pesan, urut & tanpa duplikat. */
 export function parseMentions(prompt: string): ContextMention["id"][] {
   const out: ContextMention["id"][] = [];
-  for (const m of prompt.matchAll(MENTION_RE)) if (!out.includes(m[2] as ContextMention["id"])) out.push(m[2] as ContextMention["id"]);
+  for (const m of prompt.matchAll(MENTION_RE)) {
+    const id = (m[2] ?? m[3]) as ContextMention["id"];
+    if (id && !out.includes(id)) out.push(id);
+  }
   return out;
 }
 
@@ -45,7 +48,7 @@ export function parsePathMentions(prompt: string): string[] {
   const out: string[] = [];
   for (const m of prompt.matchAll(PATH_MENTION_RE)) {
     const raw = (m[2] ?? m[3] ?? "").replace(/[.,;:!?)\]]+$/, "");
-    if (!raw || BUILTIN_IDS.has(raw)) continue;
+    if (!raw || BUILTIN_IDS.has(raw) || /^(?:pr|issue)#\d+$/.test(raw)) continue;
     if (!out.includes(raw)) out.push(raw);
   }
   return out;

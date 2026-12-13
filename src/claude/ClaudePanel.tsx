@@ -21,7 +21,7 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as A from "../app/actions";
 import { openAgentInteractive } from "../app/run";
@@ -158,7 +158,7 @@ function Setup({
   const a = agentMeta(agent, byokName, byokBrand);
 
   const acpCommand = useStore((s) => s.settings.acpCommand);
-  const shownAgents = visibleAgents(acpCommand, agent);
+  const shownAgents = useMemo(() => visibleAgents(acpCommand, agent), [acpCommand, agent]);
 
   useEffect(() => {
     const st = getState().agentStatus;
@@ -424,8 +424,8 @@ function AgentPicker({
                   >
                     <AgentIcon agent={a.id} byokBrand={rowBrand} size={22} badge />
                     <span className="ag-picker-info">
-                      <span className="ag-picker-name">{title}</span>
-                      <span className="ag-picker-vendor">{a.vendor}</span>
+                      <span className="ag-picker-name" title={title}>{title}</span>
+                      <span className="ag-picker-vendor" title={a.vendor}>{a.vendor}</span>
                     </span>
                     <span className={`ag-picker-status is-${stateKind}`}>
                       <span className="ag-picker-dot" aria-hidden />
@@ -740,6 +740,21 @@ function ToolsOverflowMenu({
                 <span>{tl("Bandingkan 2–3 agen di worktree paralel")}</span>
               </span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="cz-pop-item"
+              onClick={() => {
+                setOpen(false);
+                void import("../panels/AgentArena").then((m) => m.openOrchestratorView());
+              }}
+            >
+              <GitBranch size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>Orchestrator v2</strong>
+                <span>{tl("Tugas agen latar di worktree + Test-Gate")}</span>
+              </span>
+            </button>
             {showHistory && (
               <button
                 type="button"
@@ -941,7 +956,7 @@ export default function ClaudePanel() {
             <IconButton label={tl("Agent Arena")} onClick={() => A.openAgentArena()}>
               <Swords size={13} />
             </IconButton>
-            {info?.installed && info.loggedIn !== false && (
+            {panelWidth >= 400 && info?.installed && info.loggedIn !== false && (
               <IconButton label={tl("Keluar akun ({name})", { name: meta.short })} onClick={() => void logoutAgent(agent)}>
                 <LogOut size={13} />
               </IconButton>

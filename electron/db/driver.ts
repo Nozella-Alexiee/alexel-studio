@@ -10,6 +10,8 @@ export interface Driver {
   query(text: string, o: { limit: number; timeoutMs: number }): Promise<QueryResult>;
   /** Statement berparameter (dipakai edit sel / tambah / hapus baris). */
   exec(sql: string, params: unknown[]): Promise<{ affected: number }>;
+  /** Jalankan mutasi dalam satu transaksi atomik; rollback otomatis bila error atau melebihi `maxAffected`. */
+  execTx?(sql: string, params: unknown[], opts?: { maxAffected?: number }): Promise<{ affected: number }>;
   /** SELECT berparameter (halaman tabel); hanya driver SQL. */
   browse?(sql: string, params: unknown[]): Promise<QueryResult>;
   cancel(): Promise<void>;
@@ -33,6 +35,23 @@ export function cell(v: unknown): unknown {
     }
   }
   return v;
+}
+
+export const TRUNCATED_BLOB_RE = /^\\x[0-9a-fA-F]*… \(\d+ B\)$/;
+export const HEX_BLOB_RE = /^\\x([0-9a-fA-F]{2})*$/;
+
+export function isTruncatedBlobDisplay(v: unknown): boolean {
+  return typeof v === "string" && TRUNCATED_BLOB_RE.test(v);
+}
+
+export function decodeHexBlobDisplay(v: string): Buffer | null {
+  if (!HEX_BLOB_RE.test(v)) return null;
+  return v.length <= 2 ? Buffer.alloc(0) : Buffer.from(v.slice(2), "hex");
+}
+
+export function isBinaryColumnType(typeName?: string | null): boolean {
+  if (!typeName) return false;
+  return /\b(blob|bytea|binary|varbinary|tinyblob|mediumblob|longblob|raw)\b/i.test(typeName);
 }
 
 export const quoteIdent = (dialect: "postgres" | "mysql" | "sqlite", name: string) =>

@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { toolInput } from "./acp";
+import { launchFor, tokenizeAcpCommand, toolInput } from "./acp";
+import type { Ctx } from "../util";
 import { agyArgs, agyInput } from "./antigravity";
 import { extractTar } from "./install";
 
@@ -32,6 +33,21 @@ describe("agen ACP & Antigravity", () => {
     expect(agyArgs({ cwd: "/x", model: null, effort: null, mode: "strict", resume: null })).not.toContain("--mode");
     expect(agyInput({ TargetFile: "/p/x.txt" })).toEqual({ file_path: "/p/x.txt" });
     expect(agyInput({ CommandLine: "npm test" })).toEqual({ command: "npm test" });
+    expect(agyInput({ TargetFile: "/p/a.ts", OldContent: "old", NewContent: "new" })).toEqual({
+      file_path: "/p/a.ts",
+      old_string: "old",
+      new_string: "new",
+    });
+  });
+  it("memecah perintah ACP kustom menjadi executable + argv tanpa shell:true", () => {
+    expect(tokenizeAcpCommand('my-acp --flag "hello world" \'single arg\'')).toEqual(["my-acp", "--flag", "hello world", "single arg"]);
+    expect(tokenizeAcpCommand('my-acp "unclosed')).toEqual([]);
+    const ctx = { userData: os.tmpdir(), emit: () => {}, trash: async () => {}, reveal: () => {} } as Ctx;
+    const launch = launchFor(ctx, "acp", '/usr/bin/env --arg "a b"');
+    expect(launch).not.toBeNull();
+    expect(launch?.cmd).toBe("/usr/bin/env");
+    expect(launch?.args).toEqual(["--arg", "a b"]);
+    expect("shell" in (launch ?? {})).toBe(false);
   });
   it("ekstrak tar npm: hanya berkas yang dipilih, path aman", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-tar-"));

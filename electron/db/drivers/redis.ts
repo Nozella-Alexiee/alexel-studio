@@ -8,7 +8,7 @@ import { cell, withTimeout } from "../driver";
 import type { DbSchema, DbTable, QueryResult } from "../types";
 
 const READ = new Set("GET MGET STRLEN GETRANGE EXISTS TYPE TTL PTTL KEYS SCAN HGET HGETALL HKEYS HVALS HLEN HMGET HSCAN LRANGE LLEN LINDEX SMEMBERS SCARD SISMEMBER SSCAN ZRANGE ZREVRANGE ZRANGEBYSCORE ZCARD ZSCORE ZSCAN XRANGE XREVRANGE XLEN XINFO INFO DBSIZE PING ECHO TIME OBJECT MEMORY JSON.GET PUBSUB CLIENT CONFIG".split(" "));
-const DANGER_CMD = new Set(["FLUSHALL", "FLUSHDB", "SHUTDOWN", "DEBUG", "MIGRATE", "SWAPDB", "EVAL", "EVALSHA", "FCALL", "RESTORE", "RENAME", "RENAMENX", "SLAVEOF", "REPLICAOF", "SAVE", "BGSAVE", "BGREWRITEAOF"]);
+const DANGER_CMD = new Set(["FLUSHALL", "FLUSHDB", "SHUTDOWN", "DEBUG", "MIGRATE", "SWAPDB", "EVAL", "EVALSHA", "FCALL", "RESTORE", "RENAME", "RENAMENX", "SLAVEOF", "REPLICAOF", "SAVE", "BGSAVE", "BGREWRITEAOF", "MODULE"]);
 
 /** Pecah baris perintah redis-cli (kutip "…" / '…' didukung). */
 export function splitRedis(line: string): string[] {
@@ -28,7 +28,8 @@ export function redisRisk(text: string): string | null {
     const sub = args[1]?.toUpperCase() ?? "";
     if (DANGER_CMD.has(cmd)) return "Perintah ini mengubah atau menghapus seluruh server/database Redis.";
     if (cmd === "CONFIG" && ["SET", "REWRITE", "RESETSTAT"].includes(sub)) return "Perintah CONFIG ini mengubah konfigurasi server Redis.";
-    if (cmd === "CLIENT" && sub === "KILL") return "Perintah CLIENT KILL memutus koneksi server Redis.";
+    if (cmd === "CLIENT" && ["KILL", "PAUSE"].includes(sub)) return `Perintah CLIENT ${sub} memutus atau menunda koneksi server Redis.`;
+    if (cmd === "CLUSTER" && ["RESET", "FAILOVER"].includes(sub)) return `Perintah CLUSTER ${sub} mengubah topologi atau status klaster Redis.`;
     if (cmd === "SCRIPT" && ["FLUSH", "LOAD"].includes(sub)) return "Perintah SCRIPT ini mengubah cache skrip server Redis.";
     if (cmd === "FUNCTION" && ["FLUSH", "LOAD", "DELETE", "RESTORE"].includes(sub)) return "Perintah FUNCTION ini mengubah fungsi server Redis.";
     if (cmd === "ACL" && ["SETUSER", "DELUSER", "LOAD"].includes(sub)) return "Perintah ACL ini mengubah hak akses server Redis.";

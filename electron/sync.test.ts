@@ -54,4 +54,38 @@ describe("encrypted settings & skills sync", () => {
     expect(importedSettings.apiKey).toBeUndefined();
     expect(fs.existsSync(path.join(ctx2.userData, "secrets.json"))).toBe(false);
   });
+
+  it("redacts Authorization/x-api-key headers and rejects invalid payloads or symlink targets", () => {
+    const cleaned = redactSyncData({
+      headers: { Authorization: "Bearer secret", "x-api-key": "k123", Accept: "application/json" },
+    });
+    expect(cleaned).toEqual({ headers: { Accept: "application/json" } });
+
+    const ctx = makeCtx();
+    expect(() => syncImportBundle(ctx, JSON.stringify({ version: 1, settings: [] }))).toThrow(/tidak valid/);
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-sync-out-"));
+    temps.push(outside);
+    const victim = path.join(outside, "victim.md");
+    fs.writeFileSync(victim, "KEEP", "utf8");
+    fs.mkdirSync(path.join(ctx.userData, "skills", "bad"), { recursive: true });
+    fs.symlinkSync(victim, path.join(ctx.userData, "skills", "bad", "SKILL.md"));
+
+    const res = syncImportBundle(
+      ctx,
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        settings: { theme: "dark" },
+        profiles: null,
+        skills: [
+          { rel: "bad/SKILL.md", content: "OVERWRITTEN" },
+          { rel: 123, content: "bad" },
+        ],
+        commands: [],
+      })
+    );
+    expect(res.skillsRestored).toBe(0);
+    expect(fs.readFileSync(victim, "utf8")).toBe("KEEP");
+  });
 });

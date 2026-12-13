@@ -12,13 +12,45 @@ export function EnvBar({ path }: { path: string }) {
   const dirty = useStore((s) => s.tabs[path]?.dirty);
   const [keys, setKeys] = useState<string[]>([]);
   const [st, setSt] = useState<EnvStatus | null>(null);
+  const [rev, setRev] = useState(0);
+
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bump = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setRev((n) => n + 1), 150);
+    };
+    const offText = docs.onDocTextChange((p) => {
+      if (p === path) bump();
+    });
+    const offDoc = docs.onDocEvent((ev) => {
+      if (
+        (ev.type === "open" && ev.doc.path === path) ||
+        ((ev.type === "change" || ev.type === "replace" || ev.type === "save") && ev.path === path)
+      ) {
+        bump();
+      }
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      offText();
+      offDoc();
+    };
+  }, [path]);
+
+  useEffect(() => {
+    let alive = true;
     const k = envKeys(parseEnvLines(docs.currentText(path) ?? ""));
     setKeys(k);
     void envStatus(path, k)
-      .then(setSt)
+      .then((next) => {
+        if (alive) setSt(next);
+      })
       .catch((e) => console.warn("Status .env", path, e));
-  }, [path, dirty]);
+    return () => {
+      alive = false;
+    };
+  }, [path, dirty, rev]);
   return (
     <div className="db-sqlbar">
       <span className="hint">{tl("{n} kunci", { n: keys.length })}</span>
@@ -33,7 +65,10 @@ export function EnvBar({ path }: { path: string }) {
       <span className="spacer" />
       {!st?.example && (
         <button className="btn btn-sm" onClick={() =>
-            void toastOnError(writeExample(path, parseEnvLines(docs.currentText(path) ?? "")), (error) => tl("Gagal membuat .env.example: {error}", { error }))
+            void toastOnError(
+              writeExample(path, parseEnvLines(docs.currentText(path) ?? "")).then(() => setRev((n) => n + 1)),
+              (error) => tl("Gagal membuat .env.example: {error}", { error })
+            )
           }>
           {tl("Buat .env.example")}
         </button>

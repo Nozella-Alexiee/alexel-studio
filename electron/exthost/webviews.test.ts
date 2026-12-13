@@ -205,4 +205,14 @@ describe("CSP font webview", () => {
     expect(out).toContain("script-src 'nonce-x'");
     expect(allowDataFonts(out)).toBe(out);
   });
+
+  it("[BE-B5-012] ignores HTML comments when extracting nonce and locating <head> / CSP <meta>", async () => {
+    const { extractNonce } = await import("./webviews");
+    const html = `<!-- <head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-fake'"></head> -->
+<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-real123';"></head><body><script nonce="real123">ok()</script></body></html>`;
+    expect(extractNonce(html)).toBe("real123");
+    const out = prepareWebviewHtml(5, html);
+    expect(out).toContain('<script nonce="real123">');
+    expect(out.indexOf("acquireVsCodeApi")).toBeGreaterThan(out.indexOf("-->"));
+  });
 });

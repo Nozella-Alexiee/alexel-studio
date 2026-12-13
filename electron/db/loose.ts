@@ -1,12 +1,15 @@
 // Literal objek gaya shell Mongo → JSON (EJSON): kunci tanpa kutip, kutip tunggal, koma di akhir,
 // ObjectId("…"), ISODate("…") / new Date("…"), NumberLong("…"). Tanpa eval.
 
+const SHELL_HELPERS: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^ObjectId\(\s*(["'])([0-9a-fA-F]{24})\1\s*\)/, (m) => `{"$oid":"${m[2]}"}`],
+  [/^(?:ISODate|new\s+Date)\(\s*(["'])([^"']*)\1\s*\)/, (m) => `{"$date":"${m[2]}"}`],
+  [/^NumberLong\(\s*(["']?)(-?\d+)\1\s*\)/, (m) => `{"$numberLong":"${m[2]}"}`],
+  [/^NumberDecimal\(\s*(["'])([^"']*)\1\s*\)/, (m) => `{"$numberDecimal":"${m[2]}"}`],
+];
+
 export function looseToJson(src: string): string {
-  let s = src
-    .replace(/\bObjectId\(\s*(["'])([0-9a-fA-F]{24})\1\s*\)/g, '{"$oid":"$2"}')
-    .replace(/\b(?:ISODate|new\s+Date)\(\s*(["'])([^"']*)\1\s*\)/g, '{"$date":"$2"}')
-    .replace(/\bNumberLong\(\s*(["']?)(-?\d+)\1\s*\)/g, '{"$numberLong":"$2"}')
-    .replace(/\bNumberDecimal\(\s*(["'])([^"']*)\1\s*\)/g, '{"$numberDecimal":"$2"}');
+  const s = src;
   let out = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -27,6 +30,18 @@ export function looseToJson(src: string): string {
       continue;
     }
     if (/[A-Za-z_$]/.test(c)) {
+      const rest = s.slice(i);
+      let matchedHelper = false;
+      for (const [re, format] of SHELL_HELPERS) {
+        const m = re.exec(rest);
+        if (m) {
+          out += format(m);
+          i += m[0].length - 1;
+          matchedHelper = true;
+          break;
+        }
+      }
+      if (matchedHelper) continue;
       let j = i;
       while (j < s.length && /[\w$]/.test(s[j])) j++;
       const word = s.slice(i, j);
@@ -44,8 +59,7 @@ export function looseToJson(src: string): string {
     }
     out += c;
   }
-  s = out;
-  return s;
+  return out;
 }
 
 /** Pecah argumen fungsi tingkat atas: `{a:1}, {b:2}` → ["{a:1}", "{b:2}"]. */

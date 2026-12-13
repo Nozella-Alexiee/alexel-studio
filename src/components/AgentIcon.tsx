@@ -18,6 +18,8 @@ export interface AgentIconProps {
   mood?: AgentMood;
   title?: string;
   className?: string;
+  /** Override SVG fill/stroke color (e.g. "currentColor" on filled accent buttons). */
+  color?: string;
 }
 
 function BrandSvg({ kind, size, color }: { kind: AgentId | ByokBrand; size: number; color: string }) {
@@ -110,10 +112,12 @@ export const AgentIcon = memo(function AgentIcon({
   mood = "idle",
   title,
   className = "",
+  color: colorOverride,
 }: AgentIconProps) {
   const id = (agent || "claude") as AgentId;
   const kind: AgentId | ByokBrand = id === "byok" && byokBrand && byokBrand !== "custom" ? byokBrand : id;
-  const color = agentAccent(id, byokBrand);
+  const accent = agentAccent(id, byokBrand);
+  const color = colorOverride ?? accent;
   const rgb = agentAccentRgb(id, byokBrand);
   const label = title ?? agentInfo(id).name;
 
@@ -187,12 +191,14 @@ export function ActiveAgentIcon({
   badge = false,
   className = "",
   title,
+  color,
 }: {
   size?: number;
   badge?: boolean;
   className?: string;
   title?: string;
+  color?: string;
 }) {
   const { agent, byokBrand, thinking } = useActiveAgentIdentity();
-  return <AgentIcon agent={agent} byokBrand={byokBrand} size={size} badge={badge} mood={thinking ? "thinking" : "idle"} className={className} title={title} />;
+  return <AgentIcon agent={agent} byokBrand={byokBrand} size={size} badge={badge} mood={thinking ? "thinking" : "idle"} className={className} title={title} color={color} />;
 }

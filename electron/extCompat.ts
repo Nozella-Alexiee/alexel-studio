@@ -10,7 +10,7 @@ export interface Compatibility {
   level: CompatLevel;
   /** Kontribusi data yang akan dipakai, mis. ["themes", "snippets"]. */
   data: string[];
-  /** Ekstensi membawa kode (main/browser): dijalankan extension host setelah dipercaya. */
+  /** Ekstensi membawa kode (main): dijalankan extension host setelah dipercaya. */
   code: boolean;
   /** Bagian yang sebenarnya dicari pemakai tetapi butuh kode ekstensi, mis. ["commands"]. */
   needs: string[];
@@ -81,7 +81,7 @@ export const alternativeFor = (id: string): string | null => ALTERNATIVES[id.toL
 
 export function classifyManifest(pkg: Pkg, id = ""): Compatibility {
   const data = dataContributions(pkg);
-  const code = has(pkg.main) || has(pkg.browser);
+  const code = typeof pkg.main === "string" && !!pkg.main;
   const needs = code ? codeContributions(pkg) : [];
   const alt = alternativeFor(id);
   // Ekstensi dengan data sekaligus kode: bagian datanya jalan, fitur kodenya tidak.

@@ -21,7 +21,11 @@ export class Memento {
   }
   update(key: string, value: unknown): Promise<void> {
     if (value === undefined) delete this.data[key];
-    else this.data[key] = JSON.parse(JSON.stringify(value));
+    else {
+      const serialized = JSON.stringify(value);
+      if (serialized === undefined) delete this.data[key];
+      else this.data[key] = JSON.parse(serialized);
+    }
     this.schedule();
     return Promise.resolve();
   }

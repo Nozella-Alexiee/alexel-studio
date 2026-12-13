@@ -6,14 +6,16 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { designById } from "../design/designs";
 import * as docs from "../editor/documents";
 import { languageFor } from "../editor/languages";
-import { nozelEditorTheme } from "../editor/theme";
-import { api } from "../lib/ipc";
+import { nozelEditorThemeFor } from "../editor/theme";
+import { api, errMsg } from "../lib/ipc";
 import { basename } from "../lib/paths";
 import { diffStats } from "../lib/diff";
-import { getState, setState, useStore, type CompareRequest } from "../state/store";
+import { getState, setState, toast, useStore, type CompareRequest } from "../state/store";
 import { IconButton } from "../components/ui";
+import { useFocusTrap } from "../components/Overlays";
 import { tl } from "../i18n";
 
 export function openCompare(req: CompareRequest) {
@@ -21,7 +23,13 @@ export function openCompare(req: CompareRequest) {
 }
 
 export async function openDiskCompare(path: string) {
-  const disk = await api.readText(path).then((t) => t.content.replace(/\r\n/g, "\n")).catch(() => "");
+  let disk: string;
+  try {
+    disk = (await api.readText(path)).content.replace(/\r\n/g, "\n");
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return;
+  }
   openCompare({
     title: `${basename(path)}: ${tl("disk vs editor")}`,
     leftLabel: tl("Di disk"),
@@ -30,20 +38,25 @@ export async function openDiskCompare(path: string) {
     right: docs.currentText(path) ?? "",
     acceptLabel: tl("Simpan versiku (timpa disk)"),
     onAccept: () => {
-      setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false } } } : {}));
-      void docs.saveDocument(path, { force: true });
+      void docs.saveDocument(path, { force: true }).then((ok) => {
+        if (ok) {
+          setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false } } } : {}));
+        }
+      });
     },
   });
 }
 
 export function CompareModal() {
   const req = useStore((s) => s.compare);
+  const design = useStore((s) => s.settings.design);
+  const isDark = designById(design).scheme === "dark";
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!req || !host.current) return;
     const langA = new Compartment();
     const langB = new Compartment();
-    const ro = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), nozelEditorTheme];
+    const ro = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), nozelEditorThemeFor(isDark)];
     const mv = new MergeView({
       a: { doc: req.left, extensions: [ro, langA.of([])] },
       b: { doc: req.right, extensions: [ro, langB.of([])] },
@@ -62,20 +75,19 @@ export function CompareModal() {
         mv.b.dispatch({ effects: langB.reconfigure(lang) });
       })
       .catch(() => {});
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setState({ compare: null });
-    window.addEventListener("keydown", onKey);
     return () => {
       alive = false;
-      window.removeEventListener("keydown", onKey);
       mv.destroy();
     };
-  }, [req]);
+  }, [req, isDark]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const close = () => setState({ compare: null });
+  useFocusTrap(boxRef, close, Boolean(req));
   if (!req) return null;
   const st = diffStats(req.left, req.right);
-  const close = () => setState({ compare: null });
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="compare" role="dialog" aria-modal="true" aria-label={req.title}>
+      <div className="compare" ref={boxRef} role="dialog" aria-modal="true" aria-label={req.title}>
         <div className="compare-head">
           <strong>{req.title}</strong>
           <span className="diff-stat">

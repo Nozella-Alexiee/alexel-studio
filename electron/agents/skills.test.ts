@@ -85,4 +85,27 @@ describe("custom skills & commands loader", () => {
     expect(deleteCustomSkillOrCommand(ctx, workspace, saved.id)).toBe(true);
     expect(fs.existsSync(saved.filePath)).toBe(false);
   });
+
+  it("discovers nested skills/<pack>/<skill>/SKILL.md and rejects symlink targets on save", () => {
+    const { ctx, workspace } = setupEnv(true);
+    const nestedDir = path.join(workspace, ".alexel", "skills", "my-pack", "lint-fix");
+    fs.mkdirSync(nestedDir, { recursive: true });
+    fs.writeFileSync(path.join(nestedDir, "SKILL.md"), "---\nname: lint-fix\ndescription: Nested pack skill\n---\nRun lint", "utf8");
+
+    const listed = listSkillsAndCommands(ctx, workspace);
+    expect(listed.items.some((i) => i.id === "project:skill:my-pack/lint-fix" && i.name === "lint-fix")).toBe(true);
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-skills-out-"));
+    temps.push(outside);
+    const targetFile = path.join(outside, "pwned.md");
+    fs.writeFileSync(targetFile, "SAFE", "utf8");
+    const cmdDir = path.join(workspace, ".alexel", "commands");
+    fs.mkdirSync(cmdDir, { recursive: true });
+    fs.symlinkSync(targetFile, path.join(cmdDir, "trap.md"));
+
+    expect(() =>
+      saveCustomSkillOrCommand(ctx, workspace, { name: "trap", kind: "command", scope: "project", body: "evil" })
+    ).toThrow(/di luar|symlink/i);
+    expect(fs.readFileSync(targetFile, "utf8")).toBe("SAFE");
+  });
 });

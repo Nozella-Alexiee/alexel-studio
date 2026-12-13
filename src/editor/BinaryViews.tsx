@@ -3,7 +3,7 @@
 import { FolderOpen } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Empty, Spinner } from "../components/ui";
-import { api, errMsg, previewUrl } from "../lib/ipc";
+import { api, errMsg, isNative, previewUrl } from "../lib/ipc";
 import { formatBytes } from "../lib/format";
 import { isInside } from "../lib/paths";
 import { useStore } from "../state/store";
@@ -20,8 +20,13 @@ function OpenExternally({ path }: { path: string }) {
 
 export function PdfViewer({ path }: { path: string }) {
   const root = useStore((s) => s.root);
-  // Dilayani nozelpreview:// (hanya berkas di dalam folder project).
-  if (!root || !isInside(root, path)) {
+  const extraRoots = useStore((s) => s.extraRoots);
+  if (!isNative) {
+    return <Empty title={tl("Pratinjau browser")}>{tl("Hanya tersedia di aplikasi desktop.")}</Empty>;
+  }
+  const roots = root ? [root, ...extraRoots] : [];
+  // Dilayani nozelpreview:// (berkas di dalam folder workspace termasuk extraRoots).
+  if (!roots.some((r) => isInside(r, path))) {
     return <Empty title={tl("PDF di luar folder project")} action={<OpenExternally path={path} />}>{tl("Pratinjau PDF hanya untuk berkas di dalam folder project.")}</Empty>;
   }
   return <iframe className="pdf-frame" title={path} src={`${previewUrl(path)}?pdf=1`} />;

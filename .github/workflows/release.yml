@@ -75,19 +75,48 @@ jobs:
         shell: bash
         run: npm pkg set repository.type=git "repository.url=https://github.com/${GITHUB_REPOSITORY}"
       - run: npm test
-      - run: npm run build
+      - name: Build aplikasi & sematkan kunci publik Ed25519 pembaruan
+        shell: bash
+        env:
+          ALEXEL_UPDATE_PUBKEY: ${{ secrets.ALEXEL_UPDATE_PUBKEY || vars.ALEXEL_UPDATE_PUBKEY }}
+          ALEXEL_UPDATE_PRIVATE_KEY: ${{ secrets.ALEXEL_UPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$ALEXEL_UPDATE_PUBKEY" ] && [ -n "$ALEXEL_UPDATE_PRIVATE_KEY" ]; then
+            ALEXEL_UPDATE_PUBKEY=$(node -e 'const c=require("node:crypto");process.stdout.write(c.createPublicKey(process.env.ALEXEL_UPDATE_PRIVATE_KEY.trim()).export({type:"spki",format:"pem"}).toString());')
+            export ALEXEL_UPDATE_PUBKEY
+          fi
+          if [ -n "$ALEXEL_UPDATE_PUBKEY" ] && [ -z "$ALEXEL_UPDATE_PRIVATE_KEY" ]; then
+            echo "::error::ALEXEL_UPDATE_PUBKEY diset tetapi ALEXEL_UPDATE_PRIVATE_KEY kosong; feed pembaruan tidak bisa ditandatangani."
+            exit 1
+          fi
+          npm run build
       - name: Ripgrep bawaan (pin SHA-256)
         shell: bash
         run: node scripts/ripgrep/fetch.mjs
       - name: Build & unggah ke draft rilis
         # bash juga di Windows: PowerShell memecah argumen -c.publish.* jadi nama berkas.
         shell: bash
-        run: npx electron-builder ${{ matrix.target }} --publish always -c.publish.provider=github -c.publish.releaseType=draft
+        run: |
+          EXTRA_ARGS=()
+          if [ "${{ matrix.target }}" = "--mac" ]; then
+            if [ -n "$CSC_LINK" ]; then
+              if [ -n "$CSC_NAME" ]; then
+                EXTRA_ARGS+=("-c.mac.identity=$CSC_NAME")
+              fi
+              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+                EXTRA_ARGS+=("-c.mac.notarize=true")
+              fi
+            else
+              EXTRA_ARGS+=("-c.mac.identity=null")
+            fi
+          fi
+          npx electron-builder ${{ matrix.target }} --publish always -c.publish.provider=github -c.publish.releaseType=draft "${EXTRA_ARGS[@]}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional enterprise signing & notarization credentials (unsigned builds continue safely when unset)
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_NAME: ${{ secrets.CSC_NAME }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -107,14 +136,16 @@ jobs:
           shopt -s nullglob
           feeds=(release/latest*.yml)
           if [ ${#feeds[@]} -eq 0 ]; then
-            echo "Tidak ada berkas release/latest*.yml untuk ditandatangani."
-            exit 0
+            echo "::error::ALEXEL_UPDATE_PRIVATE_KEY diset tetapi berkas release/latest*.yml tidak ditemukan."
+            exit 1
           fi
           node scripts/sign-release.mjs "${feeds[@]}"
           sigs=(release/latest*.yml.sig)
-          if [ ${#sigs[@]} -gt 0 ]; then
-            gh release upload "$TAG" "${sigs[@]}" --clobber -R "$GITHUB_REPOSITORY"
+          if [ ${#sigs[@]} -eq 0 ]; then
+            echo "::error::Gagal menghasilkan berkas tanda tangan .yml.sig."
+            exit 1
           fi
+          gh release upload "$TAG" "${sigs[@]}" --clobber -R "$GITHUB_REPOSITORY"
 
   # Pemeriksaan akhir: semua installer harus ada di SATU rilis sebelum dipublikasikan.
   verify:
@@ -127,6 +158,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          ALEXEL_UPDATE_PRIVATE_KEY: ${{ secrets.ALEXEL_UPDATE_PRIVATE_KEY }}
+          ALEXEL_UPDATE_PUBKEY: ${{ secrets.ALEXEL_UPDATE_PUBKEY || vars.ALEXEL_UPDATE_PUBKEY }}
         run: |
           set -e
           names=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q ".[] | select(.tag_name==\"$TAG\") | .assets[].name")
@@ -136,5 +169,11 @@ jobs:
           for f in Alexel-Studio-mac-arm64.dmg Alexel-Studio-mac-x64.dmg Alexel-Studio-mac-arm64.zip Alexel-Studio-mac-x64.zip Alexel-Studio-win-x64.exe Alexel-Studio-win-arm64.exe Alexel-Studio-linux-amd64.deb Alexel-Studio-linux-x86_64.AppImage Alexel-Studio-linux-x86_64.rpm latest-mac.yml latest.yml latest-linux.yml; do
             echo "$names" | grep -qx "$f" || { echo "::error::Berkas $f tidak ada di rilis $TAG"; exit 1; }
           done
-          echo "Semua 12 berkas terverifikasi. Mempublikasikan $TAG sebagai Latest..."
+          if [ -n "$ALEXEL_UPDATE_PRIVATE_KEY" ] || [ -n "$ALEXEL_UPDATE_PUBKEY" ]; then
+            for s in latest-mac.yml.sig latest.yml.sig latest-linux.yml.sig; do
+              echo "$names" | grep -qx "$s" || { echo "::error::Tanda tangan Ed25519 $s tidak ada di rilis $TAG"; exit 1; }
+            done
+            echo "Semua 3 berkas tanda tangan Ed25519 (.yml.sig) terverifikasi."
+          fi
+          echo "Semua berkas terverifikasi. Mempublikasikan $TAG sebagai Latest..."
           gh release edit "$TAG" --draft=false --latest -R "$GITHUB_REPOSITORY"

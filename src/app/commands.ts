@@ -77,6 +77,7 @@ export function openCallHierarchyAtCursor(explicitSymbol?: string, explicitFileP
       filePath,
       direction: s.callHierarchy?.direction ?? "incoming",
     },
+    ...(typeof window !== "undefined" && window.innerWidth < 960 ? { narrowPanel: "side" as const } : {}),
   });
   setLayout({ sidebar: true, sideView: "outline" });
 }
@@ -87,7 +88,12 @@ const debugging = () => isDebugging();
 /** Buka panel Claude dan fokus ke kotak pesan (⌘⎋ / Ctrl+Esc, seperti ekstensi VS Code). */
 function focusClaude() {
   const narrow = typeof window !== "undefined" && window.innerWidth < 960;
-  setLayout({ right: true, rightView: "claude", ...(narrow ? { sidebar: false } : {}) });
+  if (narrow) {
+    setLayout({ rightView: "claude" });
+    setState({ narrowPanel: "right" });
+  } else {
+    setLayout({ right: true, rightView: "claude" });
+  }
   requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("claude-input")?.focus()));
 }
 
@@ -110,6 +116,7 @@ export const COMMANDS: Command[] = [
   { id: "tour", label: tl("Tur singkat Alexel Studio"), group: tl("Bantuan"), run: () => import("../components/Tour").then((m) => m.startTour()) },
   { id: "reopenTab", label: tl("Buka lagi tab yang ditutup"), group: tl("Berkas"), keys: "Mod+Shift+T", run: () => void A.reopenClosedTab() },
   { id: "inlineClaude", label: tl("AI: ubah seleksi di tempat"), group: tl("Agen AI"), run: () => void openInlineClaude(), when: () => !!activeTab() && activeTab()!.kind === "text" },
+  { id: "orchestrator.open", label: tl("Orchestrator v2: tugas agen paralel & test-gate"), group: tl("Agen AI"), run: () => import("../panels/AgentArena").then((m) => m.openOrchestratorView()) },
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },
   { id: "workspaceSymbol", label: tl("Pergi ke simbol di project…"), group: "Editor", keys: "Mod+T", run: () => openPalette("#"), when: hasRoot },
@@ -463,8 +470,10 @@ export async function openInlineClaude() {
 /** Ganti seluruh perintah dari ekstensi (id berawalan "ext:") dan pasang ulang shortcut-nya. */
 export function setExtensionCommands(list: Command[]) {
   for (let i = COMMANDS.length - 1; i >= 0; i--) if (COMMANDS[i].id.startsWith("ext:")) COMMANDS.splice(i, 1);
-  COMMANDS.push(...list);
-  for (const c of list) DEFAULT_KEYS.set(c.id, c.keys);
+  for (const id of [...DEFAULT_KEYS.keys()]) if (id.startsWith("ext:")) DEFAULT_KEYS.delete(id);
+  const valid = list.filter((c) => c.id.startsWith("ext:"));
+  COMMANDS.push(...valid);
+  for (const c of valid) DEFAULT_KEYS.set(c.id, c.keys);
   applyKeybindings(getState().settings.keybindings);
 }
 

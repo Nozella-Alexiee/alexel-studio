@@ -3,16 +3,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Ctx } from "./util";
-import { cancelHttp, listHttpSecrets, sendHttp, setHttpSecret } from "./http";
+import { cancelHttp, isPrivateOrLocalHost, listHttpSecrets, sendHttp, setHttpSecret } from "./http";
 
 const ctx = { userData: fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-")) } as unknown as Ctx;
 let base = "";
+let lastReceived: { url?: string; auth?: string | null } = {};
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
+    lastReceived = { url: req.url, auth: req.headers.authorization ?? null };
     if (req.url === "/slow") return void setTimeout(() => res.end("late"), 5000);
     if (req.url === "/img") {
       res.setHeader("content-type", "image/png");
@@ -30,6 +32,7 @@ const server = http.createServer((req, res) => {
     }
     res.setHeader("content-type", "application/json");
     res.setHeader("x-test", "1");
+    if (req.headers.authorization) res.setHeader("x-echo-auth", String(req.headers.authorization));
     res.end(
       JSON.stringify({
         method: req.method,
@@ -48,6 +51,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => server.close());
+afterEach(() => vi.unstubAllGlobals());
 
 describe("sendHttp", () => {
   it("mengirim method, header, body dan membaca JSON", async () => {
@@ -68,8 +72,25 @@ describe("sendHttp", () => {
     // Percayai workspace
     fs.writeFileSync(path.join(ctx.userData, "settings.json"), JSON.stringify({ trustedFolders: [root] }));
     const r = await sendHttp(ctx, "b", { method: "GET", url: `${base}/{{$dotenv API_PATH}}`, headers: [["Authorization", "Bearer {{$secret TOKEN}}"]], root });
-    expect(JSON.parse(r.text!)).toMatchObject({ url: "/echo", auth: "Bearer s3cr3t" });
-    await expect(sendHttp(ctx, "c", { method: "GET", url: `${base}/`, headers: [["x", "{{$secret NOPE}}"]] })).rejects.toThrow(/NOPE/);
+    // Server received real resolved values
+    expect(lastReceived).toEqual({ url: "/echo", auth: "Bearer s3cr3t" });
+    // Returned response headers, text body, and URL must redact resolved secrets
+    expect(r.text).not.toContain("s3cr3t");
+    expect(JSON.parse(r.text!).auth).toBe("Bearer ***");
+    expect(r.headers.find(([k]) => k === "x-echo-auth")?.[1]).toBe("Bearer ***");
+    expect(r.url).not.toContain("echo");
+    await expect(sendHttp(ctx, "c", { method: "GET", url: `${base}/`, headers: [["x", "{{$secret NOPE}}"]], root })).rejects.toThrow(/NOPE/);
+
+    // Percent-encoded secret values in URL/body are also redacted
+    setHttpSecret(ctx, "SPECIAL", "p@ss/w?rd");
+    const rEnc = await sendHttp(ctx, "b-enc", { method: "GET", url: `${base}/echo?t=${encodeURIComponent("p@ss/w?rd")}`, headers: [["Authorization", "Bearer {{$secret SPECIAL}}"]], root });
+    expect(rEnc.url).not.toContain("p%40ss");
+    expect(rEnc.text).not.toContain("p%40ss");
+    expect(rEnc.text).not.toContain("p@ss/w?rd");
+    // root null / undefined / kosong harus memblokir $secret dan $dotenv
+    await expect(sendHttp(ctx, "c-null", { method: "GET", url: `${base}/`, headers: [["x", "{{$secret TOKEN}}"]], root: null })).rejects.toThrow(/dipercaya/);
+    await expect(sendHttp(ctx, "c-undef", { method: "GET", url: `${base}/`, headers: [["x", "{{$secret TOKEN}}"]] })).rejects.toThrow(/dipercaya/);
+    await expect(sendHttp(ctx, "c-empty", { method: "GET", url: `${base}/`, headers: [["x", "{{$dotenv API_PATH}}"]], root: "" })).rejects.toThrow(/dipercaya/);
   });
 
   it("menghapus header kredensial dan rahasia saat cross-origin redirect", async () => {
@@ -96,6 +117,8 @@ describe("sendHttp", () => {
       });
       expect(JSON.parse(same.text!).auth).toBe("Bearer keep-me");
 
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-redir-root-"));
+      fs.writeFileSync(path.join(ctx.userData, "settings.json"), JSON.stringify({ trustedFolders: [root] }));
       // Cross-origin redirect strips Authorization, Cookie, and secret-interpolated headers
       const cross = await sendHttp(ctx, "r-cross", {
         method: "GET",
@@ -106,6 +129,7 @@ describe("sendHttp", () => {
           ["X-Custom-Secret", "{{$secret TOKEN}}"],
           ["X-Public", "ok"],
         ],
+        root,
       });
       expect(cross.redirected).toBe(true);
       expect(JSON.parse(cross.text!)).toEqual({
@@ -121,7 +145,12 @@ describe("sendHttp", () => {
   it("body dari berkas, biner, redirect", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-f-"));
     fs.writeFileSync(path.join(dir, "data.json"), '{"from":"file"}');
-    const r = await sendHttp(ctx, "d", { method: "PUT", url: `${base}/echo`, headers: [], bodyFile: "./data.json", baseDir: dir });
+    // Tanpa root terpercaya, bodyFile harus ditolak meski baseDir ada
+    await expect(sendHttp(ctx, "d-no-root", { method: "PUT", url: `${base}/echo`, headers: [], bodyFile: "./data.json", baseDir: dir, root: null })).rejects.toThrow(/dipercaya/);
+    await expect(sendHttp(ctx, "d-undef-root", { method: "PUT", url: `${base}/echo`, headers: [], bodyFile: "./data.json", baseDir: dir })).rejects.toThrow(/dipercaya/);
+
+    fs.writeFileSync(path.join(ctx.userData, "settings.json"), JSON.stringify({ trustedFolders: [dir] }));
+    const r = await sendHttp(ctx, "d", { method: "PUT", url: `${base}/echo`, headers: [], bodyFile: "./data.json", baseDir: dir, root: dir });
     expect(JSON.parse(r.text!).body).toBe('{"from":"file"}');
     const img = await sendHttp(ctx, "e", { method: "GET", url: `${base}/img`, headers: [] });
     expect(img.text).toBeNull();
@@ -164,6 +193,17 @@ describe("sendHttp", () => {
     await expect(sendHttp(c, "t4", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: secretFile, baseDir: root, root })).rejects.toThrow(/luar folder/);
     await expect(sendHttp(c, "t5", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./link.txt", baseDir: root, root })).rejects.toThrow(/luar folder/);
     await expect(sendHttp(c, "t6", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./sub/ok.json", baseDir: root, root, trusted: false } as never)).rejects.toThrow(/dipercaya/);
+
+    // Symlink root vs realpath baseDir (seperti /tmp vs /private/tmp di macOS) tetap diizinkan bila masih di folder yang sama
+    if (process.platform !== "win32") {
+      const symParent = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-http-symroot-"));
+      const symRoot = path.join(symParent, "proj-link");
+      fs.symlinkSync(root, symRoot);
+      const realSub = fs.realpathSync(sub);
+      const symRes = await sendHttp(c, "t7", { method: "POST", url: `${base}/echo`, headers: [], bodyFile: "./ok.json", baseDir: realSub, root: symRoot });
+      expect(JSON.parse(symRes.text!).body).toBe('{"ok":true}');
+      fs.rmSync(symParent, { recursive: true, force: true });
+    }
   });
 
   it("BasicAuth mendukung karakter UTF-8 / non-Latin1 dan token tidak valid dengan aman", async () => {
@@ -174,5 +214,37 @@ describe("sendHttp", () => {
     expect(decodeBasicAuth("Basic {{$secret TOKEN}}")).toEqual(["", ""]);
     expect(decodeBasicAuth("Basic !!!notbase64")).toEqual(["", ""]);
     expect(decodeBasicAuth("Bearer tokens")).toEqual(["", ""]);
+  });
+
+  it("[BE-B4-006] memblokir cross-origin redirect dari publik ke loopback, metadata link-local, dan RFC1918", async () => {
+    expect(isPrivateOrLocalHost("127.0.0.1")).toBe(true);
+    expect(isPrivateOrLocalHost("::1")).toBe(true);
+    expect(isPrivateOrLocalHost("[::1]")).toBe(true);
+    expect(isPrivateOrLocalHost("localhost")).toBe(true);
+    expect(isPrivateOrLocalHost("169.254.169.254")).toBe(true);
+    expect(isPrivateOrLocalHost("fe80::1")).toBe(true);
+    expect(isPrivateOrLocalHost("10.0.0.5")).toBe(true);
+    expect(isPrivateOrLocalHost("172.16.0.1")).toBe(true);
+    expect(isPrivateOrLocalHost("192.168.1.10")).toBe(true);
+    expect(isPrivateOrLocalHost("[::ffff:7f00:1]")).toBe(true);
+    expect(isPrivateOrLocalHost("93.184.216.34")).toBe(false);
+    expect(isPrivateOrLocalHost("example.com")).toBe(false);
+
+    for (const badTarget of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://127.0.0.1:8080/admin",
+      "http://localhost:3000/secret",
+      "http://[::1]:8080/",
+      "http://10.1.2.3/internal",
+      "http://192.168.0.1/",
+      "http://[fe80::1]/",
+      "http://[::ffff:127.0.0.1]/",
+    ]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(null, { status: 302, headers: { location: badTarget } }))
+      );
+      await expect(sendHttp(ctx, `ssrf-${badTarget}`, { method: "GET", url: "https://public.example/start", headers: [] })).rejects.toThrow(/diblokir/i);
+    }
   });
 });

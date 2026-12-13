@@ -1,5 +1,5 @@
 import { ExternalLink, FolderGit2, GitPullRequest, KeyRound, LogIn, LogOut, Plus, RefreshCw, Sparkles, CircleDot } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
@@ -30,27 +30,62 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
   const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [prErr, setPrErr] = useState<string | null>(null);
+  const [issueErr, setIssueErr] = useState<string | null>(null);
+  const [repoErr, setRepoErr] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+  const refreshSeq = useRef(0);
+  const repoSeq = useRef(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     setLoading(true);
+    setPrErr(null);
+    setIssueErr(null);
     try {
       const st = await api.ghStatus(root);
+      if (!aliveRef.current || refreshSeq.current !== seq) return;
       setStatus(st);
       if (root && st.repo) {
-        const [p, i] = await Promise.all([
-          api.ghPrList(root, "open").catch(() => []),
-          api.ghIssueList(root, "open").catch(() => []),
+        const [pRes, iRes] = await Promise.allSettled([
+          api.ghPrList(root, "open"),
+          api.ghIssueList(root, "open"),
         ]);
-        setPrs(p);
-        setIssues(i);
+        if (!aliveRef.current || refreshSeq.current !== seq) return;
+        if (pRes.status === "fulfilled") {
+          setPrs(pRes.value);
+          setPrErr(null);
+        } else {
+          setPrs([]);
+          setPrErr(errMsg(pRes.reason));
+        }
+        if (iRes.status === "fulfilled") {
+          setIssues(iRes.value);
+          setIssueErr(null);
+        } else {
+          setIssues([]);
+          setIssueErr(errMsg(iRes.reason));
+        }
       } else {
         setPrs([]);
         setIssues([]);
       }
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current && refreshSeq.current === seq) {
+        toast(errMsg(e), "error");
+      }
     } finally {
-      setLoading(false);
+      if (aliveRef.current && refreshSeq.current === seq) {
+        setLoading(false);
+      }
     }
   }, [root]);
 
@@ -59,14 +94,37 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
   }, [refresh]);
 
   useEffect(() => {
+    const onAuth = () => void refresh();
+    window.addEventListener("alexel:gh-auth", onAuth);
+    return () => window.removeEventListener("alexel:gh-auth", onAuth);
+  }, [refresh]);
+
+  useEffect(() => {
     if (!status?.authenticated) {
       setRepos([]);
+      setRepoErr(null);
       return;
     }
+    let alive = true;
+    const seq = ++repoSeq.current;
     const timer = setTimeout(() => {
-      void api.ghReposList(repoQuery).then(setRepos).catch(() => setRepos([]));
+      void api
+        .ghReposList(repoQuery)
+        .then((list) => {
+          if (!alive || !aliveRef.current || repoSeq.current !== seq) return;
+          setRepos(list);
+          setRepoErr(null);
+        })
+        .catch((e) => {
+          if (!alive || !aliveRef.current || repoSeq.current !== seq) return;
+          setRepos([]);
+          setRepoErr(errMsg(e));
+        });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [status?.authenticated, repoQuery]);
 
   useEffect(() => {
@@ -79,34 +137,47 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
   }, []);
 
   const loginWeb = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       const st = await api.ghLoginWeb();
+      if (!aliveRef.current) return;
       setDeviceCode(null);
       setStatus(st);
       toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      window.dispatchEvent(new Event("alexel:gh-auth"));
       await refresh();
     } catch (e) {
+      if (!aliveRef.current) return;
       setDeviceCode(null);
       toast(errMsg(e), "error");
       setShowPat(true);
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
   const loginPat = async () => {
-    if (!patInput.trim()) return;
+    if (busy || !patInput.trim()) return;
+    setBusy(true);
     try {
       const st = await api.ghLoginToken(patInput.trim());
+      if (!aliveRef.current) return;
       setPatInput("");
       setShowPat(false);
       setStatus(st);
       toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      window.dispatchEvent(new Event("alexel:gh-auth"));
       await refresh();
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
   const logout = async () => {
+    if (busy) return;
     const ok = await confirmDialog(
       tl("Keluar dari akun GitHub?"),
       tl("Token GitHub di OS Keychain dan sesi gh CLI akan dihapus."),
@@ -114,13 +185,18 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
       true
     );
     if (!ok) return;
+    setBusy(true);
     try {
       const st = await api.ghLogout();
+      if (!aliveRef.current) return;
       setStatus(st);
       setRepos([]);
+      window.dispatchEvent(new Event("alexel:gh-auth"));
       toast(tl("Berhasil keluar dari akun GitHub."), "info");
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -137,16 +213,20 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
   };
 
   const createPr = async () => {
-    if (!root || !prTitle.trim()) return;
+    if (busy || !root || !prTitle.trim()) return;
+    setBusy(true);
     try {
       const res = await api.ghPrCreate(root, { title: prTitle.trim(), body: prBody.trim() });
+      if (!aliveRef.current) return;
       setShowCreatePr(false);
       setPrTitle("");
       setPrBody("");
       toast(tl("Pull Request dibuat: {url}", { url: res.url }), "success");
       await refresh();
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
+    } finally {
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -193,27 +273,52 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
 
         {deviceCode && (
           <div className="gh-device-code">
-            {tl("Masukkan kode di browser")}: <strong className="mono">{deviceCode.userCode}</strong>{" "}
-            <button type="button" className="btn btn-xs" onClick={() => void navigator.clipboard?.writeText(deviceCode.userCode)}>
-              {tl("Salin")}
-            </button>
+            <div>
+              {tl("Masukkan kode di browser")}: <strong className="mono">{deviceCode.userCode}</strong>{" "}
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() =>
+                  void navigator.clipboard
+                    ?.writeText(deviceCode.userCode)
+                    .then(() => toast(tl("Disalin"), "success"))
+                    .catch(() => toast(tl("Tidak bisa menyalin ke clipboard."), "error"))
+                }
+              >
+                {tl("Salin")}
+              </button>
+            </div>
+            {deviceCode.verificationUri && (
+              <div className="hint" style={{ fontSize: 11, marginTop: 4 }}>
+                <button type="button" className="link" onClick={() => void openExternal(deviceCode.verificationUri)}>
+                  {deviceCode.verificationUri}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
         {showPat && !status?.authenticated && (
-          <div style={{ display: "flex", gap: 4 }}>
+          <form
+            style={{ display: "flex", gap: 4 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loginPat();
+            }}
+          >
             <input
               type="password"
               className="input"
               aria-label={tl("GitHub Personal Access Token")}
               placeholder="ghp_... / github_pat_..."
               value={patInput}
+              disabled={busy}
               onChange={(e) => setPatInput(e.target.value)}
             />
-            <button type="button" className="btn btn-xs btn-claude" onClick={() => void loginPat()}>
+            <button type="submit" className="btn btn-xs btn-claude" disabled={busy || !patInput.trim()}>
               {tl("Simpan")}
             </button>
-          </div>
+          </form>
         )}
       </div>
 
@@ -239,13 +344,20 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             </button>
           )}
           {showCreatePr && status?.authenticated && status.repo && (
-            <div style={{ display: "grid", gap: 4 }}>
-              <input className="input" aria-label={tl("Judul PR")} placeholder={tl("Judul PR…")} value={prTitle} onChange={(e) => setPrTitle(e.target.value)} />
-              <textarea className="input" rows={2} aria-label={tl("Deskripsi PR")} placeholder={tl("Deskripsi singkat…")} value={prBody} onChange={(e) => setPrBody(e.target.value)} />
-              <button type="button" className="btn btn-xs btn-claude" onClick={() => void createPr()}>{tl("Kirim PR")}</button>
-            </div>
+            <form
+              style={{ display: "grid", gap: 4 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void createPr();
+              }}
+            >
+              <input className="input" aria-label={tl("Judul PR")} placeholder={tl("Judul PR…")} value={prTitle} disabled={busy} onChange={(e) => setPrTitle(e.target.value)} />
+              <textarea className="input" rows={2} aria-label={tl("Deskripsi PR")} placeholder={tl("Deskripsi singkat…")} value={prBody} disabled={busy} onChange={(e) => setPrBody(e.target.value)} />
+              <button type="submit" className="btn btn-xs btn-claude" disabled={busy || !prTitle.trim()}>{tl("Kirim PR")}</button>
+            </form>
           )}
-          {!loading && prs.length === 0 && (
+          {prErr && <div className="hint small tone-danger-fg">{prErr}</div>}
+          {!loading && !prErr && prs.length === 0 && (
             <div className="hint small">
               {status?.repo ? tl("Belum ada Pull Request terbuka.") : tl("Buka repositori GitHub untuk melihat Pull Request.")}
             </div>
@@ -278,7 +390,8 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
 
       {tab === "issues" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {!loading && issues.length === 0 && (
+          {issueErr && <div className="hint small tone-danger-fg">{issueErr}</div>}
+          {!loading && !issueErr && issues.length === 0 && (
             <div className="hint small">
               {status?.repo ? tl("Belum ada Issue terbuka.") : tl("Buka repositori GitHub untuk melihat Issues.")}
             </div>
@@ -309,7 +422,8 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             value={repoQuery}
             onChange={(e) => setRepoQuery(e.target.value)}
           />
-          {!loading && repos.length === 0 && (
+          {repoErr && <div className="hint small tone-danger-fg">{repoErr}</div>}
+          {!loading && !repoErr && repos.length === 0 && (
             <div className="hint small">
               {status?.authenticated ? tl("Tidak ada repositori yang cocok.") : tl("Masuk ke akun GitHub untuk menelusuri & clone repositori.")}
             </div>

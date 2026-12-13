@@ -15,7 +15,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { extractTar } from "./agents/install";
 import { frame, parseFrames } from "./lsp";
-import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { childEnv, ensureCleanPath, findExecutable, isTrustedWorkspace, killTree, runCapture, spawnable, type Ctx } from "./util";
 import { forkIpcWorker, type IpcWorkerHandle } from "./worker";
 
 export type AdapterKind = "lldb" | "node" | "python" | "go";
@@ -213,6 +213,9 @@ function watchWorker(ctx: Ctx, s: DapSession, worker: IpcWorkerHandle) {
 
 export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: string): Promise<{ id: string }> {
   if (!validId(id)) throw new Error("Sesi debug tidak valid.");
+  if (!cwd || !isTrustedWorkspace(ctx, cwd)) {
+    throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk menjalankan debugger.");
+  }
   const winId = ctx.windowId ?? 0;
   const key = sessionKey(winId, id);
   if (sessions.has(key)) throw new Error("Sesi debug sudah berjalan.");
@@ -319,14 +322,20 @@ export function killAllDap() {
 }
 
 /** Kompilasi C/C++ dengan simbol debug ke folder sementara (untuk "debug berkas ini"). */
-export async function buildForDebug(file: string): Promise<string> {
-  const ext = path.extname(file).toLowerCase();
+export async function buildForDebug(file: string, ctx?: Ctx): Promise<string> {
+  ensureCleanPath(file);
+  const abs = path.resolve(file);
+  if (abs.startsWith("-")) throw new Error("Path berkas tidak valid.");
+  if (ctx && !isTrustedWorkspace(ctx, path.dirname(abs))) {
+    throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk mengompilasi berkas.");
+  }
+  const ext = path.extname(abs).toLowerCase();
   const cpp = [".cpp", ".cc", ".cxx", ".c++"].includes(ext);
   if (![".c", ...(cpp ? [ext] : [])].includes(ext) && !cpp) throw new Error("Hanya berkas C/C++ yang bisa dikompilasi otomatis.");
   const cc = findExecutable(cpp ? "clang++" : "clang") ?? findExecutable(cpp ? "g++" : "gcc");
   if (!cc) throw new Error("Compiler C/C++ tidak ditemukan.");
-  const out = path.join(os.tmpdir(), `alexel-debug-${createHash("sha1").update(file).digest("hex").slice(0, 10)}${process.platform === "win32" ? ".exe" : ""}`);
-  const r = await runCapture(cc, ["-g", "-O0", file, "-o", out], { cwd: path.dirname(file), timeoutMs: 120_000 });
+  const out = path.join(os.tmpdir(), `alexel-debug-${createHash("sha1").update(abs).digest("hex").slice(0, 10)}${process.platform === "win32" ? ".exe" : ""}`);
+  const r = await runCapture(cc, ["-g", "-O0", "-o", out, "--", abs], { cwd: path.dirname(abs), timeoutMs: 120_000 });
   if (!r.success) throw new Error(`Kompilasi gagal:\n${(r.stderr || r.stdout).trim().slice(0, 3000)}`);
   return out;
 }

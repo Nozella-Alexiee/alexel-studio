@@ -47,7 +47,7 @@
   --fg: #c9d1e0;
   --fg-strong: #e8ecf6;
   --fg-muted: #818a9e;
-  --fg-subtle: #5d6680;
+  --fg-subtle: #7a849e;
   --success: #5ee0a0;
   --warning: #febc2e;
   --danger: #ff6b6b;
@@ -135,9 +135,9 @@
   --fg: #3d3d3a;
   --fg-strong: #1f1f1d;
   --fg-muted: #6c6a60;
-  --fg-subtle: #938e7d;
+  --fg-subtle: #706b5c;
   --success: #3b6d11;
-  --warning: #a8670a;
+  --warning: #955805;
   --danger: #b5483a;
   --git-add: #5b7d3a;
   --git-mod: #2f6fb5;
@@ -225,7 +225,7 @@
   --fg: #b8c2d4;
   --fg-strong: #e6edf7;
   --fg-muted: #79869c;
-  --fg-subtle: #556480;
+  --fg-subtle: #71819e;
   --success: #50fa7b;
   --warning: #f1fa8c;
   --danger: #ff5555;
@@ -314,7 +314,7 @@
   --fg: #d6e2f5;
   --fg-strong: #eef5ff;
   --fg-muted: #7f93b5;
-  --fg-subtle: #55698d;
+  --fg-subtle: #7288ad;
   --success: #7ee0a5;
   --warning: #ffcf70;
   --danger: #ff6b81;
@@ -402,7 +402,7 @@
   --fg: #d8d8d8;
   --fg-strong: #ffffff;
   --fg-muted: #8a8a8a;
-  --fg-subtle: #606060;
+  --fg-subtle: #7c7c7c;
   --success: #7ee0a5;
   --warning: #ffd23f;
   --danger: #ff8a8a;
@@ -493,10 +493,10 @@
   --fg: #2b3a55;
   --fg-strong: #1d2a40;
   --fg-muted: #5f6e89;
-  --fg-subtle: #7c8fae;
-  --success: #2f855a;
-  --warning: #b7791f;
-  --danger: #d6455d;
+  --fg-subtle: #5b6d8a;
+  --success: #24704a;
+  --warning: #945f0e;
+  --danger: #bf2f48;
   --git-add: #2f855a;
   --git-mod: #3a7bd5;
   --git-del: #d6455d;
@@ -609,7 +609,7 @@
   --fg: #cccccc;
   --fg-strong: #e7e7e7;
   --fg-muted: #9d9d9d;
-  --fg-subtle: #6e7681;
+  --fg-subtle: #878f9a;
   --success: #73c991;
   --warning: #cca700;
   --danger: #f14c4c;
@@ -685,10 +685,10 @@
   --fg: #3b3b3b;
   --fg-strong: #1f1f1f;
   --fg-muted: #696969;
-  --fg-subtle: #858f99;
-  --success: #388a34;
-  --warning: #ba8403;
-  --danger: #e51400;
+  --fg-subtle: #68717a;
+  --success: #2c7429;
+  --warning: #8f6200;
+  --danger: #d11200;
   --git-add: #2ea043;
   --git-mod: #005fb8;
   --git-del: #f85149;

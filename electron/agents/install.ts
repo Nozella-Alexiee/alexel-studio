@@ -8,7 +8,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
 import zlib from "node:zlib";
-import { isTrustedExtension, isWithin, type Ctx } from "../util";
+import { isRealPathWithin, isTrustedExtension, isWithin, type Ctx } from "../util";
 
 const API = "https://open-vsx.org/api";
 
@@ -57,8 +57,9 @@ export interface InstalledAgent {
 
 export function installedAgent(ctx: Ctx, agent: string): InstalledAgent | null {
   try {
-    const m = JSON.parse(fs.readFileSync(path.join(agentRoot(ctx, agent), "current.json"), "utf8")) as InstalledAgent;
-    if (fs.existsSync(m.binary)) return m;
+    const root = agentRoot(ctx, agent);
+    const m = JSON.parse(fs.readFileSync(path.join(root, "current.json"), "utf8")) as InstalledAgent;
+    if (typeof m?.binary === "string" && m.binary && fs.existsSync(m.binary) && isRealPathWithin(root, m.binary, false)) return m;
   } catch {
     /* lanjut cek ekstensi */
   }

@@ -21,6 +21,7 @@ import { snapshot } from "./history";
 import { gitEnv, isWin, isWithin, runCapture, spawnable, type Ctx } from "./util";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_PARTIAL_JSON_BUF = 64 * 1024;
 const MAX_TURNS_PER_CHAT = 60;
 const ID_RE = /^[A-Za-z0-9-]{1,80}$/;
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "ApplyPatch"]);
@@ -114,8 +115,8 @@ function readPreText(dir: string, abs: string): string {
 
 function readSmallText(p: string): string | null {
   try {
-    const st = fs.statSync(p);
-    if (!st.isFile() || st.size > MAX_FILE_BYTES) return null;
+    const st = fs.lstatSync(p);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_FILE_BYTES) return null;
     const buf = fs.readFileSync(p);
     if (buf.subarray(0, 8000).includes(0)) return null;
     return buf.toString("utf8");
@@ -145,8 +146,69 @@ function collectRoots(root: string, extraRoots?: unknown): string[] {
   return out;
 }
 
+function resolveRealPathStrict(p: string, maxHops = 40): string | null {
+  let cur = path.resolve(p);
+  let hops = 0;
+  while (hops <= maxHops) {
+    const parts: string[] = [];
+    let node = cur;
+    while (true) {
+      const lst = fs.lstatSync(node, { throwIfNoEntry: false });
+      if (lst) {
+        if (lst.isSymbolicLink()) {
+          try {
+            const real = fs.realpathSync(node);
+            return parts.length ? path.join(real, ...parts) : real;
+          } catch {
+            if (++hops > maxHops) return null;
+            const linkRaw = fs.readlinkSync(node);
+            const linkAbs = path.resolve(path.dirname(node), linkRaw);
+            cur = parts.length ? path.join(linkAbs, ...parts) : linkAbs;
+            break;
+          }
+        }
+        try {
+          const real = fs.realpathSync(node);
+          return parts.length ? path.join(real, ...parts) : real;
+        } catch {
+          return parts.length ? path.join(node, ...parts) : node;
+        }
+      }
+      const parent = path.dirname(node);
+      if (parent === node) {
+        return parts.length ? path.join(node, ...parts) : node;
+      }
+      parts.unshift(path.basename(node));
+      node = parent;
+    }
+  }
+  return null;
+}
+
 function isWithinRoots(roots: string[], child: string): boolean {
-  return roots.some((r) => isWithin(r, child));
+  const realChild = resolveRealPathStrict(child);
+  if (!realChild) return false;
+  return roots.some((r) => {
+    const absRoot = path.resolve(r);
+    let realRoot: string;
+    try {
+      realRoot = fs.realpathSync(absRoot);
+    } catch {
+      realRoot = absRoot;
+    }
+    const baseForRel = isWithin(absRoot, child) ? absRoot : isWithin(realRoot, child) ? realRoot : null;
+    if (!baseForRel) return false;
+    if (!isWithin(realRoot, realChild)) return false;
+    const rel = path.relative(baseForRel, path.resolve(child));
+    const segs = rel.split(path.sep).filter(Boolean);
+    let cur = baseForRel;
+    for (const seg of segs) {
+      cur = path.join(cur, seg);
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+      if (st?.isSymbolicLink()) return false;
+    }
+    return true;
+  });
 }
 
 function gitCatFileBuffer(repoRoot: string, spec: string): Promise<Buffer | null> {
@@ -359,15 +421,20 @@ async function finalizeTurn(a: Active): Promise<void> {
     if (!afterTree || afterTree === sh.treeSha) continue;
     const diff = await runCapture(
       "git",
-      ["-c", "core.quotePath=false", "diff-tree", "--no-renames", "-r", "--name-status", "-z", sh.treeSha, afterTree, "--", ...sh.pathspecs],
+      ["-c", "core.quotePath=false", "diff-tree", "--no-renames", "-r", "--raw", "-z", sh.treeSha, afterTree, "--", ...sh.pathspecs],
       { cwd: sh.repoRoot, env: gitEnv(), timeoutMs: SHADOW_GIT_TIMEOUT_MS }
     ).catch(() => null);
     if (!diff?.success || !diff.stdout) continue;
     const parts = diff.stdout.split("\0");
     for (let i = 0; i + 1 < parts.length; i += 2) {
-      const status = parts[i];
+      const meta = parts[i];
       const rel = parts[i + 1];
-      if (!status || !rel) continue;
+      if (!meta || !rel) continue;
+      const parsed = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\d*$/i.exec(meta);
+      if (!parsed) continue;
+      const [, oldMode, newMode, status] = parsed;
+      // Lewati symlink (120000) dan submodule/gitlink (160000).
+      if (oldMode === "120000" || oldMode === "160000" || newMode === "120000" || newMode === "160000") continue;
       const abs = path.resolve(sh.repoRoot, rel);
       const k = pathKey(abs);
       if (!isWithinRoots(a.roots, abs) || a.seen.has(k) || siblingPaths.has(k)) continue;
@@ -486,15 +553,22 @@ export function observe(chatKey: string, line: string) {
     } else if (e?.type === "content_block_delta" && e.delta?.type === "input_json_delta") {
       const b = a.blocks.get(e.index);
       if (!b || b.done) return;
-      b.buf += e.delta.partial_json ?? "";
+      const chunk = typeof e.delta.partial_json === "string" ? e.delta.partial_json : "";
+      if (b.buf.length < MAX_PARTIAL_JSON_BUF) {
+        b.buf += chunk.slice(0, MAX_PARTIAL_JSON_BUF - b.buf.length);
+      }
       const m = FILE_RE.exec(b.buf);
       if (m) {
         b.done = true;
+        b.buf = "";
         try {
           record(a, JSON.parse(`"${m[1]}"`), undefined, undefined, b.id);
         } catch {
           /* string JSON rusak */
         }
+      } else if (b.buf.length >= MAX_PARTIAL_JSON_BUF) {
+        b.done = true;
+        b.buf = "";
       }
     } else if (e?.type === "message_start") a.blocks.clear();
     return;
@@ -560,8 +634,22 @@ function prune(ctx: Ctx, root: string, chatKey: string) {
     return;
   }
   if (names.length <= MAX_TURNS_PER_CHAT) return;
-  const byTime = names.map((n) => ({ n, t: fs.statSync(path.join(base, n)).mtimeMs })).sort((a, b) => a.t - b.t);
-  for (const x of byTime.slice(0, names.length - MAX_TURNS_PER_CHAT)) fs.rmSync(path.join(base, x.n), { recursive: true, force: true });
+  const byTime = names
+    .map((n) => {
+      try {
+        return { n, t: fs.statSync(path.join(base, n)).mtimeMs };
+      } catch {
+        return { n, t: 0 };
+      }
+    })
+    .sort((a, b) => a.t - b.t);
+  for (const x of byTime.slice(0, names.length - MAX_TURNS_PER_CHAT)) {
+    try {
+      fs.rmSync(path.join(base, x.n), { recursive: true, force: true });
+    } catch {
+      /* abaikan bila sudah dihapus bersamaan */
+    }
+  }
 }
 
 /** Giliran yang punya checkpoint di percakapan ini, beserta berkas yang diubah. */
@@ -611,7 +699,10 @@ export async function checkpointRestore(ctx: Ctx, root: string, chatKey: string,
   const failed: string[] = [];
   for (const [, { f, dir }] of earliest) {
     const p = f.path;
-    if (!isWithinRoots(allowedRoots, p)) continue;
+    if (!isWithinRoots(allowedRoots, p)) {
+      failed.push(p);
+      continue;
+    }
     try {
       const existingStat = fs.lstatSync(p, { throwIfNoEntry: false });
       if (existingStat?.isSymbolicLink()) {

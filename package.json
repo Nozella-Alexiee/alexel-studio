@@ -1,7 +1,7 @@
 {
   "name": "alexel-studio",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.1.0",
   "type": "module",
   "description": "Alexel Studio: a free, open source code editor with a real terminal, language servers, a debugger and your choice of AI agents (Claude Code, Codex, Antigravity, BYOK, Custom ACP).",
   "author": {
@@ -156,7 +156,6 @@
       ],
       "icon": "build/icon.icns",
       "darkModeSupport": true,
-      "identity": null,
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",

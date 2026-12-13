@@ -3,6 +3,8 @@
 // variabel dinamis {{$guid}} {{$timestamp}} {{$isoTimestamp}} {{$randomInt a b}}. {{$secret X}} dan
 // {{$dotenv X}} dibiarkan apa adanya: diisi di main process.
 
+import { encodeBasicAuth } from "./basicAuth";
+
 export interface ParsedRequest {
   /** Indeks request di berkas. */
   index: number;
@@ -221,16 +223,31 @@ export interface SimpleRequest {
 /** cURL → request. Mendukung -X, -H, -d/--data*, --json, -u, -A, -e, -b, -G, -I, --url. */
 export function fromCurl(cmd: string): SimpleRequest {
   const w = shellWords(cmd.trim().replace(/^\$\s*/, ""));
-  if (w[0] !== "curl") throw new Error("Bukan perintah curl.");
+  const bin = (w[0] ?? "").replace(/^.*[\\/]/, "").toLowerCase();
+  if (bin !== "curl" && bin !== "curl.exe") throw new Error("Bukan perintah curl.");
   let method: string | null = null;
   let url = "";
   const headers: [string, string][] = [];
   const data: string[] = [];
   let get = false;
   let json = false;
+  const VALUE_FLAGS = new Set([
+    "-o", "--output", "-w", "--write-out", "-m", "--max-time", "--connect-timeout",
+    "-x", "--proxy", "--cacert", "--cert", "--key", "-F", "--form",
+    "--max-redirs", "--resolve", "--retry", "--retry-delay", "--retry-max-time",
+    "-T", "--upload-file", "-c", "--cookie-jar", "-D", "--dump-header",
+    "--interface", "--proxy-user", "-U", "--unix-socket",
+  ]);
   for (let i = 1; i < w.length; i++) {
-    const a = w[i];
-    const next = () => w[++i] ?? "";
+    const rawTok = w[i];
+    let a = rawTok;
+    let inlineVal: string | null = null;
+    if (a.startsWith("--") && a.includes("=")) {
+      const eq = a.indexOf("=");
+      inlineVal = a.slice(eq + 1);
+      a = a.slice(0, eq);
+    }
+    const next = () => (inlineVal !== null ? inlineVal : (w[++i] ?? ""));
     if (a === "-X" || a === "--request") method = next().toUpperCase();
     else if (a.startsWith("-X") && a.length > 2) method = a.slice(2).toUpperCase();
     else if (a === "-H" || a === "--header") {
@@ -241,15 +258,21 @@ export function fromCurl(cmd: string): SimpleRequest {
     else if (a === "--json") {
       data.push(next());
       json = true;
-    } else if (a === "-u" || a === "--user") headers.push(["Authorization", `Basic ${btoa(next())}`]);
-    else if (a === "-A" || a === "--user-agent") headers.push(["User-Agent", next()]);
+    } else if (a === "-u" || a === "--user") {
+      const cred = next();
+      const sep = cred.indexOf(":");
+      const user = sep >= 0 ? cred.slice(0, sep) : cred;
+      const pass = sep >= 0 ? cred.slice(sep + 1) : "";
+      headers.push(["Authorization", encodeBasicAuth(user, pass)]);
+    } else if (a === "-A" || a === "--user-agent") headers.push(["User-Agent", next()]);
     else if (a === "-e" || a === "--referer") headers.push(["Referer", next()]);
     else if (a === "-b" || a === "--cookie") headers.push(["Cookie", next()]);
     else if (a === "-G" || a === "--get") get = true;
     else if (a === "-I" || a === "--head") method = "HEAD";
     else if (a === "--url") url = next();
-    else if (["-o", "--output", "-w", "--write-out", "-m", "--max-time", "--connect-timeout", "-x", "--proxy", "--cacert", "--cert", "--key", "-F", "--form"].includes(a)) next();
-    else if (!a.startsWith("-") && !url) url = a;
+    else if (VALUE_FLAGS.has(a)) {
+      if (inlineVal === null) next();
+    } else if (!a.startsWith("-") && !url) url = a;
   }
   if (json) {
     if (!headers.some(([k]) => k.toLowerCase() === "content-type")) headers.push(["Content-Type", "application/json"]);

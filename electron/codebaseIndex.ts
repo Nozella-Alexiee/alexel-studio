@@ -63,16 +63,19 @@ export interface EmbeddingConfigView extends EmbeddingConfig {
 const EMBED_CONFIG_FILE = "codebase-embeddings.json";
 const embedSecretKey = (provider: EmbeddingProvider) => `codebase:embed:${provider}`;
 
+const MAX_OPEN_STORES = 8;
 let customUserDataDir: string | null = null;
 let customWorkerScript: string | null = null;
 let worker: IpcWorkerHandle | null = null;
 let workerSeq = 0;
 let activeEmbedConfig: EmbeddingRuntimeConfig = { ...DEFAULT_EMBEDDING_CONFIG };
 let workerEmbedSynced = false;
+let embedSyncInflight: Promise<void> | null = null;
 
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
 const localStores = new Map<string, CodebaseStore>();
 const cachedStats = new Map<string, CodebaseIndexStats>();
+const stoppingExits = new Set<Promise<void>>();
 
 /** Resolve compiled worker script path (outside app.asar in packaged builds). */
 export function codebaseWorkerScriptPath(dir = __dirname): string {
@@ -127,6 +130,7 @@ function ensureWorker(): IpcWorkerHandle {
   });
   worker = handle;
   workerEmbedSynced = false;
+  embedSyncInflight = null;
 
   handle.onMessage((raw) => {
     if (!raw || typeof raw !== "object") return;
@@ -162,16 +166,35 @@ function sendWorkerRaw<T>(op: string, payload?: Record<string, unknown>, timeout
       reject(new Error(`Codebase worker timeout on '${op}'.`));
     }, timeoutMs);
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
-    handle.send({ id, op, payload });
+    try {
+      handle.send({ id, op, payload });
+    } catch (e) {
+      pending.delete(id);
+      clearTimeout(timer);
+      reject(e instanceof Error ? e : new Error(String(e)));
+    }
   });
 }
 
 async function callWorker<T>(op: string, payload?: Record<string, unknown>, timeoutMs = 120_000): Promise<T> {
+  if (stoppingExits.size > 0) {
+    await Promise.all([...stoppingExits]);
+  }
   if (!workerEmbedSynced && op !== "setEmbedConfig" && op !== "close") {
-    workerEmbedSynced = true;
-    await sendWorkerRaw("setEmbedConfig", { config: activeEmbedConfig }, 10_000).catch(() => {
-      workerEmbedSynced = false;
-    });
+    if (!embedSyncInflight) {
+      const cfgSnapshot = activeEmbedConfig;
+      embedSyncInflight = sendWorkerRaw("setEmbedConfig", { config: cfgSnapshot }, 10_000)
+        .then(() => {
+          if (activeEmbedConfig === cfgSnapshot) workerEmbedSynced = true;
+        })
+        .catch(() => {
+          workerEmbedSynced = false;
+        })
+        .finally(() => {
+          embedSyncInflight = null;
+        });
+    }
+    await embedSyncInflight;
   }
   return sendWorkerRaw<T>(op, payload, timeoutMs);
 }
@@ -180,10 +203,20 @@ function getLocalStore(root: string): CodebaseStore {
   const norm = path.resolve(root);
   const key = `${norm}\0${cacheDir()}`;
   let store = localStores.get(key);
-  if (!store) {
-    store = new CodebaseStore(norm, cacheDir());
+  if (store) {
+    localStores.delete(key);
     localStores.set(key, store);
+    return store;
   }
+  while (localStores.size >= MAX_OPEN_STORES) {
+    const oldestKey = localStores.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = localStores.get(oldestKey);
+    localStores.delete(oldestKey);
+    oldest?.close();
+  }
+  store = new CodebaseStore(norm, cacheDir());
+  localStores.set(key, store);
   return store;
 }
 
@@ -193,25 +226,59 @@ export function stopCodebaseWorker(forceImmediate = false): void {
     const h = worker;
     worker = null;
     workerEmbedSynced = false;
-    try {
-      h.send({ id: ++workerSeq, op: "close" });
-    } catch {
-      /* ignore */
-    }
-    const doKill = () => {
-      try {
-        h.kill();
-      } catch {
-        /* ignore */
+    embedSyncInflight = null;
+    const exitDone = new Promise<void>((resolve) => {
+      let settled = false;
+      let killTimer: NodeJS.Timeout | undefined;
+      let safetyTimer: NodeJS.Timeout | undefined;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (killTimer) clearTimeout(killTimer);
+        if (safetyTimer) clearTimeout(safetyTimer);
+        stoppingExits.delete(exitDone);
+        resolve();
+      };
+      if (h.exitCode !== null) {
+        finish();
+        return;
       }
-    };
-    if (forceImmediate) doKill();
-    else setTimeout(doKill, 30);
+      h.onceExit(finish);
+      const doKill = () => {
+        try {
+          h.kill();
+        } catch {
+          /* ignore */
+        }
+        safetyTimer = setTimeout(finish, 100);
+        safetyTimer.unref?.();
+      };
+      if (forceImmediate) {
+        doKill();
+      } else {
+        try {
+          h.send({ id: ++workerSeq, op: "close" });
+        } catch {
+          /* ignore */
+        }
+        killTimer = setTimeout(doKill, 200);
+        killTimer.unref?.();
+      }
+    });
+    stoppingExits.add(exitDone);
     rejectAllPending(new Error("Codebase indexer stopped."));
   }
   for (const s of localStores.values()) s.close();
   localStores.clear();
   cachedStats.clear();
+}
+
+/** Stop the background codebase worker and await clean process exit. */
+export async function stopCodebaseWorkerAsync(forceImmediate = false): Promise<void> {
+  stopCodebaseWorker(forceImmediate);
+  if (stoppingExits.size > 0) {
+    await Promise.all([...stoppingExits]);
+  }
 }
 
 // ---------------- Embedding Config & Keychain ----------------
@@ -259,9 +326,15 @@ export async function syncEmbeddingConfigFromCtx(ctx: Ctx): Promise<EmbeddingRun
   const apiKey = resolveApiKey(ctx, cfg.provider);
   activeEmbedConfig = { ...cfg, apiKey };
   workerEmbedSynced = false;
+  embedSyncInflight = null;
   if (worker && !worker.killed && worker.exitCode === null) {
-    await sendWorkerRaw("setEmbedConfig", { config: activeEmbedConfig }, 10_000).catch(() => {});
-    workerEmbedSynced = true;
+    await sendWorkerRaw("setEmbedConfig", { config: activeEmbedConfig }, 10_000)
+      .then(() => {
+        workerEmbedSynced = true;
+      })
+      .catch(() => {
+        workerEmbedSynced = false;
+      });
   }
   return activeEmbedConfig;
 }
@@ -364,16 +437,21 @@ export function invalidateCodebaseFile(root: string, filePath: string): void {
   if (!root || !filePath) return;
   const normRoot = path.resolve(root);
   if (shouldUseWorker()) {
-    const prev = cachedStats.get(normRoot);
-    if (prev && prev.files > 0) {
-      cachedStats.set(normRoot, { ...prev, files: prev.files - 1 });
-    }
-    void callWorker("removeFile", { root: normRoot, cacheDir: cacheDir(), filePath }).catch(() => {});
+    void callWorker<boolean>("removeFile", { root: normRoot, cacheDir: cacheDir(), filePath })
+      .then((removed) => {
+        if (!removed) return;
+        const prev = cachedStats.get(normRoot);
+        if (prev && prev.files > 0) {
+          cachedStats.set(normRoot, { ...prev, files: prev.files - 1 });
+        }
+      })
+      .catch(() => {});
     return;
   }
   const store = getLocalStore(normRoot);
-  store.removeFile(filePath);
-  cachedStats.set(normRoot, { ...store.getStats(activeEmbedConfig), workerIsolated: false });
+  if (store.removeFile(filePath)) {
+    cachedStats.set(normRoot, { ...store.getStats(activeEmbedConfig), workerIsolated: false });
+  }
 }
 
 /** Synchronous stats accessor (backward-compatible with existing tests). */

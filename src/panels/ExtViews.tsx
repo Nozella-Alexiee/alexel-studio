@@ -72,8 +72,15 @@ function WebviewSection({ viewId, title }: { viewId: string; title: string }) {
   const id = useWebviews((s) => s.views[viewId]);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
+    setErr(null);
     if (id !== undefined) return;
-    hostCall("webviewView/resolve", { viewId, title }).catch((e) => setErr(e instanceof Error ? e.message : String(e)));
+    let alive = true;
+    hostCall("webviewView/resolve", { viewId, title }).catch((e) => {
+      if (alive) setErr(e instanceof Error ? e.message : String(e));
+    });
+    return () => {
+      alive = false;
+    };
   }, [viewId, title, id]);
   if (err) return <div className="hint pad-x">{err}</div>;
   if (id === undefined) return <div className="pad"><Spinner size={12} /></div>;

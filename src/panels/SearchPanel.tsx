@@ -10,7 +10,7 @@ import { basename, isInside, relative } from "../lib/paths";
 import type { SearchMatch, SearchResult } from "../lib/types";
 import { confirmDialog, getState, toast, useStore } from "../state/store";
 import { useRemote } from "../remote/RemotePanel";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 
 const MAX_MATCHES = 3000;
 
@@ -110,15 +110,17 @@ export function searchOpenEditorTexts(
       while ((m = re.exec(line))) {
         const col = m.index;
         const len = m[0].length;
-        const start = Math.max(0, col - 60);
-        matches.push({
+        const start = line.length > 240 ? Math.max(0, col - 60) : 0;
+        const match: SearchMatch & { textStart?: number } = {
           path: item.path,
           rel: item.rel,
           line: i + 1,
           col: col + 1,
           len,
           text: line.length > 240 ? line.slice(start, start + 240) : line,
-        });
+          ...(start > 0 ? { textStart: start } : {}),
+        };
+        matches.push(match);
         if (matches.length >= MAX_MATCHES) {
           return { matches, files_searched: filesSearched, truncated: true };
         }
@@ -203,6 +205,8 @@ export default function SearchPanel() {
   if (!mountId.current) mountId.current = Date.now() + Math.random();
   const [res, setRes] = useKept<SearchResult | null>("res", null);
   const [busy, setBusy] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const replacingRef = useRef(false);
   const [err, setErr] = useKept<string | null>("err", null);
   const [collapsed, setCollapsed] = useKept<Record<string, boolean>>("collapsed", {});
   const seq = seqRef;
@@ -215,6 +219,15 @@ export default function SearchPanel() {
         .join("\0"),
     [groups, tabs]
   );
+
+  useEffect(() => {
+    const prev = kept.get("root") as string | null | undefined;
+    if (prev !== undefined && prev !== root) {
+      setCollapsed({});
+    }
+    kept.set("root", root);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
 
   useEffect(() => {
     if (!openOnly) return;
@@ -272,27 +285,57 @@ export default function SearchPanel() {
     return [...m];
   }, [res]);
 
+  const isRemoteOnly = !root && !!activeRemote && !openOnly;
+  const remoteReplaceHint =
+    lang === "en"
+      ? "Replace All is unavailable in Remote SSH mode."
+      : "Ganti semua tidak tersedia pada mode Remote SSH.";
+
   const replaceAll = async () => {
-    if (!res?.matches.length || (!root && !openOnly)) return;
+    if (replacingRef.current || busy || !res?.matches.length) return;
+    if (isRemoteOnly) {
+      toast(remoteReplaceHint, "info");
+      return;
+    }
+    if (!root && !openOnly) return;
     const files = byFile.map(([p]) => p);
     if (!(await confirmDialog(tl("Ganti {n} kecocokan di {files} berkas?", { n: res.matches.length, files: files.length }), tl("Berkas yang sedang terbuka akan dimuat ulang. Versi lama tersimpan di time-travel."), tl("Ganti semua"), true))) return;
+    if (replacingRef.current) return;
+    const dirtyOpen = files.filter((f) => useStore.getState().tabs[f]?.dirty);
+    if (dirtyOpen.length) {
+      toast(tl("Simpan dulu berkas yang sedang diedit sebelum mengganti."), "error");
+      return;
+    }
+    replacingRef.current = true;
+    setReplacing(true);
+    setBusy(true);
+    let replaceAttempted = false;
     try {
-      const dirtyOpen = files.filter((f) => useStore.getState().tabs[f]?.dirty);
-      if (dirtyOpen.length) return toast(tl("Simpan dulu berkas yang sedang diedit sebelum mengganti."), "error");
+      replaceAttempted = true;
       const n = await api.replace(files, q, rep, opts);
-      await Promise.all(
-        files
-          .filter((f) => docs.getDoc(f) && !useStore.getState().tabs[f]?.dirty)
-          .map((f) => docs.reloadFromDisk(f).catch(() => {}))
-      );
       toast(tl("{n} kecocokan diganti", { n }), "success");
-      setRes(openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include }));
     } catch (e) {
       toast(tl(errMsg(e)), "error");
+    } finally {
+      if (replaceAttempted) {
+        await Promise.all(
+          files
+            .filter((f) => docs.getDoc(f) && !useStore.getState().tabs[f]?.dirty)
+            .map((f) => docs.reloadFromDisk(f).catch(() => {}))
+        );
+        try {
+          setRes(openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include }));
+        } catch {
+          /* ignore refresh failure */
+        }
+      }
+      replacingRef.current = false;
+      setReplacing(false);
+      setBusy(false);
     }
   };
 
-  if (!root && !openTabSig) return <Empty title={tl("Buka folder dulu")}>{tl("Pencarian berjalan di seluruh project.")}</Empty>;
+  if (!root && !activeRemote && !openTabSig) return <Empty title={tl("Buka folder dulu")}>{tl("Pencarian berjalan di seluruh project.")}</Empty>;
 
   const toggle = (k: keyof typeof opts) => setOpts((o) => ({ ...o, [k]: !o[k] }));
   return (
@@ -319,8 +362,12 @@ export default function SearchPanel() {
         </div>
         {showRep && (
           <div className="search-row indent">
-            <input className="input" placeholder={tl("Ganti dengan")} value={rep} onChange={(e) => setRep(e.target.value)} aria-label={tl("Teks pengganti")} spellCheck={false} />
-            <IconButton label={tl("Ganti semua")} onClick={() => void replaceAll()} disabled={!res?.matches.length}>
+            <input className="input" placeholder={tl("Ganti dengan")} value={rep} onChange={(e) => setRep(e.target.value)} aria-label={tl("Teks pengganti")} spellCheck={false} disabled={isRemoteOnly} />
+            <IconButton
+              label={isRemoteOnly ? remoteReplaceHint : tl("Ganti semua")}
+              onClick={() => void replaceAll()}
+              disabled={!res?.matches.length || busy || replacing || isRemoteOnly}
+            >
               <Replace size={14} />
             </IconButton>
           </div>
@@ -353,7 +400,8 @@ export default function SearchPanel() {
             </button>
             {!collapsed[path] &&
               ms.map((m, i) => {
-                const offset = Math.max(0, m.col - 1);
+                const textStart = (m as SearchMatch & { textStart?: number }).textStart ?? 0;
+                const offset = Math.max(0, m.col - 1 - textStart);
                 const outOfSnippet = offset > m.text.length;
                 const before = outOfSnippet ? "" : m.text.slice(0, offset).trimStart();
                 const hit = outOfSnippet ? "" : m.text.slice(offset, offset + m.len);
@@ -364,7 +412,7 @@ export default function SearchPanel() {
                     <span className="search-text">
                       {!before && !hit && !after ? "\u00a0" : (
                         <>
-                          {before.length > 40 ? "…" + before.slice(-40) : before}
+                          {before.length > 40 ? "…" + before.slice(-40) : textStart > 0 ? "…" + before : before}
                           <mark>{hit}</mark>
                           {after}
                         </>

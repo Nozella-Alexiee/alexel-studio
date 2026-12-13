@@ -91,13 +91,23 @@ interface Running {
 }
 const running = new Map<string, Running>();
 
+const MAX_LSP_FRAME_BYTES = 32 * 1024 * 1024;
+const MAX_LSP_HEADER_BYTES = 64 * 1024;
+
 /** Pecah stream stdout menjadi pesan JSON berdasarkan header Content-Length. */
 export function parseFrames(buf: Buffer): { messages: string[]; rest: Buffer } {
   const messages: string[] = [];
   let b = buf;
   for (;;) {
     const sep = b.indexOf("\r\n\r\n");
-    if (sep < 0) break;
+    if (sep < 0) {
+      if (b.length > MAX_LSP_HEADER_BYTES) b = Buffer.alloc(0);
+      break;
+    }
+    if (sep > MAX_LSP_HEADER_BYTES) {
+      b = b.subarray(sep + 4);
+      continue;
+    }
     const header = b.subarray(0, sep).toString("ascii");
     const m = /Content-Length:\s*(\d+)/i.exec(header);
     if (!m) {
@@ -105,6 +115,10 @@ export function parseFrames(buf: Buffer): { messages: string[]; rest: Buffer } {
       continue;
     }
     const len = Number(m[1]);
+    if (!Number.isSafeInteger(len) || len < 0 || len > MAX_LSP_FRAME_BYTES) {
+      b = Buffer.alloc(0);
+      break;
+    }
     if (b.length < sep + 4 + len) break;
     messages.push(b.subarray(sep + 4, sep + 4 + len).toString("utf8"));
     b = b.subarray(sep + 4 + len);
@@ -119,6 +133,9 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   const tool = toolById(serverId);
   const def = SERVERS.find((s) => s.id === serverId);
   if (!def && !managed && !tool) throw new Error(`Server bahasa tidak dikenal: ${serverId}`);
+  if (!root || !isTrustedWorkspace(ctx, root)) {
+    throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk menjalankan language server.");
+  }
   const settings = managed?.settings ?? tool?.settings ?? null;
   const winId = ctx.windowId ?? 0;
   const key = winId > 0 ? `${serverId}::${root}::w${winId}` : `${serverId}::${root}`;
@@ -179,6 +196,10 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   const r: Running = { key, serverId, winId, proc, buf: Buffer.alloc(0) };
   running.set(key, r);
   proc.stdout?.on("data", (chunk: Buffer) => {
+    if (r.buf.length + chunk.length > MAX_LSP_FRAME_BYTES + MAX_LSP_HEADER_BYTES) {
+      r.buf = Buffer.alloc(0);
+      return;
+    }
     const { messages, rest } = parseFrames(Buffer.concat([r.buf, chunk]));
     r.buf = rest;
     for (const message of messages) ctx.emit("lsp-message", { key, message });
@@ -200,15 +221,17 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   return { key, initializationOptions, settings };
 }
 
-export function lspSend(key: string, message: string) {
+export function lspSend(key: string, message: string, winId?: number) {
   const r = running.get(key);
   if (!r?.proc.stdin?.writable) throw new Error("Server bahasa tidak berjalan.");
+  if (winId && winId > 0 && r.winId > 0 && r.winId !== winId) throw new Error("Akses language server lintas jendela ditolak.");
   r.proc.stdin.write(frame(message));
 }
 
-export function lspStop(key: string) {
+export function lspStop(key: string, winId?: number) {
   const r = running.get(key);
   if (!r) return;
+  if (winId && winId > 0 && r.winId > 0 && r.winId !== winId) return;
   running.delete(key);
   killTree(r.proc);
 }

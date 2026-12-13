@@ -182,7 +182,13 @@ async function renameRetry(from: string, to: string) {
 
 export async function writeText(ctx: Ctx, p: string, content: string): Promise<number> {
   await writeAtomic(p, content);
-  snapshot(ctx, p, content);
+  let realTarget = p;
+  try {
+    realTarget = fs.realpathSync(p);
+  } catch {
+    /* fallback ke path asli bila realpath gagal */
+  }
+  snapshot(ctx, realTarget, content);
   return mtimeMs(p);
 }
 
@@ -206,13 +212,13 @@ export async function createDir(p: string) {
 export async function renameEntry(from: string, to: string) {
   ensureCleanPath(from);
   ensureCleanPath(to);
-  if (!fs.existsSync(from)) throw new Error("Berkas asal tidak ada.");
-  if (fs.existsSync(to)) {
+  const fromStat = fs.lstatSync(from, { throwIfNoEntry: false });
+  if (!fromStat) throw new Error("Berkas asal tidak ada.");
+  const toStat = fs.lstatSync(to, { throwIfNoEntry: false });
+  if (toStat) {
     // Ganti huruf besar/kecil saja (readme.md → README.md) hanya boleh bila tujuan = berkas yang sama
     // (filesystem tidak peka huruf). Di Linux keduanya bisa berkas berbeda → jangan ditimpa.
-    const a = fs.statSync(from);
-    const b = fs.statSync(to);
-    if (a.ino !== b.ino || a.dev !== b.dev) throw new Error("Sudah ada berkas dengan nama tujuan.");
+    if (fromStat.ino !== toStat.ino || fromStat.dev !== toStat.dev) throw new Error("Sudah ada berkas dengan nama tujuan.");
   }
   await renameRetry(from, to);
 }
@@ -289,6 +295,8 @@ export async function deleteEntry(ctx: Ctx, p: string): Promise<string | null> {
   return token;
 }
 
+const restoreQueues = new Map<string, Promise<void>>();
+
 /** Kembalikan berkas/folder yang baru dihapus dari salinan sementara. */
 export async function restoreDeleted(ctx: Ctx, token: string, original: string) {
   ensureCleanPath(original);
@@ -298,10 +306,22 @@ export async function restoreDeleted(ctx: Ctx, token: string, original: string) 
   const trashRoot = path.join(ctx.userData, "undo-trash");
   const dir = path.join(trashRoot, token);
   if (!isWithin(trashRoot, dir)) throw new Error("Token tidak valid.");
-  const src = path.join(dir, base);
-  if (!fs.existsSync(src)) throw new Error("Salinan sudah kedaluwarsa. Ambil dari Trash sistem.");
-  if (fs.existsSync(original)) throw new Error("Sudah ada berkas dengan nama itu di tempat asalnya.");
-  await fsp.mkdir(path.dirname(original), { recursive: true });
-  await fsp.cp(src, original, { recursive: true, verbatimSymlinks: true });
-  await fsp.rm(dir, { recursive: true, force: true });
+
+  const prev = restoreQueues.get(dir) ?? Promise.resolve();
+  const job = prev
+    .catch(() => {})
+    .then(async () => {
+      const src = path.join(dir, base);
+      if (!fs.lstatSync(src, { throwIfNoEntry: false })) throw new Error("Salinan sudah kedaluwarsa. Ambil dari Trash sistem.");
+      if (fs.lstatSync(original, { throwIfNoEntry: false })) throw new Error("Sudah ada berkas dengan nama itu di tempat asalnya.");
+      await fsp.mkdir(path.dirname(original), { recursive: true });
+      await fsp.cp(src, original, { recursive: true, verbatimSymlinks: true });
+      await fsp.rm(dir, { recursive: true, force: true });
+    });
+  restoreQueues.set(dir, job);
+  try {
+    await job;
+  } finally {
+    if (restoreQueues.get(dir) === job) restoreQueues.delete(dir);
+  }
 }

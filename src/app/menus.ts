@@ -7,7 +7,7 @@ import { useDebug } from "../debug/state";
 import { DESIGNS } from "../design/designs";
 import { call, isMac, on } from "../lib/ipc";
 import { getState, useStore } from "../state/store";
-import { COMMANDS, keysOf, type Command } from "./commands";
+import { COMMANDS, keysOf, runCommandSafely, type Command } from "./commands";
 import { tl } from "../i18n";
 
 export type MenuNode =
@@ -187,7 +187,7 @@ export function runMenuCommand(id: string) {
   }
   const c = commandFor(id);
   if (!c || (c.when && !c.when())) return;
-  void c.run();
+  runCommandSafely(c);
 }
 
 /** "Mod+Shift+P" → akselerator Electron untuk tampilan di menu macOS. */

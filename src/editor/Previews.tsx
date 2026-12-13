@@ -10,7 +10,7 @@ import { runTarget } from "../app/run";
 import { api, errMsg, isNative, openExternal, previewUrl } from "../lib/ipc";
 import { dirname, isInside, localImageSrc, normalizePath } from "../lib/paths";
 import { formatBytes } from "../lib/format";
-import { getState, toast } from "../state/store";
+import { toast } from "../state/store";
 import * as docs from "./documents";
 import { IconButton, Spinner } from "../components/ui";
 import { tl } from "../i18n";
@@ -44,14 +44,14 @@ export function MarkdownPreview({ path }: { path: string }) {
   const html = useMemo(() => {
     const raw = marked.parse(text, { async: false, gfm: true, breaks: false }) as string;
     const clean = DOMPurify.sanitize(raw, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button"], FORBID_ATTR: ["style"] });
-    // Gambar relatif → dilayani protokol pratinjau (hanya di dalam project).
-    const root = getState().root;
-    if (!isNative || !root) return clean;
+    // Gambar relatif → dilayani protokol pratinjau (di dalam folder workspace termasuk extraRoots).
+    const roots = A.workspaceRoots();
+    if (!isNative || !roots.length) return clean;
     const base = dirname(path);
     return clean.replace(/<img([^>]*?)src="(?!https?:|data:)([^"]+)"/gi, (_m, pre, src: string) => {
-      // `../` dirapikan dulu supaya tidak lolos keluar project lewat isInside; %20 dll. didekode (nama berkas berspasi).
+      // `../` dirapikan dulu supaya tidak lolos keluar workspace lewat isInside; %20 dll. didekode (nama berkas berspasi).
       const abs = normalizePath(localImageSrc(src, base));
-      return isInside(root, abs) ? `<img${pre}src="${previewUrl(abs)}"` : `<img${pre}`;
+      return roots.some((r) => isInside(r, abs)) ? `<img${pre}src="${previewUrl(abs)}"` : `<img${pre}`;
     });
   }, [text, path]);
 
@@ -88,7 +88,11 @@ export function HtmlPreview({ path }: { path: string }) {
   // Isi yang belum disimpan dikirim ke backend supaya protokol pratinjau memakainya.
   useEffect(() => {
     if (!isNative) return;
-    void api.previewOverride(path, text).then(() => setNonce((n) => n + 1), () => {});
+    let alive = true;
+    void api.previewOverride(path, text).then(() => alive && setNonce((n) => n + 1), () => {});
+    return () => {
+      alive = false;
+    };
   }, [path, text]);
   useEffect(() => () => void api.previewOverride(path, null).catch(() => {}), [path]);
 

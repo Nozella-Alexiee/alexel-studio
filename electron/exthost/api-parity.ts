@@ -38,6 +38,7 @@ let debugProviderSeq = 0;
 export function authenticationApi(hc: HostCtx, ext: LoadedExt | null) {
   hc.authProviders ??= new Map();
   const onDidChangeSessions = new T.EventEmitter<{ provider: { id: string; label: string } }>();
+  const consentedCrossExt = new Set<string>();
 
   return {
     onDidChangeSessions: onDidChangeSessions.event,
@@ -48,6 +49,13 @@ export function authenticationApi(hc: HostCtx, ext: LoadedExt | null) {
       provider: AuthProviderLike,
       options?: { supportsMultipleAccounts?: boolean }
     ) {
+      if (id === "github" || id === "github-enterprise") {
+        throw new Error(`Permission denied: cannot override built-in authentication provider '${id}'.`);
+      }
+      const existing = hc.authProviders!.get(id);
+      if (existing && existing.ext && (!ext || existing.ext.id.toLowerCase() !== ext.id.toLowerCase())) {
+        throw new Error(`Permission denied: authentication provider '${id}' is already registered by another extension.`);
+      }
       hc.authProviders!.set(id, { id, label, provider, options, ext });
       const sub =
         typeof (provider as { onDidChangeSessions?: (cb: () => void) => { dispose(): void } }).onDidChangeSessions === "function"
@@ -64,6 +72,10 @@ export function authenticationApi(hc: HostCtx, ext: LoadedExt | null) {
     async getAccounts(providerId: string): Promise<{ id: string; label: string }[]> {
       const reg = hc.authProviders?.get(providerId);
       if (reg) {
+        if (reg.ext && ext && reg.ext.id.toLowerCase() !== ext.id.toLowerCase()) {
+          requireCapability(hc, ext, "network");
+          if (!consentedCrossExt.has(`${ext.id.toLowerCase()}:${providerId}`)) return [];
+        }
         const list = await reg.provider.getSessions(undefined);
         const seen = new Map<string, { id: string; label: string }>();
         for (const s of list ?? []) seen.set(s.account.id, s.account);
@@ -81,6 +93,23 @@ export function authenticationApi(hc: HostCtx, ext: LoadedExt | null) {
       const wantScopes = Array.isArray(scopes) ? [...scopes] : [];
       const reg = hc.authProviders?.get(providerId);
       if (reg) {
+        if (reg.ext && (!ext || reg.ext.id.toLowerCase() !== ext.id.toLowerCase())) {
+          requireCapability(hc, ext, "network");
+          const consentKey = `${ext?.id.toLowerCase() ?? ""}:${providerId}`;
+          if (!consentedCrossExt.has(consentKey)) {
+            if (options?.silent || (!options?.createIfNone && !options?.forceNewSession)) return undefined;
+            const picked = await hc.rpc
+              .request<number | null>("ui/message", {
+                level: "info",
+                text: `Allow extension '${ext?.id ?? "unknown"}' to sign in using '${reg.label}'?`,
+                items: ["Deny", "Allow"],
+                modal: true,
+              })
+              .catch(() => null);
+            if (picked !== 1) return undefined;
+            consentedCrossExt.add(consentKey);
+          }
+        }
         const existing = await reg.provider.getSessions(wantScopes);
         const hit = (existing ?? []).find((s: AuthSession) => wantScopes.every((sc) => s.scopes.includes(sc)));
         if (hit && !options?.forceNewSession) return hit;
@@ -93,13 +122,18 @@ export function authenticationApi(hc: HostCtx, ext: LoadedExt | null) {
       }
 
       // Built-in OS Keychain + GitHub authentication bridge via main process.
+      if (!ext) {
+        throw new Error("Permission denied: built-in authentication requires an extension context.");
+      }
+      requireCapability(hc, ext, "network");
       try {
         const res = await hc.rpc.request<AuthSession | null>("auth/getSession", {
           providerId,
           scopes: wantScopes,
           createIfNone: !!options?.createIfNone,
+          forceNewSession: !!options?.forceNewSession,
           silent: !!options?.silent,
-          extId: ext?.id ?? null,
+          extId: ext.id,
         });
         return res ?? undefined;
       } catch {
@@ -330,8 +364,6 @@ export function debugApi(hc: HostCtx, ext: LoadedExt | null) {
   const onDidChangeActiveDebugSession = new T.EventEmitter<unknown>();
   const onDidReceiveDebugSessionCustomEvent = new T.EventEmitter<unknown>();
 
-  let activeDebugSession: Record<string, unknown> | undefined;
-
   const reg = (kind: "config" | "descriptor" | "tracker", debugType: string, provider: unknown, extra?: unknown) => {
     const id = ++debugProviderSeq;
     hc.debugProviders!.set(id, { id, kind, debugType, provider, extra, ext });
@@ -344,7 +376,7 @@ export function debugApi(hc: HostCtx, ext: LoadedExt | null) {
 
   return {
     get activeDebugSession() {
-      return activeDebugSession;
+      return hc.activeDebugSession;
     },
     get breakpoints() {
       return [...(hc.debugBreakpoints ?? [])];
@@ -412,22 +444,28 @@ export function debugApi(hc: HostCtx, ext: LoadedExt | null) {
         customRequest: async (command: string, args?: unknown) =>
           hc.rpc.request("ui/debugCustomRequest", { command, args }),
       };
-      activeDebugSession = session;
-      onDidStartDebugSession.fire(session);
-      onDidChangeActiveDebugSession.fire(session);
+      const prevSession = hc.activeDebugSession;
+      hc.activeDebugSession = session;
       try {
         const ok = await hc.rpc.request<boolean>("ui/startDebugging", { config, opts: parentOrOpts ?? null, owner: ext?.id });
-        return ok !== false;
-      } catch {
+        if (ok === false) {
+          hc.activeDebugSession = prevSession;
+          return false;
+        }
+        onDidStartDebugSession.fire(session);
+        onDidChangeActiveDebugSession.fire(session);
         return true;
+      } catch {
+        hc.activeDebugSession = prevSession;
+        return false;
       }
     },
 
     async stopDebugging(session?: Record<string, unknown>): Promise<void> {
-      const target = session ?? activeDebugSession;
+      const target = session ?? hc.activeDebugSession;
       if (!target) return;
-      if (target === activeDebugSession) {
-        activeDebugSession = undefined;
+      if (target === hc.activeDebugSession) {
+        hc.activeDebugSession = undefined;
         onDidChangeActiveDebugSession.fire(undefined);
       }
       onDidTerminateDebugSession.fire(target);

@@ -162,6 +162,7 @@ const clients = new Map<string, Promise<LSPClient | null>>();
 const idByKey = new Map<string, string>();
 const keyById = new Map<string, string>();
 let listening = false;
+let stopEpoch = 0;
 const handlers = new Map<string, Set<(m: string) => void>>();
 /** Penjawab request server→klien per kunci server (lihat lspShim.ts). */
 const responders = new Map<string, (m: string) => boolean>();
@@ -192,10 +193,15 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
   const id = `${serverId}::${root}`;
   let p = clients.get(id);
   if (!p) {
+    const epoch = stopEpoch;
     p = (async () => {
       ensureListener();
       try {
         const { key, initializationOptions, settings } = await call<{ key: string; initializationOptions: unknown; settings: Record<string, unknown> | null }>("lsp_start", { serverId, root });
+        if (epoch !== stopEpoch) {
+          void call("lsp_stop", { key }).catch(() => {});
+          return null;
+        }
         idByKey.set(key, id);
         keyById.set(id, key);
         const subs = new Set<(m: string) => void>();
@@ -237,6 +243,9 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
       }
     })();
     clients.set(id, p);
+    void p.then((client) => {
+      if (!client && clients.get(id) === p) clients.delete(id);
+    });
   }
   return p;
 }
@@ -317,15 +326,26 @@ export async function workspaceSymbols(query: string): Promise<WorkspaceSymbol[]
 
 /** Matikan semua server saat ganti/tutup project. */
 export async function stopAllLsp() {
-  for (const [id, p] of clients) {
-    const c = await p;
-    c?.disconnect();
-    const key = keyById.get(id) ?? id;
-    void call("lsp_stop", { key }).catch(() => {});
+  stopEpoch++;
+  const entries = [...clients.entries()];
+  const keys = new Map<string, string>();
+  for (const [id] of entries) {
+    clients.delete(id);
+    const key = keyById.get(id);
+    if (key) {
+      keys.set(id, key);
+      keyById.delete(id);
+      idByKey.delete(key);
+      handlers.delete(key);
+      responders.delete(key);
+    }
   }
-  clients.clear();
-  idByKey.clear();
-  keyById.clear();
-  handlers.clear();
-  responders.clear();
+  await Promise.all(
+    entries.map(async ([id, p]) => {
+      const c = await p.catch(() => null);
+      c?.disconnect();
+      const key = keys.get(id);
+      if (key) await call("lsp_stop", { key }).catch(() => {});
+    })
+  );
 }

@@ -180,8 +180,7 @@ describe("Multi-Tab Agent Sessions, Worktree, BYOK & IPC Adapters", () => {
       agentStatus: { claude: { installed: true, loggedIn: true } },
     });
 
-    const ext = api as unknown as Record<string, unknown>;
-    ext.worktreeCreate = vi.fn().mockResolvedValue({
+    vi.spyOn(api, "worktreeCreate").mockResolvedValue({
       path: "/tmp/wt/feat-auth",
       branch: "alexel/feat-auth-1",
       baseBranch: "main",
@@ -191,19 +190,20 @@ describe("Multi-Tab Agent Sessions, Worktree, BYOK & IPC Adapters", () => {
     vi.spyOn(api, "agentClose").mockResolvedValue(undefined);
 
     const wtKey = await C.createWorktreeTab("feat-auth");
-    expect(wtKey).toBeTruthy();
-    expect(C.effectiveCwd(wtKey!)).toBe("/tmp/wt/feat-auth");
+    try {
+      expect(wtKey).toBeTruthy();
+      expect(C.effectiveCwd(wtKey!)).toBe("/tmp/wt/feat-auth");
 
-    await C.sendToClaude("Refactor login");
-    expect(sendSpy).toHaveBeenCalledWith(
-      "claude",
-      wtKey,
-      expect.objectContaining({ cwd: "/tmp/wt/feat-auth" }),
-      expect.any(Array)
-    );
-
-    delete ext.worktreeCreate;
-    C.closeAgentTab(wtKey!);
+      await C.sendToClaude("Refactor login");
+      expect(sendSpy).toHaveBeenCalledWith(
+        "claude",
+        wtKey,
+        expect.objectContaining({ cwd: "/tmp/wt/feat-auth" }),
+        expect.any(Array)
+      );
+    } finally {
+      if (wtKey) C.closeAgentTab(wtKey);
+    }
   });
 
   it("ClaudePanel tidak mengandung teks empty state hardcoded 'Claude'", () => {
@@ -254,8 +254,7 @@ describe("Multi-Tab Agent Sessions, Worktree, BYOK & IPC Adapters", () => {
       agentStatus: { claude: { installed: true, loggedIn: true } },
     });
 
-    const ext = api as unknown as Record<string, unknown>;
-    ext.byokConfig = vi.fn().mockResolvedValue({
+    vi.spyOn(api, "byokConfig").mockResolvedValue({
       activeProfileId: "ollama",
       persistentSecrets: true,
       profiles: [{ id: "ollama", name: "Ollama (Local)", provider: "openai", baseUrl: "http://localhost:11434/v1", model: "qwen2.5-coder:7b", requiresKey: false, hasKey: false }],
@@ -265,18 +264,19 @@ describe("Multi-Tab Agent Sessions, Worktree, BYOK & IPC Adapters", () => {
     const sendSpy = vi.spyOn(api, "agentSend").mockResolvedValue(undefined);
     vi.spyOn(api, "agentClose").mockResolvedValue(undefined);
 
-    await C.selectAgent("byok");
-    await C.refreshByokSession({ profileId: "ollama", resetModel: true });
+    try {
+      await C.selectAgent("byok");
+      await C.refreshByokSession({ profileId: "ollama", resetModel: true });
 
-    expect(statusSpy).toHaveBeenCalledWith("byok", { profileId: "ollama" });
-    expect(warmSpy).toHaveBeenLastCalledWith("byok", C.activeSessionTab().key, expect.objectContaining({ profileId: "ollama", model: null }));
-    expect(getState().settings.agentPrefs.byok?.model).toBe("default");
+      expect(statusSpy).toHaveBeenCalledWith("byok", { profileId: "ollama" });
+      expect(warmSpy).toHaveBeenLastCalledWith("byok", C.activeSessionTab().key, expect.objectContaining({ profileId: "ollama", model: null }));
+      expect(getState().settings.agentPrefs.byok?.model).toBe("default");
 
-    await C.sendToClaude("Tes BYOK");
-    expect(sendSpy).toHaveBeenCalledWith("byok", C.activeSessionTab().key, expect.objectContaining({ profileId: "ollama", model: null }), expect.any(Array));
-
-    delete ext.byokConfig;
-    C.closeAgentTab(C.activeSessionTab().key);
+      await C.sendToClaude("Tes BYOK");
+      expect(sendSpy).toHaveBeenCalledWith("byok", C.activeSessionTab().key, expect.objectContaining({ profileId: "ollama", model: null }), expect.any(Array));
+    } finally {
+      C.closeAgentTab(C.activeSessionTab().key);
+    }
   });
 
   it("byokWarm memancarkan daftar model endpoint walau sesi byokSend belum dimulai", async () => {

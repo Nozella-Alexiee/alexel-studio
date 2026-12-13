@@ -102,7 +102,7 @@ export async function detectDevcontainer(root: string): Promise<DevcontainerStat
   let runningContainerId: string | null = null;
   if (docker) {
     const label = devcontainerLabel(root);
-    const r = await runCapture(docker, ["ps", "-q", "--filter", `name=${label}`], { timeoutMs: 8_000 }).catch(() => null);
+    const r = await runCapture(docker, ["ps", "-q", "--filter", `name=^/${label}$`], { timeoutMs: 8_000 }).catch(() => null);
     const id = r?.stdout.trim().split(/\r?\n/)[0] ?? "";
     if (id && CONTAINER_ID_RE.test(id)) runningContainerId = id;
   }
@@ -122,9 +122,12 @@ export async function startDevcontainer(
   if (!docker) throw new Error("Docker CLI belum terpasang atau tidak ada di PATH.");
 
   const containerName = devcontainerLabel(root);
-  const workspaceFolder = config.workspaceFolder || "/workspace";
+  const workspaceFolder = (config.workspaceFolder || "/workspace").trim();
+  if (!workspaceFolder || workspaceFolder.startsWith("-") || /[\r\n\0]/.test(workspaceFolder)) {
+    throw new Error("workspaceFolder Devcontainer tidak valid.");
+  }
 
-  const existing = await runCapture(docker, ["ps", "-aq", "--filter", `name=${containerName}`], { timeoutMs: 8_000 });
+  const existing = await runCapture(docker, ["ps", "-aq", "--filter", `name=^/${containerName}$`], { timeoutMs: 8_000 });
   const existingId = existing.stdout.trim().split(/\r?\n/)[0] ?? "";
   if (existingId && CONTAINER_ID_RE.test(existingId)) {
     const st = await runCapture(docker, ["start", existingId], { timeoutMs: 20_000 });
@@ -172,11 +175,15 @@ export function buildDockerExecPtyCommand(
   const id = containerId.trim();
   if (!CONTAINER_ID_RE.test(id)) throw new Error("ID container tidak valid.");
   const args = ["exec", "-it"];
-  if (workspaceFolder?.trim() && !workspaceFolder.startsWith("-")) {
-    args.push("-w", workspaceFolder.trim());
+  const wf = workspaceFolder?.trim();
+  if (wf) {
+    if (wf.startsWith("-") || /[\r\n\0]/.test(wf)) throw new Error("workspaceFolder container tidak valid.");
+    args.push("-w", wf);
   }
-  if (user?.trim() && /^[A-Za-z0-9_.-]{1,64}$/.test(user.trim())) {
-    args.push("-u", user.trim());
+  const u = user?.trim();
+  if (u) {
+    if (u.startsWith("-") || !/^[A-Za-z0-9_.-]{1,64}$/.test(u)) throw new Error("Nama user container tidak valid.");
+    args.push("-u", u);
   }
   args.push(id, "/bin/sh");
   return { file: "docker", args };

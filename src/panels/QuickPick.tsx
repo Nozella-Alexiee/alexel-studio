@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { setState, useStore } from "../state/store";
 import { Highlighted } from "../components/ui";
+import { useFocusTrap } from "../components/Overlays";
 import { tl } from "../i18n";
 
 export function QuickPickHost() {
@@ -14,11 +15,33 @@ export function QuickPickHost() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(
+    boxRef,
+    () => {
+      const cur = useStore.getState().quickPick;
+      if (!cur) return;
+      setState({ quickPick: null });
+      cur.resolve(null);
+    },
+    Boolean(qp)
+  );
+
+  const firstSelectable = (items: { it: { separator?: boolean } }[]) => {
+    const idx = items.findIndex((r) => !r.it.separator);
+    return idx >= 0 ? idx : 0;
+  };
+  const stepSelectable = (items: { it: { separator?: boolean } }[], from: number, dir: 1 | -1) => {
+    for (let i = from + dir; i >= 0 && i < items.length; i += dir) {
+      if (!items[i].it.separator) return i;
+    }
+    return from;
+  };
 
   useEffect(() => {
     if (!qp) return;
     setValue("");
-    setSel(0);
+    setSel(qp.items.findIndex((it) => !it.separator) >= 0 ? qp.items.findIndex((it) => !it.separator) : 0);
     setPicked(new Set(qp.items.flatMap((it, i) => (it.picked ? [i] : []))));
     requestAnimationFrame(() => input.current?.focus());
   }, [qp]);
@@ -30,7 +53,7 @@ export function QuickPickHost() {
     return fuzzyFilter(value, all, (r) => `${r.it.label} ${r.it.description ?? ""}`, 100).map(({ item, positions }) => ({ ...item, positions: positions.filter((p) => p < item.it.label.length) }));
   }, [qp, value]);
 
-  useEffect(() => setSel(0), [value]);
+  useEffect(() => setSel(firstSelectable(rows)), [value, rows]);
   useEffect(() => {
     list.current?.querySelector(".pal-item.is-sel")?.scrollIntoView({ block: "nearest" });
   }, [sel]);
@@ -58,14 +81,16 @@ export function QuickPickHost() {
       finish(null);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSel((v) => Math.min(rows.length - 1, v + 1));
+      setSel((v) => stepSelectable(rows, v, 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSel((v) => Math.max(0, v - 1));
+      setSel((v) => stepSelectable(rows, v, -1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (qp.canPickMany && (e.metaKey || e.ctrlKey || picked.size)) finish([...picked].sort((a, b) => a - b));
-      else choose(sel);
+      if (qp.canPickMany) {
+        if (e.metaKey || e.ctrlKey) finish([...picked].sort((a, b) => a - b));
+        else choose(sel);
+      } else choose(sel);
     } else if (e.key === " " && qp.canPickMany && !value) {
       e.preventDefault();
       choose(sel);
@@ -74,7 +99,7 @@ export function QuickPickHost() {
 
   return (
     <div className="scrim scrim-top" onMouseDown={(e) => e.target === e.currentTarget && finish(null)}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label={qp.title ?? qp.placeHolder ?? tl("Pilih")}>
+      <div className="palette" ref={boxRef} role="dialog" aria-modal="true" aria-label={qp.title ?? qp.placeHolder ?? tl("Pilih")}>
         <div className="pal-input-row">
           {qp.title && <span className="pal-mode">{qp.title}</span>}
           <input ref={input} className="pal-input" value={value} placeholder={qp.placeHolder ?? tl("Ketik untuk menyaring…")} onChange={(e) => setValue(e.target.value)} onKeyDown={onKey} spellCheck={false} autoComplete="off" role="combobox" aria-expanded="true" aria-label={qp.title ?? qp.placeHolder ?? tl("Pilih")} />
@@ -100,6 +125,11 @@ export function QuickPickHost() {
           <span>
             <CornerDownLeft size={11} aria-hidden /> {qp.canPickMany ? tl("pilih / konfirmasi") : tl("pilih")}
           </span>
+          {qp.canPickMany && (
+            <button type="button" className="btn btn-primary btn-xs" onClick={() => finish([...picked].sort((a, b) => a - b))}>
+              OK ({picked.size})
+            </button>
+          )}
           <span>{tl("esc tutup")}</span>
         </div>
       </div>

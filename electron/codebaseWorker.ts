@@ -27,23 +27,52 @@ interface WorkerResponse {
   error?: string;
 }
 
+const MAX_OPEN_STORES = 8;
 const stores = new Map<string, CodebaseStore>();
 let embedConfig: EmbeddingRuntimeConfig = { ...DEFAULT_EMBEDDING_CONFIG };
+let embedQueue: Promise<void> = Promise.resolve();
+let closing = false;
 
 function getStore(root: string, cacheDir?: string): CodebaseStore {
   const norm = path.resolve(root);
   const key = `${norm}\0${cacheDir ?? ""}`;
   let store = stores.get(key);
-  if (!store) {
-    store = new CodebaseStore(norm, cacheDir || undefined);
+  if (store) {
+    stores.delete(key);
     stores.set(key, store);
+    return store;
   }
+  while (stores.size >= MAX_OPEN_STORES) {
+    const oldestKey = stores.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = stores.get(oldestKey);
+    stores.delete(oldestKey);
+    oldest?.close();
+  }
+  store = new CodebaseStore(norm, cacheDir || undefined);
+  stores.set(key, store);
   return store;
 }
 
+function scheduleBackgroundEmbed(store: CodebaseStore, cfg: EmbeddingRuntimeConfig): void {
+  embedQueue = embedQueue.then(async () => {
+    if (closing) return;
+    await store.embedWorkspace(cfg).catch(() => {});
+  });
+}
+
 function closeAllStores(): void {
+  closing = true;
   for (const s of stores.values()) s.close();
   stores.clear();
+}
+
+async function closeAllStoresAsync(): Promise<void> {
+  closing = true;
+  const list = [...stores.values()];
+  stores.clear();
+  await Promise.allSettled(list.map((s) => s.closeAsync()));
+  await embedQueue.catch(() => {});
 }
 
 async function handleRequest(req: WorkerRequest): Promise<unknown> {
@@ -61,8 +90,8 @@ async function handleRequest(req: WorkerRequest): Promise<unknown> {
       if (!root) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
       const store = getStore(root, cacheDir);
       const res = await store.indexWorkspace({ force: Boolean(p.force) });
-      if (p.autoEmbed && embedConfig.provider !== "none") {
-        void store.embedWorkspace(embedConfig).catch(() => {});
+      if (p.autoEmbed && embedConfig.provider !== "none" && !closing) {
+        scheduleBackgroundEmbed(store, { ...embedConfig });
       }
       return res;
     }
@@ -142,7 +171,7 @@ async function handleRequest(req: WorkerRequest): Promise<unknown> {
       return store.embedWorkspace(embedConfig, { maxFiles });
     }
     case "close": {
-      closeAllStores();
+      await closeAllStoresAsync();
       return { ok: true };
     }
     default:
@@ -169,12 +198,13 @@ function onIncoming(raw: unknown): void {
   if (!raw || typeof raw !== "object") return;
   const req = raw as WorkerRequest;
   if (typeof req.id !== "number" || typeof req.op !== "string") return;
+  if (req.op === "close") closing = true;
   chain = chain.then(async () => {
     try {
       const ok = await handleRequest(req);
       reply({ id: req.id, ok });
       if (req.op === "close") {
-        setTimeout(() => process.exit(0), 15);
+        setTimeout(() => process.exit(0), 5);
       }
     } catch (e) {
       reply({ id: req.id, error: e instanceof Error ? e.message : String(e) });

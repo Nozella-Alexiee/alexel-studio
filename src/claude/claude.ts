@@ -115,8 +115,22 @@ let syncingStore = false;
 let lastObservedRoot = getState()?.root ?? null;
 let lastObservedAgent: string = getState()?.settings?.agent ?? "claude";
 
+const keyAliases = new Map<string, string>();
+const drainingTabs = new Set<string>();
+
+function resolveTabKey(key: string): string {
+  let cur = key;
+  const seen = new Set<string>();
+  while (keyAliases.has(cur) && !seen.has(cur)) {
+    seen.add(cur);
+    cur = keyAliases.get(cur)!;
+  }
+  return cur;
+}
+
 function findTab(key: string): AgentSessionTab | undefined {
-  return useAgentSessions.getState().tabs.find((t) => t.key === key);
+  const resolved = resolveTabKey(key);
+  return useAgentSessions.getState().tabs.find((t) => t.key === resolved);
 }
 
 export function activeSessionTab(): AgentSessionTab {
@@ -354,20 +368,21 @@ export function toggleQueuePause(key?: string) {
 export function clearQueuedPrompts(key: string) {
   patchTab(key, { queue: [] });
   const ws = effectiveCwd(key);
-  if (ws) void api.agentQueueClear(ws).catch(() => {});
+  if (ws) void api.agentQueueClear(ws, { includeActive: true, tabKey: resolveTabKey(key) }).catch(() => {});
 }
 
-export async function hydrateWorkspaceQueue(workspace: string) {
+export async function hydrateWorkspaceQueue(workspace: string, targetTabKey?: string) {
   if (!workspace) return;
   try {
     const res = await api.agentQueueList(workspace);
     useAgentSessions.setState({ queuePaused: !!res.paused });
     const pending = res.tasks.filter((t) => t.status === "queued" || t.status === "paused");
     if (!pending.length) return;
-    const active = activeSessionTab();
-    const existingIds = new Set(active.queue.map((q) => q.id));
+    const target = (targetTabKey ? findTab(targetTabKey) : null) ?? activeSessionTab();
+    if (!target) return;
+    const existingIds = new Set(target.queue.map((q) => q.id));
     const restored: QueuedPrompt[] = pending
-      .filter((t) => !existingIds.has(t.id))
+      .filter((t) => !existingIds.has(t.id) && (!t.tabKey || !targetTabKey || t.tabKey === target.key || !findTab(t.tabKey)))
       .map((t) => ({
         id: t.id,
         text: t.prompt,
@@ -375,7 +390,7 @@ export async function hydrateWorkspaceQueue(workspace: string) {
         includeSelection: !!t.includeSelection,
         images: [],
       }));
-    if (restored.length) patchTab(active.key, (t) => ({ queue: [...t.queue, ...restored] }));
+    if (restored.length) patchTab(target.key, (t) => ({ queue: [...t.queue, ...restored] }));
   } catch {
     /* abaikan */
   }
@@ -834,27 +849,34 @@ function onResult(key: string, c: Conv, ev: Wire) {
 }
 
 function scheduleQueueDrain(key: string) {
+  const rk = resolveTabKey(key);
+  if (drainingTabs.has(rk)) return;
   setTimeout(() => {
-    if (useAgentSessions.getState().queuePaused) return;
-    const tab = findTab(key);
+    if (drainingTabs.has(rk) || useAgentSessions.getState().queuePaused) return;
+    const tab = findTab(rk);
     if (!tab || tab.chatRunning || !tab.queue.length) return;
+    drainingTabs.add(rk);
     const [next, ...rest] = tab.queue;
-    patchTab(key, { queue: rest });
-    const ws = effectiveCwd(key);
+    patchTab(rk, { queue: rest });
+    const ws = effectiveCwd(rk);
     if (ws) void api.agentQueueUpdate(ws, next.id, { status: "running", startedAt: Date.now() }).catch(() => {});
     void sendToClaude(next.text, {
-      tabKey: key,
+      tabKey: rk,
       includeFile: next.includeFile,
       includeSelection: next.includeSelection,
       images: next.images.map(({ media_type, data }) => ({ media_type, data })),
-    }).then((ok) => {
-      if (ws) void api.agentQueueUpdate(ws, next.id, { status: ok ? "done" : "failed", finishedAt: Date.now() }).catch(() => {});
-      void api.agentQueueNotify(
-        ok ? tl("Tugas antrean selesai") : tl("Tugas antrean gagal"),
-        next.text.slice(0, 120)
-      ).catch(() => {});
-      if (!ok) toast(tl("Tugas antrean gagal dijalankan."), "error");
-    });
+    })
+      .then((ok) => {
+        if (ws) void api.agentQueueUpdate(ws, next.id, { status: ok ? "done" : "failed", finishedAt: Date.now() }).catch(() => {});
+        void api.agentQueueNotify(
+          ok ? tl("Tugas antrean selesai") : tl("Tugas antrean gagal"),
+          next.text.slice(0, 120)
+        ).catch(() => {});
+        if (!ok) toast(tl("Tugas antrean gagal dijalankan."), "error");
+      })
+      .finally(() => {
+        drainingTabs.delete(rk);
+      });
   }, 60);
 }
 
@@ -1398,12 +1420,13 @@ export async function restoreTurn(turn: { id: string; key: string }, paths?: str
     const r = await api.checkpointRestore(root, turn.key, turn.id, paths);
     for (const p of [...r.restored, ...r.removed]) await docs.reloadFromDisk(uiPath(p)).catch(() => {});
     void import("../editor/agentReview").then((m) => [...r.restored, ...r.removed].forEach((p) => m.stopReview(uiPath(p))));
-    patchTab(turn.key, (t) => ({
+    const tabKey = resolveTabKey(turn.key);
+    patchTab(tabKey, (t) => ({
       chat: t.chat.map((m) => (m.changes && list.slice(from).some((x) => x.turnId === m.changes!.turnId) ? { ...m, changes: { ...m.changes, restored: true } } : m)),
       pendingNote: tl("Catatan: pengguna memulihkan {files} ke keadaan sebelum salah satu pesan sebelumnya. Baca ulang berkas itu sebelum mengubahnya.", { files: files.map(rel).join(", ") }),
     }));
     const n = r.restored.length + r.removed.length;
-    pushTo(turn.key, { role: "info", text: tl("{n} berkas dipulihkan ke sebelum pesan ini.", { n }) + (r.failed.length ? ` ${tl("Gagal: {list}", { list: r.failed.map(rel).join(", ") })}` : "") });
+    pushTo(tabKey, { role: "info", text: tl("{n} berkas dipulihkan ke sebelum pesan ini.", { n }) + (r.failed.length ? ` ${tl("Gagal: {list}", { list: r.failed.map(rel).join(", ") })}` : "") });
   } catch (e) {
     toast(errMsg(e), "error");
   }
@@ -1431,7 +1454,9 @@ export async function cancelClaude() {
     if (!findTab(key)?.chatRunning) return;
     c.closing = true;
     void api.agentClose(agent, key).catch(() => {});
+    convs.delete(key);
     const freshKey = newChatKey();
+    keyAliases.set(key, freshKey);
     useAgentSessions.setState((st) => ({
       activeTabKey: st.activeTabKey === key ? freshKey : st.activeTabKey,
       tabs: st.tabs.map((t) => (t.key === key ? { ...t, key: freshKey, chatRunning: false } : t)),

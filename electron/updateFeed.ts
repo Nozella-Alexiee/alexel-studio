@@ -100,7 +100,12 @@ export function verifyFeedSignature(rawFeed: string, signatureBase64: string, pu
   }
 }
 
-export const updatePubKey = () => process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
+declare const __ALEXEL_UPDATE_PUBKEY__: string | undefined;
+
+export const updatePubKey = (): string => {
+  const embedded = typeof __ALEXEL_UPDATE_PUBKEY__ === "string" ? __ALEXEL_UPDATE_PUBKEY__.trim() : "";
+  return embedded || process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
+};
 
 /** Status verifikasi tanda tangan pembaruan (SHA-512 selalu aktif, Ed25519 bila kunci publik diset). */
 export function updaterSecurityStatus(): { sha512: boolean; ed25519Configured: boolean; pubKeyFingerprint: string | null } {

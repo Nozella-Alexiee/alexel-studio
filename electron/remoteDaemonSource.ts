@@ -12,6 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
+const { StringDecoder } = require("node:string_decoder");
 
 const channels = new Map();
 const watchers = new Map();
@@ -111,11 +112,23 @@ function spawnChannel(params) {
 
   channels.set(channelId, { child, kind });
 
+  const outDec = new StringDecoder("utf8");
+  const errDec = new StringDecoder("utf8");
   child.stdout?.on("data", (buf) => {
-    notify("proc.stdout", { channelId, kind, data: buf.toString("utf8") });
+    const data = outDec.write(buf);
+    if (data) notify("proc.stdout", { channelId, kind, data });
+  });
+  child.stdout?.on("end", () => {
+    const data = outDec.end();
+    if (data) notify("proc.stdout", { channelId, kind, data });
   });
   child.stderr?.on("data", (buf) => {
-    notify("proc.stderr", { channelId, kind, data: buf.toString("utf8") });
+    const data = errDec.write(buf);
+    if (data) notify("proc.stderr", { channelId, kind, data });
+  });
+  child.stderr?.on("end", () => {
+    const data = errDec.end();
+    if (data) notify("proc.stderr", { channelId, kind, data });
   });
   child.on("error", (err) => {
     notify("proc.error", { channelId, kind, message: err.message });
@@ -141,17 +154,50 @@ async function execCommand(params) {
     const timer = setTimeout(() => {
       try { child.kill("SIGKILL"); } catch {}
     }, timeoutMs);
-    child.stdout?.on("data", (d) => { if (stdout.length < 512000) stdout += d.toString("utf8"); });
-    child.stderr?.on("data", (d) => { if (stderr.length < 512000) stderr += d.toString("utf8"); });
+    const outDec = new StringDecoder("utf8");
+    const errDec = new StringDecoder("utf8");
+    child.stdout?.on("data", (d) => { if (stdout.length < 512000) stdout += outDec.write(d); });
+    child.stderr?.on("data", (d) => { if (stderr.length < 512000) stderr += errDec.write(d); });
     child.on("error", (e) => {
       clearTimeout(timer);
+      if (stdout.length < 512000) stdout += outDec.end();
+      if (stderr.length < 512000) stderr += errDec.end();
       resolve({ ok: false, code: null, stdout, stderr: stderr + e.message });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (stdout.length < 512000) stdout += outDec.end();
+      if (stderr.length < 512000) stderr += errDec.end();
       resolve({ ok: code === 0, code, stdout, stderr });
     });
   });
+}
+
+const MAX_READ_BYTES = 20 * 1024 * 1024;
+
+function assertSafeRmPath(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s || s === "." || s === ".." || s === "~" || s.includes("\0")) {
+    throw new Error("Refusing to remove unsafe or empty path.");
+  }
+  if (!path.isAbsolute(s)) {
+    throw new Error("Refusing to remove relative path.");
+  }
+  const resolved = path.resolve(s);
+  const parsed = path.parse(resolved);
+  if (resolved === parsed.root) {
+    throw new Error("Refusing to remove filesystem root.");
+  }
+  const home = path.resolve(os.homedir());
+  if (resolved === home || resolved === path.dirname(home)) {
+    throw new Error("Refusing to remove home directory or its parent.");
+  }
+  const relToRoot = path.relative(parsed.root, resolved);
+  const segs = relToRoot.split(/[\\/]+/).filter(Boolean);
+  if (segs.length < 2) {
+    throw new Error("Refusing to remove top-level directory.");
+  }
+  return resolved;
 }
 
 async function handle(method, params) {
@@ -175,24 +221,65 @@ async function handle(method, params) {
       return entries.map((e) => ({ name: e.name, dir: e.isDirectory() }));
     }
     case "fs.read": {
-      const file = path.resolve(String(p.path || ""));
-      const content = await fsp.readFile(file, "utf8");
+      const raw = typeof p.path === "string" ? p.path.trim() : "";
+      if (!raw) throw new Error("Missing path.");
+      const file = path.resolve(raw);
       const st = await fsp.stat(file);
+      if (!st.isFile()) throw new Error("Path is not a file.");
+      if (st.size > MAX_READ_BYTES) {
+        throw new Error("File exceeds maximum read size (20 MiB).");
+      }
+      const content = await fsp.readFile(file, "utf8");
       return { content, mtimeMs: st.mtimeMs, size: st.size };
     }
     case "fs.write": {
-      const file = path.resolve(String(p.path || ""));
-      await fsp.mkdir(path.dirname(file), { recursive: true });
-      await fsp.writeFile(file, String(p.content ?? ""), "utf8");
+      const raw = typeof p.path === "string" ? p.path.trim() : "";
+      if (!raw) throw new Error("Missing path.");
+      const file = path.resolve(raw);
+      const expectedMtime =
+        typeof p.expectedMtime === "number" && Number.isFinite(p.expectedMtime)
+          ? p.expectedMtime
+          : typeof p.expectedMtimeMs === "number" && Number.isFinite(p.expectedMtimeMs)
+            ? p.expectedMtimeMs
+            : null;
+      let cur = null;
+      try {
+        cur = await fsp.stat(file);
+      } catch (e) {
+        if (e && e.code !== "ENOENT") throw e;
+      }
+      if (expectedMtime !== null) {
+        if (expectedMtime === 0) {
+          if (cur) throw new Error("File already exists (mtime conflict).");
+        } else if (!cur || Math.abs(cur.mtimeMs - expectedMtime) > 1) {
+          throw new Error("File modified concurrently (mtime conflict).");
+        }
+      }
+      const dir = path.dirname(file);
+      await fsp.mkdir(dir, { recursive: true });
+      const tmpFile = path.join(dir, ".alexel-tmp-" + process.pid + "-" + (++seq) + "-" + Date.now());
+      try {
+        await fsp.writeFile(tmpFile, String(p.content ?? ""), "utf8");
+        if (cur && process.platform !== "win32") {
+          await fsp.chmod(tmpFile, cur.mode & 0o777).catch(() => {});
+        }
+        await fsp.rename(tmpFile, file);
+      } catch (err) {
+        try { await fsp.unlink(tmpFile); } catch {}
+        throw err;
+      }
       const st = await fsp.stat(file);
       return { mtimeMs: st.mtimeMs, size: st.size };
     }
     case "fs.mkdir": {
-      await fsp.mkdir(path.resolve(String(p.path || "")), { recursive: true });
+      const raw = typeof p.path === "string" ? p.path.trim() : "";
+      if (!raw) throw new Error("Missing path.");
+      await fsp.mkdir(path.resolve(raw), { recursive: true });
       return { ok: true };
     }
     case "fs.rm": {
-      await fsp.rm(path.resolve(String(p.path || "")), { recursive: true, force: true });
+      const target = assertSafeRmPath(p.path);
+      await fsp.rm(target, { recursive: true, force: true });
       return { ok: true };
     }
     case "watch.start":

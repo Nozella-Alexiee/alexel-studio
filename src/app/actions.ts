@@ -1,7 +1,7 @@
 // Aksi tingkat aplikasi: project, tree, tab, simpan, berkas, git, desain.
 // Semua aksi membaca state terbaru lewat getState() — tidak ada closure basi.
 
-import { hostCall, hostNotify, hostRunning } from "../exthost/client";
+import { hostCall, hostNotify, hostRunning, startHost, stopHost } from "../exthost/client";
 import { applyDesign, DESIGNS, type DesignId } from "../design/designs";
 import * as docs from "../editor/documents";
 import { stopAllLsp } from "../editor/lsp";
@@ -34,7 +34,7 @@ import {
 import type { RunTarget } from "../lib/types";
 import { applyKeybindings } from "./commands";
 import { selectAgent } from "../claude/claude";
-import { persistSession, persistSettings, settingsFileSaved } from "./persist";
+import { flushPersist, persistSession, persistSettings, settingsFileSaved } from "./persist";
 import { checkFolderTrust, isFolderTrusted } from "./workspaceTrust";
 import { isMac, setTitlebarOverlay } from "../lib/ipc";
 import { tl } from "../i18n";
@@ -53,79 +53,87 @@ export async function openFolderInNewWindow() {
   if (p) await api.windowNew(p);
 }
 
+let openingProject = false;
+
 export async function openProject(root: string, opts: { restoreTabs?: { groups: Group[]; focused: number; pinned?: string[] }; extraRoots?: string[]; workspaceFile?: string | null } = {}) {
-  const prevState = getState();
-  const prev = prevState.root;
-  const prevAgent = prevState.settings.agent;
-  const prevChatKey = prevState.chatKey;
-  if (prev && prev !== root) {
-    const ok = await closeAllTabs();
-    if (!ok) return;
-    stopAllLsp();
-    void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
-  }
-  const switching = prev !== root;
-  if (switching && (prev || prevState.chatRunning || prevState.chat.length || prevState.chatSession)) {
-    void api.agentClose(prevAgent, prevChatKey).catch(() => {});
-  }
-  clearAllProblems();
-  const extraRoots = (opts.extraRoots ?? []).filter((r, i, a) => r && r !== root && a.indexOf(r) === i);
-  setState({
-    root,
-    extraRoots,
-    // Belum dipercaya → mulai terbatas sampai checkFolderTrust memutuskan (host tidak sempat jalan).
-    restricted: ![root, ...extraRoots].every((d) => isFolderTrusted(d)),
-    workspaceFile: opts.workspaceFile ?? null,
-    dirs: {},
-    expanded: Object.fromEntries([root, ...extraRoots].map((r) => [r, true])),
-    git: null,
-    gitMarks: {},
-    gitDirs: {},
-    runTargets: [],
-    todos: null,
-    problems: {},
-    chat: [],
-    chatSession: null,
-    chatRunning: null,
-    chatUsage: null,
-    chatHistoryOpen: false,
-    ...(switching ? { chatKey: newChatKey() } : {}),
-  });
-  const recents = [root, ...getState().recents.filter((r) => r !== root)].slice(0, 12);
-  setState({ recents });
-  void api.storeSave("recents", JSON.stringify(recents)).catch(() => {});
-  await loadDir(root);
-  await Promise.all(extraRoots.map((r) => loadDir(r).catch(() => {})));
-  void api.previewRoot(root, extraRoots).catch(() => {});
-  void api.watch(root, isSaver() ? 1500 : 300, extraRoots).catch((e) => console.warn(e));
-  // Warm worker-isolated SQLite FTS5 + AST index in background so Cmd+T & Call Hierarchy are instant.
-  void api
-    .codebaseIndexStats(root)
-    .then((st) => {
-      if (!st.indexed) return api.codebaseReindex(root);
-    })
-    .catch(() => {});
-  // Workspace Trust: putuskan dulu sebelum target Run dari konfigurasi folder ditampilkan.
-  await checkFolderTrust([root, ...extraRoots]).catch(() => {});
-  void refreshGit();
-  void refreshRunTargets();
-  void import("../panels/todoData").then((m) => m.refreshTodos());
-  void setWindowTitle(`${basename(root)} — Alexel Studio`);
-  void import("../debug/debug").then((m) => m.loadBreakpoints(root));
-  if (opts.restoreTabs) {
-    for (let g = 0; g < opts.restoreTabs.groups.length && g < 2; g++) {
-      const grp = opts.restoreTabs.groups[g];
-      for (const id of grp.tabs) {
-        if (id === SETTINGS_TAB) openSettings(g);
-        else if (id === WELCOME_TAB) showWelcome(g);
-        else await openFile(id, { group: g, quiet: true });
-      }
-      if (grp.active && getState().tabs[grp.active]) activateTab(grp.active, g);
+  if (openingProject) return;
+  openingProject = true;
+  try {
+    const prevState = getState();
+    const prev = prevState.root;
+    const prevAgent = prevState.settings.agent;
+    const prevChatKey = prevState.chatKey;
+    if (prev && prev !== root) {
+      const ok = await closeAllTabs();
+      if (!ok) return;
+      stopAllLsp();
+      void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
     }
-    for (const id of opts.restoreTabs.pinned ?? []) if (getState().tabs[id] && !getState().tabs[id].pinned) togglePinTab(id);
-    setState({ focusedGroup: Math.max(0, Math.min(opts.restoreTabs.focused, getState().groups.length - 1)) });
+    const switching = prev !== root;
+    if (switching && (prev || prevState.chatRunning || prevState.chat.length || prevState.chatSession)) {
+      void api.agentClose(prevAgent, prevChatKey).catch(() => {});
+    }
+    clearAllProblems();
+    const extraRoots = (opts.extraRoots ?? []).filter((r, i, a) => r && r !== root && a.indexOf(r) === i);
+    setState({
+      root,
+      extraRoots,
+      // Belum dipercaya → mulai terbatas sampai checkFolderTrust memutuskan (host tidak sempat jalan).
+      restricted: ![root, ...extraRoots].every((d) => isFolderTrusted(d)),
+      workspaceFile: opts.workspaceFile ?? null,
+      dirs: {},
+      expanded: Object.fromEntries([root, ...extraRoots].map((r) => [r, true])),
+      git: null,
+      gitMarks: {},
+      gitDirs: {},
+      runTargets: [],
+      todos: null,
+      problems: {},
+      chat: [],
+      chatSession: null,
+      chatRunning: null,
+      chatUsage: null,
+      chatHistoryOpen: false,
+      ...(switching ? { chatKey: newChatKey() } : {}),
+    });
+    const recents = [root, ...getState().recents.filter((r) => r !== root)].slice(0, 12);
+    setState({ recents });
+    void api.storeSave("recents", JSON.stringify(recents)).catch(() => {});
+    await loadDir(root);
+    await Promise.all(extraRoots.map((r) => loadDir(r).catch(() => {})));
+    void api.previewRoot(root, extraRoots).catch(() => {});
+    void api.watch(root, isSaver() ? 1500 : 300, extraRoots).catch((e) => console.warn(e));
+    // Warm worker-isolated SQLite FTS5 + AST index in background so Cmd+T & Call Hierarchy are instant.
+    void api
+      .codebaseIndexStats(root)
+      .then((st) => {
+        if (!st.indexed) return api.codebaseReindex(root);
+      })
+      .catch(() => {});
+    // Workspace Trust: putuskan dulu sebelum target Run dari konfigurasi folder ditampilkan.
+    await checkFolderTrust([root, ...extraRoots]).catch(() => {});
+    void refreshGit();
+    void refreshRunTargets();
+    void import("../panels/todoData").then((m) => m.refreshTodos());
+    void setWindowTitle(`${basename(root)} — Alexel Studio`);
+    void import("../debug/debug").then((m) => m.loadBreakpoints(root));
+    if (opts.restoreTabs) {
+      for (let g = 0; g < opts.restoreTabs.groups.length && g < 2; g++) {
+        const grp = opts.restoreTabs.groups[g];
+        for (const id of grp.tabs) {
+          if (id === SETTINGS_TAB) openSettings(g);
+          else if (id === WELCOME_TAB) showWelcome(g);
+          else await openFile(id, { group: g, quiet: true });
+        }
+        if (grp.active && getState().tabs[grp.active]) activateTab(grp.active, g);
+      }
+      for (const id of opts.restoreTabs.pinned ?? []) if (getState().tabs[id] && !getState().tabs[id].pinned) togglePinTab(id);
+      setState({ focusedGroup: Math.max(0, Math.min(opts.restoreTabs.focused, getState().groups.length - 1)) });
+    }
+    persistSession();
+  } finally {
+    openingProject = false;
   }
-  persistSession();
 }
 
 // ---------- Workspace multi-root (.code-workspace) ----------
@@ -147,10 +155,19 @@ export async function addWorkspaceFolder(dir?: string | null) {
   if (!s.root) return openProjectDialog();
   const d = dir ?? (await pickFolder());
   if (!d || workspaceRoots().includes(d)) return;
-  setState((st) => ({ extraRoots: [...st.extraRoots, d], expanded: { ...st.expanded, [d]: true } }));
+  const wasRestricted = s.restricted;
+  const newUntrusted = !isFolderTrusted(d);
+  setState((st) => ({
+    extraRoots: [...st.extraRoots, d],
+    expanded: { ...st.expanded, [d]: true },
+    ...(wasRestricted || newUntrusted ? { restricted: true } : {}),
+  }));
   await loadDir(d).catch(() => {});
   rewatch();
-  void checkFolderTrust([d]);
+  if (!wasRestricted) {
+    await checkFolderTrust(workspaceRoots()).catch(() => {});
+  }
+  await refreshRunTargets();
 }
 
 export function removeWorkspaceFolder(dir: string) {
@@ -283,6 +300,7 @@ export async function revealInTree(path: string) {
     d = dirname(d);
   }
   for (const c of chain) await toggleDir(c, true);
+  setState({ selectedTreePath: path });
   setLayout({ sidebar: true, sideView: "files" });
   requestAnimationFrame(() => document.querySelector(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "nearest" }));
 }
@@ -336,6 +354,7 @@ async function createTab(path: string, opts: { quiet?: boolean; preview?: Tab["p
   }
   try {
     const doc = await docs.openDocument(path);
+    if (!docs.getDoc(path)) return false;
     const lang = doc.langName;
     const isMd = doc.langId === "md";
     const isHtml = doc.langId === "html" && /\.html?$/i.test(path);
@@ -424,8 +443,7 @@ export function showWelcome(group = getState().focusedGroup) {
 export async function openSettingsJson() {
   const p = await api.settingsPath().catch(() => null);
   if (!p) return toast(tl("settings.json tidak ditemukan."), "error");
-  persistSettings();
-  await new Promise((r) => setTimeout(r, 400));
+  await flushPersist();
   await openFile(p);
 }
 
@@ -464,49 +482,67 @@ function removeFromGroup(id: string, g: number) {
     return { groups, tabs, focusedGroup: Math.min(s.focusedGroup, groups.length - 1) };
   });
   if (!collapseLeft) docs.forgetGroupState(g, id);
-  if (!getState().groups.some((grp) => grp.tabs.includes(id))) docs.closeDocument(id);
+  if (!getState().groups.some((grp) => grp.tabs.includes(id))) {
+    docs.closeDocument(id);
+    tabSavers.delete(id);
+    if (id.startsWith("nozel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
+  }
 }
 
-/** Tutup tab. Kalau ada editan belum disimpan, tanya dulu. Mengembalikan false kalau dibatalkan. */
+/** Tab yang sedang dalam proses ditutup (mencegah prompt ganda / race group index). */
+const closingTabs = new Set<string>();
+
 /** Tutup tab berkas di semua grup tanpa bertanya (berkasnya sudah tidak ada). */
 export function closeTabEverywhere(path: string) {
-  getState().groups.forEach((g, i) => g.tabs.includes(path) && removeFromGroup(path, i));
+  for (let i = getState().groups.length - 1; i >= 0; i--) {
+    if (getState().groups[i]?.tabs.includes(path)) removeFromGroup(path, i);
+  }
 }
 
 export async function closeTab(id: string, g = getState().focusedGroup): Promise<boolean> {
-  const s = getState();
-  const tab = s.tabs[id];
-  if (!tab) return true;
-  const openElsewhere = s.groups.some((grp, i) => i !== g && grp.tabs.includes(id));
-  if (tab.dirty && !openElsewhere) {
-    const choice = await ask({
-      kind: "choice",
-      title: tl("Simpan perubahan di {name}?", { name: tab.name }),
-      message: tl("Kalau tidak disimpan, perubahanmu akan hilang."),
-      choices: [
-        { id: "save", label: tl("Simpan") },
-        { id: "discard", label: tl("Jangan simpan"), danger: true },
-      ],
-    });
-    if (choice === "save") {
-      if (!(await saveTabById(id))) return false;
-    } else if (choice !== "discard") return false;
-  }
-  removeFromGroup(id, g);
-  if (tab.kind === "webview" && !getState().tabs[id]) {
-    const m = await import("../exthost/webview");
-    const wid = m.webviewIdOf(id);
-    if (wid !== null) {
-      hostNotify("webview/dispose", { id: wid });
-      m.closeWebviewTab(wid);
+  if (closingTabs.has(id)) return false;
+  closingTabs.add(id);
+  try {
+    const s = getState();
+    const tab = s.tabs[id];
+    if (!tab) return true;
+    const openElsewhere = s.groups.some((grp, i) => i !== g && grp.tabs.includes(id));
+    if (tab.dirty && !openElsewhere) {
+      const choice = await ask({
+        kind: "choice",
+        title: tl("Simpan perubahan di {name}?", { name: tab.name }),
+        message: tl("Kalau tidak disimpan, perubahanmu akan hilang."),
+        choices: [
+          { id: "save", label: tl("Simpan") },
+          { id: "discard", label: tl("Jangan simpan"), danger: true },
+        ],
+      });
+      if (choice === "save") {
+        if (!(await saveTabById(id))) return false;
+      } else if (choice !== "discard") return false;
     }
+    const curGroups = getState().groups;
+    const targetGroup = curGroups[g]?.tabs.includes(id)
+      ? g
+      : curGroups.findIndex((grp) => grp.tabs.includes(id));
+    if (targetGroup >= 0) removeFromGroup(id, targetGroup);
+    if (tab.kind === "webview" && !getState().tabs[id]) {
+      const m = await import("../exthost/webview");
+      const wid = m.webviewIdOf(id);
+      if (wid !== null) {
+        hostNotify("webview/dispose", { id: wid });
+        m.closeWebviewTab(wid);
+      }
+    }
+    if (isFileTab(tab.kind) && !getState().tabs[id]) {
+      closedTabs.push(id);
+      if (closedTabs.length > 30) closedTabs.shift();
+    }
+    persistSession();
+    return true;
+  } finally {
+    closingTabs.delete(id);
   }
-  if (isFileTab(tab.kind) && !getState().tabs[id]) {
-    closedTabs.push(id);
-    if (closedTabs.length > 30) closedTabs.shift();
-  }
-  persistSession();
-  return true;
 }
 
 /** Riwayat tab yang ditutup, untuk ⌘⇧T. */
@@ -601,6 +637,8 @@ export async function closeAllTabs(): Promise<boolean> {
       hostNotify("webview/dispose", { id: wid });
       wv.closeWebviewTab(wid);
     } else docs.closeDocument(id);
+    tabSavers.delete(id);
+    if (id.startsWith("nozel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
   }
   setState({ tabs: {}, groups: [{ tabs: [], active: null }], focusedGroup: 0 });
   persistSession();
@@ -638,19 +676,24 @@ export function setTabPreview(id: string, preview: Tab["preview"]) {
 
 // ---------------- Simpan ----------------
 
-const tabSavers = new Map<string, () => Promise<boolean>>();
+const tabSavers = new Map<string, (opts?: { quiet?: boolean }) => Promise<boolean>>();
 
 /** Daftarkan handler simpan khusus untuk tab non-teks (mis. EnvTab). */
-export function registerTabSaver(id: string, saver: () => Promise<boolean>): () => void {
+export function registerTabSaver(id: string, saver: (opts?: { quiet?: boolean }) => Promise<boolean>, opts?: { persistWhileOpen?: boolean }): () => void {
   tabSavers.set(id, saver);
   return () => {
+    if (opts?.persistWhileOpen && getState().tabs[id]) return;
     if (tabSavers.get(id) === saver) tabSavers.delete(id);
   };
 }
 
 export async function saveTabById(id: string, opts?: { quiet?: boolean }): Promise<boolean> {
   const custom = tabSavers.get(id);
-  if (custom) return custom();
+  if (custom) return custom(opts);
+  if (id.startsWith("nozel:env:")) {
+    const m = await import("../env/EnvTab");
+    return m.saveEnvTab(id, opts);
+  }
   return docs.saveDocument(id, opts);
 }
 
@@ -658,8 +701,8 @@ export async function saveActive() {
   const s = getState();
   const id = s.groups[s.focusedGroup]?.active;
   if (!id) return;
-  if (tabSavers.has(id)) {
-    await tabSavers.get(id)!();
+  if (tabSavers.has(id) || id.startsWith("nozel:env:")) {
+    await saveTabById(id);
     return;
   }
   if (s.tabs[id]?.kind !== "text") return;
@@ -712,15 +755,17 @@ export function afterSave(path: string, quiet?: boolean) {
 
 export function targetDir(path?: string | null): string | null {
   const s = getState();
+  const roots = workspaceRoots(s);
   let p = path;
   if (!p) {
     p = s.selectedTreePath ?? activeTabId(s) ?? s.root;
   }
   if (!p) return s.root;
 
-  // Jika path adalah root project itu sendiri, langsung kembalikan root (jangan dirname!)
-  if (s.root && (p === s.root || p === s.root + "/" || p === s.root + "\\")) {
-    return s.root;
+  // Jika path adalah salah satu root workspace (utama atau extraRoots), langsung kembalikan root tersebut.
+  const exactRoot = roots.find((r) => p === r || p === r + "/" || p === r + "\\");
+  if (exactRoot) {
+    return exactRoot;
   }
 
   // Jika p terdaftar sebagai direktori di s.dirs, langsung gunakan p
@@ -735,11 +780,12 @@ export function targetDir(path?: string | null): string | null {
     return e.is_dir ? p : dirname(p);
   }
 
-  // Jika p berada di dalam root project dan bukan folder terdaftar (misal file aktif):
-  // Ambil direktori induknya (dirname), pastikan tidak keluar dari root.
-  if (s.root && isInside(s.root, p)) {
+  // Jika p berada di dalam salah satu root workspace (termasuk extraRoots) dan bukan folder terdaftar:
+  // Ambil direktori induknya (dirname), pastikan tidak keluar dari root pemiliknya.
+  const owner = roots.find((r) => isInside(r, p));
+  if (owner) {
     const parent = dirname(p);
-    return isInside(s.root, parent) || parent === s.root ? parent : s.root;
+    return isInside(owner, parent) || parent === owner ? parent : owner;
   }
 
   return s.root;
@@ -748,7 +794,8 @@ export function targetDir(path?: string | null): string | null {
 export async function newFile(inPath?: string | null) {
   const dir = targetDir(inPath);
   if (!dir) return toast(tl("Buka folder project dulu."));
-  const name = await promptDialog(tl("Berkas baru"), { message: tl("Di {dir}", { dir: relative(getState().root ?? "", dir) || tl("akar project") }), placeholder: tl("nama-berkas.ts"), validate: validateName, okLabel: tl("Buat") });
+  const owner = workspaceRoots().find((r) => isInside(r, dir)) ?? getState().root ?? "";
+  const name = await promptDialog(tl("Berkas baru"), { message: tl("Di {dir}", { dir: relative(owner, dir) || tl("akar project") }), placeholder: tl("nama-berkas.ts"), validate: validateName, okLabel: tl("Buat") });
   if (!name) return;
   const path = join(dir, name.trim());
   try {
@@ -763,7 +810,8 @@ export async function newFile(inPath?: string | null) {
 export async function newFolder(inPath?: string | null) {
   const dir = targetDir(inPath);
   if (!dir) return toast(tl("Buka folder project dulu."));
-  const name = await promptDialog(tl("Folder baru"), { message: tl("Di {dir}", { dir: relative(getState().root ?? "", dir) || tl("akar project") }), placeholder: "nama-folder", validate: validateName, okLabel: tl("Buat") });
+  const owner = workspaceRoots().find((r) => isInside(r, dir)) ?? getState().root ?? "";
+  const name = await promptDialog(tl("Folder baru"), { message: tl("Di {dir}", { dir: relative(owner, dir) || tl("akar project") }), placeholder: "nama-folder", validate: validateName, okLabel: tl("Buat") });
   if (!name) return;
   try {
     await api.createDir(join(dir, name.trim()));
@@ -773,24 +821,67 @@ export async function newFolder(inPath?: string | null) {
   }
 }
 
-/** Dokumen terbuka + tab berkas non-teks (gambar, PDF, biner) yang ada di `path` atau di dalam foldernya. */
+const ENV_TAB_PREFIX = "nozel:env:";
+
+/** Dokumen terbuka + tab berkas non-teks (gambar, PDF, biner, .env) yang ada di `path` atau di dalam foldernya. */
 export function openPathsUnder(path: string): string[] {
   const s = getState();
-  const tabs = Object.values(s.tabs).filter((t) => isFileTab(t.kind) && (t.id === path || t.id.startsWith(path + "/"))).map((t) => t.id);
+  const tabs = Object.values(s.tabs)
+    .filter((t) => {
+      if (isFileTab(t.kind)) return t.id === path || t.id.startsWith(path + "/");
+      if (t.kind === "env" && t.id.startsWith(ENV_TAB_PREFIX)) {
+        const real = t.id.slice(ENV_TAB_PREFIX.length);
+        return real === path || real.startsWith(path + "/");
+      }
+      return false;
+    })
+    .map((t) => t.id);
   return [...new Set([...docs.docsUnder(path), ...tabs])];
+}
+
+function pruneDirTree(oldPath: string) {
+  setState((s) => {
+    const dirs = { ...s.dirs };
+    const expanded = { ...s.expanded };
+    let changed = false;
+    for (const k of Object.keys(dirs)) {
+      if (k === oldPath || k.startsWith(oldPath + "/")) {
+        delete dirs[k];
+        changed = true;
+      }
+    }
+    for (const k of Object.keys(expanded)) {
+      if (k === oldPath || k.startsWith(oldPath + "/")) {
+        delete expanded[k];
+        changed = true;
+      }
+    }
+    const sel = s.selectedTreePath;
+    const clearSel = sel && (sel === oldPath || sel.startsWith(oldPath + "/"));
+    if (!changed && !clearSel) return {};
+    return { dirs, expanded, ...(clearSel ? { selectedTreePath: null } : {}) };
+  });
 }
 
 function retargetTabs(oldPath: string, newPath: string) {
   const affected = openPathsUnder(oldPath);
   for (const p of affected) {
-    const np = newPath + p.slice(oldPath.length);
-    docs.renameDocument(p, np);
+    const isEnv = p.startsWith(ENV_TAB_PREFIX);
+    const realOld = isEnv ? p.slice(ENV_TAB_PREFIX.length) : p;
+    const realNew = newPath + realOld.slice(oldPath.length);
+    const np = isEnv ? ENV_TAB_PREFIX + realNew : realNew;
+    if (!isEnv) docs.renameDocument(p, np);
     setState((s) => {
       const tabs = { ...s.tabs };
       const t = tabs[p];
       if (t) {
         delete tabs[p];
-        tabs[np] = { ...t, id: np, name: basename(np), lang: t.kind === "text" ? languageFor(basename(np)).name : t.lang };
+        tabs[np] = {
+          ...t,
+          id: np,
+          name: isEnv ? `${basename(realNew)} · ${tl("tabel")}` : basename(np),
+          lang: t.kind === "text" ? languageFor(basename(np)).name : t.lang,
+        };
       }
       const groups = s.groups.map((g) => ({ tabs: g.tabs.map((x) => (x === p ? np : x)), active: g.active === p ? np : g.active }));
       return { tabs, groups };
@@ -806,6 +897,7 @@ export async function renamePath(path: string) {
   try {
     await api.rename(path, np);
     retargetTabs(path, np);
+    pruneDirTree(path);
     await loadDir(dirname(path));
     persistSession();
   } catch (e) {
@@ -814,12 +906,14 @@ export async function renamePath(path: string) {
 }
 
 export async function movePath(path: string, toDir: string) {
-  if (toDir === dirname(path) || isInside(path, toDir)) return;
+  if (workspaceRoots().includes(path) || toDir === dirname(path) || isInside(path, toDir)) return;
   const np = join(toDir, basename(path));
   try {
     await api.rename(path, np);
     retargetTabs(path, np);
+    pruneDirTree(path);
     await Promise.all([loadDir(dirname(path)), loadDir(toDir)]);
+    persistSession();
   } catch (e) {
     toast(errMsg(e), "error");
   }
@@ -831,11 +925,13 @@ export async function deletePath(path: string) {
   try {
     const token = await api.trash(path);
     // Tutup tab berkas itu dan semua isi folder (tanpa tanya; isinya sudah di Trash).
-    for (const p of openPathsUnder(path)) {
-      const st = getState();
-      st.groups.forEach((g, i) => g.tabs.includes(p) && removeFromGroup(p, i));
+    const closed = openPathsUnder(path);
+    for (const p of closed) {
+      closeTabEverywhere(p);
     }
+    pruneDirTree(path);
     await loadDir(dirname(path));
+    if (closed.length) persistSession();
     toast(
       tl("{name} dipindah ke Trash", { name }),
       "success",
@@ -870,8 +966,8 @@ export async function duplicatePath(path: string) {
 }
 
 export async function copyPath(path: string, rel = false) {
-  const root = getState().root;
-  await navigator.clipboard.writeText(rel && root ? relative(root, path) : path).catch(() => {});
+  const owner = workspaceRoots().find((r) => isInside(r, path)) ?? getState().root;
+  await navigator.clipboard.writeText(rel && owner ? relative(owner, path) : path).catch(() => {});
   toast(tl("Path disalin"));
 }
 
@@ -1011,8 +1107,28 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   if ("disabledExts" in patch) void reapplyExtensions();
   if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
   if ("keybindings" in patch) applyKeybindings(next.keybindings);
-  const immediate = "trustedFolders" in patch || "trustedExts" in patch;
-  void persistSettings(immediate);
+  const trustFoldersChanged = "trustedFolders" in patch;
+  const trustedExtsChanged = "trustedExts" in patch;
+  const immediate = trustFoldersChanged || trustedExtsChanged;
+  const persisted = persistSettings(immediate);
+  if (trustFoldersChanged) {
+    const roots = workspaceRoots();
+    if (roots.length && roots.some((r) => !isFolderTrusted(r, next.trustedFolders)) && !getState().restricted) {
+      setState({ restricted: true });
+      void stopHost().then(() => refreshRunTargets());
+    }
+  }
+  if (trustedExtsChanged) {
+    void reapplyExtensions();
+    const revokedExt = prev.trustedExts.some((id) => !next.trustedExts.some((n) => n.toLowerCase() === id.toLowerCase()));
+    if (revokedExt || next.trustedExts.length === 0 || getState().restricted) {
+      void persisted.then(async () => {
+        if (hostRunning() || revokedExt || next.trustedExts.length === 0) await stopHost();
+        if (!getState().restricted && next.trustedExts.length > 0) await startHost();
+        await refreshRunTargets();
+      });
+    }
+  }
 }
 
 /** Posisikan tombol jendela macOS di tengah title bar desain aktif. */
@@ -1052,24 +1168,42 @@ export function togglePanel(tab?: Layout["panelTab"]) {
 export function toggleSidebar(view?: Layout["sideView"]) {
   const s = getState();
   const l = s.layouts[s.settings.design];
-  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
-  if (view && (!l.sidebar || l.sideView !== view)) setLayout({ sidebar: true, sideView: view, ...(narrow ? { right: false } : {}) });
-  else {
-    const next = !l.sidebar;
-    setLayout({ sidebar: next, ...(next && narrow ? { right: false } : {}) });
+  const w = typeof window !== "undefined" ? window.innerWidth : 1440;
+  if (w < 960) {
+    const effectiveSide =
+      s.narrowPanel === "side" ||
+      (s.narrowPanel === null && w >= 640 && l.sidebar && !l.right);
+    if (view && (!effectiveSide || l.sideView !== view)) {
+      setLayout({ sideView: view });
+      setState({ narrowPanel: "side" });
+    } else {
+      setState({ narrowPanel: effectiveSide ? "none" : "side" });
+    }
+    return;
   }
+  if (view && (!l.sidebar || l.sideView !== view)) setLayout({ sidebar: true, sideView: view });
+  else setLayout({ sidebar: !l.sidebar });
   persistSession();
 }
 
 export function toggleRight(view?: Layout["rightView"]) {
   const s = getState();
   const l = s.layouts[s.settings.design];
-  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
-  if (view && (!l.right || l.rightView !== view)) setLayout({ right: true, rightView: view, ...(narrow ? { sidebar: false } : {}) });
-  else {
-    const nextRight = !l.right;
-    setLayout({ right: nextRight, ...(nextRight && narrow ? { sidebar: false } : {}) });
+  const w = typeof window !== "undefined" ? window.innerWidth : 1440;
+  if (w < 960) {
+    const effectiveRight =
+      s.narrowPanel === "right" ||
+      (s.narrowPanel === null && w >= 640 && l.right);
+    if (view && (!effectiveRight || l.rightView !== view)) {
+      setLayout({ rightView: view });
+      setState({ narrowPanel: "right" });
+    } else {
+      setState({ narrowPanel: effectiveRight ? "none" : "right" });
+    }
+    return;
   }
+  if (view && (!l.right || l.rightView !== view)) setLayout({ right: true, rightView: view });
+  else setLayout({ right: !l.right });
   persistSession();
 }
 

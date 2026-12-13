@@ -71,4 +71,13 @@ export const nozelTheme = EditorView.theme({
   ".cm-lintRange-warning": { backgroundImage: "var(--wavy-warning)" },
 });
 
+export function isDarkScheme(): boolean {
+  return typeof document !== "undefined" ? document.documentElement.dataset.scheme !== "light" : true;
+}
+
 export const nozelEditorTheme = [nozelTheme, syntaxHighlighting(nozelHighlight)];
+
+/** Tema editor lengkap dengan polaritas dark/light yang tepat (termasuk untuk @codemirror/merge). */
+export function nozelEditorThemeFor(dark = isDarkScheme()) {
+  return [nozelTheme, syntaxHighlighting(nozelHighlight), EditorView.darkTheme.of(dark)];
+}

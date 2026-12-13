@@ -387,6 +387,7 @@ export default function GitPanel() {
   const changes = git.files.filter((f) => f.unstaged);
 
   const commit = async () => {
+    if (busy) return;
     // Cek pesan dulu, supaya tidak ada "git add -A" yang tertinggal saat commit dibatalkan.
     if (!msg.trim()) return toast(tl("Tulis pesan commit dulu."), "error");
     if (!staged.length) {
@@ -507,14 +508,16 @@ export default function GitPanel() {
       { separator: true, label: "" },
       {
         label: tl("Commit ulang (amend) dengan pesan ini"),
-        disabled: !hasHead,
-        run: () =>
+        disabled: !hasHead || !!busy,
+        run: () => {
+          if (!msg.trim()) return toast(tl("Tulis pesan commit dulu."), "error");
           void run("commit", () => api.gitCommit(repo, msg.trim(), true), tl("Commit diperbarui")).then((ok) => {
             if (ok) {
               setMsg("");
               refreshHeads();
             }
-          }),
+          });
+        },
       },
     ]);
 
@@ -656,7 +659,7 @@ export default function GitPanel() {
             {writing ? <Spinner size={12} /> : <Sparkles size={14} />}
           </button>
         </div>
-        <button className="btn btn-primary btn-block" onClick={() => void commit()} disabled={busy === "commit"}>
+        <button className="btn btn-primary btn-block" onClick={() => void commit()} disabled={!!busy}>
           <Check size={14} /> Commit{staged.length ? ` ${tl("{n} berkas", { n: staged.length })}` : ""}
         </button>
         {gitBot !== "off" && <div className="hint">{tl("Git Bot aktif: tiap simpan → {what} berkas itu.", { what: gitBot === "push" ? "commit & push" : "commit" })}</div>}
@@ -776,8 +779,9 @@ function GraphCell({ row, width, head }: { row?: GraphRow; width: number; head: 
   const r = row ?? FALLBACK_ROW;
   const mid = ROW_H / 2;
   const x = laneX(r.lane);
+  const svgWidth = laneX(Math.max(1, width) - 1) + LANE_W / 2 + 2;
   return (
-    <svg className="git-graph-cell" width={laneX(Math.max(1, width) - 1) + LANE_W / 2 + 2} height={ROW_H} aria-hidden>
+    <svg className="git-graph-cell" width={svgWidth} height={ROW_H} style={{ minWidth: svgWidth, flexShrink: 0 }} aria-hidden>
       {r.through.map((lane, idx) => (
         <line key={`t-${lane}-${idx}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={ROW_H} stroke={laneColor(lane)} />
       ))}
@@ -799,7 +803,10 @@ function History({ log, open, onToggle, onRefresh }: { log: Commit[]; open: bool
     return q ? log.filter((c) => c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.refs.toLowerCase().includes(q)) : log;
   }, [log, filter]);
   const rows = React.useMemo(() => (open ? layoutGraph(shown) : []), [shown, open]);
-  const width = Math.min(8, Math.max(1, ...rows.map((r) => r.width)));
+  const width = Math.max(
+    1,
+    ...rows.map((r) => Math.max(r.width, r.lane + 1, ...r.through.map((l) => l + 1), ...r.into.map((l) => l + 1), ...r.out.map((l) => l + 1)))
+  );
   return (
     <section className="git-section">
       <button type="button" className="git-section-head" style={{ width: "100%" }} aria-expanded={open} onClick={onToggle}>

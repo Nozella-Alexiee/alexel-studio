@@ -45,6 +45,13 @@ export function useExtContainers(): ExtContainer[] {
   const running = useExtHost((s) => s.running);
   const trusted = useStore((s) => s.settings.trustedExts);
   const disabled = useStore((s) => s.settings.disabledExts);
+  // Subscribe to workspace root, active tab, and active tab language so `when` clauses re-evaluate reactively.
+  useStore((s) => s.root);
+  useStore((s) => s.groups[s.focusedGroup]?.active ?? null);
+  useStore((s) => {
+    const id = s.groups[s.focusedGroup]?.active;
+    return id ? s.tabs[id]?.lang ?? "" : "";
+  });
   const ctx = { ...whenContext(), ...contexts };
   const ok = (when?: string) => !when || evalWhen(when, ctx);
 

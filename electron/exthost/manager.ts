@@ -7,15 +7,170 @@ import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
 import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
-import { getExtCapabilities, isTrustedExtension, type Ctx } from "../util";
+import { getExtCapabilities, hasExtCapability, isTrustedExtension, type Ctx } from "../util";
 import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
 import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml, webviewSessionSecret } from "./webviews";
 
+interface ExtEnvEntry {
+  variable: string;
+  type: 1 | 2 | 3;
+  value: string;
+}
+
+const envCollectionsByWin = new Map<number, Map<string, ExtEnvEntry[]>>();
+
+/** Apply extension `environmentVariableCollection` mutations to a terminal env map safely. */
+export function applyExtensionEnvCollections(winId: number, env: Record<string, string>): Record<string, string> {
+  const byExt = envCollectionsByWin.get(winId);
+  if (!byExt || byExt.size === 0) return env;
+  const out = { ...env };
+  for (const entries of byExt.values()) {
+    for (const e of entries) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.variable) || typeof e.value !== "string") continue;
+      if (e.type === 1) out[e.variable] = e.value;
+      else if (e.type === 2) out[e.variable] = (out[e.variable] ?? "") + e.value;
+      else if (e.type === 3) out[e.variable] = e.value + (out[e.variable] ?? "");
+    }
+  }
+  return out;
+}
+
 function extSecretKey(extId: string, key: string): string {
   const h = createHash("sha256").update(`${extId}\0${key}`).digest("hex").slice(0, 40);
   return `ext:${h}`;
+}
+
+const AUTH_GRANTS_FILE = "exthost-auth-grants.json";
+
+function readAuthGrants(ctx: Ctx): Record<string, { github?: string[] }> {
+  try {
+    if (!ctx.userData) return {};
+    const raw = fs.readFileSync(path.join(ctx.userData, AUTH_GRANTS_FILE), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, { github?: string[] }>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAuthGrant(ctx: Ctx, extId: string, providerId: "github", scopes: string[]): void {
+  if (!ctx.userData) return;
+  const all = readAuthGrants(ctx);
+  const key = extId.toLowerCase();
+  const prev = Array.isArray(all[key]?.[providerId]) ? all[key][providerId]! : [];
+  all[key] = { ...all[key], [providerId]: [...new Set([...prev, ...scopes])] };
+  fs.mkdirSync(ctx.userData, { recursive: true });
+  fs.writeFileSync(path.join(ctx.userData, AUTH_GRANTS_FILE), JSON.stringify(all, null, 2), "utf8");
+}
+
+export async function handleMainAuthGetSession(
+  ctx: Ctx,
+  args: {
+    providerId?: unknown;
+    scopes?: unknown;
+    createIfNone?: unknown;
+    forceNewSession?: unknown;
+    silent?: unknown;
+    extId?: unknown;
+    runningExtIds?: Set<string>;
+    runningCapabilities?: Map<string, Set<string>>;
+    win?: BrowserWindow | null;
+  }
+): Promise<{ id: string; accessToken: string; account: { id: string; label: string }; scopes: string[] } | null> {
+  const providerId = String(args.providerId ?? "");
+  if (providerId !== "github") return null;
+
+  const extId = String(args.extId ?? "").trim();
+  if (!extId || (args.runningExtIds && args.runningExtIds.size > 0 && !args.runningExtIds.has(extId.toLowerCase()))) {
+    recordSecurityAudit(ctx, {
+      category: "extension",
+      action: "extension.auth.denied",
+      target: extId || "unknown",
+      decision: "denied",
+      detail: "Permintaan sesi GitHub ditolak: ID ekstensi tidak sah",
+    });
+    return null;
+  }
+
+  const hasDiskSettings = !!ctx.userData && fs.existsSync(path.join(ctx.userData, "settings.json"));
+  const hasNetCap = hasDiskSettings
+    ? hasExtCapability(ctx, extId, "network")
+    : args.runningCapabilities
+      ? !!args.runningCapabilities.get(extId.toLowerCase())?.has("network")
+      : false;
+  if (!hasNetCap) {
+    recordSecurityAudit(ctx, {
+      category: "extension",
+      action: "extension.auth.denied",
+      target: extId,
+      decision: "denied",
+      detail: "Diblokir mengakses sesi GitHub tanpa kapabilitas 'network'",
+    });
+    return null;
+  }
+
+  const token = getSecret(ctx, "github:token");
+  if (!token) return null;
+
+  const scopes = Array.isArray(args.scopes)
+    ? [...new Set(args.scopes.map(String).filter((s) => /^[A-Za-z0-9:._-]{1,64}$/.test(s)))].slice(0, 32)
+    : [];
+
+  const grants = readAuthGrants(ctx);
+  const grantedScopes = grants[extId.toLowerCase()]?.github;
+  const hasPriorGrant = Array.isArray(grantedScopes) && scopes.every((s) => grantedScopes.includes(s));
+
+  if (!hasPriorGrant) {
+    if (args.silent === true || (args.createIfNone !== true && args.forceNewSession !== true)) {
+      return null;
+    }
+    if (!args.win) {
+      recordSecurityAudit(ctx, {
+        category: "extension",
+        action: "extension.auth.denied",
+        target: extId,
+        decision: "denied",
+        detail: "Permintaan sesi GitHub ditolak karena tidak ada jendela konfirmasi",
+      });
+      return null;
+    }
+    const res = await dialog.showMessageBox(args.win, {
+      type: "question",
+      title: "Akses Akun GitHub",
+      message: `Izinkan ekstensi "${extId}" mengakses token GitHub Anda?`,
+      detail: scopes.length ? `Cakupan yang diminta: ${scopes.join(", ")}` : "Akses dasar akun GitHub",
+      buttons: ["Tolak", "Izinkan"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (res.response !== 1) {
+      recordSecurityAudit(ctx, {
+        category: "extension",
+        action: "extension.auth.denied",
+        target: extId,
+        decision: "denied",
+        detail: "Pengguna menolak akses sesi GitHub untuk ekstensi",
+      });
+      return null;
+    }
+    writeAuthGrant(ctx, extId, "github", scopes);
+    recordSecurityAudit(ctx, {
+      category: "extension",
+      action: "extension.auth.granted",
+      target: extId,
+      decision: "allowed",
+      detail: `Pengguna mengizinkan akses sesi GitHub (${scopes.join(", ") || "default"})`,
+    });
+  }
+
+  return {
+    id: "alexel-github-session",
+    accessToken: token,
+    account: { id: "github", label: "GitHub (Alexel Studio)" },
+    scopes,
+  };
 }
 
 export interface HostStart {
@@ -95,6 +250,8 @@ export class ExtHostManager {
   private seq = 0;
   private stopping = false;
   private startChain: Promise<unknown> = Promise.resolve();
+  private runningExtIds = new Set<string>();
+  private runningCapabilities = new Map<string, Set<string>>();
 
   constructor(private ctx: Ctx, private script = hostScriptPath()) {}
 
@@ -159,6 +316,15 @@ export class ExtHostManager {
           if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""), this.winId);
           else if (w.op === "dispose") webviewDispose(w.id, this.winId);
         }
+        if (m.m === "ui/envCollectionChanged") {
+          const p = (m.p ?? {}) as { extId?: string; entries?: ExtEnvEntry[] };
+          if (typeof p.extId === "string" && Array.isArray(p.entries)) {
+            let map = envCollectionsByWin.get(this.winId);
+            if (!map) envCollectionsByWin.set(this.winId, (map = new Map()));
+            if (p.entries.length) map.set(p.extId, p.entries);
+            else map.delete(p.extId);
+          }
+        }
         if (m.m === "security/capabilityDenied") {
           const p = (m.p ?? {}) as { extId?: string; capability?: string };
           recordSecurityAudit(this.ctx, {
@@ -191,10 +357,13 @@ export class ExtHostManager {
       // Host lama bisa baru keluar setelah host pengganti dimulai: jangan sentuh milik host baru.
       if (this.child !== child) return;
       webviewClear(this.winId);
+      envCollectionsByWin.delete(this.winId);
       for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
       this.pending.clear();
       this.child = null;
       this.rpc = null;
+      this.runningExtIds.clear();
+      this.runningCapabilities.clear();
       if (!this.stopping) this.ctx.emit("exthost-exit", { code, stderr: errBuf });
     });
     try {
@@ -204,8 +373,12 @@ export class ExtHostManager {
       throw e;
     }
     const capabilities: Record<string, string[]> = {};
+    this.runningExtIds = new Set(exts.map((e) => e.id.toLowerCase()));
+    this.runningCapabilities = new Map();
     for (const e of exts) {
-      capabilities[e.id.toLowerCase()] = getExtCapabilities(this.ctx, e.id);
+      const caps = getExtCapabilities(this.ctx, e.id);
+      capabilities[e.id.toLowerCase()] = caps;
+      this.runningCapabilities.set(e.id.toLowerCase(), new Set(caps));
     }
     await rpc.request("init", { extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest })), root: o.root, folders: o.folders ?? [], userData: this.ctx.userData, settings: o.settings, core: o.core, capabilities });
     void rpc.request("startup").catch(() => {});
@@ -218,6 +391,8 @@ export class ExtHostManager {
     this.stopping = true;
     this.child = null;
     this.rpc = null;
+    this.runningExtIds.clear();
+    this.runningCapabilities.clear();
     if (!child) return;
     // Handler "exit" mengabaikan host yang sudah bukan host aktif, jadi bersihkan di sini.
     webviewClear(this.winId);
@@ -273,29 +448,41 @@ export class ExtHostManager {
     const a = (p ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     const win = (this.winId > 0 ? windowLookup?.(this.winId) : null) ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     switch (m) {
-      case "secret/get":
-        return getSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")));
-      case "secret/store":
-        setSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")), String(a.value ?? ""));
-        return null;
-      case "secret/delete":
-        setSecret(this.ctx, extSecretKey(String(a.extId ?? ""), String(a.key ?? "")), null);
-        return null;
-      case "auth/getSession": {
-        const providerId = String(a.providerId ?? "");
-        const scopes = Array.isArray(a.scopes) ? a.scopes.map(String) : [];
-        if (providerId === "github") {
-          const token = getSecret(this.ctx, "github:token");
-          if (!token) return null;
-          return {
-            id: "alexel-github-session",
-            accessToken: token,
-            account: { id: "github", label: "GitHub (Alexel Studio)" },
-            scopes,
-          };
+      case "secret/get": {
+        const extId = String(a.extId ?? "").trim();
+        if (!extId || (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase()))) {
+          throw new Error("Permission denied: invalid extension identity for secret/get.");
         }
+        return getSecret(this.ctx, extSecretKey(extId, String(a.key ?? "")));
+      }
+      case "secret/store": {
+        const extId = String(a.extId ?? "").trim();
+        if (!extId || (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase()))) {
+          throw new Error("Permission denied: invalid extension identity for secret/store.");
+        }
+        setSecret(this.ctx, extSecretKey(extId, String(a.key ?? "")), String(a.value ?? ""));
         return null;
       }
+      case "secret/delete": {
+        const extId = String(a.extId ?? "").trim();
+        if (!extId || (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase()))) {
+          throw new Error("Permission denied: invalid extension identity for secret/delete.");
+        }
+        setSecret(this.ctx, extSecretKey(extId, String(a.key ?? "")), null);
+        return null;
+      }
+      case "auth/getSession":
+        return handleMainAuthGetSession(this.ctx, {
+          providerId: a.providerId,
+          scopes: a.scopes,
+          createIfNone: a.createIfNone,
+          forceNewSession: a.forceNewSession,
+          silent: a.silent,
+          extId: a.extId,
+          runningExtIds: this.runningExtIds,
+          runningCapabilities: this.runningCapabilities,
+          win,
+        });
       case "ui/clipboardRead":
         return clipboard.readText();
       case "ui/clipboardWrite":

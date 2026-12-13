@@ -7,7 +7,7 @@
 // - Shared read/write terminal streams (with read-only enforcement)
 // - Collaborative AI Diff Review (proposals, comments, approve/reject votes)
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Ctx } from "./util";
@@ -64,6 +64,7 @@ export interface LiveShareSharedTerminal {
 export interface LiveShareHostInfo {
   roomId: string;
   token: string;
+  hostSecret?: string;
   relayUrl: string;
   port: number;
   joinUrl: string;
@@ -80,6 +81,7 @@ interface DocState {
 interface RoomState {
   roomId: string;
   token: string;
+  hostSecret: string;
   iceServers: LiveShareIceServer[];
   peers: Map<string, { ws: WebSocket; meta: LiveSharePeer }>;
   docs: Map<string, DocState>;
@@ -94,16 +96,98 @@ const DEFAULT_ICE_SERVERS: LiveShareIceServer[] = [
 
 const PEER_COLORS = ["#6366f1", "#ec4899", "#10b981", "#f59e0b", "#06b6d4", "#8b5cf6", "#ef4444", "#14b8a6"];
 
+const MAX_PEERS = 50;
+const MAX_DOCS = 200;
+const MAX_DOC_PATH = 512;
+const MAX_DOC_CHARS = 1_000_000;
+const MAX_TERMINALS = 32;
+const MAX_REVIEWS = 100;
+const MAX_COMMENTS = 500;
+
 function safeTokenEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a, "utf8");
-  const bb = Buffer.from(b, "utf8");
-  if (ba.length !== bb.length) return false;
-  return timingSafeEqual(ba, bb);
+  const ha = createHash("sha256").update(a, "utf8").digest();
+  const hb = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(ha, hb);
+}
+
+/**
+ * Apply structured edits (`{ from, to?, insert? }[]`) or CodeMirror `ChangeSet.toJSON()`
+ * onto `content`. Returns `null` if `changes` is invalid or out-of-bounds.
+ */
+export function applyDocChanges(content: string, changes: unknown): string | null {
+  if (!Array.isArray(changes)) return null;
+  if (changes.length === 0) return content;
+
+  // Format 1: Array<{ from: number; to?: number; insert?: string }>
+  if (typeof changes[0] === "object" && changes[0] !== null && !Array.isArray(changes[0]) && "from" in changes[0]) {
+    const ops: { from: number; to: number; insert: string }[] = [];
+    for (const rawOp of changes) {
+      if (typeof rawOp !== "object" || rawOp === null || Array.isArray(rawOp)) return null;
+      const op = rawOp as Record<string, unknown>;
+      const from = op.from;
+      const to = op.to === undefined ? from : op.to;
+      const insert = op.insert === undefined ? "" : op.insert;
+      if (
+        typeof from !== "number" ||
+        !Number.isInteger(from) ||
+        typeof to !== "number" ||
+        !Number.isInteger(to) ||
+        typeof insert !== "string" ||
+        from < 0 ||
+        to < from ||
+        to > content.length
+      ) {
+        return null;
+      }
+      ops.push({ from, to, insert });
+    }
+    ops.sort((a, b) => a.from - b.from || a.to - b.to);
+    let out = "";
+    let pos = 0;
+    for (const op of ops) {
+      if (op.from < pos) return null;
+      out += content.slice(pos, op.from) + op.insert;
+      pos = op.to;
+    }
+    out += content.slice(pos);
+    return out;
+  }
+
+  // Format 2: CodeMirror ChangeSet.toJSON() -> Array<number | [delLen, ...insertedLines]>
+  let out = "";
+  let pos = 0;
+  for (const part of changes) {
+    if (typeof part === "number") {
+      if (!Number.isInteger(part) || part < 0 || pos + part > content.length) return null;
+      out += content.slice(pos, pos + part);
+      pos += part;
+    } else if (Array.isArray(part) && part.length >= 1) {
+      const delLen = part[0];
+      if (typeof delLen !== "number" || !Number.isInteger(delLen) || delLen < 0 || pos + delLen > content.length) {
+        return null;
+      }
+      const lines: string[] = [];
+      for (let i = 1; i < part.length; i++) {
+        if (typeof part[i] !== "string") return null;
+        lines.push(part[i] as string);
+      }
+      pos += delLen;
+      out += lines.join("\n");
+    } else {
+      return null;
+    }
+  }
+  if (pos !== content.length) return null;
+  return out;
 }
 
 function sendWs(ws: WebSocket, msg: Record<string, unknown>): void {
   if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(msg));
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch {
+      /* ignore transient socket send errors */
+    }
   }
 }
 
@@ -125,24 +209,50 @@ export class LiveShareRelayServer {
     this.host = opts?.host ?? "127.0.0.1";
     const desiredPort = opts?.port ?? 0;
 
-    this.wss = new WebSocketServer({ host: this.host, port: desiredPort, maxPayload: 2 * 1024 * 1024 });
-    await new Promise<void>((resolve, reject) => {
-      this.wss!.once("listening", () => resolve());
-      this.wss!.once("error", reject);
-    });
-    const addr = this.wss.address();
+    const server = new WebSocketServer({ host: this.host, port: desiredPort, maxPayload: 2 * 1024 * 1024 });
+    this.wss = server;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onListen = () => {
+          server.off("error", onErr);
+          resolve();
+        };
+        const onErr = (err: Error) => {
+          server.off("listening", onListen);
+          reject(err);
+        };
+        server.once("listening", onListen);
+        server.once("error", onErr);
+      });
+    } catch (err) {
+      this.wss = null;
+      this.port = 0;
+      try {
+        server.close();
+      } catch {
+        /* ignore */
+      }
+      throw err;
+    }
+
+    const addr = server.address();
     this.port = typeof addr === "object" && addr ? addr.port : desiredPort;
 
-    this.wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
+    server.on("error", (err) => {
+      console.warn("[LiveShareRelayServer] WebSocketServer error:", err);
+    });
+
+    server.on("connection", (ws: WebSocket, req: IncomingMessage) => {
       this.handleConnection(ws, req);
     });
 
     return { host: this.host, port: this.port, url: `ws://${this.host}:${this.port}` };
   }
 
-  createRoom(opts?: { roomId?: string; token?: string; iceServers?: LiveShareIceServer[] }): {
+  createRoom(opts?: { roomId?: string; token?: string; hostSecret?: string; iceServers?: LiveShareIceServer[] }): {
     roomId: string;
     token: string;
+    hostSecret: string;
     relayUrl: string;
     port: number;
     joinUrl: string;
@@ -150,10 +260,12 @@ export class LiveShareRelayServer {
   } {
     const roomId = opts?.roomId?.trim() || `room-${randomBytes(4).toString("hex")}`;
     const token = opts?.token?.trim() || randomBytes(16).toString("hex");
+    const hostSecret = opts?.hostSecret?.trim() || randomBytes(16).toString("hex");
     const iceServers = opts?.iceServers?.length ? opts.iceServers : DEFAULT_ICE_SERVERS;
     this.rooms.set(roomId, {
       roomId,
       token,
+      hostSecret,
       iceServers,
       peers: new Map(),
       docs: new Map(),
@@ -164,11 +276,26 @@ export class LiveShareRelayServer {
     return {
       roomId,
       token,
+      hostSecret,
       relayUrl,
       port: this.port,
       joinUrl: `alexel://liveshare/${this.host}:${this.port}/${roomId}?token=${token}`,
       iceServers,
     };
+  }
+
+  removeRoom(roomId: string): void {
+    const r = this.rooms.get(roomId);
+    if (!r) return;
+    for (const p of r.peers.values()) {
+      try {
+        p.ws.close(1001, "Room closed");
+        p.ws.terminate();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.rooms.delete(roomId);
   }
 
   getRoomPeers(roomId: string): LiveSharePeer[] {
@@ -177,6 +304,30 @@ export class LiveShareRelayServer {
   }
 
   private handleConnection(ws: WebSocket, req: IncomingMessage): void {
+    let joinedRoom: RoomState | null = null;
+    let joinedPeerId: string | null = null;
+    const cleanupPeer = () => {
+      if (joinedRoom && joinedPeerId) {
+        if (joinedRoom.peers.delete(joinedPeerId)) {
+          broadcast(joinedRoom, { t: "peer.left", peerId: joinedPeerId });
+        }
+        joinedPeerId = null;
+        joinedRoom = null;
+      }
+    };
+
+    // Always attach error listener first so oversized/malformed frames never crash main process.
+    ws.on("error", () => {
+      cleanupPeer();
+      try {
+        ws.terminate();
+      } catch {
+        /* ignore */
+      }
+    });
+
+    ws.on("close", cleanupPeer);
+
     let url: URL;
     try {
       url = new URL(req.url ?? "/", `http://${this.host}:${this.port}`);
@@ -187,13 +338,21 @@ export class LiveShareRelayServer {
     const roomId = url.searchParams.get("room") ?? "";
     const token = url.searchParams.get("token") ?? "";
     const name = (url.searchParams.get("name") ?? "Guest").slice(0, 60);
-    const role: "host" | "guest" = url.searchParams.get("role") === "host" ? "host" : "guest";
+    const requestedRole = url.searchParams.get("role");
+    const hostSecret = url.searchParams.get("hostSecret") ?? "";
 
     const room = this.rooms.get(roomId);
     if (!room || !token || !safeTokenEqual(room.token, token)) {
       ws.close(4001, "Unauthorized room or token");
       return;
     }
+    if (room.peers.size >= MAX_PEERS) {
+      ws.close(4002, "Room is full");
+      return;
+    }
+
+    const role: "host" | "guest" =
+      requestedRole === "host" && hostSecret && safeTokenEqual(room.hostSecret, hostSecret) ? "host" : "guest";
 
     const peerId = `p-${randomBytes(4).toString("hex")}`;
     const color = PEER_COLORS[room.peers.size % PEER_COLORS.length];
@@ -206,6 +365,8 @@ export class LiveShareRelayServer {
       followingPeerId: null,
       joinedAt: Date.now(),
     };
+    joinedRoom = room;
+    joinedPeerId = peerId;
     room.peers.set(peerId, { ws, meta });
 
     // Send initial room snapshot (peers, ICE/TURN config, docs, shared terminals, active AI reviews).
@@ -230,11 +391,6 @@ export class LiveShareRelayServer {
       }
       this.handleMessage(room, peerId, ws, msg);
     });
-
-    ws.on("close", () => {
-      room.peers.delete(peerId);
-      broadcast(room, { t: "peer.left", peerId });
-    });
   }
 
   private handleMessage(room: RoomState, peerId: string, ws: WebSocket, msg: Record<string, unknown>): void {
@@ -255,7 +411,7 @@ export class LiveShareRelayServer {
 
       // Multi-cursor presence & Follow-Mode state
       case "presence.update": {
-        if (msg.file !== undefined) sender.file = typeof msg.file === "string" ? msg.file : null;
+        if (msg.file !== undefined) sender.file = typeof msg.file === "string" ? msg.file.slice(0, MAX_DOC_PATH) : null;
         if (typeof msg.line === "number") sender.line = msg.line;
         if (typeof msg.col === "number") sender.col = msg.col;
         if (typeof msg.selEndLine === "number") sender.selEndLine = msg.selEndLine;
@@ -270,9 +426,31 @@ export class LiveShareRelayServer {
       // Versioned document sync (CodeMirror ChangeSet / CRDT update authority)
       case "doc.snapshot": {
         const docPath = String(msg.docPath ?? "");
-        if (!docPath) return;
+        if (!docPath || docPath.length > MAX_DOC_PATH) return;
         const content = String(msg.content ?? "");
+        if (content.length > MAX_DOC_CHARS) {
+          const prev = room.docs.get(docPath);
+          sendWs(ws, {
+            t: "doc.conflict",
+            docPath,
+            version: prev?.version ?? 0,
+            content: prev?.content ?? "",
+            reason: "Document exceeds maximum allowed size.",
+          });
+          return;
+        }
         const prev = room.docs.get(docPath);
+        if (prev && sender.role !== "host") {
+          sendWs(ws, {
+            t: "doc.conflict",
+            docPath,
+            version: prev.version,
+            content: prev.content,
+            reason: "Host authorization required to reset an existing document snapshot.",
+          });
+          return;
+        }
+        if (!prev && room.docs.size >= MAX_DOCS) return;
         const version = (prev?.version ?? 0) + 1;
         room.docs.set(docPath, { version, content, history: [] });
         broadcast(room, { t: "doc.snapshot", docPath, version, content, peerId }, peerId);
@@ -282,11 +460,46 @@ export class LiveShareRelayServer {
 
       case "doc.update": {
         const docPath = String(msg.docPath ?? "");
-        if (!docPath) return;
-        const doc = room.docs.get(docPath) ?? { version: 0, content: "", history: [] };
-        const baseVersion = Number(msg.baseVersion) || 0;
+        if (!docPath || docPath.length > MAX_DOC_PATH) return;
+        const existing = room.docs.get(docPath);
+        if (!existing && room.docs.size >= MAX_DOCS) return;
+        const doc = existing ?? { version: 0, content: "", history: [] };
+        const rawBase = msg.baseVersion;
+        const baseVersion = typeof rawBase === "number" && Number.isInteger(rawBase) && rawBase >= 0 ? rawBase : -1;
+
+        if (baseVersion !== doc.version) {
+          sendWs(ws, {
+            t: "doc.conflict",
+            docPath,
+            baseVersion,
+            expectedVersion: doc.version,
+            version: doc.version,
+            content: doc.content,
+            reason: "Stale baseVersion",
+          });
+          return;
+        }
+
+        const applied = applyDocChanges(doc.content, msg.changes);
+        let nextContent: string | null = applied;
+        if (nextContent === null && typeof msg.content === "string") {
+          nextContent = msg.content;
+        }
+        if (nextContent === null || nextContent.length > MAX_DOC_CHARS) {
+          sendWs(ws, {
+            t: "doc.conflict",
+            docPath,
+            baseVersion,
+            expectedVersion: doc.version,
+            version: doc.version,
+            content: doc.content,
+            reason: nextContent === null ? "Invalid document changes payload" : "Document exceeds maximum allowed size.",
+          });
+          return;
+        }
+
         const nextVersion = doc.version + 1;
-        if (typeof msg.content === "string") doc.content = msg.content;
+        doc.content = nextContent;
         const entry: LiveShareDocUpdate = {
           docPath,
           baseVersion,
@@ -297,8 +510,8 @@ export class LiveShareRelayServer {
           ts: Date.now(),
         };
         doc.version = nextVersion;
-        doc.history.push(entry);
-        if (doc.history.length > 500) doc.history.shift();
+        doc.history.push({ ...entry, content: undefined });
+        if (doc.history.length > 50) doc.history.shift();
         room.docs.set(docPath, doc);
         sendWs(ws, { t: "doc.ack", docPath, version: nextVersion });
         broadcast(room, { t: "doc.update", update: entry }, peerId);
@@ -307,11 +520,17 @@ export class LiveShareRelayServer {
 
       // Shared read/write terminal streams
       case "term.share": {
-        const terminalId = String(msg.terminalId ?? "");
+        const terminalId = String(msg.terminalId ?? "").slice(0, 128);
         if (!terminalId) return;
+        const existing = room.terminals.get(terminalId);
+        if (existing && existing.ownerPeerId !== peerId && sender.role !== "host") {
+          sendWs(ws, { t: "term.denied", terminalId, reason: "Terminal owned by another peer." });
+          return;
+        }
+        if (!existing && room.terminals.size >= MAX_TERMINALS) return;
         const entry: LiveShareSharedTerminal = {
           terminalId,
-          title: String(msg.title ?? "Shared Terminal"),
+          title: String(msg.title ?? "Shared Terminal").slice(0, 120),
           readOnly: msg.readOnly !== false,
           ownerPeerId: peerId,
         };
@@ -343,11 +562,18 @@ export class LiveShareRelayServer {
 
       // Collaborative AI Diff Review
       case "review.propose": {
-        const id = String(msg.id ?? `rev-${randomBytes(4).toString("hex")}`);
+        const rawId = typeof msg.id === "string" ? msg.id.trim().slice(0, 128) : "";
+        const id = rawId || `rev-${randomBytes(4).toString("hex")}`;
+        const existing = room.reviews.get(id);
+        if (existing && existing.authorPeerId !== peerId && sender.role !== "host") {
+          sendWs(ws, { t: "review.denied", id, reason: "Review owned by another peer." });
+          return;
+        }
+        if (!existing && room.reviews.size >= MAX_REVIEWS) return;
         const proposal: LiveShareReviewProposal = {
           id,
-          title: String(msg.title ?? "AI Diff Review"),
-          file: String(msg.file ?? ""),
+          title: String(msg.title ?? "AI Diff Review").slice(0, 200),
+          file: String(msg.file ?? "").slice(0, MAX_DOC_PATH),
           diffText: String(msg.diffText ?? "").slice(0, 200_000),
           authorPeerId: peerId,
           votes: {},
@@ -364,6 +590,7 @@ export class LiveShareRelayServer {
         const vote = msg.vote === "approve" || msg.vote === "reject" ? msg.vote : null;
         const prop = room.reviews.get(id);
         if (!prop || !vote) return;
+        if (!(peerId in prop.votes) && Object.keys(prop.votes).length >= 500) return;
         prop.votes[peerId] = vote;
         broadcast(room, { t: "review.updated", proposal: prop });
         return;
@@ -373,7 +600,7 @@ export class LiveShareRelayServer {
         const id = String(msg.reviewId ?? "");
         const body = String(msg.body ?? "").trim();
         const prop = room.reviews.get(id);
-        if (!prop || !body) return;
+        if (!prop || !body || prop.comments.length >= MAX_COMMENTS) return;
         prop.comments.push({
           id: `c-${randomBytes(3).toString("hex")}`,
           peerId,
@@ -392,6 +619,7 @@ export class LiveShareRelayServer {
     if (!this.wss) return;
     const server = this.wss;
     this.wss = null;
+    this.port = 0;
     for (const room of this.rooms.values()) {
       for (const p of room.peers.values()) {
         try {
@@ -418,6 +646,10 @@ export async function startLiveShareHost(
 ): Promise<LiveShareHostInfo> {
   if (!hostedRelay) hostedRelay = new LiveShareRelayServer();
   await hostedRelay.start({ host: opts?.host ?? "127.0.0.1", port: opts?.port ?? 0 });
+  if (hostedRoom) {
+    hostedRelay.removeRoom(hostedRoom.roomId);
+    hostedRoom = null;
+  }
   const created = hostedRelay.createRoom({ iceServers: opts?.iceServers });
   hostedRoom = { ...created, peers: [] };
   return hostedRoom;

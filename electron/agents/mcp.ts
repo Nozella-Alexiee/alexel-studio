@@ -12,6 +12,7 @@ import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
 import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
 import { LineRpc } from "./rpc";
+import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
 export type McpTransport = "stdio" | "http" | "sse";
 export type McpScope = "global" | "project";
@@ -146,7 +147,12 @@ function parseServerList(jsonText: string, scope: McpScope): McpServerConfig[] {
       for (const it of obj.servers) push(it as Partial<McpServerConfig>);
     } else if (obj.mcpServers && typeof obj.mcpServers === "object") {
       for (const [id, v] of Object.entries(obj.mcpServers)) {
-        if (v && typeof v === "object") push({ ...(v as Partial<McpServerConfig>), id, transport: (v as Partial<McpServerConfig>).url ? "http" : "stdio" });
+        if (v && typeof v === "object") {
+          const item = v as Partial<McpServerConfig> & { type?: unknown };
+          const explicitTransport =
+            item.transport ?? (item.type === "sse" || item.type === "http" || item.type === "stdio" ? item.type : undefined);
+          push({ ...item, id, transport: explicitTransport ?? (item.url ? "http" : "stdio") });
+        }
       }
     }
   }
@@ -166,7 +172,7 @@ export function loadGlobalMcpServers(ctx: Ctx): McpServerConfig[] {
 
 export function loadProjectMcpServers(root?: string | null, ctx?: Ctx): McpServerConfig[] {
   if (!root || !fs.existsSync(root)) return [];
-  if (ctx && !isTrustedWorkspace(ctx, root)) return [];
+  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) return [];
   try {
     return parseServerList(fs.readFileSync(projectMcpPath(root), "utf8"), "project");
   } catch {
@@ -186,9 +192,10 @@ function resolveServerEnv(ctx: Ctx | undefined, env?: Record<string, string>): R
   if (!env) return {};
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (typeof v === "string" && v.startsWith("secret:") && ctx) {
+    if (typeof v === "string" && v.startsWith("secret:")) {
+      if (!ctx) continue;
       const val = getSecret(ctx, v.slice(7));
-      if (val != null) out[k] = val;
+      if (val != null && val !== "") out[k] = val;
     } else {
       out[k] = v;
     }
@@ -211,27 +218,47 @@ export async function installMcpFromGallery(
     secretEnv?: Record<string, string>;
   }
 ): Promise<McpServerConfig[]> {
+  if (opts.scope === "project") {
+    if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
+    if (!isTrustedWorkspace(ctx, root)) {
+      try {
+        recordSecurityAudit(ctx, { category: "mcp", action: "save_project_mcp", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
+      } catch {
+        /* abaikan */
+      }
+      throw new Error("Folder workspace belum dipercaya untuk menyimpan konfigurasi MCP proyek.");
+    }
+  }
   const mergedEnv: Record<string, string> = { ...(opts.env ?? {}) };
+  const pendingSecrets: { key: string; value: string }[] = [];
   for (const [k, v] of Object.entries(opts.secretEnv ?? {})) {
     if (!v.trim()) continue;
     const secretKey = `mcp:${opts.id}:${k}`;
-    setSecret(ctx, secretKey, v.trim());
+    pendingSecrets.push({ key: secretKey, value: v.trim() });
     mergedEnv[k] = `secret:${secretKey}`;
   }
-  const existing = opts.scope === "project" ? (root ? loadProjectMcpServers(root, ctx) : []) : loadGlobalMcpServers(ctx);
-  const next = existing.filter((s) => s.id !== opts.id);
-  next.push({
-    id: opts.id,
-    name: opts.name,
-    transport: opts.transport,
-    enabled: true,
-    scope: opts.scope,
-    command: opts.command,
-    args: opts.args,
-    url: opts.url,
-    env: Object.keys(mergedEnv).length ? mergedEnv : undefined,
-  });
-  return opts.scope === "project" ? await saveProjectMcpServers(root ?? "", next, ctx) : await saveGlobalMcpServers(ctx, next);
+  const candidate = sanitizeMcpServer(
+    {
+      id: opts.id,
+      name: opts.name,
+      transport: opts.transport,
+      enabled: true,
+      scope: opts.scope,
+      command: opts.command,
+      args: opts.args,
+      url: opts.url,
+      env: Object.keys(mergedEnv).length ? mergedEnv : undefined,
+    },
+    opts.scope
+  );
+  if (!candidate) throw new Error("Konfigurasi MCP tidak valid.");
+  for (const sec of pendingSecrets) {
+    setSecret(ctx, sec.key, sec.value);
+  }
+  const existing = opts.scope === "project" ? loadProjectMcpServers(root!, ctx) : loadGlobalMcpServers(ctx);
+  const next = existing.filter((s) => s.id !== candidate.id);
+  next.push(candidate);
+  return opts.scope === "project" ? await saveProjectMcpServers(root!, next, ctx) : await saveGlobalMcpServers(ctx, next);
 }
 
 export async function saveGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
@@ -282,7 +309,7 @@ export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, 
         name: s.name || s.id,
         command: s.command,
         args: s.args ?? [],
-        env: Object.entries(s.env ?? {}).map(([name, value]) => ({ name, value })),
+        env: Object.entries(resolveServerEnv(ctx, s.env)).map(([name, value]) => ({ name, value })),
       });
     } else if ((s.transport === "http" || s.transport === "sse") && s.url) {
       out.push({
@@ -422,6 +449,8 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
   });
 }
 
+const MAX_SSE_BUF_CHARS = 8 * 1024 * 1024;
+
 /** Baca aliran SSE secara bertahap dan langsung kembalikan begitu pesan JSON-RPC dengan `reqId` diterima (tanpa menunggu stream ditutup). */
 async function readSseJsonRpcStream(res: Response, reqId: number): Promise<unknown> {
   if (!res.body) throw new Error("Respons SSE MCP kosong.");
@@ -448,7 +477,12 @@ async function readSseJsonRpcStream(res: Response, reqId: number): Promise<unkno
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (value) buf += dec.decode(value, { stream: !done });
+      if (value) {
+        buf += dec.decode(value, { stream: !done });
+        if (buf.length > MAX_SSE_BUF_CHARS) {
+          throw new Error("Buffer stream SSE MCP melebihi batas maksimum (8 MiB).");
+        }
+      }
       let idx: number;
       while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
         const block = buf.slice(0, idx);
@@ -622,6 +656,10 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
         const { done, value } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
+        if (buf.length > MAX_SSE_BUF_CHARS) {
+          await reader.cancel().catch(() => {});
+          throw new Error("Buffer stream SSE MCP melebihi batas maksimum (8 MiB).");
+        }
         let idx: number;
         while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
           const block = buf.slice(0, idx);
@@ -677,9 +715,13 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void): Pro
       headers: { "Content-Type": "application/json", ...(server.headers ?? {}) },
       body,
       redirect: "error",
-      signal: ctrl.signal,
+      signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
     });
-    if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
+    try {
+      if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
+    } finally {
+      await resp.body?.cancel().catch(() => {});
+    }
     if (notify) return undefined as T;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -757,12 +799,23 @@ export function connectMcpServer(server: McpServerConfig, cwd?: string | null, o
 }
 
 /** Uji satu konfigurasi MCP server dan ambil daftar tool-nya, lalu tutup koneksi. */
-export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string | null): Promise<McpProbeResult> {
+export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string | null, ctx?: Ctx): Promise<McpProbeResult> {
   const s = sanitizeMcpServer(raw, raw.scope ?? "global");
   if (!s) return { ok: false, tools: [], error: "Konfigurasi MCP tidak valid." };
+  if (ctx) {
+    if (cwd && !isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+      return { ok: false, tools: [], error: "Folder workspace belum dipercaya untuk menguji server MCP." };
+    }
+    if (s.scope === "project" && (!cwd || !isTrustedWorkspaceOrWorktree(ctx, cwd))) {
+      return { ok: false, tools: [], error: "Folder workspace belum dipercaya untuk menguji server MCP proyek." };
+    }
+    if (s.transport === "stdio" && s.cwd && !isTrustedWorkspaceOrWorktree(ctx, s.cwd)) {
+      return { ok: false, tools: [], error: "Direktori kerja server MCP stdio belum dipercaya." };
+    }
+  }
   let client: McpClientHandle | null = null;
   try {
-    client = await connectMcpServer(s, cwd);
+    client = await connectMcpServer(s, cwd, undefined, ctx);
     const [tools, resources, prompts] = await Promise.all([
       client.listTools(),
       client.listResources().catch(() => []),
@@ -812,10 +865,11 @@ export function killAllMcp() {
   clientPool.clear();
 }
 
-async function getPooledClient(server: McpServerConfig, cwd?: string | null, winId = 0): Promise<McpClientHandle> {
+async function getPooledClient(ctx: Ctx, server: McpServerConfig, cwd?: string | null): Promise<McpClientHandle> {
+  const winId = ctx.windowId ?? 0;
   const normRoot = cwd ? path.resolve(cwd) : null;
   const scope = server.scope ?? "global";
-  const key = `${scope}:${normRoot ?? ""}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}`;
+  const key = `${ctx.userData ?? ""}:${scope}:${normRoot ?? ""}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}`;
   const hit = clientPool.get(key);
   if (hit) {
     hit.winIds.add(winId);
@@ -834,7 +888,7 @@ async function getPooledClient(server: McpServerConfig, cwd?: string | null, win
   const onClose = () => {
     if (clientPool.get(key) === entry) clientPool.delete(key);
   };
-  entry.promise = connectMcpServer(server, cwd, onClose);
+  entry.promise = connectMcpServer(server, cwd, onClose, ctx);
   clientPool.set(key, entry);
   try {
     return await entry.promise;
@@ -877,11 +931,10 @@ export async function listAllMcpTools(
       tools.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, tool: t });
     }
   }
-  const winId = ctx.windowId ?? 0;
   await Promise.all(
     servers.map(async (s) => {
       try {
-        const c = await getPooledClient(s, cwd, winId);
+        const c = await getPooledClient(ctx, s, cwd);
         const list = await c.listTools();
         for (const t of list) tools.push({ serverId: s.id, serverName: s.name, tool: t });
       } catch (e) {
@@ -899,7 +952,7 @@ export async function callMcpTool(ctx: Ctx, serverId: string, toolName: string, 
   }
   const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
   if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
-  const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
+  const client = await getPooledClient(ctx, server, cwd);
   return client.callTool(toolName, args);
 }
 
@@ -917,11 +970,10 @@ export async function listAllMcpResources(
       resources.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, resource: r });
     }
   }
-  const winId = ctx.windowId ?? 0;
   await Promise.all(
     servers.map(async (s) => {
       try {
-        const c = await getPooledClient(s, cwd, winId);
+        const c = await getPooledClient(ctx, s, cwd);
         const list = await c.listResources();
         for (const r of list) resources.push({ serverId: s.id, serverName: s.name, resource: r });
       } catch (e) {
@@ -939,7 +991,7 @@ export async function readMcpResource(ctx: Ctx, serverId: string, uri: string, c
   }
   const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
   if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
-  const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
+  const client = await getPooledClient(ctx, server, cwd);
   return client.readResource(uri);
 }
 
@@ -957,11 +1009,10 @@ export async function listAllMcpPrompts(
       prompts.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, prompt: p });
     }
   }
-  const winId = ctx.windowId ?? 0;
   await Promise.all(
     servers.map(async (s) => {
       try {
-        const c = await getPooledClient(s, cwd, winId);
+        const c = await getPooledClient(ctx, s, cwd);
         const list = await c.listPrompts();
         for (const p of list) prompts.push({ serverId: s.id, serverName: s.name, prompt: p });
       } catch (e) {
@@ -985,7 +1036,7 @@ export async function getMcpPrompt(
   }
   const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
   if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);
-  const client = await getPooledClient(server, cwd, ctx.windowId ?? 0);
+  const client = await getPooledClient(ctx, server, cwd);
   return client.getPrompt(name, args);
 }
 
@@ -1047,8 +1098,16 @@ export function listProjectRules(root?: string | null): ProjectRuleFile[] {
 
 const ALLOWED_RULE_REL = /^(CLAUDE\.md|AGENTS\.md|\.alexel\/rules(\.md|\/[\w.-]+\.(md|txt|rules))?)$/;
 
-export async function saveProjectRule(root: string, relPath: string, content: string): Promise<ProjectRuleFile> {
+export async function saveProjectRule(root: string, relPath: string, content: string, ctx?: Ctx): Promise<ProjectRuleFile> {
   if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
+  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) {
+    try {
+      recordSecurityAudit(ctx, { category: "mcp", action: "save_project_rule", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
+    } catch {
+      /* abaikan */
+    }
+    throw new Error("Folder workspace belum dipercaya untuk menyimpan aturan proyek.");
+  }
   const normRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!ALLOWED_RULE_REL.test(normRel)) throw new Error("Path aturan project tidak diizinkan.");
   const base = path.resolve(root);
@@ -1069,7 +1128,8 @@ export async function saveProjectRule(root: string, relPath: string, content: st
 
 /** Gabungkan semua aturan project yang ada untuk disuntikkan ke prompt sistem agen BYOK. */
 export function readProjectRulesContext(root?: string | null, ctx?: Ctx): string {
-  if (ctx && root && !isTrustedWorkspace(ctx, root)) return "";
+  if (!root) return "";
+  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) return "";
   const rules = listProjectRules(root).filter((r) => r.exists && r.content.trim());
   if (!rules.length) return "";
   let out = "";

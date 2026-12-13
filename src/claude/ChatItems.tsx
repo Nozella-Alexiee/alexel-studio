@@ -430,7 +430,9 @@ function RestoreButton({ m }: { m: ChatMessage }) {
 function ChangesCard({ m }: { m: ChatMessage }) {
   const c = m.changes!;
   const storeRoot = useStore((s) => s.root) ?? "";
-  const tabCwd = useAgentSessions((s) => s.tabs.find((t) => t.key === c.key)?.worktree?.path);
+  const tabCwd = useAgentSessions(
+    (s) => s.tabs.find((t) => t.key === c.key || t.previousKeys?.includes(c.key))?.worktree?.path
+  );
   const root = tabCwd || storeRoot;
   const running = useStore((s) => !!s.chatRunning);
   return (

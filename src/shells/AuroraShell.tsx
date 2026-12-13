@@ -1,7 +1,7 @@
 // Desain A — Aurora Glass: gelap macOS, sidebar kaca dengan kartu workspace,
 // palette di title bar, agen Claude di kanan, dock terminal melayang.
 
-import { Boxes, Database, Files, FlaskConical, ListTodo, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
+import { Boxes, Database, Files, FlaskConical, ListTodo, PanelLeft, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
@@ -66,6 +66,9 @@ export default function AuroraShell() {
           <Kbd keys="Mod+P" />
         </button>
         <div className="titlebar-actions">
+          <IconButton label="Sidebar" keys="Mod+B" active={l.sidebar} onClick={() => A.toggleSidebar()}>
+            <PanelLeft size={15} />
+          </IconButton>
           <IconButton label={tl("Jalankan berkas")} keys="Mod+R" tone="run" onClick={() => void runActiveFile()}>
             <Play size={15} />
           </IconButton>

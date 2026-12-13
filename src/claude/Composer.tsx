@@ -130,8 +130,19 @@ function Picker<T extends string>({
     const close = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", onKey, true);
+    };
   }, [open]);
   const cur = choices.find((c) => c.id === value);
   return (
@@ -332,9 +343,13 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   useEffect(() => {
     if (root) {
       void projectFiles(root).then((f) => (files.current = f));
-      void hydrateWorkspaceQueue(root);
     }
   }, [root]);
+  useEffect(() => {
+    if (root) {
+      void hydrateWorkspaceQueue(root, activeTabKey);
+    }
+  }, [root, activeTabKey]);
 
   const selection = useMemo(
     () =>
@@ -365,6 +380,11 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
     if (at) {
       const q = at[2];
+      // Dismiss @-suggest if user immediately typed a leading slash (e.g. "@/").
+      if (q.startsWith("/")) {
+        setSuggest(null);
+        return;
+      }
       // Baru mengetik "@": muat ulang daftar berkas (berkas baru, termasuk buatan agen).
       if (!q && root) void projectFiles(root).then((f) => (files.current = f));
       const start = caret - q.length - 1;
@@ -382,14 +402,12 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
       };
       const ctxHits = MENTIONS.filter((m) => m.id.startsWith(q.toLowerCase()));
       const folderHits = root && q ? fuzzyFilter(q, uniqueFolders(files.current), (f) => f, 4) : [];
-      setSuggest({
-        kind: "file",
-        items: [
-          ...ctxHits.map((m) => ({ id: m.label, label: m.label, detail: m.hint, ctx: true, run: () => insert(m.id) })),
-          ...folderHits.map((h) => ({ id: `dir:${h.item}`, label: `${h.item}/`, detail: tl("Folder"), folder: true, run: () => insert(`${h.item}/`) })),
-          ...hits.map((h) => ({ id: h.item, label: basename(h.item), detail: h.item, run: () => insert(h.item) })),
-        ],
-      });
+      const items = [
+        ...ctxHits.map((m) => ({ id: m.label, label: m.label, detail: m.hint, ctx: true, run: () => insert(m.id) })),
+        ...folderHits.map((h) => ({ id: `dir:${h.item}`, label: `${h.item}/`, detail: tl("Folder"), folder: true, run: () => insert(`${h.item}/`) })),
+        ...hits.map((h) => ({ id: h.item, label: basename(h.item), detail: h.item, run: () => insert(h.item) })),
+      ];
+      setSuggest(items.length ? { kind: "file", items } : null);
       setSel(0);
       return;
     }
@@ -464,7 +482,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     const prompt = text.trim();
     if (!prompt && !images.length) return;
     const withSel = !!selection && useSel;
-    const slashMatch = /^\/([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(prompt);
+    const slashMatch = /^\/([A-Za-z0-9_:-]+)(?:\s+([\s\S]*))?$/.exec(prompt);
     if (slashMatch && !running) {
       const matchedSkill = customSkills.find((s) => s.name.toLowerCase() === slashMatch[1].toLowerCase());
       if (matchedSkill) {

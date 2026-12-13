@@ -10,12 +10,13 @@ import { sendToClaude } from "../claude/claude";
 import { runTarget } from "../app/run";
 import { FileIcon } from "../components/FileIcon";
 import { Highlighted } from "../components/ui";
+import { useFocusTrap } from "../components/Overlays";
 import * as docs from "../editor/documents";
 import { extractSymbols } from "../editor/symbols";
 import { workspaceSymbols, type WorkspaceSymbol } from "../editor/lsp";
 import { api } from "../lib/ipc";
 import { fuzzyFilter } from "../lib/fuzzy";
-import { basename, join, relative } from "../lib/paths";
+import { basename, isInside, join, relative } from "../lib/paths";
 import { activeTab, getState, isFileTab, setState, useStore } from "../state/store";
 import { modKey } from "../lib/keys";
 import { projectFiles, workspaceExtraFiles } from "../lib/projectFiles";
@@ -42,6 +43,34 @@ const MODES: Record<string, { placeholder: string; label: string }> = {
   "?": { placeholder: tl("Tanya agen AI tentang project ini…"), label: tl("Agen AI") },
 };
 
+/** Deduplicate workspace symbols by path:line:name across indexed, LSP, and open-doc fallbacks. */
+export function mergeWorkspaceSymbols(
+  indexed: { name: string; kind: string; container?: string; path: string; line: number; col?: number }[],
+  lspFound: WorkspaceSymbol[],
+  openFallback: () => WorkspaceSymbol[]
+): WorkspaceSymbol[] {
+  const seen = new Set<string>();
+  const merged: WorkspaceSymbol[] = [];
+  const pushUnique = (s: WorkspaceSymbol) => {
+    const k = `${s.path}:${s.line}:${s.name}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    merged.push(s);
+  };
+  for (const s of indexed) {
+    pushUnique({ name: s.name, kind: s.kind, container: s.container, path: s.path, line: s.line, col: s.col || 1 });
+  }
+  for (const s of lspFound) {
+    pushUnique(s);
+  }
+  if (!merged.length) {
+    for (const s of openFallback()) {
+      pushUnique(s);
+    }
+  }
+  return merged;
+}
+
 export function CommandPalette() {
   const palette = useStore((s) => s.palette);
   const root = useStore((s) => s.root);
@@ -67,52 +96,54 @@ export function CommandPalette() {
   const query = prefix ? value.slice(1).trimStart() : value;
   const [wsSyms, setWsSyms] = useState<WorkspaceSymbol[]>([]);
   useEffect(() => {
-    if (!palette.open || prefix !== "#") return;
+    setWsSyms([]);
+  }, [root, extraRoots]);
+  useEffect(() => {
+    if (!palette.open || prefix !== "#") {
+      setWsSyms([]);
+      return;
+    }
     let live = true;
+    const roots = [root, ...extraRoots].filter((r): r is string => Boolean(r));
     const t = setTimeout(async () => {
-      // Query worker-isolated SQLite FTS5 + AST index alongside active LSP servers and merge.
-      const [indexed, lspFound] = await Promise.all([
-        root ? api.codebaseSymbols(root, query, 140).catch(() => []) : Promise.resolve([]),
+      // Query worker-isolated SQLite FTS5 + AST index across all workspace roots alongside active LSP servers.
+      const [indexedLists, lspFound] = await Promise.all([
+        Promise.all(roots.map((r) => api.codebaseSymbols(r, query, 140).catch(() => []))),
         workspaceSymbols(query).catch(() => []),
       ]);
-      const seen = new Set<string>();
-      const merged: WorkspaceSymbol[] = [];
-      for (const s of indexed) {
-        const k = `${s.path}:${s.line}:${s.name}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        merged.push({ name: s.name, kind: s.kind, container: s.container, path: s.path, line: s.line, col: s.col || 1 });
-      }
-      for (const s of lspFound) {
-        const k = `${s.path}:${s.line}:${s.name}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        merged.push(s);
-      }
-      if (!merged.length) {
+      const merged = mergeWorkspaceSymbols(indexedLists.flat(), lspFound, () => {
+        const out: WorkspaceSymbol[] = [];
         for (const d of docs.openDocs()) {
           for (const x of extractSymbols(d.langId, docs.currentText(d.path) ?? "")) {
-            merged.push({ name: x.name, kind: x.kind, path: d.path, line: x.line, col: 1 });
+            out.push({ name: x.name, kind: x.kind, path: d.path, line: x.line, col: 1 });
           }
         }
-      }
+        return out;
+      });
       if (live) setWsSyms(merged);
     }, 90);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [palette.open, prefix, query, root]);
+  }, [palette.open, prefix, query, root, extraRoots]);
   const close = () => setState({ palette: { open: false, initial: "" } });
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(boxRef, close, palette.open);
 
   const items: Item[] = useMemo(() => {
     if (!palette.open) return [];
     const s = getState();
     if (prefix === ">") {
-      return fuzzyFilter(query, visibleCommands(), (c) => `${c.group}: ${c.label}`, 80).map(({ item: c, positions }) => ({
+      const fmt = (c: { group: string; label: string }) => {
+        const g = c.group.toLowerCase();
+        const l = c.label.toLowerCase();
+        return l.startsWith(`${g}:`) || l.startsWith(`${g} `) ? c.label : `${c.group}: ${c.label}`;
+      };
+      return fuzzyFilter(query, visibleCommands(), fmt, 80).map(({ item: c, positions }) => ({
         key: c.id,
         icon: <Terminal size={14} aria-hidden />,
-        label: `${c.group}: ${c.label}`,
+        label: fmt(c),
         positions,
         keys: keysOf(c),
         run: () => runCommandSafely(c),
@@ -139,9 +170,17 @@ export function CommandPalette() {
       }));
     }
     if (prefix === "#") {
-      const rootDir = root ?? "";
+      const allRoots = [root, ...extraRoots].filter((r): r is string => Boolean(r));
       return fuzzyFilter(query, wsSyms, (x) => `${x.name} ${x.container ?? ""}`, 120).map(({ item: x, positions }) => {
-        const relPath = rootDir && x.path.startsWith(rootDir) ? x.path.slice(rootDir.length + 1) : x.path;
+        let relPath = x.path;
+        for (let i = 0; i < allRoots.length; i++) {
+          const r = allRoots[i];
+          if (isInside(r, x.path)) {
+            const rel = relative(r, x.path);
+            relPath = i === 0 ? rel : `${basename(r)}/${rel}`;
+            break;
+          }
+        }
         return {
           key: `${x.path}:${x.line}:${x.name}`,
           icon: <SquareFunction size={14} aria-hidden />,
@@ -210,7 +249,7 @@ export function CommandPalette() {
     const absOf = new Map(extraFiles.map((x) => [x.label, x.abs]));
     const all = extraFiles.length ? [...rels, ...extraFiles.map((x) => x.label)] : rels;
     return fuzzyFilter(q, all, (r) => r, 60).map(({ item: rel, positions }) => {
-      const nameStart = rel.lastIndexOf("/") + 1;
+      const nameStart = Math.max(rel.lastIndexOf("/"), rel.lastIndexOf("\\")) + 1;
       return {
         key: rel,
         icon: <FileIcon filename={rel} size={14} />,
@@ -220,7 +259,7 @@ export function CommandPalette() {
         run: (side?: boolean) => void A.openFile(absOf.get(rel) ?? join(rootDir, rel), { group: side ? 1 : undefined, line: lineMatch ? Number(lineMatch[2]) : undefined }),
       };
     });
-  }, [palette.open, prefix, query, files, extraFiles, root, wsSyms]);
+  }, [palette.open, prefix, query, files, extraFiles, root, extraRoots, wsSyms]);
 
   useEffect(() => setSel(0), [prefix, query]);
   useEffect(() => {
@@ -258,7 +297,7 @@ export function CommandPalette() {
   const mode = MODES[prefix];
   return (
     <div className="scrim scrim-top" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label={mode.label}>
+      <div className="palette" ref={boxRef} role="dialog" aria-modal="true" aria-label={mode.label}>
         <div className="pal-input-row">
           {prefix && <span className="pal-mode">{mode.label}</span>}
           <input
@@ -306,7 +345,7 @@ export function CommandPalette() {
         </div>
         <div className="pal-foot">
           <span>
-            <CornerDownLeft size={11} aria-hidden /> pilih
+            <CornerDownLeft size={11} aria-hidden /> {tl("pilih")}
           </span>
           <span>{tl("{keys} buka di kanan", { keys: prettyKeys("Mod+Enter") })}</span>
           <span>{tl("esc tutup")}</span>

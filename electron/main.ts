@@ -13,13 +13,13 @@ import { setSafeStorage } from "./secrets";
 import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./browser";
 import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
 import { remoteForwardCleanupAll } from "./remote";
-import { stopAllRemoteServers } from "./remoteServer";
+import { stopAllRemoteServers, stopWindowRemoteServers } from "./remoteServer";
 import { stopLiveShareHost } from "./liveShare";
 import { stopAllBuiltInTests } from "./testRunner";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { agentClose, killAllAgents } from "./agents";
+import { agentClose, cancelWindowOnceRuns, killAllAgents, stopAllArenaRuns, stopAllOrchestratorRuns } from "./agents";
 import { closeWindowMcp, killAllMcp } from "./agents/mcp";
 import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import { killAllDap, killWindowDap } from "./dap";
@@ -66,7 +66,10 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "nozelweb", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
 
 interface WindowCtx {
   id: number;
@@ -105,7 +108,7 @@ function toUiPaths(v: unknown, key = ""): unknown {
   return v;
 }
 
-setTimeout(() => cleanTempBins(), 5000); // sisa biner Run sebelumnya
+if (gotSingleInstanceLock) setTimeout(() => cleanTempBins(), 5000); // sisa biner Run sebelumnya
 
 setSafeStorage(safeStorage);
 
@@ -258,9 +261,12 @@ ipcMain.handle("nozel:invoke", async (e, cmd: string, args: Record<string, unkno
 
 function serveApp() {
   protocol.handle("app", async (req) => {
+    let u: URL;
     let pathname: string;
     try {
-      pathname = decodeURIComponent(new URL(req.url).pathname);
+      u = new URL(req.url);
+      if (u.host !== APP_URL.host) return new Response("Forbidden", { status: 403 });
+      pathname = decodeURIComponent(u.pathname);
     } catch {
       return new Response("Bad request", { status: 400 });
     }
@@ -292,7 +298,15 @@ function serveApp() {
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), {
       status: r.status,
       // CORS: ikon wadah ekstensi dipakai sebagai CSS mask-image (diambil dengan mode CORS).
-      headers: { "Content-Type": r.mime, "Cache-Control": "max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*" },
+      headers: {
+        "Content-Type": r.mime,
+        "Cache-Control": "max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        ...(r.mime === "image/svg+xml"
+          ? { "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" }
+          : {}),
+        "Access-Control-Allow-Origin": DEV_URL ? new URL(DEV_URL).origin : APP_ORIGIN,
+      },
     });
   });
   // Webview ekstensi (iframe ber-sandbox); lihat exthost/webviews.ts.
@@ -305,7 +319,6 @@ function serveApp() {
         "Content-Type": r.mime,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        "Access-Control-Allow-Origin": "*",
         ...(r.csp ? { "Content-Security-Policy": "default-src 'self' nozelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; object-src 'none'" } : {}),
       },
     });
@@ -629,15 +642,19 @@ function stopWindowProcesses(wCtx: WindowCtx, closing = true) {
   clearPreview(wCtx.id);
   destroyWindowBrowsers(wCtx.win);
   stopWindowJupyter(wCtx.id);
+  stopWindowRemoteServers(wCtx.id);
   closeWindowMcp(wCtx.id);
+  cancelWindowOnceRuns(wCtx.id);
   void unwatch(wCtx.id);
-  for (const { agent, key } of wCtx.activeAgents.values()) agentClose(agent, key);
+  for (const { agent, key } of wCtx.activeAgents.values()) agentClose(agent, key, wCtx.id);
   wCtx.activeAgents.clear();
   if (closing && windows.size === 0) stopAllProcesses();
 }
 
 function stopAllProcesses() {
   killAllPtys();
+  stopAllOrchestratorRuns();
+  stopAllArenaRuns();
   killAllAgents();
   killAllMcp();
   void stopBuiltinMcpHttpServer().catch(() => {});
@@ -670,25 +687,27 @@ app.on("activate", () => {
   }
 });
 
-app.whenReady().then(() => {
-  setAppPackaged(app.isPackaged);
-  setCodebaseUserData(defaultCtx.userData);
-  void syncEmbeddingConfigFromCtx(defaultCtx).catch(() => {});
-  warmPath();
-  if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(defaultCtx, app.getPath("appData"));
-  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) =>
-    cb(permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || ""))
-  );
-  session.defaultSession.setPermissionCheckHandler((wc, permission, origin) =>
-    permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || origin || "")
-  );
-  serveApp();
-  buildMenu();
-  const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && fs.existsSync(a));
-  const initialPath = cliPath ? path.resolve(cliPath) : earlyOpen.shift();
-  const initialDirOrWs = !!initialPath && fs.existsSync(initialPath) && (fs.statSync(initialPath).isDirectory() || /\.code-workspace$/i.test(initialPath));
-  if (windows.size === 0) {
-    const first = createWindow({ initialPath, noRestore: initialDirOrWs });
-    for (const extra of earlyOpen.splice(0)) first.pendingOpen.push(extra);
-  }
-});
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    setAppPackaged(app.isPackaged);
+    setCodebaseUserData(defaultCtx.userData);
+    void syncEmbeddingConfigFromCtx(defaultCtx).catch(() => {});
+    warmPath();
+    if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(defaultCtx, app.getPath("appData"));
+    session.defaultSession.setPermissionRequestHandler((wc, permission, cb) =>
+      cb(permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || ""))
+    );
+    session.defaultSession.setPermissionCheckHandler((wc, permission, origin) =>
+      permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || origin || "")
+    );
+    serveApp();
+    buildMenu();
+    const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && fs.existsSync(a));
+    const initialPath = cliPath ? path.resolve(cliPath) : earlyOpen.shift();
+    const initialDirOrWs = !!initialPath && fs.existsSync(initialPath) && (fs.statSync(initialPath).isDirectory() || /\.code-workspace$/i.test(initialPath));
+    if (windows.size === 0) {
+      const first = createWindow({ initialPath, noRestore: initialDirOrWs });
+      for (const extra of earlyOpen.splice(0)) first.pendingOpen.push(extra);
+    }
+  });
+}

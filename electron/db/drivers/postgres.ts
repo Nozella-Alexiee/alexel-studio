@@ -99,6 +99,29 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
       const r = await client.query(sql, params as unknown[]);
       return { affected: r.rowCount ?? 0 };
     },
+    async execTx(sql, params, opts) {
+      await client.query("BEGIN");
+      let rolledBack = false;
+      try {
+        const r = await client.query(sql, params as unknown[]);
+        const affected = r.rowCount ?? 0;
+        if (opts?.maxAffected !== undefined && affected > opts.maxAffected) {
+          await client.query("ROLLBACK").catch(() => {});
+          rolledBack = true;
+          throw new Error(`Peringatan: ${affected} baris terpengaruh (PK tidak unik?). Perubahan dibatalkan.`);
+        }
+        if (opts?.maxAffected !== undefined && affected === 0) {
+          await client.query("ROLLBACK").catch(() => {});
+          rolledBack = true;
+          return { affected: 0 };
+        }
+        await client.query("COMMIT");
+        return { affected };
+      } catch (e) {
+        if (!rolledBack) await client.query("ROLLBACK").catch(() => {});
+        throw e;
+      }
+    },
     cancel,
     async close() {
       closed = true;
@@ -119,6 +142,7 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
     query: (t, o) => serial(() => d.query(t, o)),
     browse: (sql, params) => serial(() => d.browse!(sql, params)),
     exec: (sql, params) => serial(() => d.exec(sql, params)),
+    execTx: (sql, params, opts) => serial(() => d.execTx!(sql, params, opts)),
   };
 }
 

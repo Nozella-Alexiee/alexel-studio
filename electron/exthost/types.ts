@@ -261,12 +261,12 @@ export class WorkspaceEdit {
     this.entry(uri).edits.push(TextEdit.delete(range));
   }
   /** Operasi berkas yang dicatat (dijalankan applyEdit sebelum edit teks). */
-  readonly fileOps: { op: "create" | "delete" | "rename"; uri: Uri; to?: Uri; overwrite?: boolean; ignoreIfExists?: boolean; recursive?: boolean }[] = [];
+  readonly fileOps: { op: "create" | "delete" | "rename"; uri: Uri; to?: Uri; overwrite?: boolean; ignoreIfExists?: boolean; ignoreIfNotExists?: boolean; recursive?: boolean }[] = [];
   createFile(uri: Uri, options?: { overwrite?: boolean; ignoreIfExists?: boolean }) {
     this.fileOps.push({ op: "create", uri, ...options });
   }
   deleteFile(uri: Uri, options?: { recursive?: boolean; ignoreIfNotExists?: boolean }) {
-    this.fileOps.push({ op: "delete", uri, recursive: options?.recursive });
+    this.fileOps.push({ op: "delete", uri, recursive: options?.recursive, ignoreIfNotExists: options?.ignoreIfNotExists });
   }
   renameFile(oldUri: Uri, newUri: Uri, options?: { overwrite?: boolean; ignoreIfExists?: boolean }) {
     this.fileOps.push({ op: "rename", uri: oldUri, to: newUri, ...options });

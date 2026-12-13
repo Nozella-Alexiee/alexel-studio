@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { alternativeFor, classifyManifest } from "./extCompat";
 import { createHash } from "node:crypto";
-import { cmpVersion, expectedSha256, extInstall, extList, extSearch, SHA_RETRY_MSG } from "./extensions";
+import { cmpVersion, downloadVsix, expectedSha256, extInstall, extList, extSearch, SHA_RETRY_MSG } from "./extensions";
 import type { Ctx } from "./util";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -245,3 +245,71 @@ describe("batas ukuran sebelum mengembang (zip bomb)", () => {
 
 import { unzipSync } from "fflate";
 const unzipOnly = (buf: Uint8Array, max: number) => unzipSync(buf, { filter: boundedFilter((n) => n.startsWith("extension/"), max) });
+
+describe("BE-B5-004: icon zip-bomb & streamed VSIX download bounds", () => {
+  it("rejects VSIX containing an icon zip-bomb (>2 MB uncompressed) before decompressing", async () => {
+    const userData = tmp();
+    const bombIcon = new Uint8Array(5 * 1024 * 1024); // compresses to a few KB
+    const vsix = zipSync({
+      "extension/package.json": strToU8(
+        JSON.stringify({
+          name: "icon-bomb",
+          version: "1.0.0",
+          icon: "icon.png",
+          contributes: { themes: [{ label: "A", path: "./a.json" }] },
+        })
+      ),
+      "extension/a.json": strToU8("{}"),
+      "extension/icon.png": bombIcon,
+    });
+    expect(vsix.length).toBeLessThan(100_000);
+    stubOpenVsx(vsix);
+    await expect(extInstall(ctxFor(userData), "pub", "ext")).rejects.toThrow(/terlalu besar/);
+    expect(fs.readdirSync(path.join(userData, "extensions"))).toEqual([]);
+  });
+
+  it("aborts chunked VSIX download incrementally when Content-Length is missing", async () => {
+    let chunksPulled = 0;
+    let canceled = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            chunksPulled++;
+            controller.enqueue(new Uint8Array(4096));
+            if (chunksPulled >= 100) controller.close();
+          },
+          cancel() {
+            canceled = true;
+          },
+        });
+        return new Response(stream, { status: 200 }); // intentionally omit Content-Length
+      })
+    );
+    await expect(downloadVsix("https://open-vsx.org/api/a/b/1.0.0/file/a.vsix", 5000, 10_000)).rejects.toThrow(/Ekstensi terlalu besar/);
+    expect(canceled).toBe(true);
+    expect(chunksPulled).toBeLessThan(10);
+  });
+});
+
+describe("[BE-B5-010/011] browser-only compat alignment, 5xx no-fallback, and serialized install", () => {
+  it("classifies browser-only extension without data contributions as none (matches extensions.ts hasCode)", () => {
+    const c = classifyManifest({ browser: "./dist/web.js", contributes: { commands: [{ command: "x" }] } });
+    expect(c.code).toBe(false);
+    expect(c.level).toBe("none");
+  });
+
+  it("does not fall back to universal VSIX on 5xx errors (only on 404)", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        return new Response("server error", { status: 503 });
+      })
+    );
+    await expect(extInstall(ctxFor(tmp()), "pub", "ext")).rejects.toThrow(/503/);
+    expect(calls).toHaveLength(1);
+  });
+});

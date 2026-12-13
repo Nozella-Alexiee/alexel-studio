@@ -6,7 +6,7 @@ import { openMenu } from "../components/Overlays";
 import { IconButton } from "../components/ui";
 import { hostCall } from "../exthost/client";
 import { useExtHost } from "../exthost/state";
-import { basename, dirname } from "../lib/paths";
+import { basename, dirname, isInside } from "../lib/paths";
 import type { FileEntry } from "../lib/types";
 import { activeTabId, getState, setState, useStore } from "../state/store";
 import { fileManagerName } from "../lib/keys";
@@ -47,6 +47,20 @@ function useRows(root: string | null): Row[] {
 }
 
 const MARK_LABEL: Record<string, string> = { M: tl("Diubah"), U: tl("Baru (untracked)"), A: tl("Ditambahkan"), D: tl("Dihapus"), "!": tl("Konflik") };
+
+let draggingPath: string | null = null;
+
+function canDropInto(from: string | null, targetDir: string): boolean {
+  if (!from) return true;
+  if (from === targetDir || dirname(from) === targetDir) return false;
+  return !isInside(from, targetDir);
+}
+
+function backgroundDropRoot(from: string | null, primaryRoot: string): string {
+  if (!from) return primaryRoot;
+  const roots = A.workspaceRoots();
+  return roots.find((r) => isInside(r, from)) ?? primaryRoot;
+}
 
 function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boolean; focused: boolean; onFocusRow: () => void }) {
   const { entry, depth } = row;
@@ -115,7 +129,7 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
             ...(/\.code-workspace$/i.test(entry.name) ? [{ label: tl("Buka sebagai workspace"), run: () => void A.openWorkspaceFile(entry.path) }] : []),
             { separator: true, label: "" },
           ]),
-      { label: tl("Ganti nama…"), keys: "↵", run: () => void A.renamePath(entry.path) },
+      { label: tl("Ganti nama…"), keys: isMac ? "↵" : "F2", run: () => void A.renamePath(entry.path) },
       { label: tl("Duplikat"), run: () => void A.duplicatePath(entry.path) },
       { label: tl("Salin path"), run: () => void A.copyPath(entry.path) },
       { label: tl("Salin path relatif"), run: () => void A.copyPath(entry.path, true) },
@@ -138,23 +152,38 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
       style={{ paddingLeft: 8 + depth * 14 }}
       onClick={activate}
       onContextMenu={menu}
-      draggable
+      draggable={!row.root}
       onDragStart={(e) => {
+        if (row.root) {
+          e.preventDefault();
+          return;
+        }
+        draggingPath = entry.path;
         e.dataTransfer.setData("text/x-nozel-path", entry.path);
         // copyMove: bisa dipindah ke folder lain di pohon, atau "disalin" ke editor (= dibuka).
         e.dataTransfer.effectAllowed = "copyMove";
       }}
+      onDragEnd={() => {
+        draggingPath = null;
+        setDropOver(false);
+      }}
       onDragOver={(e) => {
-        if (!entry.is_dir || !e.dataTransfer.types.includes("text/x-nozel-path")) return;
+        if (!entry.is_dir || !e.dataTransfer.types.includes("text/x-nozel-path") || !canDropInto(draggingPath, entry.path)) {
+          if (dropOver) setDropOver(false);
+          return;
+        }
         e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
         setDropOver(true);
       }}
       onDragLeave={() => setDropOver(false)}
       onDrop={(e) => {
         setDropOver(false);
-        const from = e.dataTransfer.getData("text/x-nozel-path");
-        if (from && entry.is_dir) {
+        const from = e.dataTransfer.getData("text/x-nozel-path") || draggingPath;
+        draggingPath = null;
+        if (from && entry.is_dir && canDropInto(from, entry.path)) {
           e.preventDefault();
+          e.stopPropagation();
           void A.movePath(from, entry.path);
         }
       }}
@@ -186,10 +215,17 @@ export function FileTree() {
   const [focusIdx, setFocusIdx] = useState(0);
   const box = useRef<HTMLDivElement>(null);
 
+  const selectedIdx = selectedTreePath ? rows.findIndex((r) => r.entry.path === selectedTreePath) : -1;
+  const effectiveIdx = rows.length ? (selectedIdx >= 0 ? selectedIdx : Math.min(focusIdx, rows.length - 1)) : -1;
+
+  useEffect(() => {
+    if (selectedIdx >= 0 && selectedIdx !== focusIdx) setFocusIdx(selectedIdx);
+  }, [selectedIdx, focusIdx]);
+
   const onKey = useCallback(
     (e: React.KeyboardEvent) => {
-      const i = Math.min(focusIdx, rows.length - 1);
-      const row = rows[i];
+      const i = effectiveIdx;
+      const row = i >= 0 ? rows[i] : undefined;
       const move = (n: number) => {
         e.preventDefault();
         const j = Math.max(0, Math.min(rows.length - 1, n));
@@ -212,7 +248,7 @@ export function FileTree() {
           const pi = rows.findIndex((r) => r.entry.path === parent);
           if (pi >= 0) move(pi);
         }
-      } else if (e.key === "Enter") {
+      } else if (e.key === "Enter" || (!isMac && e.key === "F2")) {
         e.preventDefault();
         if (row.root) return;
         void A.renamePath(row.entry.path);
@@ -226,7 +262,7 @@ export function FileTree() {
         void A.deletePath(row.entry.path);
       }
     },
-    [focusIdx, rows]
+    [effectiveIdx, rows]
   );
 
   if (!root) {
@@ -257,14 +293,27 @@ export function FileTree() {
           { label: tl("Tambah folder ke workspace…"), run: () => void A.addWorkspaceFolder() },
         ])
       }
-      onDragOver={(e) => e.dataTransfer.types.includes("text/x-nozel-path") && e.preventDefault()}
+      onDragOver={(e) => {
+        if (e.target !== e.currentTarget || !e.dataTransfer.types.includes("text/x-nozel-path")) return;
+        const target = backgroundDropRoot(draggingPath, root);
+        if (!canDropInto(draggingPath, target)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
       onDrop={(e) => {
-        const from = e.dataTransfer.getData("text/x-nozel-path");
-        if (from && e.target === e.currentTarget) void A.movePath(from, root);
+        const from = e.dataTransfer.getData("text/x-nozel-path") || draggingPath;
+        draggingPath = null;
+        if (from && e.target === e.currentTarget) {
+          const target = backgroundDropRoot(from, root);
+          if (canDropInto(from, target)) {
+            e.preventDefault();
+            void A.movePath(from, target);
+          }
+        }
       }}
     >
       {rows.map((r, i) => (
-        <TreeRow key={r.entry.path} row={r} active={r.entry.path === (selectedTreePath ?? active)} focused={i === Math.min(focusIdx, rows.length - 1)} onFocusRow={() => { setFocusIdx(i); setState({ selectedTreePath: r.entry.path }); }} />
+        <TreeRow key={r.entry.path} row={r} active={r.entry.path === (selectedTreePath ?? active)} focused={i === effectiveIdx} onFocusRow={() => { setFocusIdx(i); setState({ selectedTreePath: r.entry.path }); }} />
       ))}
       {rows.length === 0 && <div className="empty-body pad">{tl("Folder ini kosong.")}</div>}
     </div>

@@ -29,7 +29,7 @@ export function PanelTabs({ upper }: { upper?: boolean }) {
     { id: "problems", label: label(tl("Masalah")), count: problems || undefined },
     { id: "output", label: label("Output") },
     { id: "debug", label: label("Debug Console") },
-    { id: "ports", label: label("Port") },
+    { id: "ports", label: label(tl("Port")) },
     { id: "todo", label: label("TODO"), count: todos || undefined },
     { id: "history", label: label(tl("Riwayat")) },
     ...(hasResults || layout.panelTab === "db" ? [{ id: "db" as PanelId, label: label(tl("Hasil query")) }] : []),

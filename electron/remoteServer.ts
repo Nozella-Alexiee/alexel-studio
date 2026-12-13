@@ -115,6 +115,7 @@ interface PendingRpc {
 
 interface RemoteSession {
   id: string;
+  windowId: number;
   target: RemoteTransportTarget;
   child: ChildProcess;
   info: RemoteDaemonInfo;
@@ -159,6 +160,7 @@ export async function connectRemoteServer(
   const sessionId = `rs-${randomUUID().slice(0, 10)}`;
   const session: RemoteSession = {
     id: sessionId,
+    windowId: ctx.windowId ?? 0,
     target,
     child,
     info: {
@@ -333,6 +335,12 @@ export function disconnectRemoteServer(sessionId: string): boolean {
   }
   s.pending.clear();
   return true;
+}
+
+export function stopWindowRemoteServers(winId: number): void {
+  for (const [id, s] of [...sessions.entries()]) {
+    if (s.windowId === winId) disconnectRemoteServer(id);
+  }
 }
 
 export function stopAllRemoteServers(): void {

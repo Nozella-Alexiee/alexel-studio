@@ -12,6 +12,7 @@ import {
   bufferToVector,
   cosineSimilarity,
   embedTexts,
+  sanitizeEmbeddingError,
   vectorToBuffer,
   type EmbedCallOptions,
   type EmbeddingProvider,
@@ -87,10 +88,16 @@ export interface EmbedWorkspaceResult {
 const SCHEMA_VERSION = "2";
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_INDEX_FILES = 8000;
+const INDEX_BATCH_SIZE = 100;
+const MAX_FTS_TERMS = 32;
 const EMBED_BATCH_SIZE = 16;
 
 function defaultCacheDir(): string {
-  return path.join(os.tmpdir(), "alexel-codebase-index");
+  const uid =
+    typeof process.getuid === "function"
+      ? String(process.getuid())
+      : (process.env.USERNAME || process.env.USER || "user").replace(/[^a-zA-Z0-9._-]/g, "_");
+  return path.join(os.tmpdir(), `alexel-codebase-index-${uid}`);
 }
 
 function dbFilePath(root: string, cacheDir: string): string {
@@ -98,20 +105,62 @@ function dbFilePath(root: string, cacheDir: string): string {
   return path.join(cacheDir, `${hash}.sqlite`);
 }
 
+function isSqliteCorruptionError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { errcode?: unknown; errstr?: unknown; message?: unknown };
+  const msg = `${typeof rec.errstr === "string" ? rec.errstr : ""} ${typeof rec.message === "string" ? rec.message : ""}`;
+  const errcode = typeof rec.errcode === "number" ? rec.errcode : null;
+  const baseCode = errcode !== null ? errcode & 0xff : null;
+
+  // Never unlink a live database on transient lock/busy/I/O errors.
+  // SQLITE_BUSY = 5, SQLITE_LOCKED = 6
+  if (baseCode === 5 || baseCode === 6 || /SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i.test(msg)) {
+    return false;
+  }
+
+  // SQLITE_CORRUPT = 11, SQLITE_NOTADB = 26
+  if (baseCode === 11 || baseCode === 26) return true;
+  return /SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|file is not a database|not a database|malformed database schema/i.test(
+    msg
+  );
+}
+
 function openDatabase(filePath: string): DatabaseSync {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (fs.lstatSync(dir).isSymbolicLink()) {
+    throw new Error("Codebase index cache directory must not be a symbolic link.");
+  }
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    /* ignore chmod failures on non-POSIX filesystems */
+  }
   const init = () => {
     const db = new DatabaseSync(filePath);
-    db.exec("PRAGMA journal_mode = WAL;");
-    db.exec("PRAGMA synchronous = NORMAL;");
-    db.exec("PRAGMA temp_store = MEMORY;");
-    ensureSchema(db);
-    return db;
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      db.exec("PRAGMA journal_mode = WAL;");
+      db.exec("PRAGMA synchronous = NORMAL;");
+      db.exec("PRAGMA temp_store = MEMORY;");
+      ensureSchema(db);
+      return db;
+    } catch (err) {
+      try {
+        db.close();
+      } catch {
+        /* ignore close errors */
+      }
+      throw err;
+    }
   };
   try {
     return init();
-  } catch {
-    // Recreate cleanly if an old or corrupted SQLite file cannot be opened.
+  } catch (err) {
+    if (!isSqliteCorruptionError(err)) {
+      throw err;
+    }
+    // Recreate cleanly only if the SQLite file itself is malformed/corrupted.
     for (const suffix of ["", "-wal", "-shm"]) {
       try {
         fs.rmSync(`${filePath}${suffix}`, { force: true });
@@ -227,11 +276,37 @@ function makeEmbeddingText(rel: string, symbols: CodeSymbol[], content: string):
   return `File: ${rel}\n${symHeader ? `Symbols:\n${symHeader}\n` : ""}\n${content.slice(0, 4500)}`;
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error("CodebaseStore aborted."));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(new Error("CodebaseStore aborted."));
+    };
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => {
+        cleanup();
+        resolve(v);
+      },
+      (e) => {
+        cleanup();
+        reject(e);
+      }
+    );
+  });
+}
+
 export class CodebaseStore {
   readonly root: string;
   readonly dbPath: string;
   private db: DatabaseSync;
   private closed = false;
+  private inTx = false;
+  private opChain: Promise<void> = Promise.resolve();
+  private embedChain: Promise<void> = Promise.resolve();
+  private embedAbort: AbortController | null = null;
 
   constructor(root: string, cacheDir = defaultCacheDir()) {
     this.root = path.resolve(root);
@@ -239,9 +314,61 @@ export class CodebaseStore {
     this.db = openDatabase(this.dbPath);
   }
 
+  private assertOpen(): void {
+    if (this.closed) throw new Error("CodebaseStore is closed.");
+  }
+
+  private enqueueOp<T>(fn: () => Promise<T> | T): Promise<T> {
+    const p = this.opChain.then(fn, fn);
+    this.opChain = p.then(
+      () => undefined,
+      () => undefined
+    );
+    return p;
+  }
+
+  private runTxSync<T>(fn: () => T): T {
+    this.assertOpen();
+    if (this.inTx) throw new Error("Nested SQLite transaction prevented.");
+    this.inTx = true;
+    this.db.exec("BEGIN");
+    try {
+      const res = fn();
+      this.db.exec("COMMIT");
+      return res;
+    } catch (e) {
+      if (!this.closed) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          /* ignore rollback failure */
+        }
+      }
+      throw e;
+    } finally {
+      this.inTx = false;
+    }
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.embedAbort?.abort();
+    try {
+      this.db.close();
+    } catch {
+      /* ignore close errors */
+    }
+  }
+
+  async closeAsync(): Promise<void> {
+    if (this.closed) {
+      await Promise.allSettled([this.opChain, this.embedChain]);
+      return;
+    }
+    this.closed = true;
+    this.embedAbort?.abort();
+    await Promise.allSettled([this.opChain, this.embedChain]);
     try {
       this.db.close();
     } catch {
@@ -339,115 +466,124 @@ export class CodebaseStore {
   }
 
   async indexWorkspace(opts?: { force?: boolean }): Promise<{ files: number; symbols: number; calls: number; updatedAt: number }> {
-    if (!fs.existsSync(this.root)) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
-    const existingRows = this.db.prepare("SELECT rel, mtime_ms FROM files").all() as { rel: string; mtime_ms: number }[];
-    const existingMtime = new Map<string, number>();
-    for (const r of existingRows) existingMtime.set(r.rel, r.mtime_ms);
+    return this.enqueueOp(async () => {
+      if (this.closed || !fs.existsSync(this.root)) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
+      const existingRows = this.db.prepare("SELECT rel, mtime_ms FROM files").all() as { rel: string; mtime_ms: number }[];
+      const existingMtime = new Map<string, number>();
+      for (const r of existingRows) existingMtime.set(r.rel, r.mtime_ms);
 
-    const walked = (await walkFiles(this.root)).slice(0, MAX_INDEX_FILES);
-    const seenRels = new Set<string>();
-    const toUpsert: { rel: string; abs: string; mtimeMs: number; size: number; content: string }[] = [];
+      const walked = (await walkFiles(this.root)).slice(0, MAX_INDEX_FILES);
+      if (this.closed) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
+      const seenRels = new Set<string>();
+      const batch: { rel: string; abs: string; mtimeMs: number; size: number; content: string }[] = [];
+      const now = Date.now();
 
-    for (const abs of walked) {
-      const normAbs = path.resolve(abs);
-      const rel = path.relative(this.root, normAbs).replace(/\\/g, "/");
-      if (!rel || isSensitiveFilePath(rel) || isSensitiveFilePath(normAbs)) continue;
-      if (!isRealPathWithin(this.root, normAbs)) continue;
-      let st: fs.Stats;
-      try {
-        st = await fsp.lstat(normAbs);
-        if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_FILE_BYTES) continue;
-      } catch {
-        continue;
+      const flushBatch = () => {
+        if (!batch.length || this.closed) {
+          batch.length = 0;
+          return;
+        }
+        this.runTxSync(() => {
+          for (const f of batch) {
+            this.upsertFileTx(f.rel, f.abs, f.mtimeMs, f.size, f.content, now);
+          }
+        });
+        batch.length = 0;
+      };
+
+      for (const abs of walked) {
+        if (this.closed) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
+        const normAbs = path.resolve(abs);
+        const rel = path.relative(this.root, normAbs).replace(/\\/g, "/");
+        if (!rel || isSensitiveFilePath(rel) || isSensitiveFilePath(normAbs)) continue;
+        if (!isRealPathWithin(this.root, normAbs)) continue;
+        let st: fs.Stats;
+        try {
+          st = await fsp.lstat(normAbs);
+          if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_FILE_BYTES) continue;
+        } catch {
+          continue;
+        }
+        seenRels.add(rel);
+        if (!opts?.force && existingMtime.get(rel) === st.mtimeMs) continue;
+        try {
+          const buf = await fsp.readFile(normAbs);
+          if (buf.subarray(0, 4096).includes(0)) continue;
+          const content = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+          batch.push({ rel, abs: normAbs, mtimeMs: st.mtimeMs, size: st.size, content });
+          if (batch.length >= INDEX_BATCH_SIZE) flushBatch();
+        } catch {
+          seenRels.delete(rel);
+        }
       }
-      seenRels.add(rel);
-      if (!opts?.force && existingMtime.get(rel) === st.mtimeMs) continue;
-      try {
-        const buf = await fsp.readFile(normAbs);
-        if (buf.subarray(0, 4096).includes(0)) continue;
-        const content = new TextDecoder("utf-8", { fatal: true }).decode(buf);
-        toUpsert.push({ rel, abs: normAbs, mtimeMs: st.mtimeMs, size: st.size, content });
-      } catch {
-        seenRels.delete(rel);
+
+      if (this.closed) return { files: 0, symbols: 0, calls: 0, updatedAt: Date.now() };
+      const toDelete: string[] = [];
+      for (const rel of existingMtime.keys()) {
+        if (!seenRels.has(rel)) toDelete.push(rel);
       }
-    }
 
-    const toDelete: string[] = [];
-    for (const rel of existingMtime.keys()) {
-      if (!seenRels.has(rel)) toDelete.push(rel);
-    }
+      this.runTxSync(() => {
+        for (const rel of toDelete) this.deleteRel(rel);
+        for (const f of batch) {
+          this.upsertFileTx(f.rel, f.abs, f.mtimeMs, f.size, f.content, now);
+        }
+        this.setMeta("updated_at", String(now));
+        this.setMeta("indexed", "1");
+      });
+      batch.length = 0;
 
-    const now = Date.now();
-    this.db.exec("BEGIN");
-    try {
-      for (const rel of toDelete) this.deleteRel(rel);
-      for (const f of toUpsert) {
-        this.upsertFileTx(f.rel, f.abs, f.mtimeMs, f.size, f.content, now);
-      }
-      this.setMeta("updated_at", String(now));
-      this.setMeta("indexed", "1");
-      this.db.exec("COMMIT");
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-
-    const stats = this.getStats();
-    return { files: stats.files, symbols: stats.symbols, calls: stats.calls, updatedAt: now };
+      const stats = this.getStats();
+      return { files: stats.files, symbols: stats.symbols, calls: stats.calls, updatedAt: now };
+    });
   }
 
   /** Live incremental update for file watcher events (re-parses changed files, deletes removed ones). */
   async updateFiles(filePaths: string[]): Promise<{ updated: number; removed: number }> {
-    let updated = 0;
-    let removed = 0;
-    const now = Date.now();
-    const prepared: { rel: string; data: { rel: string; abs: string; mtimeMs: number; size: number; content: string } | null }[] = [];
+    return this.enqueueOp(async () => {
+      if (this.closed) return { updated: 0, removed: 0 };
+      let updated = 0;
+      let removed = 0;
+      const now = Date.now();
+      const prepared: { rel: string; data: { rel: string; abs: string; mtimeMs: number; size: number; content: string } | null }[] = [];
 
-    for (const p of filePaths) {
-      const normAbs = path.resolve(p);
-      const rel = path.relative(this.root, normAbs).replace(/\\/g, "/");
-      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
-      const data = await this.readEligibleFile(normAbs);
-      prepared.push({ rel, data });
-    }
-
-    if (!prepared.length) return { updated: 0, removed: 0 };
-
-    this.db.exec("BEGIN");
-    try {
-      for (const item of prepared) {
-        if (item.data) {
-          this.upsertFileTx(item.data.rel, item.data.abs, item.data.mtimeMs, item.data.size, item.data.content, now);
-          updated++;
-        } else if (this.deleteRel(item.rel)) {
-          removed++;
-        }
+      for (const p of filePaths) {
+        const normAbs = path.resolve(p);
+        const rel = path.relative(this.root, normAbs).replace(/\\/g, "/");
+        if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+        const data = await this.readEligibleFile(normAbs);
+        prepared.push({ rel, data });
       }
-      this.setMeta("updated_at", String(now));
-      this.db.exec("COMMIT");
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
 
-    return { updated, removed };
+      if (this.closed || !prepared.length) return { updated: 0, removed: 0 };
+
+      this.runTxSync(() => {
+        for (const item of prepared) {
+          if (item.data) {
+            this.upsertFileTx(item.data.rel, item.data.abs, item.data.mtimeMs, item.data.size, item.data.content, now);
+            updated++;
+          } else if (this.deleteRel(item.rel)) {
+            removed++;
+          }
+        }
+        this.setMeta("updated_at", String(now));
+      });
+
+      return { updated, removed };
+    });
   }
 
   /** Remove a single file from the index (used by invalidateCodebaseFile). */
   removeFile(filePath: string): boolean {
+    if (this.closed) return false;
     const normAbs = path.resolve(filePath);
     const rel = path.relative(this.root, normAbs).replace(/\\/g, "/");
     if (!rel || rel.startsWith("..")) return false;
-    this.db.exec("BEGIN");
-    try {
+    return this.runTxSync(() => {
       const removed = this.deleteRel(rel);
       if (removed) this.setMeta("updated_at", String(Date.now()));
-      this.db.exec("COMMIT");
       return removed;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
+    });
   }
 
   getSymbolsForRel(rel: string, limit = 16): CodeSymbol[] {
@@ -507,57 +643,91 @@ export class CodebaseStore {
     embedCfg: EmbeddingRuntimeConfig,
     opts?: EmbedCallOptions & { maxFiles?: number }
   ): Promise<EmbedWorkspaceResult> {
-    if (embedCfg.provider === "none") {
-      return { embedded: 0, skipped: 0, total: 0, provider: "none", model: "" };
+    if (embedCfg.provider === "none" || this.closed) {
+      return { embedded: 0, skipped: 0, total: 0, provider: embedCfg.provider, model: embedCfg.model };
     }
-    const maxFiles = opts?.maxFiles ?? 400;
-    const allFiles = this.db
-      .prepare("SELECT rel, mtime_ms, content FROM files ORDER BY updated_at DESC LIMIT ?")
-      .all(maxFiles) as { rel: string; mtime_ms: number; content: string }[];
-
-    const existing = new Map<string, number>();
-    const embRows = this.db
-      .prepare("SELECT rel, mtime_ms FROM embeddings WHERE provider = ? AND model = ?")
-      .all(embedCfg.provider, embedCfg.model) as { rel: string; mtime_ms: number }[];
-    for (const r of embRows) existing.set(r.rel, r.mtime_ms);
-
-    const pending = allFiles.filter((f) => existing.get(f.rel) !== f.mtime_ms);
-    const skipped = allFiles.length - pending.length;
-    let embedded = 0;
-
-    try {
-      const ins = this.db.prepare(
-        "INSERT OR REPLACE INTO embeddings (rel, mtime_ms, provider, model, dims, vector) VALUES (?, ?, ?, ?, ?, ?)"
-      );
-      for (let i = 0; i < pending.length; i += EMBED_BATCH_SIZE) {
-        const batch = pending.slice(i, i + EMBED_BATCH_SIZE);
-        const texts = batch.map((f) => makeEmbeddingText(f.rel, this.getSymbolsForRel(f.rel, 40), f.content));
-        const vectors = await embedTexts(texts, embedCfg, opts);
-        this.db.exec("BEGIN");
-        try {
-          for (let j = 0; j < batch.length; j++) {
-            const vec = vectors[j];
-            if (!vec?.length) continue;
-            ins.run(batch[j].rel, batch[j].mtime_ms, embedCfg.provider, embedCfg.model, vec.length, vectorToBuffer(vec));
-            embedded++;
-          }
-          this.db.exec("COMMIT");
-        } catch (e) {
-          this.db.exec("ROLLBACK");
-          throw e;
-        }
+    const run = this.embedChain.then(async (): Promise<EmbedWorkspaceResult> => {
+      if (this.closed) {
+        return { embedded: 0, skipped: 0, total: 0, provider: embedCfg.provider, model: embedCfg.model };
       }
-      return { embedded, skipped, total: allFiles.length, provider: embedCfg.provider, model: embedCfg.model };
-    } catch (e) {
-      return {
-        embedded,
-        skipped,
-        total: allFiles.length,
-        provider: embedCfg.provider,
-        model: embedCfg.model,
-        error: e instanceof Error ? e.message : String(e),
-      };
-    }
+      const ac = new AbortController();
+      this.embedAbort = ac;
+
+      const maxFiles = opts?.maxFiles ?? 400;
+      let allFiles: { rel: string; mtime_ms: number; content: string }[] = [];
+      let pending: { rel: string; mtime_ms: number; content: string }[] = [];
+      let skipped = 0;
+      let embedded = 0;
+
+      try {
+        await this.enqueueOp(() => {
+          if (this.closed) return;
+          allFiles = this.db
+            .prepare("SELECT rel, mtime_ms, content FROM files ORDER BY updated_at DESC LIMIT ?")
+            .all(maxFiles) as { rel: string; mtime_ms: number; content: string }[];
+
+          const existing = new Map<string, number>();
+          const embRows = this.db
+            .prepare("SELECT rel, mtime_ms FROM embeddings WHERE provider = ? AND model = ?")
+            .all(embedCfg.provider, embedCfg.model) as { rel: string; mtime_ms: number }[];
+          for (const r of embRows) existing.set(r.rel, r.mtime_ms);
+
+          pending = allFiles.filter((f) => existing.get(f.rel) !== f.mtime_ms);
+          skipped = allFiles.length - pending.length;
+        });
+
+        for (let i = 0; i < pending.length; i += EMBED_BATCH_SIZE) {
+          if (this.closed || ac.signal.aborted) break;
+          const batch = pending.slice(i, i + EMBED_BATCH_SIZE);
+          const texts = await this.enqueueOp(() => {
+            if (this.closed) return [] as string[];
+            return batch.map((f) => makeEmbeddingText(f.rel, this.getSymbolsForRel(f.rel, 40), f.content));
+          });
+          if (!texts.length || this.closed || ac.signal.aborted) break;
+
+          const vectors = await raceWithAbort(embedTexts(texts, embedCfg, opts), ac.signal);
+          if (this.closed || ac.signal.aborted) break;
+
+          await this.enqueueOp(() => {
+            if (this.closed || ac.signal.aborted) return;
+            this.runTxSync(() => {
+              const checkFile = this.db.prepare("SELECT mtime_ms FROM files WHERE rel = ?");
+              const ins = this.db.prepare(
+                "INSERT OR REPLACE INTO embeddings (rel, mtime_ms, provider, model, dims, vector) VALUES (?, ?, ?, ?, ?, ?)"
+              );
+              for (let j = 0; j < batch.length; j++) {
+                const vec = vectors[j];
+                if (!vec?.length) continue;
+                const current = checkFile.get(batch[j].rel) as { mtime_ms: number } | undefined;
+                if (!current || current.mtime_ms !== batch[j].mtime_ms) continue;
+                ins.run(batch[j].rel, batch[j].mtime_ms, embedCfg.provider, embedCfg.model, vec.length, vectorToBuffer(vec));
+                embedded++;
+              }
+            });
+          });
+        }
+        return { embedded, skipped, total: allFiles.length, provider: embedCfg.provider, model: embedCfg.model };
+      } catch (e) {
+        if (this.closed || ac.signal.aborted) {
+          return { embedded, skipped, total: allFiles.length, provider: embedCfg.provider, model: embedCfg.model };
+        }
+        return {
+          embedded,
+          skipped,
+          total: allFiles.length,
+          provider: embedCfg.provider,
+          model: embedCfg.model,
+          error: sanitizeEmbeddingError(e instanceof Error ? e.message : String(e), embedCfg.apiKey),
+        };
+      } finally {
+        if (this.embedAbort === ac) this.embedAbort = null;
+      }
+    });
+    this.embedChain = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
   }
 
   /** Hybrid retrieval: SQLite FTS5 BM25 + AST symbol boost + optional local/BYOK semantic cosine reranking. */
@@ -565,9 +735,10 @@ export class CodebaseStore {
     query: string,
     opts?: { limit?: number; maxSnippetChars?: number; embedConfig?: EmbeddingRuntimeConfig | null; embedOpts?: EmbedCallOptions }
   ): Promise<CodebaseSearchHit[]> {
+    if (this.closed) return [];
     const limit = Math.max(1, Math.min(20, opts?.limit ?? 8));
     const maxSnippetChars = opts?.maxSnippetChars ?? 1400;
-    const qTerms = [...new Set(tokenizeCode(query))];
+    const qTerms = [...new Set(tokenizeCode(query))].slice(0, MAX_FTS_TERMS);
 
     if (!qTerms.length) {
       const rows = this.db.prepare("SELECT rel, abs, content FROM files ORDER BY rel ASC LIMIT ?").all(limit) as {
@@ -586,7 +757,7 @@ export class CodebaseStore {
     }
 
     // 1. SQLite FTS5 BM25 retrieval (weights: rel=4.0, symbols=3.0, content=1.0).
-    const matchExpr = qTerms.map((t) => `"${t}"*`).join(" OR ");
+    const matchExpr = qTerms.map((t) => `"${t.replace(/"/g, '""')}"*`).join(" OR ");
     const ftsRows = this.db
       .prepare(
         `SELECT docs_fts.rel AS rel, files.abs AS abs, files.content AS content,
@@ -610,12 +781,14 @@ export class CodebaseStore {
     // 2. AST symbol boost for exact/substring symbol matches.
     const symBoost = new Map<string, number>();
     const rawLower = query.trim().toLowerCase();
-    const symRows = this.db
-      .prepare("SELECT rel, name_lower FROM symbols WHERE name_lower LIKE ? LIMIT 80")
-      .all(`%${rawLower.replace(/[%_]/g, "")}%`) as { rel: string; name_lower: string }[];
-    for (const s of symRows) {
-      const boost = s.name_lower === rawLower ? 0.5 : 0.2;
-      symBoost.set(s.rel, Math.max(symBoost.get(s.rel) ?? 0, boost));
+    if (rawLower.length > 0 && rawLower.length <= 200) {
+      const symRows = this.db
+        .prepare("SELECT rel, name_lower FROM symbols WHERE name_lower LIKE ? LIMIT 80")
+        .all(`%${rawLower.replace(/[%_]/g, "")}%`) as { rel: string; name_lower: string }[];
+      for (const s of symRows) {
+        const boost = s.name_lower === rawLower ? 0.5 : 0.2;
+        symBoost.set(s.rel, Math.max(symBoost.get(s.rel) ?? 0, boost));
+      }
     }
 
     // 3. Optional hybrid semantic retrieval via stored vectors.
@@ -655,6 +828,7 @@ export class CodebaseStore {
       for (const [rel] of topSemantic) candidateRels.add(rel);
     }
 
+    if (this.closed) return [];
     const results: CodebaseSearchHit[] = [];
     const fileLookup = this.db.prepare("SELECT abs, content FROM files WHERE rel = ?");
 

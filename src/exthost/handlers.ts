@@ -13,6 +13,7 @@ import { ask, getState, promptDialog, setLayout, setProblemsFrom, setState, stic
 import { tl } from "../i18n";
 import { applyHostDecorations, clearHostDecorations, defineDecorationType, removeDecorationType, refreshHostDiagnostics } from "./features";
 import { useExtHost, type HostProvider, type StatusItem } from "./state";
+import * as wv from "./webview";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -163,9 +164,9 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
       const v = g === undefined ? null : docs.viewOf(g);
       if (!v) return false;
       const { snippet } = await import("@codemirror/autocomplete");
-      const at = (pos: { l: number; c: number }) => Math.min(v.state.doc.line(Math.min(pos.l + 1, v.state.doc.lines)).from + pos.c, v.state.doc.length);
+      const at = (pos: { l: number; c: number }) => Math.min(v.state.doc.line(Math.max(1, Math.min(pos.l + 1, v.state.doc.lines))).from + Math.max(0, pos.c), v.state.doc.length);
       const from = p.range ? at(p.range.s) : v.state.selection.main.from;
-      const to = p.range ? at(p.range.e) : v.state.selection.main.to;
+      const to = p.range ? Math.max(from, at(p.range.e)) : v.state.selection.main.to;
       snippet(convertSnippetBody(p.snippet))(v, { label: "snippet" }, from, to);
       return true;
     }
@@ -185,9 +186,34 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
     }
     case "ui/terminalCreate": {
       const { newTerminal } = await import("../terminal/terminals");
-      const key = await newTerminal({ kind: "shell", title: p.name || "Terminal", cwd: p.cwd, command: p.shellPath ? `${p.shellPath} ${(p.shellArgs ?? []).join(" ")}` : undefined, focus: false });
+      const env =
+        p.env && typeof p.env === "object"
+          ? Object.fromEntries(Object.entries(p.env as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][])
+          : undefined;
+      const key = await newTerminal({
+        kind: "shell",
+        title: p.name || "Terminal",
+        cwd: p.cwd,
+        command: p.shellPath ? `${p.shellPath} ${(p.shellArgs ?? []).join(" ")}` : undefined,
+        env,
+        focus: false,
+      });
       terminalKeys.set(p.id, key);
       return null;
+    }
+    case "ui/startDebugging": {
+      const [dbg, dbgState] = await Promise.all([import("../debug/debug"), import("../debug/state")]);
+      await dbg.startDebug(p.config);
+      return dbgState.isDebugging();
+    }
+    case "ui/stopDebugging": {
+      const dbg = await import("../debug/debug");
+      await dbg.stopDebug();
+      return true;
+    }
+    case "ui/debugCustomRequest": {
+      const dbg = await import("../debug/debug");
+      return dbg.debugCustomRequest(String(p.command ?? ""), p.args);
     }
   }
   throw new Error(`permintaan host tidak dikenal: ${m}`);
@@ -279,9 +305,23 @@ export function handleEvent(e: string, p: Any) {
       if (key) void import("../terminal/terminals").then((m) => m.writeToKey?.(key, p.text + (p.newline ? "\r" : "")));
       break;
     }
-    case "ui/terminalShow":
-    case "ui/terminalDispose":
+    case "ui/terminalShow": {
+      const key = terminalKeys.get(p.id);
+      if (key) {
+        setLayout({ panel: true, panelTab: "terminal" });
+        setState({ activeTerminal: key });
+        if (!p.preserveFocus) {
+          void import("../terminal/terminals").then((m) => m.focusTerminal(key));
+        }
+      }
       break;
+    }
+    case "ui/terminalDispose": {
+      const key = terminalKeys.get(p.id);
+      terminalKeys.delete(p.id);
+      if (key) void import("../terminal/terminals").then((m) => m.closeTerminal(key));
+      break;
+    }
     case "ui/webviewViewRegistered":
       host.setState((s) => {
         const webviewViews = { ...s.webviewViews };
@@ -302,19 +342,19 @@ export function handleEvent(e: string, p: Any) {
       host.setState((s) => (s.treeViews[p.viewId] ? { treeViews: { ...s.treeViews, [p.viewId]: { ...s.treeViews[p.viewId], version: s.treeViews[p.viewId].version + 1 } } } : {}));
       break;
     case "ui/webview": {
-      void import("./webview").then((w) => {
-        if (p.op === "create" && p.viewId) w.registerViewWebview(p.id, p.viewId, p.title, p.viewType, p.owner, p.host);
-        else if (p.op === "create") w.openWebviewTab(p.id, p.title, p.viewType, p.owner, p.column, p.host);
-        else if (p.op === "html") w.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], rev: s.panels[p.id].rev + 1 } } } : {}));
-        else if (p.op === "title") {
-          w.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], title: p.title } } } : {}));
-          const tid = w.webviewTabId(p.id);
-          setState((s) => (s.tabs[tid] ? { tabs: { ...s.tabs, [tid]: { ...s.tabs[tid], name: p.title } } } : {}));
-        } else if (p.op === "post") w.postToWebview(p.id, p.message);
-        else if (p.op === "icon") w.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], icon: p.icon ?? undefined, iconLight: p.iconLight ?? undefined } } } : {}));
-        else if (p.op === "reveal") A.showTab(w.webviewTabId(p.id));
-        else if (p.op === "dispose") w.closeWebviewTab(p.id);
-      });
+      if (p.op === "create" && p.viewId) wv.registerViewWebview(p.id, p.viewId, p.title, p.viewType, p.owner, p.host);
+      else if (p.op === "create") wv.openWebviewTab(p.id, p.title, p.viewType, p.owner, p.column, p.host);
+      else if (p.op === "html") {
+        wv.markWebviewReloading(p.id);
+        wv.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], rev: s.panels[p.id].rev + 1 } } } : {}));
+      } else if (p.op === "title") {
+        wv.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], title: p.title } } } : {}));
+        const tid = wv.webviewTabId(p.id);
+        setState((s) => (s.tabs[tid] ? { tabs: { ...s.tabs, [tid]: { ...s.tabs[tid], name: p.title } } } : {}));
+      } else if (p.op === "post") wv.postToWebview(p.id, p.message);
+      else if (p.op === "icon") wv.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], icon: p.icon ?? undefined, iconLight: p.iconLight ?? undefined } } } : {}));
+      else if (p.op === "reveal") A.showTab(wv.webviewTabId(p.id));
+      else if (p.op === "dispose") wv.closeWebviewTab(p.id);
       break;
     }
     case "ui/tests":
@@ -337,14 +377,56 @@ export function handleEvent(e: string, p: Any) {
         fileDecorations: {},
       }));
       break;
+    case "ui/scmUpdated":
+      host.setState((s) => {
+        const next = { ...s.scmControllers };
+        const id = String(p.id ?? "");
+        if (!id) return {};
+        if (p.removed) delete next[id];
+        else next[id] = { id, label: p.label, owner: p.owner, count: p.count, groups: p.groups };
+        return { scmControllers: next };
+      });
+      break;
+    case "ui/commentThreadUpdated":
+      host.setState((s) => {
+        const next = { ...s.commentThreads };
+        const id = String(p.id ?? "");
+        if (!id) return {};
+        if (p.removed) delete next[id];
+        else next[id] = { id, uri: p.uri, range: p.range, comments: p.comments, label: p.label, canReply: p.canReply, owner: p.owner };
+        return { commentThreads: next };
+      });
+      break;
+    case "ui/debugProviderRegistered":
+      host.setState((s) => {
+        const next = { ...s.debugProviders };
+        const id = Number(p.id);
+        if (!Number.isFinite(id)) return {};
+        if (p.removed) delete next[id];
+        else next[id] = { id, kind: String(p.kind ?? ""), debugType: String(p.debugType ?? ""), owner: p.owner };
+        return { debugProviders: next };
+      });
+      break;
+    case "ui/envCollectionChanged":
+      host.setState((s) => {
+        const extId = String(p.extId ?? "");
+        if (!extId) return {};
+        const next = { ...s.envCollections };
+        const entries = Array.isArray(p.entries) ? p.entries : [];
+        if (!entries.length) delete next[extId];
+        else next[extId] = { persistent: !!p.persistent, description: p.description, entries };
+        return { envCollections: next };
+      });
+      break;
   }
 }
 
-/** Bersihkan semua sisa UI milik host lama: webview, dekorasi, diagnostik, progres, terminal ekstensi. */
+let uiGeneration = 0;
+
+/** Bersihkan semua sisa UI milik host lama secara sinkron (bebas race saat host mulai ulang). */
 export function clearHostUi() {
-  void import("./webview").then((w) => {
-    for (const id of Object.keys(w.useWebviews.getState().panels)) w.closeWebviewTab(Number(id));
-  });
+  const gen = ++uiGeneration;
+  wv.clearAllWebviews();
   clearHostDecorations();
   const paths = new Set<string>();
   for (const k of hostDiagRaw.keys()) paths.add(k.slice(k.indexOf("|") + 1));
@@ -357,7 +439,9 @@ export function clearHostUi() {
   progressToasts.clear();
   terminalKeys.clear();
   channelOwners.clear();
-  void import("./tests").then((t) => t.resetTests());
+  void import("./tests").then((t) => {
+    if (gen === uiGeneration) t.resetTests();
+  });
 }
 
 /** Diagnostik mentah dari host (untuk ditampilkan sebagai garis bergelombang di editor). */

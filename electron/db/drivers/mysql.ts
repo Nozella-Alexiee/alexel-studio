@@ -58,7 +58,7 @@ export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean, 
       q.on("end", () => resolve({ columns: fields.map((f) => ({ name: f.name, type: typeName(f) })), rows, truncated, affected, ms: Date.now() - t0, message }));
     });
 
-  return {
+  const d: Driver = {
     async version() {
       const r = await p<{ v: string }[]>("SELECT VERSION() AS v");
       return String(r[0].v);
@@ -96,6 +96,29 @@ export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean, 
       const r = await p<{ affectedRows?: number }>(sql, params);
       return { affected: r.affectedRows ?? 0 };
     },
+    async execTx(sql, params, opts) {
+      await p("BEGIN");
+      let rolledBack = false;
+      try {
+        const r = await p<{ affectedRows?: number }>(sql, params);
+        const affected = r.affectedRows ?? 0;
+        if (opts?.maxAffected !== undefined && affected > opts.maxAffected) {
+          await p("ROLLBACK").catch(() => {});
+          rolledBack = true;
+          throw new Error(`Peringatan: ${affected} baris terpengaruh (PK tidak unik?). Perubahan dibatalkan.`);
+        }
+        if (opts?.maxAffected !== undefined && affected === 0) {
+          await p("ROLLBACK").catch(() => {});
+          rolledBack = true;
+          return { affected: 0 };
+        }
+        await p("COMMIT");
+        return { affected };
+      } catch (e) {
+        if (!rolledBack) await p("ROLLBACK").catch(() => {});
+        throw e;
+      }
+    },
     cancel,
     async close() {
       closed = true;
@@ -110,5 +133,21 @@ export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean, 
         });
       });
     },
+  };
+  // Satu Connection mysql2 menjalankan satu operasi sekaligus agar transaksi & query tidak saling tumpang tindih.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const p2 = chain.then(fn, fn);
+    chain = p2.catch(() => {});
+    return p2;
+  };
+  return {
+    ...d,
+    version: () => serial(() => d.version()),
+    schema: () => serial(() => d.schema()),
+    query: (t, o) => serial(() => d.query(t, o)),
+    browse: (sql, params) => serial(() => d.browse!(sql, params)),
+    exec: (sql, params) => serial(() => d.exec(sql, params)),
+    execTx: (sql, params, opts) => serial(() => d.execTx!(sql, params, opts)),
   };
 }

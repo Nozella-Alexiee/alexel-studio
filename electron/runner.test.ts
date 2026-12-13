@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseJsonc } from "./jsonc";
-import { commandForFile, compilerFor, configuredTargets, detectTargets, pythonFor } from "./runner";
+import { commandForFile, compilerFor, configuredTargets, detectTargets, pythonFor, withEnv } from "./runner";
+import type { Ctx } from "./util";
 
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "alexel-run-")));
 const put = (d: string, rel: string, content = "x") => {
@@ -180,8 +181,19 @@ describe("target dari konfigurasi project", () => {
   });
 
   it("PowerShell: env sebagai $env:, argumen di-quote ala PowerShell", () => {
-    const d = mk({ ".vscode/tasks.json": `{"tasks":[{"label":"x","command":"node","args":["it's"],"options":{"env":{"A":"b c"}}}]}` });
-    expect(configuredTargets(d, "win32")[0].command).toBe("$env:A='b c'; node 'it''s'");
+    const d = mk({ ".vscode/tasks.json": `{"tasks":[{"label":"x","command":"node","args":["it's"],"options":{"env":{"A":"b c","NODE_ENV":"production","APP_DIR":"C:\\\\src\\\\app","PORT":3000}}}]}` });
+    expect(configuredTargets(d, "win32")[0].command).toBe("$env:A='b c'; $env:NODE_ENV='production'; $env:APP_DIR='C:\\src\\app'; $env:PORT='3000'; node 'it''s'");
+    expect(withEnv({ NODE_ENV: "production", Q: "it's" }, "npm run build", "win32")).toBe("$env:NODE_ENV='production'; $env:Q='it''s'; npm run build");
+  });
+
+  it("[BE-B3-004] configuredTargets mengembalikan [] pada workspace tidak dipercaya bila ctx diberikan", () => {
+    const d = mk({ ".alexel/run.json": `{"targets":[{"label":"dev","command":"npm run dev"}]}` });
+    const userData = tmp();
+    const ctx = { userData, emit: () => {}, trash: async () => {}, reveal: () => {} } as Ctx;
+    expect(configuredTargets(d, "linux", ctx)).toEqual([]);
+    expect(detectTargets(d, "linux", ctx).filter((t) => t.kind === "config")).toEqual([]);
+    fs.writeFileSync(path.join(userData, "settings.json"), JSON.stringify({ trustedFolders: [d] }));
+    expect(configuredTargets(d, "linux", ctx)).toHaveLength(1);
   });
 
   it("PowerShell: task type process dijalankan dengan operator &", () => {

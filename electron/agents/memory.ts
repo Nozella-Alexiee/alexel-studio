@@ -85,7 +85,9 @@ function writeRawEntries(ctx: Ctx, root: string, entries: ProjectMemoryEntry[]):
   const { memoryDir, filePath } = memoryFilePath(ctx, root);
   fs.mkdirSync(memoryDir, { recursive: true });
   if (!isRealPathWithin(root, memoryDir)) throw new Error("Path .alexel/memory tidak valid.");
-  const tmp = `${filePath}.${process.pid}.tmp`;
+  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (st?.isSymbolicLink()) throw new Error("Berkas memory.json tidak boleh berupa symlink.");
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(entries, null, 2) + "\n", { encoding: "utf8", mode: 0o644 });
   fs.renameSync(tmp, filePath);
 }

@@ -11,7 +11,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { Ctx } from "./util";
+import { ensureCleanPath, isRealPathWithin, isSensitiveFilePath, resolveRealPath, type Ctx } from "./util";
 
 export const lockDir = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "ide");
 
@@ -64,17 +64,20 @@ export const IDE_TOOLS = [
 
 type Rpc = { jsonrpc: "2.0"; id?: number | string; method?: string; params?: any; result?: unknown; error?: unknown }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const OPEN_DIFF_TIMEOUT_MS = 10 * 60_000;
+
 export class IdeServer {
   private server: http.Server | null = null;
   private wss: WebSocketServer | null = null;
   private clients = new Set<WebSocket>();
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; ws: WebSocket; rpcId?: number | string }>();
+  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; ws: WebSocket; rpcId?: number | string; timer?: ReturnType<typeof setTimeout> }>();
   private seq = 0;
   port = 0;
   token = "";
   private folders: string[] = [];
   private lockFile: string | null = null;
   private listening: Promise<void> | null = null;
+  private epoch = 0;
 
   constructor(private ctx: Ctx, private version: string) {}
 
@@ -84,15 +87,19 @@ export class IdeServer {
 
   /** Mulai (sekali) lalu pasang/ubah lockfile untuk folder project saat ini. */
   async start(root: string | null, extra: string[] = []): Promise<{ port: number; token: string }> {
+    const myEpoch = this.epoch;
     // Panggilan bersamaan menunggu listen yang sama; tanpa ini lockfile bisa tertulis dengan port 0.
     if (!this.listening) {
       cleanStaleLocks(undefined, activePorts());
-      this.listening = this.listen().catch((e) => {
-        this.stop();
+      this.listening = this.listen(myEpoch).catch((e) => {
+        if (this.epoch === myEpoch) this.stop();
         throw e;
       });
     }
     await this.listening;
+    if (this.epoch !== myEpoch || !this.server) {
+      throw new Error("IDE dihentikan.");
+    }
     // Sertakan path asli (realpath): CLI membandingkan dengan cwd yang sudah di-resolve (mis. /tmp → /private/tmp di macOS).
     const real = (() => {
       try {
@@ -113,7 +120,7 @@ export class IdeServer {
     return { port: this.port, token: this.token };
   }
 
-  private listen(): Promise<void> {
+  private listen(myEpoch: number): Promise<void> {
     this.token = randomUUID();
     const server = http.createServer((_req, res) => {
       res.writeHead(426);
@@ -142,6 +149,12 @@ export class IdeServer {
     return new Promise((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", () => {
+        if (this.epoch !== myEpoch || this.server !== server) {
+          wss.close();
+          server.close();
+          reject(new Error("IDE dihentikan."));
+          return;
+        }
         this.port = (server.address() as { port: number }).port;
         resolve();
       });
@@ -185,6 +198,7 @@ export class IdeServer {
     for (const [id, w] of [...this.pending]) {
       if (w.ws !== ws) continue;
       this.pending.delete(id);
+      if (w.timer) clearTimeout(w.timer);
       w.reject(new Error("Klien terputus"));
       this.ctx.emit("ide-cancel", { id });
     }
@@ -211,6 +225,7 @@ export class IdeServer {
         for (const [id, w] of [...this.pending]) {
           if (w.ws === ws && w.rpcId === rid) {
             this.pending.delete(id);
+            if (w.timer) clearTimeout(w.timer);
             w.reject(new Error("Dibatalkan"));
             this.ctx.emit("ide-cancel", { id });
           }
@@ -254,7 +269,9 @@ export class IdeServer {
           }
         }
         try {
-          const content = await this.callRenderer(name, msg.params?.arguments ?? {}, ws, msg.id);
+          const toolArgs = (msg.params?.arguments ?? {}) as Record<string, unknown>;
+          this.validateToolScope(name, toolArgs);
+          const content = await this.callRenderer(name, toolArgs, ws, msg.id);
           reply({ content });
         } catch (e) {
           reply({ isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] });
@@ -266,17 +283,42 @@ export class IdeServer {
     }
   }
 
+  private assertScopedPath(rawPath: unknown, allowEmpty = false): void {
+    if (allowEmpty && (rawPath === undefined || rawPath === "")) return;
+    if (typeof rawPath !== "string" || !rawPath.trim()) throw new Error("Path berkas tidak valid.");
+    ensureCleanPath(rawPath);
+    const resolved = resolveRealPath(rawPath);
+    if (isSensitiveFilePath(rawPath) || isSensitiveFilePath(resolved)) {
+      throw new Error("Akses ke berkas sensitif ditolak.");
+    }
+    if (this.folders.length > 0 && !this.folders.some((f) => isRealPathWithin(f, rawPath, true))) {
+      throw new Error("Path berkas berada di luar folder workspace.");
+    }
+  }
+
+  private validateToolScope(tool: string, args: Record<string, unknown>): void {
+    if (tool === "openFile" || tool === "saveDocument" || tool === "checkDocumentDirty") {
+      this.assertScopedPath(args.filePath);
+    } else if (tool === "openDiff") {
+      this.assertScopedPath(args.old_file_path, true);
+      this.assertScopedPath(args.new_file_path);
+    }
+  }
+
   /** Jalankan tool di renderer (editor): mengembalikan blok content MCP. */
   private callRenderer(tool: string, args: unknown, ws: WebSocket, rpcId?: number | string): Promise<{ type: "text"; text: string }[]> {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, ws, rpcId });
+      // openDiff menunggu keputusan pemakai dengan batas atas aman; tool lain harus cepat.
+      const timeoutMs = tool === "openDiff" ? OPEN_DIFF_TIMEOUT_MS : 30_000;
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) {
+          if (tool === "openDiff") this.ctx.emit("ide-cancel", { id });
+          reject(new Error(`Editor tidak menjawab (${tool})`));
+        }
+      }, timeoutMs);
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, ws, rpcId, timer });
       this.ctx.emit("ide-request", { id, tool, args });
-      // openDiff menunggu keputusan pemakai; tool lain harus cepat.
-      if (tool !== "openDiff")
-        setTimeout(() => {
-          if (this.pending.delete(id)) reject(new Error(`Editor tidak menjawab (${tool})`));
-        }, 30_000);
     });
   }
 
@@ -284,7 +326,8 @@ export class IdeServer {
     const w = this.pending.get(id);
     if (!w) return;
     this.pending.delete(id);
-    if (error) w.reject(new Error(error));
+    if (w.timer) clearTimeout(w.timer);
+    if (error !== undefined) w.reject(new Error(error || "Editor error"));
     else w.resolve(result);
   }
 
@@ -298,7 +341,11 @@ export class IdeServer {
   }
 
   stop() {
-    for (const w of this.pending.values()) w.reject(new Error("IDE dihentikan"));
+    this.epoch++;
+    for (const w of this.pending.values()) {
+      if (w.timer) clearTimeout(w.timer);
+      w.reject(new Error("IDE dihentikan"));
+    }
     this.pending.clear();
     for (const ws of this.clients) ws.close();
     this.clients.clear();
@@ -307,6 +354,7 @@ export class IdeServer {
     this.server = null;
     this.wss = null;
     this.listening = null;
+    this.port = 0;
     if (this.lockFile) {
       try {
         fs.rmSync(this.lockFile, { force: true });

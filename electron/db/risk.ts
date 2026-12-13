@@ -13,7 +13,7 @@ interface ScannedStmt {
  * Menangani komentar `--` & `/* * /`, escape `\'` (MySQL & Postgres `E'...'`), dollar-quoting
  * PostgreSQL (`$$...$$` / `$tag$...$tag$`), serta penggandaan kutip `''` / `""`.
  */
-function scanSql(sql: string, backslashEscape: boolean): ScannedStmt[] {
+function scanSql(sql: string, backslashEscape: boolean, allowDollarQuote: boolean): ScannedStmt[] {
   const out: ScannedStmt[] = [];
   let cur = "";
   let stripped = "";
@@ -58,17 +58,19 @@ function scanSql(sql: string, backslashEscape: boolean): ScannedStmt[] {
       i++;
       continue;
     }
-    // PostgreSQL dollar-quoting: $$...$$ atau $tag$...$tag$
-    if (c === "$") {
+    // PostgreSQL dollar-quoting: $$...$$ atau $tag$...$tag$ (hanya bila tag penutup ditemukan & bukan MySQL/SQLite)
+    if (allowDollarQuote && c === "$") {
       const m = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
       if (m) {
         const tag = m[0];
         const close = sql.indexOf(tag, i + tag.length);
-        const end = close < 0 ? sql.length : close + tag.length;
-        cur += sql.slice(i, end);
-        stripped += "''";
-        i = end - 1;
-        continue;
+        if (close >= 0) {
+          const end = close + tag.length;
+          cur += sql.slice(i, end);
+          stripped += "''";
+          i = end - 1;
+          continue;
+        }
       }
     }
     // String kutip tunggal '...' (termasuk E'...' / e'...' di Postgres)
@@ -152,26 +154,25 @@ function scanSql(sql: string, backslashEscape: boolean): ScannedStmt[] {
 }
 
 const useBackslash = (dialect?: SqlDialect) => dialect === "mysql";
+const useDollarQuote = (dialect?: SqlDialect) => dialect !== "mysql" && dialect !== "sqlite";
 
 function scanVariants(sql: string, dialect?: SqlDialect): ScannedStmt[][] {
-  if (dialect) return [scanSql(sql, useBackslash(dialect))];
-  const primary = scanSql(sql, true);
-  // Tanpa info dialek: cek juga interpretasi standar SQL (tanpa `\'` di luar `E'...'`) bila ada `\'`,
-  // agar serangan Postgres/SQLite seperti `SELECT '\'; DROP TABLE x;--'` tetap tertangkap.
-  if (sql.includes("\\'")) return [primary, scanSql(sql, false)];
+  if (dialect) return [scanSql(sql, useBackslash(dialect), useDollarQuote(dialect))];
+  const primary = scanSql(sql, true, true);
+  if (sql.includes("\\'")) return [primary, scanSql(sql, false, true)];
   return [primary];
 }
 
 /** Buang komentar & isi string supaya kata kunci di dalamnya tidak terhitung. */
 export function stripSql(sql: string, dialect?: SqlDialect): string {
-  return scanSql(sql, dialect ? useBackslash(dialect) : true)
+  return scanSql(sql, dialect ? useBackslash(dialect) : true, useDollarQuote(dialect))
     .map((s) => s.stripped)
     .join("; ");
 }
 
 /** Pecah skrip SQL jadi statement (titik koma di luar string/komentar/dollar-quote). */
 export function splitStatements(sql: string, dialect?: SqlDialect): string[] {
-  return scanSql(sql, dialect ? useBackslash(dialect) : true).map((s) => s.raw);
+  return scanSql(sql, dialect ? useBackslash(dialect) : true, useDollarQuote(dialect)).map((s) => s.raw);
 }
 
 /** Pisahkan EXPLAIN [ANALYZE] / EXPLAIN (...) untuk memeriksa apakah query dieksekusi dan apa statement dalamnya. */
@@ -208,7 +209,14 @@ function norm(s: string): string {
 function stmtIsWrite(s: string): boolean {
   const ex = unwrapExplain(s);
   if (ex) return ex.executes && (ex.inner ? stmtIsWrite(ex.inner) : false);
-  if (/^(SELECT|SHOW|DESCRIBE|DESC|PRAGMA TABLE_INFO|VALUES|TABLE)\b/.test(s)) return false;
+  if (/^SELECT\b/.test(s)) {
+    // Postgres `SELECT ... INTO [TEMP|UNLOGGED] <table>` and MySQL `SELECT ... INTO OUTFILE/DUMPFILE` mutate state/files.
+    if (/\bINTO\s+(?:OUTFILE|DUMPFILE|TEMP|TEMPORARY|UNLOGGED|TABLE)?\b/.test(s) && /\bINTO\b/.test(s)) {
+      return true;
+    }
+    return false;
+  }
+  if (/^(SHOW|DESCRIBE|DESC|PRAGMA TABLE_INFO|VALUES|TABLE)\b/.test(s)) return false;
   if (/^WITH\b/.test(s)) return /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(s);
   return true;
 }
@@ -226,6 +234,9 @@ function stmtRisk(s: string): string | null {
   if (/^TRUNCATE\b/.test(s)) return "TRUNCATE menghapus semua baris tabel.";
   if (/^ALTER\b/.test(s)) return "ALTER mengubah struktur tabel.";
   if (/^(GRANT|REVOKE)\b/.test(s)) return "Perintah ini mengubah hak akses.";
+  if (/^MERGE\b/.test(s)) return "MERGE mengubah atau menghapus baris tabel.";
+  if (/^ATTACH\s+DATABASE\b/.test(s)) return "ATTACH DATABASE menautkan berkas database eksternal.";
+  if (/^SELECT\b/.test(s) && /\bINTO\s+(?:OUTFILE|DUMPFILE)\b/.test(s)) return "SELECT INTO OUTFILE/DUMPFILE menulis berkas di server database.";
   if (/^DELETE\b/.test(s) && !/\bWHERE\b/.test(s)) return "DELETE tanpa WHERE menghapus semua baris.";
   if (/^UPDATE\b/.test(s) && !/\bWHERE\b/.test(s)) return "UPDATE tanpa WHERE mengubah semua baris.";
   if (/^WITH\b/.test(s) && /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(s)) return "CTE menjalankan perintah tulis (INSERT/UPDATE/DELETE/MERGE).";

@@ -2,7 +2,7 @@
 // Exposes live LSP diagnostics, AST symbol search & Call Hierarchy, hybrid codebase search,
 // and built-in test runner results/execution to any connected AI agent.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import {
   getCallHierarchy,
@@ -22,6 +22,7 @@ import type {
   McpToolDef,
 } from "./mcp";
 import { readProjectRulesContext } from "./mcp";
+import { isTrustedWorkspaceOrWorktree, trustedWorktreeParent } from "./worktree";
 
 export const BUILTIN_MCP_SERVER_ID = "alexel-builtin";
 export const BUILTIN_MCP_SERVER_NAME = "Alexel Studio IDE";
@@ -153,6 +154,9 @@ export async function callBuiltinMcpTool(
 ): Promise<McpToolCallResult> {
   const ws = root?.trim() || "";
   if (!ws) return jsonToolResult("No active workspace root is open.", true);
+  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, ws)) {
+    return jsonToolResult("Workspace is not trusted. Trust the workspace folder first.", true);
+  }
 
   try {
     switch (toolName) {
@@ -190,7 +194,8 @@ export async function callBuiltinMcpTool(
         const framework = typeof args.framework === "string" ? (args.framework as TestFramework) : undefined;
         const filePath = typeof args.filePath === "string" ? args.filePath : undefined;
         const testName = typeof args.testName === "string" ? args.testName : undefined;
-        const res = await runBuiltInTests(ctx, ws, { framework, filePath, testName });
+        const trustedParent = trustedWorktreeParent(ctx, ws) ?? undefined;
+        const res = await runBuiltInTests(ctx, ws, { framework, filePath, testName, trustedParent });
         return jsonToolResult({
           framework: res.framework,
           passed: res.passed,
@@ -214,6 +219,9 @@ export async function readBuiltinMcpResource(
   uri: string
 ): Promise<McpResourceContent[]> {
   const ws = root?.trim() || "";
+  if (ws && ctx && !isTrustedWorkspaceOrWorktree(ctx, ws)) {
+    throw new Error("Workspace is not trusted. Trust the workspace folder first.");
+  }
   switch (uri) {
     case "alexel://diagnostics": {
       const diagnostics = ws ? getWorkspaceDiagnostics(ws) : [];
@@ -237,12 +245,15 @@ export async function readBuiltinMcpResource(
 }
 
 export async function getBuiltinMcpPrompt(
-  _ctx: Ctx,
+  ctx: Ctx,
   root: string | null | undefined,
   name: string,
   args: Record<string, string> = {}
 ): Promise<{ description?: string; messages: McpPromptMessage[] }> {
   const ws = root?.trim() || "";
+  if (ws && ctx && !isTrustedWorkspaceOrWorktree(ctx, ws)) {
+    throw new Error("Workspace is not trusted. Trust the workspace folder first.");
+  }
   if (name === "fix_diagnostics") {
     const file = args.file?.trim() || undefined;
     const diags = ws ? getWorkspaceDiagnostics(ws, file) : [];
@@ -325,9 +336,15 @@ export async function startBuiltinMcpHttpServer(
   }
 
   const token = randomBytes(24).toString("hex");
+  const expectedAuth = Buffer.from(`Bearer ${token}`, "utf8");
   const server = http.createServer(async (req, res) => {
-    const auth = req.headers.authorization;
-    if (auth !== `Bearer ${token}`) {
+    if (req.headers.origin) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden" }));
+      return;
+    }
+    const givenAuth = Buffer.from(typeof req.headers.authorization === "string" ? req.headers.authorization : "", "utf8");
+    if (givenAuth.length !== expectedAuth.length || !timingSafeEqual(givenAuth, expectedAuth)) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Unauthorized" }));
       return;
@@ -338,15 +355,19 @@ export async function startBuiltinMcpHttpServer(
       return;
     }
 
-    let body = "";
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
     for await (const chunk of req) {
-      body += chunk.toString("utf8");
-      if (body.length > 512 * 1024) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > 512 * 1024) {
         res.writeHead(413);
         res.end();
         return;
       }
+      chunks.push(buf);
     }
+    const body = Buffer.concat(chunks).toString("utf8");
 
     let msg: { id?: number | string; method?: string; params?: Record<string, unknown> };
     try {

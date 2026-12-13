@@ -14,6 +14,7 @@ export function basename(p: string): string {
 
 export function dirname(p: string): string {
   const s = p.replace(/[\\/]+$/, "");
+  if (/^[A-Za-z]:$/.test(s)) return s + "/";
   const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
   if (i <= 0) return "/";
   const d = s.slice(0, i);

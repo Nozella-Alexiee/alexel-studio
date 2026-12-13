@@ -3,6 +3,7 @@
 // plus compact instruction FIM on OpenAI-compatible / OpenRouter, Gemini Flash, and Anthropic Haiku.
 // Instant AbortController cancellation per window/requestId, strict timeout, and overlap/fence cleanup.
 
+import fs from "node:fs";
 import { isSensitiveFilePath, type Ctx } from "../util";
 import {
   hasByokKey,
@@ -345,6 +346,16 @@ async function callAnthropicFim(
     .join("");
 }
 
+export function fimCancelWindow(winId: number): boolean {
+  const winKey = `win:${winId}`;
+  const entry = inflightByWindow.get(winKey);
+  if (!entry) return false;
+  inflightByWindow.delete(winKey);
+  inflightByReqId.delete(entry.reqId);
+  entry.ctrl.abort();
+  return true;
+}
+
 export function fimCancel(requestId?: string): boolean {
   if (requestId) {
     const ctrl = inflightByReqId.get(requestId);
@@ -366,9 +377,20 @@ export function fimCancel(requestId?: string): boolean {
   return cancelled;
 }
 
+function isSensitiveFimFile(filePath?: string): boolean {
+  if (!filePath) return false;
+  if (isSensitiveFilePath(filePath)) return true;
+  try {
+    if (isSensitiveFilePath(fs.realpathSync(filePath))) return true;
+  } catch {
+    /* file may not exist on disk yet */
+  }
+  return false;
+}
+
 export async function fimComplete(ctx: Ctx, req: FimRequest): Promise<FimResponse> {
   const started = Date.now();
-  if (req.filePath && isSensitiveFilePath(req.filePath)) {
+  if (isSensitiveFimFile(req.filePath)) {
     return { text: "", provider: "openai", model: "", latencyMs: 0 };
   }
   const resolved = selectFimProfileAndKey(ctx, req);

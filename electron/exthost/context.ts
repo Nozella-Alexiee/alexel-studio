@@ -87,6 +87,8 @@ export interface HostCtx {
   debugProviders?: Map<number, { id: number; kind: "config" | "descriptor" | "tracker"; debugType: string; provider: any; extra?: unknown; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Active debug breakpoints (`vscode.debug.breakpoints`). */
   debugBreakpoints?: unknown[];
+  /** Active debug session shared across extensions (`vscode.debug.activeDebugSession`). */
+  activeDebugSession?: Record<string, unknown>;
   /** Per-extension environmentVariableCollection entries (`context.environmentVariableCollection`). */
   envCollections?: Map<string, { variable: string; type: 1 | 2 | 3; value: string; options?: unknown }[]>;
   events: {
@@ -107,10 +109,11 @@ export interface HostCtx {
   positionOf(p: { l: number; c: number }): Position;
 }
 
+const EMPTY_CAPS = new Set<string>();
+
 export function requireCapability(hc: HostCtx, ext: LoadedExt | null, cap: "filesystem" | "network" | "terminal" | "env"): void {
   if (!ext || !hc.capabilities) return;
-  const allowed = hc.capabilities.get(ext.id.toLowerCase());
-  if (!allowed) return;
+  const allowed = hc.capabilities.get(ext.id.toLowerCase()) ?? EMPTY_CAPS;
   if (!allowed.has(cap)) {
     hc.rpc.notify("security/capabilityDenied", { extId: ext.id, capability: cap });
     throw new Error(`Permission denied: extension '${ext.id}' lacks '${cap}' capability.`);

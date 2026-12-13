@@ -1,10 +1,10 @@
-import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, Sparkles, X } from "lucide-react";
 import { ActiveAgentIcon, useActiveAgentIdentity } from "../components/AgentIcon";
 import { trustCurrentWorkspace } from "../app/workspaceTrust";
 import { useDebug } from "../debug/state";
 import { agentInfo } from "../agents/registry";
 import { useAgentSessions } from "../claude/claude";
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import * as A from "../app/actions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { NoziStatus } from "../components/PenguinMascot";
@@ -13,11 +13,11 @@ import { Resizer, Spinner } from "../components/ui";
 import { DESIGNS, designById } from "../design/designs";
 import { EditorActions, EditorBody, TabStrip } from "../editor/EditorGroup";
 import * as docs from "../editor/documents";
-import { api } from "../lib/ipc";
+import { api, isDemo } from "../lib/ipc";
 import { basename, dirname, shortenHome } from "../lib/paths";
 import type { Footprint } from "../lib/types";
 import { FileTree, ExplorerHeader } from "../panels/Explorer";
-import { activeTab, isSaver, setLayout, setState, useLayout, useSaver, useStore, type Settings } from "../state/store";
+import { activeTab, getState, isSaver, setLayout, setState, useLayout, useSaver, useStore, type Layout, type Settings } from "../state/store";
 import { tl } from "../i18n";
 import { ExtStatusItems } from "../exthost/StatusItems";
 
@@ -128,27 +128,57 @@ function useWindowWidth() {
 /** Editor minimal selebar ini; sisanya dibagi ke sidebar & panel kanan. */
 const MIN_EDITOR = 340;
 
-/**
- * Lebar sidebar/panel kanan yang benar-benar dipakai: ukuran tersimpan dikecilkan seperlunya agar
- * editor tetap terlihat di jendela sempit. Pada layar < 960px, membuka panel AI otomatis melipat
- * sidebar kiri dan menyinkronkan state Zustand agar tombol toggle tidak desync.
- */
-export function useFitLayout(rail: number) {
-  const l = useLayout();
-  const w = useWindowWidth();
+/** Pure responsive layout computation; never mutates persisted Zustand state. */
+export function computeFitLayout(
+  l: Layout,
+  w: number,
+  rail: number,
+  narrowPanel: "side" | "right" | "none" | null = null
+): Layout {
   const clampSide = (v: number) => Math.max(170, Math.min(520, v));
   const clampRight = (v: number) => Math.max(240, Math.min(640, v));
+  const avail = Math.max(0, w - rail - 1);
+
+  if (w < 960) {
+    // Narrow/mobile viewport: show at most one panel without overwriting desktop persistence.
+    let showSide = false;
+    let showRight = false;
+    if (narrowPanel === "side") showSide = true;
+    else if (narrowPanel === "right") showRight = true;
+    else if (narrowPanel === "none") {
+      showSide = false;
+      showRight = false;
+    } else if (w < 640) {
+      // Auto-collapse on mobile width until user explicitly opens a panel.
+      showSide = false;
+      showRight = false;
+    } else if (l.sidebar && l.right) {
+      showRight = true;
+    } else {
+      showSide = l.sidebar;
+      showRight = l.right;
+    }
+
+    const minEditor = w < 520 ? 0 : Math.min(MIN_EDITOR, Math.floor(avail * 0.42));
+    const maxPane = Math.max(0, avail - minEditor);
+    const sideW = showSide ? Math.min(clampSide(l.sidebarW), maxPane) : clampSide(l.sidebarW);
+    const rightW = showRight ? Math.min(clampRight(l.rightW), maxPane) : clampRight(l.rightW);
+
+    return {
+      ...l,
+      sidebar: showSide && sideW > 0,
+      right: showRight && rightW > 0,
+      sidebarW: Math.round(sideW),
+      rightW: Math.round(rightW),
+    };
+  }
+
   let showSide = l.sidebar;
   let showRight = l.right;
   let side = showSide ? clampSide(l.sidebarW) : 0;
   let right = showRight ? clampRight(l.rightW) : 0;
-  const room = w - rail - MIN_EDITOR;
+  const room = Math.max(0, w - rail - MIN_EDITOR);
 
-  if (w < 960 && showSide && showRight) {
-    // Prioritaskan panel AI kanan pada jendela sempit: lipat sidebar kiri.
-    showSide = false;
-    side = 0;
-  }
   if (side + right > room) {
     if (showRight) right = Math.max(240, Math.min(right, room - side));
     if (side + right > room && showSide) side = Math.max(170, Math.min(side, room - right));
@@ -156,22 +186,15 @@ export function useFitLayout(rail: number) {
       if (showSide && showRight) {
         showSide = false;
         side = 0;
-        right = Math.max(240, Math.min(right, room));
+        right = Math.min(clampRight(l.rightW), Math.max(0, room));
       }
       if (side + right > room) {
         showRight = false;
         right = 0;
-        if (showSide) side = Math.min(side, Math.max(170, room));
+        if (showSide) side = Math.min(side, Math.max(0, room));
       }
     }
   }
-
-  // Sinkronkan state Zustand jika useFitLayout harus menutup panel karena layar sempit.
-  useEffect(() => {
-    if (showSide !== l.sidebar || showRight !== l.right) {
-      setLayout({ sidebar: showSide, right: showRight });
-    }
-  }, [showSide, showRight, l.sidebar, l.right]);
 
   return {
     ...l,
@@ -180,6 +203,17 @@ export function useFitLayout(rail: number) {
     sidebarW: showSide ? Math.round(side) : clampSide(l.sidebarW),
     rightW: showRight ? Math.round(right) : clampRight(l.rightW),
   };
+}
+
+/**
+ * Lebar sidebar/panel kanan yang benar-benar dipakai: ukuran tersimpan dikecilkan seperlunya agar
+ * editor tetap terlihat di jendela sempit tanpa pernah merusak state layout tersimpan.
+ */
+export function useFitLayout(rail: number) {
+  const l = useLayout();
+  const w = useWindowWidth();
+  const narrowPanel = useStore((s) => s.narrowPanel);
+  return computeFitLayout(l, w, rail, narrowPanel);
 }
 
 /** Resizer untuk sidebar kiri / panel kanan / panel bawah yang menyimpan ukuran ke layout desain aktif. */
@@ -294,7 +328,9 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
   const byokProfileName = useAgentSessions((s) => s.byokProfileName);
   const ghostComplete = useStore((s) => (s.settings as Settings & { ghostComplete?: boolean }).ghostComplete ?? true);
   const showRes = useStore((s) => s.settings.showResources);
+  const demoDismissed = useStore((s) => s.demoRibbonDismissed);
   const fp = useFootprint(showRes);
+  useSyncExternalStore(docs.subscribeDocMeta, docs.getDocMetaVersion);
   const doc = tab?.kind === "text" ? docs.getDoc(tab.id) : null;
   const zen = variant === "zen";
   const info = agentInfo(activeAgent);
@@ -306,7 +342,18 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
     <footer className={`statusbar sb-${variant}`} role="contentinfo">
       <NoziStatus />
       {git?.is_repo && (
-        <button className="status-item" onClick={() => (variant === "control" ? A.toggleRight("git") : A.toggleSidebar("git"))} title={tl("Kontrol sumber")}>
+        <button
+          className="status-item"
+          onClick={() => {
+            if (variant === "control") return A.toggleRight("git");
+            if (variant === "aurora") {
+              const cur = getState().layouts[getState().settings.design];
+              if (cur?.right && (cur.rightView === "git" || !cur.sidebar)) return A.toggleRight("git");
+            }
+            A.toggleSidebar("git");
+          }}
+          title={tl("Kontrol sumber")}
+        >
           <GitBranch size={12} aria-hidden /> {git.branch}
           {git.files.length > 0 && <span className="sb-dirty">•{git.files.length}</span>}
           {git.ahead > 0 && (
@@ -412,6 +459,19 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
         <button className={`status-item sb-claude ${activeInstalled ? "" : "is-off"}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")}: ${agentFull}`}>
           <ActiveAgentIcon size={14} /> {agentShort}
         </button>
+      )}
+      {isDemo && !demoDismissed && (
+        <span className="demo-ribbon" role="status">
+          <span>{tl("Pratinjau browser")}</span>
+          <button
+            type="button"
+            className="demo-ribbon-x"
+            aria-label={tl("Tutup")}
+            onClick={() => setState({ demoRibbonDismissed: true })}
+          >
+            <X size={10} aria-hidden />
+          </button>
+        </span>
       )}
       {variant !== "studio" && <DesignButton compact={zen} />}
     </footer>

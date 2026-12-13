@@ -1,4 +1,4 @@
-import { Command, FilePlus2, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, TerminalSquare, Clock, HardDrive, Files } from "lucide-react";
+import { Command, FilePlus2, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, TerminalSquare, Clock, HardDrive, Files, X } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useState } from "react";
 import { openPalette } from "../app/commands";
@@ -6,14 +6,14 @@ import * as A from "../app/actions";
 import { openShell } from "../app/run";
 import { runTarget } from "../app/run";
 import { NoziHero, moodLine, usePenguinMood, usePenguinVariant } from "../components/PenguinMascot";
-import { Kbd, Spinner } from "../components/ui";
+import { IconButton, Kbd, Spinner } from "../components/ui";
 import { DESIGNS } from "../design/designs";
 import { api, isDemo } from "../lib/ipc";
 import { afterFirstPaint } from "../lib/idle";
 import { basename, dirname, shortenHome } from "../lib/paths";
 import { formatBytes, timeAgo } from "../lib/format";
 import type { FoundProject, ProjectOverview } from "../lib/types";
-import { setLayout, useStore } from "../state/store";
+import { setLayout, setState, useStore } from "../state/store";
 import { refreshTodos } from "./todoData";
 import { tl } from "../i18n";
 
@@ -33,6 +33,11 @@ function ProjectPicker() {
       cancel();
     };
   }, [recents]);
+  const removeRecent = (path: string) => {
+    const next = useStore.getState().recents.filter((item) => item !== path);
+    setState({ recents: next });
+    void api.storeSave("recents", JSON.stringify(next)).catch(() => {});
+  };
   const recentSet = new Set(recents);
   const rows = [
     ...recents.map((r) => ({ path: r, name: basename(r), kind: found?.find((f) => f.path === r)?.kind ?? "", mtimeMs: 0, recent: true })),
@@ -55,8 +60,8 @@ function ProjectPicker() {
       ) : (
         <ul className="project-list">
           {shown.slice(0, 80).map((r) => (
-            <li key={r.path}>
-              <button className="project-row" onClick={() => void A.openProject(r.path)} title={r.path}>
+            <li key={r.path} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <button className="project-row" style={{ flex: 1, minWidth: 0 }} onClick={() => void A.openProject(r.path)} title={r.path}>
                 <FolderOpen size={15} aria-hidden className="project-ico" />
                 <span className="project-name">{r.name}</span>
                 {r.kind && <span className="project-kind">{r.kind}</span>}
@@ -64,6 +69,11 @@ function ProjectPicker() {
                 <span className="project-path">{shortenHome(dirname(r.path))}</span>
                 {r.mtimeMs > 0 && <span className="project-time">{timeAgo(r.mtimeMs)}</span>}
               </button>
+              {r.recent && (
+                <IconButton label={tl("Hapus")} onClick={() => removeRecent(r.path)}>
+                  <X size={12} />
+                </IconButton>
+              )}
             </li>
           ))}
         </ul>
@@ -103,7 +113,7 @@ export function Welcome() {
               </li>
               <li>
                 <button onClick={() => void A.cloneRepo()}>
-                  <GitBranch size={15} aria-hidden /> Clone repositori Git…
+                  <GitBranch size={15} aria-hidden /> {tl("Clone repositori Git…")}
                 </button>
               </li>
               <li>
@@ -177,7 +187,10 @@ export default function Dashboard() {
     if (!root) return;
     setOv(null);
     let alive = true;
-    api.overview(root).then((o) => alive && setOv(o)).catch(() => {});
+    api
+      .overview(root)
+      .then((o) => alive && setOv(o))
+      .catch(() => alive && setOv({ name: basename(root), file_count: 0, total_bytes: 0, languages: [], last_modified_ms: 0, last_modified_file: null, truncated: false }));
     if (useStore.getState().todos === null) void refreshTodos();
     return () => {
       alive = false;
@@ -208,10 +221,10 @@ export default function Dashboard() {
             <Files size={14} /> {tl("Buka berkas")} <Kbd keys="Mod+P" />
           </button>
           <button className="btn" onClick={() => setLayout({ sidebar: true, sideView: "search" })}>
-            <Search size={14} /> Cari
+            <Search size={14} /> {tl("Cari")}
           </button>
           <button className="btn btn-claude" onClick={() => setLayout({ right: true, rightView: "claude" })}>
-            <ActiveAgentIcon size={16} /> Tanya agen AI
+            <ActiveAgentIcon size={16} color="currentColor" /> {tl("Tanya agen AI")}
           </button>
         </div>
       </header>
@@ -229,8 +242,8 @@ export default function Dashboard() {
         </div>
         <div className="tile">
           <Clock size={16} aria-hidden />
-          <div className="tile-num">{ov?.last_modified_ms ? timeAgo(ov.last_modified_ms) : "…"}</div>
-          <div className="tile-label ellipsis" title={ov?.last_modified_file ?? ""}>{ov?.last_modified_file ?? "terakhir diubah"}</div>
+          <div className="tile-num">{!ov ? "…" : ov.last_modified_ms > 0 ? timeAgo(ov.last_modified_ms) : "—"}</div>
+          <div className="tile-label ellipsis" title={ov?.last_modified_file ?? ""}>{ov?.last_modified_file ?? tl("terakhir diubah")}</div>
         </div>
         <div className="tile">
           <GitBranch size={16} aria-hidden />

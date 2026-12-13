@@ -6,9 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { childEnv, findExecutable, isAppPackaged, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { childEnv, findExecutable, isAppPackaged, isTrustedExtension, killTree, runCapture, spawnable, type Ctx } from "./util";
 
 const MAX_PROMPT_BYTES = 400 * 1024;
+const MAX_ONCE_STDOUT_CHARS = 2 * 1024 * 1024;
 const runs = new Map<string, ChildProcess>();
 
 /** Biner Claude dari panel Ekstensi (dipasang dari Open VSX); diutamakan bila ada. */
@@ -17,7 +18,7 @@ export function setPreferredClaude(p: string | null) {
   preferred = p && fs.existsSync(p) ? p : null;
 }
 
-export function findClaude(): string | null {
+export function findClaude(ctx?: Ctx): string | null {
   if (preferred && fs.existsSync(preferred)) return preferred;
   // Penginstal native menaruh claude(.exe) di ~/.local/bin; npm memasang shim claude(.cmd).
   const home = os.homedir();
@@ -27,29 +28,32 @@ export function findClaude(): string | null {
     path.join(home, ".local", "share", "claude", "versions", "current"),
   ]);
   if (direct) return direct;
-  return findExtensionBundledClaude() ?? bundledWithDesktop();
+  return findExtensionBundledClaude(ctx) ?? bundledWithDesktop();
 }
 
 /** Biner Claude yang dibundel ekstensi resmi (Alexel Studio, VS Code, Cursor). */
-export function findExtensionBundledClaude(): string | null {
+export function findExtensionBundledClaude(ctx?: Ctx): string | null {
   const home = os.homedir();
   const exeName = process.platform === "win32" ? "claude.exe" : "claude";
   const candidates: string[] = [];
 
-  // 1. Ekstensi di Alexel Studio (userData/extensions)
+  // 1. Ekstensi di Alexel Studio (userData/extensions) — wajib lulus gerbang Extension Trust.
   const appDataDirs = [
+    ctx?.userData || null,
     !isAppPackaged() ? process.env.NOZEL_USER_DATA : null,
     process.platform === "darwin" ? path.join(home, "Library", "Application Support", "alexel-studio") : null,
     process.platform === "win32" ? (process.env.APPDATA ? path.join(process.env.APPDATA, "alexel-studio") : null) : null,
     path.join(home, ".config", "alexel-studio"),
   ].filter((d): d is string => !!d);
 
-  for (const base of appDataDirs) {
+  for (const base of new Set(appDataDirs)) {
     const extDir = path.join(base, "extensions");
     try {
       if (fs.existsSync(extDir)) {
         for (const f of fs.readdirSync(extDir)) {
           if (/^anthropic\.claude-code(?:-|$)/i.test(f)) {
+            // Respect Alexel Extension Trust gate before executing any extension-bundled binary.
+            if (ctx && !isTrustedExtension(ctx, f) && !isTrustedExtension(ctx, "anthropic.claude-code")) continue;
             candidates.push(
               path.join(extDir, f, "ext", "resources", "native-binary", exeName),
               path.join(extDir, f, "resources", "native-binary", exeName),
@@ -140,8 +144,8 @@ function bundledWithDesktop(): string | null {
   return found[0]?.p ?? null;
 }
 
-export async function claudeDetect() {
-  const p = findClaude();
+export async function claudeDetect(ctx?: Ctx) {
+  const p = findClaude(ctx);
   if (!p) return { installed: false, path: null, version: null, error: "Claude Code CLI belum terpasang. Pasang: npm install -g @anthropic-ai/claude-code" };
   try {
     const r = await runCapture(p, ["--version"], { timeoutMs: 10_000 });
@@ -565,11 +569,18 @@ export function claudeSessionLoad(cwd: string, id: string, base?: string): strin
  * Satu permintaan tanpa percakapan (Claude inline ⌘K): mode baca saja, hasil teks akhir.
  * Dibatalkan otomatis setelah 3 menit.
  */
-export function claudeOnce(runId: string, projectDir: string, prompt: string, model: "fast" | "default" = "fast"): Promise<string> {
+export function claudeOnce(runId: string, projectDir: string, prompt: string, model: "fast" | "default" = "fast", ctx?: Ctx): Promise<string> {
   if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw new Error("Konteks terlalu besar untuk dikirim (maks 400 KB).");
-  const cli = findClaude();
+  const cli = findClaude(ctx);
   if (!cli) throw new Error("Claude Code CLI belum terpasang.");
   const cwd = projectDir && fs.existsSync(projectDir) ? projectDir : os.homedir();
+  // Terminate any prior process using the same runId so it cannot leak.
+  const prev = runs.get(runId);
+  if (prev) {
+    cancelled.add(runId);
+    killTree(prev);
+    runs.delete(runId);
+  }
   // Edit kecil di tempat: model cepat + effort rendah (model bawaan bisa butuh beberapa menit).
   const args = ["-p", "--output-format", "json", "--permission-mode", "plan", "--max-turns", "3", "--no-session-persistence"];
   if (model === "fast") args.push("--model", "sonnet", "--effort", "low");
@@ -578,19 +589,26 @@ export function claudeOnce(runId: string, projectDir: string, prompt: string, mo
     runs.set(runId, child);
     let out = "";
     let err = "";
-    const timer = setTimeout(() => killTree(child), 180_000);
-    child.stdout?.on("data", (b: Buffer) => (out += b.toString("utf8")));
+    const timer = setTimeout(() => {
+      cancelled.add(runId);
+      killTree(child);
+    }, 180_000);
+    child.stdout?.on("data", (b: Buffer) => {
+      if (out.length < MAX_ONCE_STDOUT_CHARS) {
+        out += b.toString("utf8").slice(0, MAX_ONCE_STDOUT_CHARS - out.length);
+      }
+    });
     child.stderr?.on("data", (b: Buffer) => {
       if (err.length < 8000) err += b.toString("utf8");
     });
     child.on("error", (e) => {
       clearTimeout(timer);
-      runs.delete(runId);
+      if (runs.get(runId) === child) runs.delete(runId);
       reject(e);
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      runs.delete(runId);
+      if (runs.get(runId) === child) runs.delete(runId);
       // Windows: taskkill membuat proses keluar dengan kode 1 tanpa sinyal.
       if (signal || cancelled.delete(runId)) return reject(new Error("Dibatalkan."));
       try {

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  askpassScriptBody,
   ghCloneRepo,
   ghLoginToken,
   ghLogout,
@@ -63,11 +64,25 @@ describe("GitHub integration & VS Code-style auth", () => {
     expect(getSecret(ctx, "github:token")).toBeNull();
   });
 
-  it("rejects unsafe clone arguments", async () => {
+  it("rejects unsafe clone arguments and path traversal slugs", async () => {
     const ctx = makeCtx();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-gh-clone-"));
     temps.push(dir);
     await expect(ghCloneRepo(ctx, "--upload-pack=evil", dir)).rejects.toThrow();
     await expect(ghCloneRepo(ctx, "https://evil.example.com/a/b.git", dir)).rejects.toThrow();
+    await expect(ghCloneRepo(ctx, "octocat/..", dir)).rejects.toThrow();
+    await expect(ghCloneRepo(ctx, "octocat/.", dir)).rejects.toThrow();
+    await expect(ghCloneRepo(ctx, "../repo", dir)).rejects.toThrow();
+    await expect(ghCloneRepo(ctx, "https://github.com/octocat/..", dir)).rejects.toThrow();
+    expect(parseGitHubSlugFromRemote("https://github.com/octocat/..")).toBeNull();
+  });
+
+  it("[BE-B3-009] generates safe Windows askpass.cmd matching Username substring with delayed expansion", () => {
+    const winBody = askpassScriptBody(true);
+    expect(winBody).toContain("setlocal EnableDelayedExpansion");
+    expect(winBody).toContain("!P:Username=!");
+    expect(winBody).toContain("echo(!ALEXEL_GH_TOKEN!");
+    expect(winBody).not.toContain('"%~1"=="Username"');
+    expect(winBody).not.toContain("%ALEXEL_GH_TOKEN%");
   });
 });

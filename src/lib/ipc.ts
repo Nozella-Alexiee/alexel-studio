@@ -387,7 +387,8 @@ export const api = {
     call<unknown>("agent_queue_update", { workspace, id, patch }),
   agentQueueRemove: (workspace: string, id: string) => call<boolean>("agent_queue_remove", { workspace, id }),
   agentQueuePause: (workspace: string, paused: boolean) => call<{ paused: boolean }>("agent_queue_pause", { workspace, paused }),
-  agentQueueClear: (workspace: string) => call<unknown>("agent_queue_clear", { workspace }),
+  agentQueueClear: (workspace: string, opts?: { includeActive?: boolean; tabKey?: string }) =>
+    call<unknown>("agent_queue_clear", { workspace, ...(opts ?? {}) }),
   agentQueueNotify: (title: string, body: string) => call<boolean>("agent_queue_notify", { title, body }),
   skillPackPreview: (source: string) =>
     call<{ source: string; files: { rel: string; sha256: string; bytes: number }[]; warnings: string[] }>("skill_pack_preview", { source }),

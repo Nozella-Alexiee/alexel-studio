@@ -1,7 +1,7 @@
 // Sidebar Remote SSH: host dari ~/.ssh/config atau yang disimpan, sambungkan lewat OpenSSH sistem,
 // jelajahi folder server, buka/edit berkas (disimpan = diunggah), terminal SSH, Port Forwarding, buat/ganti nama/hapus.
 
-import { ArrowRightLeft, ChevronDown, ChevronRight, File, Folder, FolderPlus, FilePlus, Globe, Pencil, Plug, Plus, RefreshCw, Server, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, ChevronRight, Cpu, Eye, File, Folder, FolderPlus, FilePlus, Globe, Pencil, Play, Plug, Plus, RefreshCw, Server, Square, SquareTerminal, Trash2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { openFile } from "../app/actions";
 import { runInTerminal } from "../app/run";
@@ -34,7 +34,12 @@ const remoteForwardAdd = (hostId: string, localPort: number, remotePort: number,
 const remoteForwardRemove = (id: string) => call<{ ok: boolean }>("remote_forward_remove", { id });
 const notifyForwardsChanged = () => window.dispatchEvent(new CustomEvent("alexel:remote-forwards"));
 
-export const useRemote = create<{ conns: Record<string, Conn>; dirs: Record<string, { name: string; dir: boolean }[] | undefined>; open: Record<string, boolean> }>(() => ({ conns: {}, dirs: {}, open: {} }));
+export const useRemote = create<{
+  conns: Record<string, Conn>;
+  dirs: Record<string, { name: string; dir: boolean }[] | undefined>;
+  dirErrors: Record<string, string | undefined>;
+  open: Record<string, boolean>;
+}>(() => ({ conns: {}, dirs: {}, dirErrors: {}, open: {} }));
 const key = (t: string, p: string) => `${t}\u0000${p}`;
 const joinR = (a: string, b: string) => (a.endsWith("/") ? a + b : `${a}/${b}`);
 const parentR = (p: string) => p.replace(/\/[^/]+\/?$/, "") || "/";
@@ -42,17 +47,22 @@ const parentR = (p: string) => p.replace(/\/[^/]+\/?$/, "") || "/";
 const validName = (v: string) => !!v.trim() && !v.includes("/") && v.trim() !== "." && v.trim() !== "..";
 
 async function loadDir(target: string, dir: string) {
+  const k = key(target, dir);
+  useRemote.setState((s) => ({ dirErrors: { ...s.dirErrors, [k]: undefined } }));
   try {
     const list = await api.remoteList(target, dir);
-    useRemote.setState((s) => ({ dirs: { ...s.dirs, [key(target, dir)]: list } }));
+    useRemote.setState((s) => ({ dirs: { ...s.dirs, [k]: list }, dirErrors: { ...s.dirErrors, [k]: undefined } }));
   } catch (e) {
-    toast(errMsg(e), "error");
+    const msg = errMsg(e);
+    useRemote.setState((s) => ({ dirErrors: { ...s.dirErrors, [k]: msg } }));
+    toast(msg, "error");
   }
 }
 
 function Node({ target, path, name, dir, depth }: { target: string; path: string; name: string; dir: boolean; depth: number }) {
   const open = useRemote((s) => !!s.open[key(target, path)]);
   const children = useRemote((s) => s.dirs[key(target, path)]);
+  const dirErr = useRemote((s) => s.dirErrors[key(target, path)]);
   const [busy, setBusy] = useState(false);
   const toggle = () => {
     useRemote.setState((s) => ({ open: { ...s.open, [key(target, path)]: !open } }));
@@ -132,7 +142,7 @@ function Node({ target, path, name, dir, depth }: { target: string; path: string
           </IconButton>
         </span>
       </div>
-      {dir && open && (children ? children.map((c) => <Node key={c.name} target={target} path={joinR(path, c.name)} name={c.name} dir={c.dir} depth={depth + 1} />) : <div className="pad-x hint" style={{ paddingLeft: 28 + depth * 12 }}><Spinner size={11} /></div>)}
+      {dir && open && (children ? children.map((c) => <Node key={c.name} target={target} path={joinR(path, c.name)} name={c.name} dir={c.dir} depth={depth + 1} />) : dirErr ? <div className="pad-x tone-danger-fg" style={{ paddingLeft: 28 + depth * 12, fontSize: 11.5, display: "flex", alignItems: "center", gap: 6 }}><span className="ellipsis">{dirErr}</span><button type="button" className="btn btn-xs" onClick={() => void loadDir(target, path)}>{tl("Coba lagi")}</button></div> : <div className="pad-x hint" style={{ paddingLeft: 28 + depth * 12 }}><Spinner size={11} /></div>)}
       {dir && open && children?.length === 0 && <div className="hint rm-empty" style={{ paddingLeft: 36 + depth * 12 }}>{tl("(kosong)")}</div>}
     </>
   );
@@ -144,13 +154,15 @@ function PortForwardsSection({ target }: { target: string }) {
   const [localPort, setLocalPort] = useState("3000");
   const [remotePort, setRemotePort] = useState("3000");
   const [busy, setBusy] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
 
   const loadForwards = useCallback(async () => {
     try {
       const list = await remoteForwardList(target);
-      setForwards(list.filter((f) => f.hostId === target));
-    } catch {
-      /* backend port forward mungkin belum tersedia di preview */
+      setForwards(Array.isArray(list) ? list.filter((f) => f.hostId === target) : []);
+      setLoadErr(null);
+    } catch (e) {
+      setLoadErr(errMsg(e));
     }
   }, [target]);
 
@@ -241,6 +253,14 @@ function PortForwardsSection({ target }: { target: string }) {
           </button>
         </form>
       )}
+      {loadErr && (
+        <div className="hint tone-danger-fg" style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}>
+          <span className="ellipsis">{loadErr}</span>
+          <button type="button" className="btn btn-xs" onClick={() => void loadForwards()}>
+            {tl("Coba lagi")}
+          </button>
+        </div>
+      )}
       {forwards.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}>
           {forwards.map((f) => (
@@ -303,10 +323,17 @@ function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
   };
   const disconnect = () => {
     void api.remoteDisconnect(h.target).catch(() => {});
+    const prefix = `${h.target}\u0000`;
     useRemote.setState((s) => {
       const conns = { ...s.conns };
       delete conns[h.target];
-      return { conns };
+      const dirs: typeof s.dirs = {};
+      const dirErrors: typeof s.dirErrors = {};
+      const open: typeof s.open = {};
+      for (const [k, v] of Object.entries(s.dirs)) if (!k.startsWith(prefix)) dirs[k] = v;
+      for (const [k, v] of Object.entries(s.dirErrors)) if (!k.startsWith(prefix)) dirErrors[k] = v;
+      for (const [k, v] of Object.entries(s.open)) if (!k.startsWith(prefix)) open[k] = v;
+      return { conns, dirs, dirErrors, open };
     });
     notifyForwardsChanged();
   };
@@ -385,6 +412,164 @@ function HostRow({ h, refresh }: { h: Host; refresh: () => void }) {
   );
 }
 
+type RemoteServerSession = Awaited<ReturnType<typeof api.remoteServerList>>[number];
+
+function RemoteServerV4Section({ hosts }: { hosts: Host[] }) {
+  const [sessions, setSessions] = useState<RemoteServerSession[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [watches, setWatches] = useState<Record<string, string>>({});
+  const [channels, setChannels] = useState<Record<string, { channelId: string; kind: string; pid: number | null }>>({});
+  const [probeText, setProbeText] = useState<Record<string, string>>({});
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      setSessions(await api.remoteServerList());
+    } catch {
+      /* ignore in preview if unsupported */
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSessions();
+  }, [refreshSessions]);
+
+  const connectDaemon = async (kind: "ssh" | "wsl" | "docker") => {
+    const raw =
+      kind === "ssh"
+        ? await promptDialog(tl("Sambungkan Remote Server v4 (SSH)"), {
+            defaultValue: hosts[0]?.target ?? "",
+            placeholder: "user@host",
+          })
+        : kind === "wsl"
+          ? await promptDialog(tl("Sambungkan Remote Server v4 (WSL)"), { placeholder: "Ubuntu" })
+          : await promptDialog(tl("Sambungkan Remote Server v4 (Docker Container)"), { placeholder: "container-id" });
+    if (!raw?.trim()) return;
+    setBusy(true);
+    try {
+      const target =
+        kind === "ssh"
+          ? ({ kind: "ssh", target: raw.trim() } as const)
+          : kind === "wsl"
+            ? ({ kind: "wsl", distro: raw.trim() } as const)
+            : ({ kind: "docker", containerId: raw.trim() } as const);
+      const res = await api.remoteServerConnect(target);
+      toast(tl("Remote Server v4 terhubung: {host} (v{ver})", { host: res.info.hostname, ver: res.info.version }), "success");
+      await refreshSessions();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const probeFs = async (sessionId: string) => {
+    try {
+      const info = await api.remoteServerRpc<{ entries?: { name: string }[] }>(sessionId, "fs.list", { path: "." });
+      const count = Array.isArray(info?.entries) ? info.entries.length : 0;
+      setProbeText((cur) => ({ ...cur, [sessionId]: tl("RPC OK ({n} entri di CWD)", { n: count }) }));
+    } catch (e) {
+      setProbeText((cur) => ({ ...cur, [sessionId]: errMsg(e) }));
+    }
+  };
+
+  const toggleWatch = async (sessionId: string) => {
+    const existing = watches[sessionId];
+    try {
+      if (existing) {
+        await api.remoteServerUnwatch(sessionId, existing);
+        setWatches((cur) => {
+          const next = { ...cur };
+          delete next[sessionId];
+          return next;
+        });
+        toast(tl("Watcher remote dihentikan."), "info");
+      } else {
+        const w = await api.remoteServerWatch(sessionId, ".");
+        setWatches((cur) => ({ ...cur, [sessionId]: w.watchId }));
+        toast(tl("Watcher remote aktif ({backend}).", { backend: w.backend }), "success");
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const toggleService = async (sessionId: string) => {
+    const existing = channels[sessionId];
+    try {
+      if (existing) {
+        await api.remoteServerWrite(sessionId, existing.channelId, "\n").catch(() => {});
+        await api.remoteServerKill(sessionId, existing.channelId);
+        setChannels((cur) => {
+          const next = { ...cur };
+          delete next[sessionId];
+          return next;
+        });
+        toast(tl("Layanan remote dihentikan."), "info");
+      } else {
+        const ch = await api.remoteServerSpawn(sessionId, { kind: "lsp", command: "typescript-language-server", args: ["--stdio"] });
+        setChannels((cur) => ({ ...cur, [sessionId]: ch }));
+        toast(tl("Layanan LSP remote aktif (channel {id}).", { id: ch.channelId }), "success");
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  return (
+    <div style={{ margin: "8px 8px 4px", padding: "8px", borderRadius: "var(--radius-sm)", background: "var(--surface-2)", border: "1px solid var(--border)", fontSize: 11.5, display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+        <Cpu size={12} aria-hidden />
+        <strong>Remote Server v4</strong>
+        {sessions.length > 0 && <span className="count-badge">{sessions.length}</span>}
+        <span className="spacer" />
+        <IconButton label={tl("Muat ulang")} onClick={() => void refreshSessions()}>
+          <RefreshCw size={12} />
+        </IconButton>
+      </div>
+      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void connectDaemon("ssh")}>
+          <Plug size={11} aria-hidden /> SSH Daemon
+        </button>
+        <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void connectDaemon("wsl")}>
+          WSL
+        </button>
+        <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void connectDaemon("docker")}>
+          Container
+        </button>
+      </div>
+      {sessions.map((s) => (
+        <div key={s.sessionId} style={{ padding: "6px", borderRadius: 6, background: "var(--surface-1)", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <span className="db-kind-dot is-on" style={{ background: "var(--success)" }} />
+            <strong className="ellipsis">{s.info.hostname}</strong>
+            <span className="hint mono">v{s.info.version} · {s.info.platform}/{s.info.arch}</span>
+            <span className="spacer" />
+            <IconButton
+              label={tl("Putuskan")}
+              onClick={() => void api.remoteServerDisconnect(s.sessionId).then(refreshSessions).catch((e) => toast(errMsg(e), "error"))}
+            >
+              <Unplug size={12} />
+            </IconButton>
+          </div>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            <button type="button" className="btn btn-xs" onClick={() => void probeFs(s.sessionId)}>
+              RPC Ping
+            </button>
+            <button type="button" className="btn btn-xs" onClick={() => void toggleWatch(s.sessionId)}>
+              <Eye size={11} aria-hidden /> {watches[s.sessionId] ? tl("Stop Watch") : "Watch"}
+            </button>
+            <button type="button" className="btn btn-xs" onClick={() => void toggleService(s.sessionId)}>
+              {channels[s.sessionId] ? <Square size={10} aria-hidden /> : <Play size={10} aria-hidden />}{" "}
+              {channels[s.sessionId] ? tl("Stop LSP") : "Remote LSP"}
+            </button>
+          </div>
+          {probeText[s.sessionId] && <div className="hint mono">{probeText[s.sessionId]}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function RemotePanel() {
   const [hosts, setHosts] = useState<Host[] | null>(null);
   const refresh = () => void api.remoteHosts().then(setHosts).catch((e) => (toast(errMsg(e), "error"), setHosts([])));
@@ -424,7 +609,10 @@ export default function RemotePanel() {
             {tl("Host dari ~/.ssh/config muncul otomatis. Berkas diedit sebagai salinan lokal dan diunggah saat disimpan.")}
           </Empty>
         )}
-        <p className="hint pad-x rm-note">{tl("Remote lite: Explorer, editor, dan terminal di server. Language server & ekstensi tetap berjalan lokal.")}</p>
+        <RemoteServerV4Section hosts={hosts ?? []} />
+        <p className="hint pad-x rm-note">
+          {tl("Remote SSH & Remote Server v4: Explorer, editor, terminal, port forwarding, serta daemon multiplex untuk LSP, DAP, dan Extension Host di server, WSL, atau container.")}
+        </p>
       </div>
     </div>
   );

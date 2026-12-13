@@ -42,4 +42,14 @@ describe("persistent agent task queue", () => {
   it("handles queueNotify safely in non-Electron environments", () => {
     expect(typeof queueNotify("Done", "Task finished")).toBe("boolean");
   });
+
+  it("validates queueEnqueue and queueUpdate payloads", () => {
+    const ctx = makeCtx();
+    const ws = "/tmp/my-project-val";
+    expect(() => queueEnqueue(ctx, null as never)).toThrow(/tidak valid/i);
+    expect(() => queueEnqueue(ctx, { workspace: ws, tabKey: "t", agent: "claude", prompt: "   " })).toThrow(/kosong/i);
+    expect(() => queueEnqueue(ctx, { workspace: ws, tabKey: "t", agent: "claude", prompt: "x".repeat(100_001) })).toThrow(/batas/i);
+    const task = queueEnqueue(ctx, { workspace: ws, tabKey: "t", agent: "claude", prompt: "Valid task" });
+    expect(() => queueUpdate(ctx, ws, task.id, { status: "bogus" as never })).toThrow(/status/i);
+  });
 });

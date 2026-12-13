@@ -67,6 +67,18 @@ export function InteractiveRebaseModal({
     };
   }, [repo, onto]);
 
+  const normalizePlan = (list: PlanItem[]): PlanItem[] => {
+    let seenBase = false;
+    return list.map((item, idx) => {
+      if ((item.action === "squash" || item.action === "fixup") && (idx === 0 || !seenBase)) {
+        seenBase = true;
+        return { ...item, action: "pick" };
+      }
+      if (item.action !== "drop") seenBase = true;
+      return item;
+    });
+  };
+
   const move = (idx: number, delta: -1 | 1) => {
     const nextIdx = idx + delta;
     if (nextIdx < 0 || nextIdx >= items.length) return;
@@ -74,12 +86,19 @@ export function InteractiveRebaseModal({
       const copy = [...cur];
       const [picked] = copy.splice(idx, 1);
       copy.splice(nextIdx, 0, picked);
-      return copy;
+      return normalizePlan(copy);
     });
   };
 
+  const keptCount = items.filter((it) => it.action !== "drop").length;
+  const hasInvalidPlan =
+    !items.length ||
+    keptCount === 0 ||
+    items[0]?.action === "squash" ||
+    items[0]?.action === "fixup";
+
   const apply = async () => {
-    if (!items.length) return;
+    if (hasInvalidPlan) return;
     setRunning(true);
     try {
       const res = await api.gitInteractiveRebase(
@@ -123,7 +142,10 @@ export function InteractiveRebaseModal({
           <p className="hint">{tl("Tidak ada commit di antara target dan HEAD.")}</p>
         ) : (
           <div style={{ overflow: "auto", display: "flex", flexDirection: "column", gap: 6, maxHeight: "52vh" }}>
-            {items.map((it, idx) => (
+            {items.map((it, idx) => {
+              const hasBaseBefore = idx > 0 && items.slice(0, idx).some((x) => x.action !== "drop");
+              const cantDrop = it.action !== "drop" && keptCount <= 1;
+              return (
               <div key={it.sha} style={{ border: "1px solid var(--border)", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, background: "var(--surface-2)" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <select
@@ -134,14 +156,14 @@ export function InteractiveRebaseModal({
                     disabled={running}
                     onChange={(e) => {
                       const val = e.target.value as RebaseAction;
-                      setItems((cur) => cur.map((x, i) => (i === idx ? { ...x, action: val } : x)));
+                      setItems((cur) => normalizePlan(cur.map((x, i) => (i === idx ? { ...x, action: val } : x))));
                     }}
                   >
                     <option value="pick">pick</option>
                     <option value="reword">reword</option>
-                    <option value="squash">squash</option>
-                    <option value="fixup">fixup</option>
-                    <option value="drop">drop</option>
+                    <option value="squash" disabled={!hasBaseBefore}>squash</option>
+                    <option value="fixup" disabled={!hasBaseBefore}>fixup</option>
+                    <option value="drop" disabled={cantDrop}>drop</option>
                   </select>
                   <code className="hint">{it.short}</code>
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>
@@ -164,14 +186,15 @@ export function InteractiveRebaseModal({
                   />
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose} disabled={running}>
             {tl("Batal")}
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => void apply()} disabled={loading || running || items.length === 0}>
+          <button type="button" className="btn btn-primary" onClick={() => void apply()} disabled={loading || running || hasInvalidPlan}>
             {running ? tl("Menjalankan…") : tl("Mulai Rebase")}
           </button>
         </div>

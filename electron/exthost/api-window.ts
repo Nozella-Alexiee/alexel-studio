@@ -209,7 +209,10 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       const message = new EventEmitter<unknown>();
       const disposeEv = new EventEmitter<void>();
       const stateEv = new EventEmitter<{ webviewPanel: unknown }>();
-      const roots = [ext?.dir, hc.root, ...(options.localResourceRoots ?? []).map((u) => u.fsPath)].filter((x): x is string => !!x);
+      // Honor explicit localResourceRoots (including empty array []) per VS Code contract.
+      const roots = Array.isArray(options.localResourceRoots)
+        ? options.localResourceRoots.map((u) => u.fsPath).filter((x): x is string => !!x)
+        : [ext?.dir, hc.root].filter((x): x is string => !!x);
       let html = "";
       let curTitle = title;
       let icon: unknown;

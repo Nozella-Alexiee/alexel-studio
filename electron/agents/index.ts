@@ -34,7 +34,7 @@ import {
   type TodoItem,
   type WorkspaceDiagnostic,
 } from "./byok";
-import { fimCancel, fimComplete, type FimRequest, type FimResponse } from "./fim";
+import { fimCancel, fimCancelWindow, fimComplete, type FimRequest, type FimResponse } from "./fim";
 import { codexClose, codexControl, codexLogout, codexOnce, codexOnceCancel, codexSend, codexSessionLoad, codexSessions, codexStatus, codexWarm, killAllCodex } from "./codex";
 import { installAgentPackage, installedAgent, installNpmAgent, NPM_PACKAGES, removeAgentPackage, removeNpmAgent } from "./install";
 import {
@@ -65,11 +65,13 @@ import {
   retestOrchestratorRun,
   runWorktreeTestGate,
   startOrchestratorRun,
+  stopAllOrchestratorRuns,
   type OrchestratorRunView,
   type TestGateReport,
 } from "./orchestrator";
 import { cleanupWorktreeOnTabClose, createAgentWorktree, diffAgentWorktree, listAgentWorktrees, mergeAgentWorktree, removeAgentWorktree } from "./worktree";
 import {
+  queueClearAll,
   queueClearCompleted,
   queueEnqueue,
   queueList,
@@ -87,6 +89,7 @@ import {
   pickArenaWinner,
   runArenaTestGate,
   startArenaRun,
+  stopAllArenaRuns,
   type ArenaDiffResult,
 } from "./arena";
 import {
@@ -147,7 +150,7 @@ const drivers: Partial<Record<AgentId, AgentDriver>> = {
   claude: {
     status: async (ctx) => {
       const inst = useExtClaude(ctx);
-      const res = await claude.claudeDetect();
+      const res = await claude.claudeDetect(ctx);
       return { ...res, source: inst ? "extension" : res.path?.includes("extensions") ? "extension" : "system" };
     },
     send: (ctx, key, cfg, content) => {
@@ -237,28 +240,41 @@ function withCheckpoints(ctx: Ctx): Ctx {
   return w;
 }
 
+const scopedSessionKey = (winId: number | undefined, key: string) =>
+  winId && winId > 0 ? `w${winId}:${key}` : key;
+
+const onceByWindow = new Map<string, number>();
+
 /** Siapkan proses/daftar model agen sebelum pesan pertama (semua 6 agen). */
 export function agentWarm(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>) {
   const w = withCheckpoints(ctx);
+  const sk = scopedSessionKey(ctx.windowId, key);
   const c = cfg ?? {};
-  if (id === "byok") return byokWarm(w, key, c);
-  if (id === "codex") return codexWarm(w, key, c);
-  if (id === "antigravity") return agyWarm(w, key, c);
-  if (id === "acp") return acpWarm(w, "acp", key, c);
+  if (id === "byok") return byokWarm(w, sk, c);
+  if (id === "codex") return codexWarm(w, sk, c);
+  if (id === "antigravity") return agyWarm(w, sk, c);
+  if (id === "acp") return acpWarm(w, "acp", sk, c);
   if (id === "claude") {
     useExtClaude(ctx);
-    return claude.claudeSessionWarm(w, key, c);
+    return claude.claudeSessionWarm(w, sk, c);
   }
 }
 
 export async function agentSend(ctx: Ctx, id: unknown, key: string, cfg: Record<string, unknown>, content: unknown) {
   const d = driver(id);
   const w = withCheckpoints(ctx);
+  const sk = scopedSessionKey(ctx.windowId, key);
   await beginTurn(w, key, cfg?.turnId, cfg?.cwd, cfg?.extraRoots);
-  return d.send(w, key, cfg ?? {}, content);
+  return d.send(w, sk, cfg ?? {}, content);
 }
-export const agentControl = (ctx: Ctx, id: unknown, key: string, msg: unknown) => (drivers[id as AgentId] ? driver(id).control(withCheckpoints(ctx), key, msg) : false);
-export const agentClose = (id: unknown, key: string) => drivers[id as AgentId]?.close(key);
+export const agentControl = (ctx: Ctx, id: unknown, key: string, msg: unknown) =>
+  drivers[id as AgentId] ? driver(id).control(withCheckpoints(ctx), scopedSessionKey(ctx.windowId, key), msg) : false;
+export const agentClose = (id: unknown, key: string, winId?: number) => {
+  const d = drivers[id as AgentId];
+  if (!d) return;
+  d.close(scopedSessionKey(winId, key));
+  if (winId && winId > 0) d.close(key);
+};
 export const agentSessions = (ctx: Ctx, id: unknown, cwd: string) => driver(id).sessions?.(cwd, ctx) ?? [];
 export function agentSessionLoad(ctx: Ctx, id: unknown, cwd: string, sid: string) {
   const d = driver(id);
@@ -266,6 +282,8 @@ export function agentSessionLoad(ctx: Ctx, id: unknown, cwd: string, sid: string
   return d.sessionLoad(cwd, sid, ctx);
 }
 export function killAllAgents() {
+  stopAllOrchestratorRuns();
+  stopAllArenaRuns();
   for (const d of Object.values(drivers)) d?.killAll();
   fimCancel();
   killAllMcp();
@@ -277,27 +295,40 @@ export function killAllAgents() {
  */
 export async function agentOnce(ctx: Ctx, id: unknown, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>): Promise<string> {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(runId)) throw new Error("Permintaan tidak valid.");
-  if (id === "codex") return codexOnce(ctx, runId, cwd, prompt);
-  if (id === "byok") return byokOnce(ctx, runId, cwd, prompt, cfg);
-  if (id === "acp") return acpOnce(ctx, "acp", runId, cwd, prompt, typeof cfg?.command === "string" ? cfg.command : undefined);
-  if (id === "antigravity") return agyOnce(runId, cwd, prompt);
-  useExtClaude(ctx);
+  if (ctx.windowId) onceByWindow.set(runId, ctx.windowId);
   try {
-    return await claude.claudeOnce(runId, cwd, prompt, cfg?.model === "default" ? "default" : "fast");
-  } catch (e) {
-    if (id !== "claude" && /belum terpasang/.test((e as Error).message)) {
-      throw new Error("Agen ini belum bisa menjawab permintaan singkat. Pasang agen aktif atau atur BYOK untuk fitur ini.", { cause: e });
+    if (id === "codex") return await codexOnce(ctx, runId, cwd, prompt);
+    if (id === "byok") return await byokOnce(ctx, runId, cwd, prompt, cfg);
+    if (id === "acp") return await acpOnce(ctx, "acp", runId, cwd, prompt, typeof cfg?.command === "string" ? cfg.command : undefined);
+    if (id === "antigravity") return await agyOnce(runId, cwd, prompt);
+    useExtClaude(ctx);
+    try {
+      return await claude.claudeOnce(runId, cwd, prompt, cfg?.model === "default" ? "default" : "fast", ctx);
+    } catch (e) {
+      if (id !== "claude" && /belum terpasang/.test((e as Error).message)) {
+        throw new Error("Agen ini belum bisa menjawab permintaan singkat. Pasang agen aktif atau atur BYOK untuk fitur ini.", { cause: e });
+      }
+      throw e;
     }
-    throw e;
+  } finally {
+    onceByWindow.delete(runId);
   }
 }
 
 export function agentOnceCancel(runId: string) {
+  onceByWindow.delete(runId);
   if (codexOnceCancel(runId)) return;
   if (acpOnceCancel(runId)) return;
   if (agyOnceCancel(runId)) return;
   if (byokOnceCancel(runId)) return;
   claude.claudeCancel(runId);
+}
+
+export function cancelWindowOnceRuns(winId: number) {
+  for (const [runId, w] of [...onceByWindow.entries()]) {
+    if (w === winId) agentOnceCancel(runId);
+  }
+  fimCancelWindow(winId);
 }
 
 export const agentInstall = (ctx: Ctx, id: unknown) => (NPM_PACKAGES[String(id)] ? installNpmAgent(ctx, String(id)) : installAgentPackage(ctx, String(id)));
@@ -340,6 +371,7 @@ export {
   byokCompact,
   fimComplete,
   fimCancel,
+  fimCancelWindow,
   getByokPublicConfig,
   saveByokConfig,
   setByokKey,
@@ -387,6 +419,7 @@ export {
   cleanupArenaRun,
   listArenaRuns,
   runArenaTestGate,
+  stopAllArenaRuns,
   startOrchestratorRun,
   listOrchestratorRuns,
   getOrchestratorDiff,
@@ -395,12 +428,14 @@ export {
   cancelOrchestratorRun,
   cleanupOrchestratorRun,
   runWorktreeTestGate,
+  stopAllOrchestratorRuns,
   queueList,
   queueEnqueue,
   queueUpdate,
   queueRemove,
   queueSetPaused,
   queueClearCompleted,
+  queueClearAll,
   queueNotify,
   previewSkillPack,
   installSkillPack,

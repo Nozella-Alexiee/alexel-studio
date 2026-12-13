@@ -198,4 +198,33 @@ describe("fimComplete multi-provider & cancellation", () => {
       srv.close();
     }
   });
+
+  it("blocks FIM when a non-sensitive symlink points to .env", async () => {
+    const ctx = makeCtx();
+    const ws = tmp("ws");
+    const envFile = path.join(ws, ".env");
+    const linkFile = path.join(ws, "notes.txt");
+    fs.writeFileSync(envFile, "SECRET=123\n", "utf8");
+    fs.symlinkSync(envFile, linkFile);
+    let called = false;
+    const srv = http.createServer((_req, res) => {
+      called = true;
+      res.end(JSON.stringify({ response: "leaked" }));
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      await saveByokConfig(ctx, {
+        activeProfileId: "ollama",
+        profiles: [
+          { id: "ollama", name: "Ollama", provider: "openai", baseUrl: `http://127.0.0.1:${port}/v1`, model: "qwen", requiresKey: false },
+        ],
+      });
+      const out = await fimComplete(ctx, { prefix: "SECRET=", suffix: "", filePath: linkFile });
+      expect(out.text).toBe("");
+      expect(called).toBe(false);
+    } finally {
+      srv.close();
+    }
+  });
 });

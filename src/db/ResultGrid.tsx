@@ -38,7 +38,7 @@ export function ResultGrid({ columns, rows, pk = [], sort, onSort, filters, onFi
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(400);
   const [sel, setSel] = useState<{ r: number; c: number } | null>(null);
-  const [editing, setEditing] = useState<{ r: number; c: number; value: string } | null>(null);
+  const [editing, setEditing] = useState<{ r: number; c: number; value: string; wasNull?: boolean; touched?: boolean } | null>(null);
   const w = useMemo(() => widths(columns, rows), [columns, rows]);
   const template = `48px ${w.map((x) => `${x}px`).join(" ")}${onDelete ? " 32px" : ""}`;
 
@@ -56,7 +56,10 @@ export function ResultGrid({ columns, rows, pk = [], sort, onSort, filters, onFi
   const last = Math.min(rows.length, Math.ceil((scroll + height) / ROW_H) + 5);
 
   const copy = (text: string) => {
-    void navigator.clipboard.writeText(text).then(() => toast(tl("Disalin"), "success"));
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => toast(tl("Disalin"), "success"))
+      .catch(() => toast(tl("Tidak bisa menyalin ke clipboard."), "error"));
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (editing || !sel) return;
@@ -85,7 +88,8 @@ export function ResultGrid({ columns, rows, pk = [], sort, onSort, filters, onFi
     else if ((e.key === "Enter" || e.key === "F2") && onEdit) {
       e.preventDefault();
       const v = rows[sel.r]?.[sel.c];
-      setEditing({ ...sel, value: v === null || v === undefined ? "" : showCell(v) });
+      const isNull = v === null || v === undefined;
+      setEditing({ ...sel, value: isNull ? "" : showCell(v), wasNull: isNull, touched: false });
     }
   };
   const commit = (value: string | null) => {
@@ -135,9 +139,12 @@ export function ResultGrid({ columns, rows, pk = [], sort, onSort, filters, onFi
                       aria-label={tl("Nilai baru {name}", { name: columns[c].name })}
                       autoFocus
                       defaultValue={editing.value}
+                      onChange={() => setEditing((cur) => (cur && !cur.touched ? { ...cur, touched: true } : cur))}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") commit(e.currentTarget.value);
-                        else if (e.key === "Escape") setEditing(null);
+                        if (e.key === "Enter") {
+                          const nextVal = editing.wasNull && !editing.touched && e.currentTarget.value === "" ? null : e.currentTarget.value;
+                          commit(nextVal);
+                        } else if (e.key === "Escape") setEditing(null);
                         else if (e.key === "Backspace" && (e.metaKey || e.ctrlKey) && e.shiftKey) commit(null);
                       }}
                       onBlur={() => setEditing(null)}
@@ -152,7 +159,11 @@ export function ResultGrid({ columns, rows, pk = [], sort, onSort, filters, onFi
                     role="gridcell"
                     title={text.length > 40 ? text.slice(0, 2000) : undefined}
                     onMouseDown={() => setSel({ r, c })}
-                    onDoubleClick={() => onEdit && setEditing({ r, c, value: v === null || v === undefined ? "" : text })}
+                    onDoubleClick={() => {
+                      if (!onEdit) return;
+                      const isNull = v === null || v === undefined;
+                      setEditing({ r, c, value: isNull ? "" : text, wasNull: isNull, touched: false });
+                    }}
                   >
                     {text.length > 300 ? text.slice(0, 300) + "…" : text}
                   </div>

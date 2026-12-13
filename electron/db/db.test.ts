@@ -275,4 +275,162 @@ describe("SQLite end-to-end", () => {
     await expect(slow).rejects.toThrow(/dibatalkan/);
     expect((await DB.query(ctx, id, "SELECT 1")).rows[0][0]).toBe(1);
   });
+
+  it("[BE-B4-002] melakukan ROLLBACK atomik saat editRow UPDATE/DELETE mengenai >1 baris", async () => {
+    const dupFile = path.join(tmp("dup"), "dup.db");
+    const db = new DatabaseSync(dupFile);
+    db.exec(`
+      CREATE TABLE items(id INT, label TEXT);
+      INSERT INTO items(id, label) VALUES (1, 'first'), (1, 'second'), (2, 'third');
+    `);
+    db.close();
+
+    const dupConn = DB.saveConnection(ctx, { kind: "sqlite", file: dupFile, name: "Dup" });
+
+    // Multi-row UPDATE must roll back and leave both rows untouched.
+    await expect(
+      DB.editRow(ctx, dupConn.id, { schema: null, table: "items", key: { id: 1 }, values: { label: "corrupted" }, op: "update" })
+    ).rejects.toThrow(/Peringatan: 2 baris terpengaruh.*Perubahan dibatalkan/);
+
+    const afterUpdate = await DB.query(ctx, dupConn.id, "SELECT id, label FROM items ORDER BY rowid");
+    expect(afterUpdate.rows).toEqual([
+      [1, "first"],
+      [1, "second"],
+      [2, "third"],
+    ]);
+
+    // Multi-row DELETE must roll back and keep both rows intact.
+    await expect(
+      DB.editRow(ctx, dupConn.id, { schema: null, table: "items", key: { id: 1 }, op: "delete" })
+    ).rejects.toThrow(/Peringatan: 2 baris terpengaruh.*Perubahan dibatalkan/);
+
+    const afterDelete = await DB.query(ctx, dupConn.id, "SELECT id, label FROM items ORDER BY rowid");
+    expect(afterDelete.rows).toEqual([
+      [1, "first"],
+      [1, "second"],
+      [2, "third"],
+    ]);
+
+    // 0-row match handles cleanly without error.
+    expect(await DB.editRow(ctx, dupConn.id, { schema: null, table: "items", key: { id: 999 }, op: "delete" })).toEqual({ affected: 0 });
+  });
+
+  it("[BE-B4-002] menjaga fidelitas PK/kolom BLOB dan menolak display BLOB terpotong", async () => {
+    const binFile = path.join(tmp("bin"), "bin.db");
+    const longBytes = Buffer.alloc(128, 0xab);
+    const db = new DatabaseSync(binFile);
+    db.exec(`
+      CREATE TABLE blobs(id BLOB PRIMARY KEY, payload BLOB, note TEXT);
+      INSERT INTO blobs(id, payload, note) VALUES (x'01020304', x'deadbeef', 'alpha');
+    `);
+    db.prepare("INSERT INTO blobs(id, payload, note) VALUES (?, ?, ?)").run(longBytes, Buffer.from([1, 2]), "long");
+    db.close();
+
+    const binConn = DB.saveConnection(ctx, { kind: "sqlite", file: binFile, name: "Bin" });
+
+    // Truncated BLOB display strings must be rejected before hitting the DB.
+    expect(() =>
+      DB.buildEdit("sqlite", { schema: null, table: "blobs", key: { id: "\\x0102… (128 B)" }, values: { note: "x" }, op: "update" })
+    ).toThrow(/terpotong/);
+    expect(() =>
+      DB.buildEdit("sqlite", { schema: null, table: "blobs", key: { id: 1 }, values: { payload: "\\x0102… (128 B)" }, op: "update" })
+    ).toThrow(/terpotong/);
+
+    await expect(
+      DB.editRow(ctx, binConn.id, { schema: null, table: "blobs", key: { id: "\\xabababababababab… (128 B)" }, values: { note: "hijacked" }, op: "update" })
+    ).rejects.toThrow(/terpotong/);
+
+    // Short BLOB key formatted as \\x01020304 from ResultGrid/browse is decoded back to raw bytes.
+    const browsed = await DB.browse(ctx, binConn.id, { schema: null, table: "blobs", filters: { note: "alpha" } });
+    expect(browsed.rows[0][0]).toBe("\\x01020304");
+
+    const upd = await DB.editRow(ctx, binConn.id, {
+      schema: null,
+      table: "blobs",
+      key: { id: browsed.rows[0][0] },
+      values: { payload: "\\xcafe00ff", note: "beta" },
+      op: "update",
+    });
+    expect(upd).toEqual({ affected: 1 });
+
+    // Verify payload remained BLOB (not TEXT) and note updated cleanly.
+    const check = await DB.query(ctx, binConn.id, "SELECT typeof(id), typeof(payload), payload, note FROM blobs WHERE note = 'beta'");
+    expect(check.rows).toEqual([["blob", "blob", "\\xcafe00ff", "beta"]]);
+
+    // Raw Buffer key also works directly for >64B BLOB PKs.
+    const updLong = await DB.editRow(ctx, binConn.id, {
+      schema: null,
+      table: "blobs",
+      key: { id: longBytes },
+      values: { note: "long-ok" },
+      op: "update",
+    });
+    expect(updLong).toEqual({ affected: 1 });
+  });
+});
+
+describe("[BE-B4-011/013/014] CSV formula neutralization, duplicate columns, looseToJson, detect & risk", () => {
+  it("neutralizes CSV formula prefixes and disambiguates duplicate columns in toJson", () => {
+    const csv = DB.toCsv({
+      columns: [{ name: "a" }, { name: "b" }],
+      rows: [
+        ["=1+1", "+cmd"],
+        ["-2+3", "@SUM(A1)"],
+        ["\tcalc", "\r=evil"],
+      ],
+    });
+    expect(csv).toContain("'=1+1,'+cmd\n");
+    expect(csv).toContain("'-2+3,'@SUM(A1)\n");
+    expect(csv).toContain("'\tcalc,\"'\r=evil\"\n");
+
+    const json = JSON.parse(
+      DB.toJson({
+        columns: [{ name: "id" }, { name: "id" }, { name: "id_2" }, { name: "id" }],
+        rows: [[1, 2, 3, 4]],
+      })
+    );
+    expect(json).toEqual([{ id: 1, id_2: 2, id_2_2: 3, id_3: 4 }]);
+  });
+
+  it("does not corrupt ObjectId/ISODate inside quoted strings in looseToJson", () => {
+    const parsed = JSON.parse(
+      looseToJson(`{ a: 'ObjectId("64b7f0c2a1b2c3d4e5f60718")', b: "ISODate('2024-01-01')", real: ObjectId("64b7f0c2a1b2c3d4e5f60718") }`)
+    );
+    expect(parsed).toEqual({
+      a: 'ObjectId("64b7f0c2a1b2c3d4e5f60718")',
+      b: "ISODate('2024-01-01')",
+      real: { $oid: "64b7f0c2a1b2c3d4e5f60718" },
+    });
+  });
+
+  it("strips ?password= and sensitive query params in detect()", () => {
+    const root = tmp("detect-q");
+    fs.writeFileSync(
+      path.join(root, ".env"),
+      "REDIS_URL=redis://localhost:6379?password=querysecret&db=0\nDATABASE_URL=postgresql://app@localhost:5432/db?token=tok123&sslmode=require\n"
+    );
+    const list = detect(root);
+    expect(JSON.stringify(list)).not.toContain("querysecret");
+    expect(JSON.stringify(list)).not.toContain("tok123");
+    const r = list.find((d) => d.kind === "redis")!;
+    expect(r.hasPassword).toBe(true);
+    expect(r.url).toContain("db=0");
+    const pg = list.find((d) => d.kind === "postgres")!;
+    expect(pg.url).toContain("sslmode=require");
+    const fullRedis = detectFull(root).find((d) => d.kind === "redis")!;
+    expect(fullRedis.password).toBe("querysecret");
+  });
+
+  it("flags dangerous Redis and Mongo commands in redisRisk / mongoRisk", () => {
+    expect(redisRisk("MODULE LOAD /tmp/x.so")).toBeTruthy();
+    expect(redisRisk("CLIENT PAUSE 5000")).toBeTruthy();
+    expect(redisRisk("CLUSTER RESET HARD")).toBeTruthy();
+    expect(redisRisk("CLUSTER FAILOVER FORCE")).toBeTruthy();
+    expect(mongoRisk('db.users.renameCollection("other")')).toBeTruthy();
+    expect(mongoRisk('db.users.findAndModify({ query: {}, remove: true })')).toBeTruthy();
+    expect(mongoRisk('db.users.update({}, { $set: { a: 1 } })')).toBeTruthy();
+    expect(mongoRisk('db.runCommand({ createUser: "x", pwd: "y", roles: [] })')).toBeTruthy();
+    expect(mongoRisk('db.runCommand({ grantRolesToUser: "x", roles: ["root"] })')).toBeTruthy();
+    expect(mongoRisk('db.runCommand({ renameCollection: "a.b", to: "a.c" })')).toBeTruthy();
+  });
 });

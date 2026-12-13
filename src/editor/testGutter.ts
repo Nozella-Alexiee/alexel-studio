@@ -54,10 +54,16 @@ export function testGutter(
       const p = getPath();
       if (!isTestFilePath(p)) return builder.finish();
       const doc = view.state.doc;
-      for (let i = 1; i <= doc.lines; i++) {
-        const line = doc.line(i);
-        const name = detectTestAtLine(doc, i);
-        if (name) builder.add(line.from, line.from, new TestPlayMarker(name));
+      let lastLine = 0;
+      for (const { from, to } of view.visibleRanges) {
+        const start = Math.max(lastLine + 1, doc.lineAt(from).number);
+        const end = doc.lineAt(to).number;
+        for (let i = start; i <= end; i++) {
+          const line = doc.line(i);
+          const name = detectTestAtLine(doc, i);
+          if (name) builder.add(line.from, line.from, new TestPlayMarker(name));
+        }
+        lastLine = Math.max(lastLine, end);
       }
       return builder.finish();
     },

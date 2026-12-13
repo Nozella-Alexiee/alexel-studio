@@ -7,7 +7,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
 import { forceLinting, lintGutter, lintKeymap } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, Prec, Text, type Extension, type StateEffect, Transaction } from "@codemirror/state";
+import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, type Extension, type StateEffect, Transaction } from "@codemirror/state";
 import {
   EditorView,
   crosshairCursor,
@@ -24,9 +24,19 @@ import {
 import * as A from "../app/actions";
 import { agentOnceCall } from "../claude/agentIpc";
 import { activeSessionTab, agentNow, effectiveCwd, ensureConsent, useAgentSessions } from "../claude/claude";
+import {
+  getLiveShareDoc,
+  hasLiveShareDoc,
+  isLiveShareConnected,
+  onLiveShareDocEvent,
+  sendDocSnapshot,
+  sendDocUpdate,
+  sendPresence,
+  useCollabStore,
+} from "../collab/liveShareClient";
 import { afterFirstPaint, isFirstPaintDone } from "../lib/idle";
 import { api, errMsg } from "../lib/ipc";
-import { basename, isInside } from "../lib/paths";
+import { basename, isInside, join, normalizePath, relative } from "../lib/paths";
 import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, toast, useStore, type Problem, type Settings } from "../state/store";
 import { ghostCompleteExtension } from "./ghostComplete";
 import { blameExtension, refreshBlame } from "./blame";
@@ -54,6 +64,7 @@ import { tl } from "../i18n";
 import { fixAction } from "./fixWithAi";
 
 const syncAnno = Annotation.define<boolean>();
+const remoteCollabAnno = Annotation.define<boolean>();
 
 /** Peristiwa dokumen untuk jembatan extension host (src/exthost/sync.ts). */
 export type DocEvent =
@@ -82,6 +93,7 @@ const emitDoc = (e: DocEvent) => {
 export interface Doc {
   path: string;
   saved: Text;
+  savedEol: "lf" | "crlf";
   mtime: number;
   eol: "lf" | "crlf";
   /** Nama berkas contoh untuk bahasa yang dipilih manual (mis. "x.py"); null = dari nama berkas. */
@@ -125,6 +137,22 @@ const hostComp = new Compartment();
 const blameComp = new Compartment();
 /** Pemanggilan openDocument yang masih berjalan per path (supaya tidak terbentuk dua Doc). */
 const opening = new Map<string, Promise<Doc>>();
+/** Generasi buka/tutup per path agar closeDocument saat openDocument masih await tidak membocorkan Doc. */
+const openGen = new Map<string, number>();
+
+let docMetaVersion = 0;
+const docMetaListeners = new Set<() => void>();
+function bumpDocMeta() {
+  docMetaVersion++;
+  docMetaListeners.forEach((l) => l());
+}
+export const getDocMetaVersion = () => docMetaVersion;
+export function subscribeDocMeta(cb: () => void) {
+  docMetaListeners.add(cb);
+  return () => {
+    docMetaListeners.delete(cb);
+  };
+}
 
 export const getDoc = (path: string) => docs.get(path);
 export const openDocs = () => [...docs.values()];
@@ -301,6 +329,7 @@ async function attachLsp(doc: Doc) {
     if (!r || doc.path !== path || docs.get(path) !== doc) return;
     doc.lsp = r.extension;
     doc.lspName = r.server.name;
+    bumpDocMeta();
     const shownIn = shown.findIndex((p) => p === doc.path);
     const tabGroup = getState().groups.findIndex((grp) => grp.tabs.includes(doc.path));
     doc.lspGroup = shownIn >= 0 ? shownIn : doc.states.findIndex(Boolean) >= 0 ? doc.states.findIndex(Boolean) : tabGroup >= 0 ? tabGroup : 0;
@@ -378,11 +407,16 @@ function onUpdate(doc: Doc, group: number, u: ViewUpdate) {
     if (getState().focusedGroup === group) {
       const head = u.state.selection.main;
       const line = u.state.doc.lineAt(head.head);
-      setState({ cursor: { line: line.number, col: head.head - line.from + 1, sel: Math.abs(head.to - head.from) } });
+      const col = head.head - line.from + 1;
+      setState({ cursor: { line: line.number, col, sel: Math.abs(head.to - head.from) } });
+      if (isLiveShareConnected()) {
+        sendPresence(toCollabPath(doc.path), line.number, col);
+      }
     }
   }
   if (!u.docChanged) return;
   const isSync = u.transactions.some((t: Transaction) => t.annotation(syncAnno));
+  const isRemoteCollab = u.transactions.some((t: Transaction) => t.annotation(remoteCollabAnno));
   if (!isSync) emitDoc({ type: "change", path: doc.path, update: u });
   if (!isSync) {
     // Sinkronkan ke grup lain yang membuka berkas yang sama.
@@ -392,9 +426,19 @@ function onUpdate(doc: Doc, group: number, u: ViewUpdate) {
       if (!other) continue;
       const v = views[g];
       // addToHistory=false: undo di grup ini tidak ikut membatalkan ketikan dari grup lain.
-      const spec = { changes: u.changes, annotations: [syncAnno.of(true), Transaction.addToHistory.of(false)] };
+      const spec = {
+        changes: u.changes,
+        annotations: [syncAnno.of(true), ...(isRemoteCollab ? [remoteCollabAnno.of(true)] : []), Transaction.addToHistory.of(false)],
+      };
       if (v && shown[g] === doc.path) v.dispatch(spec);
       else doc.states[g] = other.update(spec).state;
+    }
+    if (!isRemoteCollab && isLiveShareConnected()) {
+      const collabPath = toCollabPath(doc.path);
+      if (!hasLiveShareDoc(collabPath)) {
+        sendDocSnapshot(collabPath, u.startState.doc.toString());
+      }
+      sendDocUpdate(collabPath, u.changes.toJSON(), u.state.doc.toString());
     }
   }
   markDirty(doc, u.state.doc);
@@ -417,9 +461,11 @@ function trackTyping() {
 }
 
 function markDirty(doc: Doc, text: Text) {
-  const dirty = text.length !== doc.saved.length || !text.eq(doc.saved);
+  const dirty = doc.eol !== doc.savedEol || text.length !== doc.saved.length || !text.eq(doc.saved);
   const tab = getState().tabs[doc.path];
-  if (tab && tab.dirty !== dirty) setState((s) => ({ tabs: { ...s.tabs, [doc.path]: { ...s.tabs[doc.path], dirty } } }));
+  if (tab && tab.dirty !== dirty) {
+    setState((s) => (s.tabs[doc.path] ? { tabs: { ...s.tabs, [doc.path]: { ...s.tabs[doc.path], dirty } } } : {}));
+  }
 }
 
 // ---------- Pratinjau & autosave ----------
@@ -480,8 +526,9 @@ export function setDocLanguage(path: string, ext: string | null) {
   doc.langName = info.name;
   doc.lsp = null;
   doc.lspName = undefined;
+  bumpDocMeta();
   const tab = getState().tabs[path];
-  if (tab) setState((s) => ({ tabs: { ...s.tabs, [path]: { ...tab, lang: info.name } } }));
+  if (tab) setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], lang: info.name } } } : {}));
   const saver = isSaver();
   for (let g = 0; g < doc.states.length; g++) {
     const effects = [
@@ -502,8 +549,9 @@ export function setDocEol(path: string, eol: "lf" | "crlf") {
   const doc = docs.get(path);
   if (!doc || doc.eol === eol) return;
   doc.eol = eol;
-  const tab = getState().tabs[path];
-  if (tab) setState((s) => ({ tabs: { ...s.tabs, [path]: { ...tab, dirty: true } } }));
+  const st = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+  markDirty(doc, st ? st.doc : doc.saved);
+  bumpDocMeta();
 }
 
 /** Setelah server bahasa baru dipasang: dokumen yang terbuka ikut dihubungkan tanpa dibuka ulang. */
@@ -519,7 +567,7 @@ export function redetectLanguages() {
     doc.langId = info.id;
     doc.langName = info.name;
     const tab = getState().tabs[doc.path];
-    if (tab) setState((s) => ({ tabs: { ...s.tabs, [doc.path]: { ...tab, lang: info.name } } }));
+    if (tab) setState((s) => (s.tabs[doc.path] ? { tabs: { ...s.tabs, [doc.path]: { ...s.tabs[doc.path], lang: info.name } } } : {}));
     void loadLanguage(doc);
   }
 }
@@ -556,22 +604,40 @@ export function openDocument(path: string): Promise<Doc> {
   // Pemanggilan bersamaan untuk path yang sama berbagi satu pembacaan (satu objek Doc).
   let p = opening.get(path);
   if (!p) {
-    p = loadDocument(path).finally(() => opening.delete(path));
-    opening.set(path, p);
+    const gen = (openGen.get(path) ?? 0) + 1;
+    openGen.set(path, gen);
+    const req = loadDocument(path, gen).finally(() => {
+      if (opening.get(path) === req) opening.delete(path);
+    });
+    p = req;
+    opening.set(path, req);
   }
   return p;
 }
 
-async function loadDocument(path: string): Promise<Doc> {
-  const file = await api.readText(path);
+async function loadDocument(path: string, gen: number): Promise<Doc> {
+  const collabPath = toCollabPath(path);
+  let file: { content: string; mtime_ms: number; eol: "lf" | "crlf" } | null = null;
+  try {
+    file = await api.readText(path);
+  } catch (err) {
+    const fallback = useCollabStore.getState().connected ? getLiveShareDoc(collabPath) : undefined;
+    if (!fallback) throw err;
+  }
   const again = docs.get(path);
   if (again) return again;
+  const collab = useCollabStore.getState();
+  const collabDoc = collab.connected ? getLiveShareDoc(collabPath) : undefined;
+  const useCollab = !!collabDoc && (collab.role === "guest" || collabDoc.version > 0 || !file);
+  const content = useCollab ? collabDoc.content : file!.content;
   const info = languageFor(basename(path));
+  const eol = file?.eol ?? "lf";
   const doc: Doc = {
     path,
-    saved: Text.of(file.content.split(/\r?\n/)),
-    mtime: file.mtime_ms,
-    eol: file.eol,
+    saved: Text.of(content.split(/\r?\n/)),
+    savedEol: eol,
+    mtime: file?.mtime_ms ?? 0,
+    eol,
     langId: info.id,
     langName: info.name,
     language: null,
@@ -580,8 +646,10 @@ async function loadDocument(path: string): Promise<Doc> {
     head: undefined,
     lsp: null,
     lspGroup: 0,
-    indent: detectIndent(file.content, basename(path)),
+    indent: detectIndent(content, basename(path)),
   };
+  // Ditutup selama api.readText masih berjalan: jangan daftarkan Doc atau nyalakan LSP/watcher.
+  if (openGen.get(path) !== gen) return doc;
   docs.set(path, doc);
   void loadLanguage(doc);
   void loadHead(doc);
@@ -652,6 +720,11 @@ export function showInView(group: number, path: string) {
   if (!already) v.setState(stateFor(d, group));
   shown[group] = path;
   v.dispatch({ effects: settingsComp.reconfigure(currentSettingsExt()) });
+  if (getState().focusedGroup === group && isLiveShareConnected()) {
+    const head = v.state.selection.main;
+    const line = v.state.doc.lineAt(head.head);
+    sendPresence(toCollabPath(path), line.number, head.head - line.from + 1);
+  }
   void import("../debug/debug").then((m) => m.onEditorShown(group, path));
   if (already) return;
   const top = d.scroll[group];
@@ -660,13 +733,18 @@ export function showInView(group: number, path: string) {
   });
 }
 
+let lastBlameSetting = getState().settings.gitBlame;
+
 /** Terapkan pengaturan editor baru ke semua view dan state tersimpan. */
 export function applyEditorSettings() {
   const ext = currentSettingsExt();
+  const curBlame = getState().settings.gitBlame;
+  const blameChanged = curBlame !== lastBlameSetting;
+  lastBlameSetting = curBlame;
   views.forEach((v) => {
     if (!v) return;
     v.dispatch({ effects: settingsComp.reconfigure(ext) });
-    refreshBlame(v);
+    if (blameChanged) refreshBlame(v);
   });
   for (const d of docs.values()) {
     d.states = d.states.map((st, g) => {
@@ -681,66 +759,130 @@ function withEol(doc: Doc, text: string) {
   return doc.eol === "crlf" ? text.replace(/\n/g, "\r\n") : text;
 }
 
-/** Simpan ke disk. Mengembalikan true kalau berhasil. */
-/** Format-saat-simpan (Prettier) pada editor yang menampilkan berkas ini; galat sintaks tidak menghalangi simpan. */
-async function formatBeforeSave(path: string) {
-  const i = views.findIndex((v, k) => v && shown[k] === path);
-  const v = i >= 0 ? views[i] : null;
-  if (!v) return;
+const saveQueues = new WeakMap<Doc, Promise<boolean>>();
+const activeConflictDocs = new WeakSet<Doc>();
+
+/** Format-saat-simpan (Prettier) pada semua state berkas ini; aman jika pindah tab saat await. */
+async function formatBeforeSave(doc: Doc) {
+  const st = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+  if (!st) return;
   try {
+    const before = st.doc.toString();
     const { prettierParser, formatWithPrettier, projectPrettierOptions } = await import("./prettierFormat");
-    if (!prettierParser(path)) return;
+    if (docs.get(doc.path) !== doc) return;
+    const targetPath = doc.path;
+    if (!prettierParser(targetPath)) return;
     const s = getState();
-    const before = v.state.doc.toString();
-    const out = await formatWithPrettier(before, path, { tabWidth: s.settings.tabSize, useTabs: false }, await projectPrettierOptions(s.root));
-    if (out == null || out === before || v.state.doc.toString() !== before) return;
-    v.dispatch({ changes: { from: 0, to: before.length, insert: out }, selection: { anchor: Math.min(v.state.selection.main.head, out.length) }, userEvent: "format" });
+    const out = await formatWithPrettier(before, targetPath, { tabWidth: s.settings.tabSize, useTabs: false }, await projectPrettierOptions(s.root));
+    if (docs.get(doc.path) !== doc || out == null || out === before) return;
+    const curSt = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+    if (!curSt || curSt.doc.toString() !== before) return;
+    const change = minimalChange(before, out);
+    if (!change) return;
+    for (let g = 0; g < doc.states.length; g++) {
+      const gst = liveState(doc, g);
+      if (!gst) continue;
+      const v = views[g];
+      const isShown = !!(v && shown[g] === doc.path);
+      const spec = {
+        changes: change,
+        ...(isShown ? { selection: { anchor: Math.min(gst.selection.main.head, out.length) } } : {}),
+        annotations: [syncAnno.of(true)],
+        userEvent: "format",
+      };
+      if (isShown) v!.dispatch(spec);
+      else doc.states[g] = gst.update(spec).state;
+    }
   } catch {
     /* sintaks salah: simpan apa adanya */
   }
 }
 
-export async function saveDocument(path: string, opts: { quiet?: boolean; force?: boolean } = {}): Promise<boolean> {
-  const doc = docs.get(path);
-  if (!doc) return false;
-  if (getState().settings.formatOnSave && !opts.quiet) await formatBeforeSave(path);
+async function runSaveDocument(doc: Doc, opts: { quiet?: boolean; force?: boolean } = {}): Promise<boolean> {
+  if (docs.get(doc.path) !== doc) return false;
+  if (getState().settings.formatOnSave && !opts.quiet) {
+    await formatBeforeSave(doc);
+    if (docs.get(doc.path) !== doc) return false;
+  }
   const st = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
   if (!st) return true;
   const text = st.doc;
-  const tab = getState().tabs[path];
+  const tab = getState().tabs[doc.path];
   if (tab?.conflict && !opts.force) {
     // Simpan otomatis tidak membuka dialog konflik berulang (ketukan berikutnya akan memicunya lagi); tab sudah ditandai.
     if (opts.quiet) return false;
     const { resolveConflict } = await import("../app/conflicts");
-    return resolveConflict(path);
+    activeConflictDocs.add(doc);
+    try {
+      return await resolveConflict(doc.path);
+    } finally {
+      activeConflictDocs.delete(doc);
+    }
   }
   try {
     // Deteksi berkas diubah di luar sejak terakhir dibaca.
     if (!opts.force) {
-      const disk = await api.mtime(path).catch(() => 0);
+      let checkedPath = doc.path;
+      let disk = await api.mtime(checkedPath).catch(() => 0);
+      if (docs.get(doc.path) !== doc) return false;
+      if (doc.path !== checkedPath) {
+        checkedPath = doc.path;
+        disk = await api.mtime(checkedPath).catch(() => 0);
+        if (docs.get(doc.path) !== doc) return false;
+      }
       if (disk && doc.mtime && disk > doc.mtime + 1) {
-        setState((s) => ({ tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: true } } }));
+        const curPath = doc.path;
+        setState((s) => (s.tabs[curPath] ? { tabs: { ...s.tabs, [curPath]: { ...s.tabs[curPath], conflict: true } } } : {}));
         if (opts.quiet) return false;
         const { resolveConflict } = await import("../app/conflicts");
-        return resolveConflict(path);
+        activeConflictDocs.add(doc);
+        try {
+          return await resolveConflict(curPath);
+        } finally {
+          activeConflictDocs.delete(doc);
+        }
       }
     }
-    const mtime = await api.writeText(path, withEol(doc, text.toString()));
+    let writePath = doc.path;
+    let mtime = await api.writeText(writePath, withEol(doc, text.toString()));
+    if (docs.get(doc.path) !== doc) return false;
+    // Jika berkas di-rename saat writeText sedang berjalan, tulis ke path barunya juga.
+    if (doc.path !== writePath) {
+      writePath = doc.path;
+      mtime = await api.writeText(writePath, withEol(doc, text.toString()));
+      if (docs.get(doc.path) !== doc) return false;
+    }
     doc.saved = text;
+    doc.savedEol = doc.eol;
     doc.mtime = mtime;
     // Edit selama proses simpan tetap dianggap belum tersimpan.
     const now = liveState(doc, 0) ?? liveState(doc, 1) ?? st;
     markDirty(doc, now.doc);
-    setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false, missing: false } } } : {}));
-    emitDoc({ type: "save", path });
-    for (const v of viewsShowing(path)) refreshBlame(v);
-    A.afterSave(path, opts.quiet);
+    setState((s) => (s.tabs[writePath] ? { tabs: { ...s.tabs, [writePath]: { ...s.tabs[writePath], conflict: false, missing: false } } } : {}));
+    emitDoc({ type: "save", path: writePath });
+    for (const v of viewsShowing(writePath)) refreshBlame(v);
+    A.afterSave(writePath, opts.quiet);
     if (!opts.quiet) void import("../components/PenguinMascot").then((m) => m.flashPenguin("jempol", 2500));
     return true;
   } catch (e) {
-    toast(tl("Gagal menyimpan {name}: {error}", { name: basename(path), error: errMsg(e) }), "error");
+    toast(tl("Gagal menyimpan {name}: {error}", { name: basename(doc.path), error: errMsg(e) }), "error");
     return false;
   }
+}
+
+export function saveDocument(path: string, opts: { quiet?: boolean; force?: boolean } = {}): Promise<boolean> {
+  const doc = docs.get(path);
+  if (!doc) return Promise.resolve(false);
+  if (opts.force && activeConflictDocs.has(doc)) {
+    return runSaveDocument(doc, opts);
+  }
+  const prev = saveQueues.get(doc) ?? Promise.resolve(true);
+  const next = prev.then(
+    () => runSaveDocument(doc, opts),
+    () => runSaveDocument(doc, opts)
+  );
+  saveQueues.set(doc, next);
+  return next;
 }
 
 /** Isi berkas berubah di disk. Kalau tidak ada editan lokal, muat ulang (tetap bisa di-undo). */
@@ -751,41 +893,52 @@ export async function externalChange(path: string): Promise<"reloaded" | "confli
   try {
     file = await api.readText(path);
   } catch {
+    if (docs.get(path) !== doc) return "same";
     setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], missing: true } } } : {}));
     return "missing";
   }
+  if (docs.get(path) !== doc) return "same";
   const incoming = file.content.replace(/\r\n/g, "\n");
   if (incoming === doc.saved.toString()) {
     doc.mtime = file.mtime_ms;
     return "same";
   }
   const tab = getState().tabs[path];
-  if (tab?.dirty) {
-    setState((s) => ({ tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: true } } }));
+  if (!tab) return "same";
+  if (tab.dirty) {
+    setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: true } } } : {}));
     return "conflict";
   }
-  replaceAll(doc, incoming);
+  replaceAll(doc, incoming, { preserveUnmounted: true });
   doc.saved = Text.of(incoming.split("\n"));
   doc.mtime = file.mtime_ms;
   doc.eol = file.eol;
+  doc.savedEol = file.eol;
   markDirty(doc, doc.saved);
+  bumpDocMeta();
   return "reloaded";
 }
 
 /** Ganti seluruh isi dokumen (sebagai transaksi, jadi bisa di-undo). */
-export function replaceAll(doc: Doc, text: string) {
+export function replaceAll(doc: Doc, text: string, opts?: { preserveUnmounted?: boolean }) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!anyState(doc) && !opts?.preserveUnmounted && normalized !== doc.saved.toString()) {
+    stateFor(doc, 0);
+  }
   for (let g = 0; g < doc.states.length; g++) {
     const st = liveState(doc, g);
     if (!st) continue;
-    const change = minimalChange(st.doc.toString(), text);
+    const change = minimalChange(st.doc.toString(), normalized);
     if (!change) continue;
     const spec = { changes: change, annotations: [syncAnno.of(true)] };
     const v = views[g];
     if (v && shown[g] === doc.path) v.dispatch(spec);
     else doc.states[g] = st.update(spec).state;
   }
-  if (!anyState(doc)) doc.saved = Text.of(text.split("\n"));
-  emitDoc({ type: "replace", path: doc.path, text });
+  const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+  if (latest) markDirty(doc, latest.doc);
+  else if (!opts?.preserveUnmounted) markDirty(doc, doc.saved);
+  emitDoc({ type: "replace", path: doc.path, text: normalized });
 }
 
 /**
@@ -798,7 +951,6 @@ export function editDocumentText(path: string, text: string) {
   if (!d) return;
   if (!anyState(d)) stateFor(d, 0);
   replaceAll(d, text);
-  markDirty(d, Text.of(text.split("\n")));
 }
 
 export function setDocumentText(path: string, text: string) {
@@ -809,7 +961,9 @@ export function setDocumentText(path: string, text: string) {
 export function discardChanges(path: string) {
   const d = docs.get(path);
   if (!d) return;
+  d.eol = d.savedEol;
   replaceAll(d, d.saved.toString());
+  bumpDocMeta();
 }
 
 /** Paksa muat ulang dari disk, membuang editan lokal. */
@@ -817,24 +971,32 @@ export async function reloadFromDisk(path: string) {
   const d = docs.get(path);
   if (!d) return;
   const file = await api.readText(path);
+  if (docs.get(path) !== d) return;
   const text = file.content.replace(/\r\n/g, "\n");
-  replaceAll(d, text);
+  replaceAll(d, text, { preserveUnmounted: true });
   d.saved = Text.of(text.split("\n"));
   d.mtime = file.mtime_ms;
   d.eol = file.eol;
+  d.savedEol = file.eol;
   markDirty(d, d.saved);
+  bumpDocMeta();
   setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false, missing: false } } } : {}));
 }
 
 export function closeDocument(path: string) {
+  openGen.set(path, (openGen.get(path) ?? 0) + 1);
+  opening.delete(path);
   docs.delete(path);
   // Tinjauan agen yang belum selesai tidak boleh muncul lagi (basi) saat berkas dibuka ulang.
   reviewExts.delete(path);
+  auxExts.delete(path);
   // Penanda view dilepas: kalau dibuka lagi, showInView wajib memasang state baru (bukan "sudah tampil").
   for (let g = 0; g < shown.length; g++) if (shown[g] === path) shown[g] = null;
   emitDoc({ type: "close", path });
   clearTimeout(previewTimers.get(path));
+  previewTimers.delete(path);
   clearTimeout(autoSaveTimers.get(path));
+  autoSaveTimers.delete(path);
   clearProblemsOf(path);
   closeLspDocument(path);
 }
@@ -918,8 +1080,10 @@ export function renameDocument(oldPath: string, newPath: string) {
       });
   }
   // Ekstensi yang menangkap path lama (debug, emmet, snippet, ekstensi host, blame, LSP) disambung ulang.
+  closeLspDocument(oldPath);
   d.lsp = null;
   d.lspName = undefined;
+  bumpDocMeta();
   for (let g = 0; g < d.states.length; g++) {
     const v = views[g];
     if (v && shown[g] === newPath) v.dispatch({ effects: pathEffects(d) });
@@ -1086,3 +1250,117 @@ if (typeof window !== "undefined") {
     }, 450);
   });
 }
+
+// ---------- Sinkronisasi Live Share (CRDT / ChangeSet + Presence) ----------
+
+function toCollabPath(path: string): string {
+  const root = getState().root;
+  return root && isInside(root, path) ? relative(root, path) : path;
+}
+
+function resolveCollabDoc(docPath: string): Doc | undefined {
+  const direct = docs.get(docPath);
+  if (direct) return direct;
+  const root = getState().root;
+  if (root && !/^([A-Za-z]:\/|\/)/.test(docPath)) {
+    const abs = normalizePath(join(root, docPath));
+    const byAbs = docs.get(abs);
+    if (byAbs) return byAbs;
+  }
+  for (const d of docs.values()) {
+    if (toCollabPath(d.path) === docPath) return d;
+  }
+  return undefined;
+}
+
+function applyRemoteDocText(doc: Doc, text: string) {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!anyState(doc)) stateFor(doc, 0);
+  for (let g = 0; g < doc.states.length; g++) {
+    const st = liveState(doc, g);
+    if (!st) continue;
+    const change = minimalChange(st.doc.toString(), normalized);
+    if (!change) continue;
+    const spec = {
+      changes: change,
+      annotations: [syncAnno.of(true), remoteCollabAnno.of(true), Transaction.addToHistory.of(false)],
+    };
+    const v = views[g];
+    if (v && shown[g] === doc.path) v.dispatch(spec);
+    else doc.states[g] = st.update(spec).state;
+  }
+  const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+  if (latest) markDirty(doc, latest.doc);
+  emitDoc({ type: "replace", path: doc.path, text: normalized });
+}
+
+function applyRemoteDocChanges(doc: Doc, changes: unknown, fallbackContent?: string) {
+  if (!anyState(doc)) stateFor(doc, 0);
+  let parsed: ChangeSet | null = null;
+  let editOps: { from: number; to: number; insert: string }[] | null = null;
+  if (Array.isArray(changes) && changes.length > 0 && typeof changes[0] === "object" && changes[0] !== null && !Array.isArray(changes[0]) && "from" in changes[0]) {
+    editOps = (changes as { from: number; to?: number; insert?: string }[]).map((op) => ({
+      from: op.from,
+      to: op.to ?? op.from,
+      insert: op.insert ?? "",
+    }));
+  } else if (Array.isArray(changes)) {
+    try {
+      parsed = ChangeSet.fromJSON(changes);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  let applied = false;
+  for (let g = 0; g < doc.states.length; g++) {
+    const st = liveState(doc, g);
+    if (!st) continue;
+    let trChanges: ChangeSet | { from: number; to: number; insert: string }[] | { from: number; to: number; insert: string } | null = null;
+    if (editOps && editOps.every((op) => op.from >= 0 && op.to >= op.from && op.to <= st.doc.length)) {
+      trChanges = editOps;
+    } else if (parsed && parsed.length === st.doc.length) {
+      trChanges = parsed;
+    } else if (typeof fallbackContent === "string") {
+      trChanges = minimalChange(st.doc.toString(), fallbackContent.replace(/\r\n/g, "\n"));
+    }
+    if (!trChanges) continue;
+    const spec = {
+      changes: trChanges,
+      annotations: [syncAnno.of(true), remoteCollabAnno.of(true), Transaction.addToHistory.of(false)],
+    };
+    const v = views[g];
+    if (v && shown[g] === doc.path) v.dispatch(spec);
+    else doc.states[g] = st.update(spec).state;
+    applied = true;
+  }
+
+  const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+  if (latest) {
+    markDirty(doc, latest.doc);
+    if (applied) emitDoc({ type: "replace", path: doc.path, text: latest.doc.toString() });
+  }
+}
+
+onLiveShareDocEvent((ev) => {
+  const doc = resolveCollabDoc(ev.docPath);
+  if (!doc) return;
+  if (ev.type === "snapshot" || ev.type === "conflict") {
+    applyRemoteDocText(doc, ev.content);
+  } else if (ev.type === "update") {
+    applyRemoteDocChanges(doc, ev.changes, ev.content);
+  }
+});
+
+let prevCollabConnected = false;
+useCollabStore.subscribe((st) => {
+  if (st.connected && !prevCollabConnected && st.role === "host") {
+    for (const d of docs.values()) {
+      const cp = toCollabPath(d.path);
+      if (!hasLiveShareDoc(cp)) {
+        sendDocSnapshot(cp, currentText(d.path) ?? d.saved.toString());
+      }
+    }
+  }
+  prevCollabConnected = st.connected;
+});

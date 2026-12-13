@@ -186,6 +186,8 @@ export function agyInput(params: Record<string, unknown> | undefined): Record<st
   if (typeof p.CommandLine === "string") out.command = p.CommandLine;
   if (typeof p.Query === "string") out.query = p.Query;
   if (typeof p.Url === "string") out.url = p.Url;
+  if (typeof p.OldContent === "string") out.old_string = p.OldContent;
+  if (typeof p.NewContent === "string") out.new_string = p.NewContent;
   return out;
 }
 
@@ -458,6 +460,8 @@ export function agyOnce(runId: string, cwd: string, prompt: string, binOverride?
   const sp = spawnable(bin, args);
   return new Promise((resolve, reject) => {
     const child = spawn(sp.cmd, sp.args, { cwd: dir, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: sp.verbatim });
+    const MAX_STEP_TEXT_CHARS = 512 * 1024;
+    const MAX_STEP_ENTRIES = 64;
     let text = "";
     const stepTexts = new Map<string, string>();
     let stderr = "";
@@ -480,8 +484,20 @@ export function agyOnce(runId: string, cwd: string, prompt: string, binOverride?
           const u = ev.step_update ?? {};
           if (u.step_type === "agent_response") {
             const id = String(u.step_index ?? "0");
-            if (u.text_delta) stepTexts.set(id, (stepTexts.get(id) ?? "") + String(u.text_delta));
-            if (u.state === "DONE") text = stepTexts.get(id) ?? text;
+            if (u.text_delta) {
+              if (!stepTexts.has(id) && stepTexts.size >= MAX_STEP_ENTRIES) {
+                const oldest = stepTexts.keys().next().value;
+                if (oldest !== undefined) stepTexts.delete(oldest);
+              }
+              const cur = stepTexts.get(id) ?? "";
+              if (cur.length < MAX_STEP_TEXT_CHARS) {
+                stepTexts.set(id, cur + String(u.text_delta).slice(0, MAX_STEP_TEXT_CHARS - cur.length));
+              }
+            }
+            if (u.state === "DONE") {
+              text = stepTexts.get(id) ?? text;
+              stepTexts.delete(id);
+            }
           }
         } else if (ev.event === "result") {
           const r = ev.result ?? {};

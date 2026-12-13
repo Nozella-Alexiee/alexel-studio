@@ -128,18 +128,19 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
           <ArrowRight size={14} />
         </IconButton>
         {b.loading ? (
-          <IconButton label={tl("Hentikan")} onClick={() => ctl("stop")}>
+          <IconButton label={tl("Hentikan")} onClick={() => ctl("stop")} disabled={view === null}>
             <X size={14} />
           </IconButton>
         ) : (
-          <IconButton label={tl("Muat ulang")} onClick={() => ctl("reload")}>
+          <IconButton label={tl("Muat ulang")} onClick={() => ctl("reload")} disabled={view === null}>
             <RotateCw size={13} />
           </IconButton>
         )}
-        <div className="br-addr">
+        <div className="br-addr" style={{ flex: 1, minWidth: 180 }}>
           {b.loading ? <Loader2 size={12} className="br-spin" /> : b.favicon ? <img src={b.favicon} alt="" width={14} height={14} /> : <Globe size={12} />}
           <input
             className="br-url"
+            style={{ flex: 1, minWidth: 0, width: "100%" }}
             value={addr}
             placeholder={tl("Ketik alamat, mis. localhost:5173")}
             onFocus={(e) => (setEditing(true), e.currentTarget.select())}
@@ -149,7 +150,7 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
               if (e.key === "Enter") go();
               if (e.key === "Escape") {
                 setEditing(false);
-                setAddr(b.url);
+                setAddr(b.url === "about:blank" ? "" : b.url);
                 e.currentTarget.blur();
               }
             }}
@@ -180,10 +181,10 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
             <span>{b.errorCount}</span>
           </button>
         )}
-        <IconButton label={tl("Salin screenshot halaman")} onClick={() => void shot()}>
+        <IconButton label={tl("Salin screenshot halaman")} onClick={() => void shot()} disabled={view === null}>
           <Camera size={13} />
         </IconButton>
-        <IconButton label={tl("DevTools")} onClick={() => ctl("devtools")}>
+        <IconButton label={tl("DevTools")} onClick={() => ctl("devtools")} disabled={view === null}>
           <Bug size={13} />
         </IconButton>
         <IconButton label={tl("Buka di browser sistem")} onClick={() => void openExternal(b.url)} disabled={!/^https?:/.test(b.url)}>
@@ -219,7 +220,7 @@ export default function BrowserTab({ tabId }: { tabId: string }) {
       {b.error && (
         <div className="env-warn">
           <span>{b.error}</span>
-          <button className="btn btn-sm" onClick={() => ctl("reload")}>
+          <button className="btn btn-sm" onClick={() => ctl("reload")} disabled={view === null}>
             {tl("Coba lagi")}
           </button>
         </div>

@@ -48,8 +48,18 @@ export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>)
     const m = /^([\w.]+)\s*(==|!=|=~)\s*(.+)$/.exec(t);
     if (m) {
       const v = String(ctx[m[1]] ?? "");
-      const rhs = m[3].trim().replace(/^['"/]|['"/]$/g, "");
-      return m[2] === "==" ? v === rhs : m[2] === "!=" ? v !== rhs : new RegExp(rhs).test(v);
+      const rhsRaw = m[3].trim();
+      if (m[2] === "=~") {
+        const slash = /^\/(.*)\/([a-z]*)$/i.exec(rhsRaw);
+        try {
+          const re = slash ? new RegExp(slash[1], slash[2]) : new RegExp(rhsRaw.replace(/^['"]|['"]$/g, ""));
+          return re.test(v);
+        } catch {
+          return false;
+        }
+      }
+      const rhs = rhsRaw.replace(/^['"/]|['"/]$/g, "");
+      return m[2] === "==" ? v === rhs : v !== rhs;
     }
     const v = ctx[t];
     return !!v;

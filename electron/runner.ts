@@ -5,7 +5,7 @@ import { parseJsonc } from "./jsonc";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { findExecutable, psQuote, shellQuote } from "./util";
+import { findExecutable, isTrustedWorkspace, psQuote, shellQuote, type Ctx } from "./util";
 
 export type Platform = NodeJS.Platform;
 
@@ -291,7 +291,8 @@ function readJson(p: string): Record<string, unknown> | null {
 const FOLDER = /\$\{(?:workspaceFolder|workspaceRoot)\}/g;
 
 /** Target dari konfigurasi project: `.alexel/run.json`, `.vscode/tasks.json`, dan `.vscode/launch.json` (program Node/Python). */
-export function configuredTargets(root: string, platform: Platform = process.platform): RunTarget[] {
+export function configuredTargets(root: string, platform: Platform = process.platform, ctx?: Ctx): RunTarget[] {
+  if (ctx && !isTrustedWorkspace(ctx, root)) return [];
   const { sq, exec } = shellOps(platform);
   const sub = (s: string) => s.replace(FOLDER, root);
   const cwdOf = (c: unknown) => (typeof c === "string" && c ? path.resolve(root, sub(c)) : root);
@@ -338,10 +339,12 @@ export function withEnv(env: unknown, command: string, platform: Platform): stri
   const { sq, win } = shellOps(platform);
   const pairs = Object.entries(env as Record<string, unknown>).filter(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && (typeof v === "string" || typeof v === "number"));
   if (!pairs.length) return command;
-  return win ? `${pairs.map(([k, v]) => `$env:${k}=${sq(String(v))}`).join("; ")}; ${command}` : `${pairs.map(([k, v]) => `${k}=${sq(String(v))}`).join(" ")} ${command}`;
+  // PowerShell expression-mode ($env:K=<expr>) always requires quoted string literals.
+  const psString = (s: string) => `'${s.replace(/['\u2018-\u201B]/g, "$&$&")}'`;
+  return win ? `${pairs.map(([k, v]) => `$env:${k}=${psString(String(v))}`).join("; ")}; ${command}` : `${pairs.map(([k, v]) => `${k}=${sq(String(v))}`).join(" ")} ${command}`;
 }
 
-export function detectTargets(root: string, platform: Platform = process.platform): RunTarget[] {
+export function detectTargets(root: string, platform: Platform = process.platform, ctx?: Ctx): RunTarget[] {
   const { sq } = shellOps(platform);
   const python = () => pythonFor(platform, root).cmd;
   const out: RunTarget[] = [];
@@ -380,7 +383,7 @@ export function detectTargets(root: string, platform: Platform = process.platfor
     out.push(target("go", "go run .", "go run .", root, "go.mod"));
     out.push(target("go", "go test ./...", "go test ./...", root, "go.mod"));
   }
-  out.push(...configuredTargets(root, platform));
+  out.push(...configuredTargets(root, platform, ctx));
   for (const f of ["deno.json", "deno.jsonc"]) {
     // deno.json(c) boleh berisi komentar & koma di akhir.
     let tasks: Record<string, unknown> | undefined;

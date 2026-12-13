@@ -31,7 +31,7 @@ export default function StudioShell() {
   const hasTests = useTests((s) => s.controllers.length > 0) || Boolean(root);
   const items: [string, ReactNode, string, () => void, boolean, number?][] = [
     ["files", <Files size={22} strokeWidth={1.6} />, `Explorer (${prettyKeys("Mod+Shift+E")})`, () => A.toggleSidebar("files"), l.sidebar && l.sideView === "files"],
-    ["search", <Search size={22} strokeWidth={1.6} />, `Cari (${prettyKeys("Mod+Shift+F")})`, () => A.toggleSidebar("search"), l.sidebar && l.sideView === "search"],
+    ["search", <Search size={22} strokeWidth={1.6} />, `${tl("Cari")} (${prettyKeys("Mod+Shift+F")})`, () => A.toggleSidebar("search"), l.sidebar && l.sideView === "search"],
     ["git", <GitBranch size={22} strokeWidth={1.6} />, `Source Control (${prettyKeys("Ctrl+Shift+G")})`, () => A.toggleSidebar("git"), l.sidebar && l.sideView === "git", git?.files.length || undefined],
     ["run", <Bug size={22} strokeWidth={1.6} />, `Run & Debug (${prettyKeys("Mod+Shift+D")})`, () => A.toggleSidebar("run"), l.sidebar && l.sideView === "run"],
     ["todo", <ListTodo size={22} strokeWidth={1.6} />, "TODO", () => A.toggleSidebar("todo"), l.sidebar && l.sideView === "todo"],
@@ -40,7 +40,7 @@ export default function StudioShell() {
     ["api", <Send size={21} strokeWidth={1.6} />, tl("API (klien HTTP)"), () => A.toggleSidebar("api"), l.sidebar && l.sideView === "api"],
     ["docker", <Boxes size={22} strokeWidth={1.6} />, "Docker", () => A.toggleSidebar("docker"), l.sidebar && l.sideView === "docker"],
     ["remote", <Server size={21} strokeWidth={1.6} />, "Remote SSH", () => A.toggleSidebar("remote"), l.sidebar && l.sideView === "remote"],
-    ["ext", <Puzzle size={22} strokeWidth={1.6} />, `Ekstensi (${prettyKeys("Mod+Shift+X")})`, () => A.toggleSidebar("ext"), l.sidebar && l.sideView === "ext"],
+    ["ext", <Puzzle size={22} strokeWidth={1.6} />, `${tl("Ekstensi")} (${prettyKeys("Mod+Shift+X")})`, () => A.toggleSidebar("ext"), l.sidebar && l.sideView === "ext"],
     ...(hasTests ? ([["tests", <FlaskConical size={22} strokeWidth={1.6} />, "Tests", () => A.toggleSidebar("tests"), l.sidebar && l.sideView === "tests"]] as typeof items) : []),
     ...sideContainers.map((c) => [`ext:${c.id}`, <ContainerIcon c={c} size={22} />, c.title, () => A.toggleSidebar(`ext:${c.id}`), l.sidebar && l.sideView === `ext:${c.id}`] as (typeof items)[number]),
     ...(hasVisibleRightViews ? ([["exviews", <Layers size={22} strokeWidth={1.6} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof items) : []),
@@ -79,7 +79,7 @@ export default function StudioShell() {
               {count ? <span className="ab-count">{count > 99 ? "99+" : count}</span> : null}
             </button>
           ))}
-          <button className={l.right && l.rightView === "claude" ? "is-on" : ""} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys(isMac ? "Mod+Escape" : "Ctrl+Alt+I")})`} aria-label={tl("Agen AI")} aria-pressed={l.right}>
+          <button className={l.right && l.rightView === "claude" ? "is-on" : ""} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys(isMac ? "Mod+Escape" : "Ctrl+Alt+I")})`} aria-label={tl("Agen AI")} aria-pressed={l.right && l.rightView === "claude"}>
             <ActiveAgentIcon size={22} />
           </button>
           <span className="spacer" />

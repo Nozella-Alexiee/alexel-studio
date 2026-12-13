@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { Ctx } from "../util";
 import { getSecret, setSecret } from "../secrets";
 import type { Driver } from "./driver";
-import { placeholder, quoteIdent } from "./driver";
+import { decodeHexBlobDisplay, isBinaryColumnType, isTruncatedBlobDisplay, placeholder, quoteIdent } from "./driver";
 import { isWrite, riskOf, type SqlDialect } from "./risk";
 import type { DbConnection, DbKind, DbSchema, QueryOptions, QueryResult } from "./types";
 
@@ -351,6 +351,12 @@ export interface RowEdit {
   op: "update" | "insert" | "delete";
 }
 
+function validateEditValue(v: unknown, role: "kunci" | "nilai"): void {
+  if (isTruncatedBlobDisplay(v)) {
+    throw new Error(`Data biner (BLOB) terpotong tidak dapat dipakai sebagai ${role} edit.`);
+  }
+}
+
 export function buildEdit(d: Dialect, e: RowEdit): { sql: string; params: unknown[] } {
   const params: unknown[] = [];
   const p = (v: unknown) => {
@@ -360,6 +366,8 @@ export function buildEdit(d: Dialect, e: RowEdit): { sql: string; params: unknow
   const t = qualified(d, e.schema, e.table);
   const keyCols = Object.keys(e.key);
   if (e.op !== "insert" && !keyCols.length) throw new Error("Tabel tanpa primary key tidak bisa diedit dari grid.");
+  for (const k of keyCols) validateEditValue(e.key[k], "kunci");
+  for (const [, v] of Object.entries(e.values ?? {})) validateEditValue(v, "nilai");
   const where = () => keyCols.map((k) => (e.key[k] === null ? `${quoteIdent(d, k)} IS NULL` : `${quoteIdent(d, k)} = ${p(e.key[k])}`)).join(" AND ");
   if (e.op === "update") {
     const sets = Object.entries(e.values ?? {}).map(([k, v]) => `${quoteIdent(d, k)} = ${p(v)}`);
@@ -372,28 +380,124 @@ export function buildEdit(d: Dialect, e: RowEdit): { sql: string; params: unknow
   return { sql: `INSERT INTO ${t} (${cols.map((k) => quoteIdent(d, k)).join(", ")}) VALUES (${cols.map((k) => p(e.values![k])).join(", ")})`, params };
 }
 
+async function normalizeBinaryEdit(driver: Driver, e: RowEdit): Promise<RowEdit> {
+  const hasHexCandidate =
+    Object.values(e.key).some((v) => typeof v === "string" && v.startsWith("\\x")) ||
+    Object.values(e.values ?? {}).some((v) => typeof v === "string" && v.startsWith("\\x"));
+  if (!hasHexCandidate) return e;
+
+  const schemas = await driver.schema().catch(() => []);
+  const table = schemas
+    .find((s) => (e.schema ? s.name === e.schema : true))
+    ?.tables.find((t) => t.name === e.table)
+    ?? schemas.flatMap((s) => s.tables).find((t) => t.name === e.table);
+  if (!table) return e;
+
+  const colTypes = new Map(table.columns.map((c) => [c.name, c.type]));
+  const mapRecord = (rec: Record<string, unknown>, role: "kunci" | "nilai") => {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      validateEditValue(v, role);
+      if (typeof v === "string" && isBinaryColumnType(colTypes.get(k))) {
+        const decoded = decodeHexBlobDisplay(v);
+        if (!decoded) {
+          throw new Error(`Kolom biner '${k}' membutuhkan nilai heksadesimal valid (\\x...) atau data mentah.`);
+        }
+        out[k] = decoded;
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  };
+
+  return {
+    ...e,
+    key: mapRecord(e.key, "kunci"),
+    ...(e.values ? { values: mapRecord(e.values, "nilai") } : {}),
+  };
+}
+
 export async function editRow(ctx: Ctx, id: string, e: RowEdit): Promise<{ affected: number }> {
   const c = connection(ctx, id);
   if (c.readOnly) throw new Error("Koneksi read-only.");
-  const b = buildEdit(dialectOf(c), e);
-  const r = await (await driverFor(ctx, id)).exec(b.sql, b.params);
-  pushHistory(ctx, id, { text: b.sql, at: Date.now(), ms: 0, rows: r.affected, ok: true });
-  if (e.op !== "insert" && r.affected > 1) throw new Error(`Peringatan: ${r.affected} baris terpengaruh (PK tidak unik?).`);
-  return r;
+  const dialect = dialectOf(c);
+  // Validasi awal sebelum menyentuh driver agar BLOB terpotong langsung ditolak.
+  buildEdit(dialect, e);
+  const driver = await driverFor(ctx, id);
+  const normalized = await normalizeBinaryEdit(driver, e);
+  const b = buildEdit(dialect, normalized);
+  const maxAffected = e.op === "insert" ? undefined : 1;
+  try {
+    let r: { affected: number };
+    if (driver.execTx) {
+      r = await driver.execTx(b.sql, b.params, { maxAffected });
+    } else {
+      await driver.exec("BEGIN", []);
+      let rolledBack = false;
+      try {
+        r = await driver.exec(b.sql, b.params);
+        if (maxAffected !== undefined && r.affected > maxAffected) {
+          await driver.exec("ROLLBACK", []).catch(() => {});
+          rolledBack = true;
+          throw new Error(`Peringatan: ${r.affected} baris terpengaruh (PK tidak unik?). Perubahan dibatalkan.`);
+        }
+        if (maxAffected !== undefined && r.affected === 0) {
+          await driver.exec("ROLLBACK", []).catch(() => {});
+          rolledBack = true;
+          r = { affected: 0 };
+        } else {
+          await driver.exec("COMMIT", []);
+        }
+      } catch (err) {
+        if (!rolledBack) await driver.exec("ROLLBACK", []).catch(() => {});
+        throw err;
+      }
+    }
+    pushHistory(ctx, id, { text: b.sql, at: Date.now(), ms: 0, rows: r.affected, ok: true });
+    return r;
+  } catch (err) {
+    pushHistory(ctx, id, { text: b.sql, at: Date.now(), ms: 0, ok: false, error: String((err as Error).message ?? err).slice(0, 300) });
+    throw err;
+  }
 }
 
 const csvCell = (v: unknown) => {
   if (v === null || v === undefined) return "";
-  const s = String(v);
+  let s = String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
+
+function uniqueColumnNames(columns: { name: string }[]): string[] {
+  const used = new Set<string>();
+  const counts = new Map<string, number>();
+  return columns.map((c, idx) => {
+    const base = c.name || `col_${idx + 1}`;
+    if (!used.has(base)) {
+      used.add(base);
+      counts.set(base, 1);
+      return base;
+    }
+    let n = (counts.get(base) ?? 1) + 1;
+    let candidate = `${base}_${n}`;
+    while (used.has(candidate)) {
+      n++;
+      candidate = `${base}_${n}`;
+    }
+    counts.set(base, n);
+    used.add(candidate);
+    return candidate;
+  });
+}
 
 export function toCsv(r: Pick<QueryResult, "columns" | "rows">): string {
   return [r.columns.map((c) => csvCell(c.name)).join(","), ...r.rows.map((row) => row.map(csvCell).join(","))].join("\n") + "\n";
 }
 
 export function toJson(r: Pick<QueryResult, "columns" | "rows">): string {
-  return JSON.stringify(r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c.name, row[i]]))), null, 2) + "\n";
+  const names = uniqueColumnNames(r.columns);
+  return JSON.stringify(r.rows.map((row) => Object.fromEntries(names.map((name, i) => [name, row[i]]))), null, 2) + "\n";
 }
 
 async function writeChunk(ws: fs.WriteStream, chunk: string): Promise<void> {
@@ -434,10 +538,11 @@ export async function exportQuery(ctx: Ctx, id: string, text: string, format: "c
     } else if (r.rows.length === 0) {
       await writeChunk(ws, "[]\n");
     } else {
+      const names = uniqueColumnNames(r.columns);
       await writeChunk(ws, "[\n");
       for (let idx = 0; idx < r.rows.length; idx++) {
         const row = r.rows[idx];
-        const obj = Object.fromEntries(r.columns.map((col, i) => [col.name, row[i]]));
+        const obj = Object.fromEntries(names.map((name, i) => [name, row[i]]));
         const entry = JSON.stringify(obj, null, 2).replace(/^/gm, "  ");
         await writeChunk(ws, (idx > 0 ? ",\n" : "") + entry);
       }

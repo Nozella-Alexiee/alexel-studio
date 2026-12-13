@@ -257,23 +257,27 @@ export async function resolveAllConflictsWithAi(view: EditorView): Promise<numbe
     return 0;
   }
   const getPath = view.state.facet(mergeConflictPath);
+  const initialPath = getPath?.();
   const initial = findMergeConflicts(view.state.doc);
   if (!initial.length) return 0;
   let resolved = 0;
   // Proses dari belakang ke depan agar blok berikutnya tidak bergeser secara tak terduga.
   for (let i = initial.length - 1; i >= 0; i--) {
     if (!view.dom.isConnected) break;
+    if (initialPath !== undefined && view.state.facet(mergeConflictPath)?.() !== initialPath) break;
     const currentBlocks = findMergeConflicts(view.state.doc);
     const block = currentBlocks[i] ?? currentBlocks[currentBlocks.length - 1];
     if (!block) break;
     const result = await resolver({
       block,
-      filePath: getPath?.(),
+      filePath: initialPath,
       documentText: view.state.doc.toString(),
       view,
     });
     if (result == null) break;
-    if (typeof result === "string" && view.dom.isConnected) {
+    if (!view.dom.isConnected) break;
+    if (initialPath !== undefined && view.state.facet(mergeConflictPath)?.() !== initialPath) break;
+    if (typeof result === "string") {
       if (applyMergeConflictResolution(view, block, { text: result })) resolved++;
     }
   }
@@ -355,14 +359,19 @@ class ConflictActionWidget extends WidgetType {
       btn.disabled = true;
       btn.textContent = tl("Menyelesaikan…");
       const getPath = view.state.facet(mergeConflictPath);
+      const initialPath = getPath?.();
       void resolver({
         block: this.block,
-        filePath: getPath?.(),
+        filePath: initialPath,
         documentText: view.state.doc.toString(),
         view,
       })
         .then((result) => {
-          if (typeof result === "string" && view.dom.isConnected) {
+          if (
+            typeof result === "string" &&
+            view.dom.isConnected &&
+            (initialPath === undefined || view.state.facet(mergeConflictPath)?.() === initialPath)
+          ) {
             applyMergeConflictResolution(view, this.block, { text: result });
           }
         })

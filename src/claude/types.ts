@@ -48,6 +48,8 @@ export interface QueuedPrompt {
 
 export interface AgentSessionTab {
   key: string;
+  /** Kunci sesi sebelumnya pada tab ini setelah rotasi force-cancel, agar checkpoint & restoreTurn tetap menemukan worktree/tab. */
+  previousKeys?: string[];
   title: string;
   agent: ActiveAgentId;
   byokProfileId?: string | null;

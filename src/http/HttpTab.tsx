@@ -2,7 +2,7 @@
 // atau tab "Respons" bersama untuk request yang dikirim dari berkas .http.
 
 import { ClipboardPaste, Copy, Plus, Save, Send, Square, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { openFile } from "../app/actions";
 import { IconButton, Segmented } from "../components/ui";
 import { api, errMsg, pickSavePath } from "../lib/ipc";
@@ -45,10 +45,13 @@ function KvEditor({ rows, onChange, keyLabel, placeholder }: { rows: [string, st
   );
 }
 
-const splitUrl = (url: string): { base: string; params: [string, string][] } => {
-  const q = url.indexOf("?");
-  if (q < 0) return { base: url, params: [] };
-  const params = url
+const splitUrl = (url: string): { base: string; params: [string, string][]; hash: string } => {
+  const hashIdx = url.indexOf("#");
+  const hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+  const noHash = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+  const q = noHash.indexOf("?");
+  if (q < 0) return { base: noHash, params: [], hash };
+  const params = noHash
     .slice(q + 1)
     .split("&")
     .filter(Boolean)
@@ -63,11 +66,12 @@ const splitUrl = (url: string): { base: string; params: [string, string][] } => 
       };
       return (e < 0 ? [dec(p), ""] : [dec(p.slice(0, e)), dec(p.slice(e + 1))]) as [string, string];
     });
-  return { base: url.slice(0, q), params };
+  return { base: noHash.slice(0, q), params, hash };
 };
 // {{var}} dibiarkan apa adanya supaya tetap bisa disubstitusi.
 const enc = (s: string) => s.split(/(\{\{[^}]*\}\})/).map((x) => (x.startsWith("{{") ? x : encodeURIComponent(x))).join("");
-const joinUrl = (base: string, params: [string, string][]) => (params.length ? `${base}?${params.map(([k, v]) => `${enc(k)}${v !== "" ? `=${enc(v)}` : ""}`).join("&")}` : base);
+const joinUrl = (base: string, params: [string, string][], hash = "") =>
+  `${params.length ? `${base}?${params.map(([k, v]) => `${enc(k)}${v !== "" ? `=${enc(v)}` : ""}`).join("&")}` : base}${hash}`;
 
 function Builder({ id }: { id: string }) {
   const draft = useHttp((s) => s.drafts[id]);
@@ -82,7 +86,7 @@ function Builder({ id }: { id: string }) {
     const name = next.url ? `${next.method} ${next.url.replace(/^https?:\/\//, "").slice(0, 30)}` : tl("Request baru");
     if (tab && tab.name !== name) appSet((s) => ({ tabs: { ...s.tabs, [id]: { ...tab, name } } }));
   };
-  const { base, params } = useMemo(() => splitUrl(r.url), [r.url]);
+  const { base, params, hash } = useMemo(() => splitUrl(r.url), [r.url]);
   const auth = r.headers.find(([k]) => k.toLowerCase() === "authorization")?.[1] ?? "";
   const authKind = /^bearer /i.test(auth) ? "bearer" : /^basic /i.test(auth) ? "basic" : auth ? "custom" : "none";
   const ct = r.headers.find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
@@ -95,16 +99,18 @@ function Builder({ id }: { id: string }) {
     if (!r.url.trim()) return toast(tl("Isi URL dulu."));
     void send(id, { ...r, url: /^(https?:\/\/|\{\{)/i.test(r.url.trim()) ? r.url.trim() : `http://${r.url.trim()}` });
   };
+  const goRef = useRef(go);
+  goRef.current = go;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && document.querySelector(`[data-http-tab="${CSS.escape(id)}"]`)?.contains(document.activeElement)) {
         e.preventDefault();
-        go();
+        goRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [id]);
   const saveHttp = async () => {
     const root = getState().root;
     const name = await promptDialog(tl("Nama request"), { message: tl("Dipakai untuk merujuk respons: {{nama.response.body.$.field}}"), defaultValue: "", placeholder: "login" });
@@ -171,15 +177,30 @@ function Builder({ id }: { id: string }) {
         </IconButton>
       </div>
       <div className="http-section">
-        {section === "params" && <KvEditor rows={params} keyLabel={tl("parameter")} onChange={(p) => update({ url: joinUrl(base, p) })} />}
+        {section === "params" && <KvEditor rows={params} keyLabel={tl("parameter")} onChange={(p) => update({ url: joinUrl(base, p, hash) })} />}
         {section === "headers" && <KvEditor rows={r.headers} keyLabel={tl("Header")} onChange={(h) => update({ headers: h })} />}
         {section === "auth" && (
           <div className="http-auth">
-            <Segmented label="Auth" value={authKind === "custom" ? "none" : authKind} onChange={(k) => setHeader("Authorization", k === "none" ? null : k === "bearer" ? "Bearer {{$secret TOKEN}}" : encodeBasicAuth("user", "password"))} options={[
-              { id: "none", label: tl("Tanpa") },
-              { id: "bearer", label: "Bearer" },
-              { id: "basic", label: "Basic" },
-            ]} />
+            <Segmented
+              label="Auth"
+              value={authKind}
+              onChange={(k) => {
+                if (k === "custom") return;
+                setHeader("Authorization", k === "none" ? null : k === "bearer" ? "Bearer {{$secret TOKEN}}" : encodeBasicAuth("user", "password"));
+              }}
+              options={[
+                { id: "none", label: tl("Tanpa") },
+                { id: "bearer", label: "Bearer" },
+                { id: "basic", label: "Basic" },
+                ...(authKind === "custom" ? [{ id: "custom" as const, label: "Custom" }] : []),
+              ]}
+            />
+            {authKind === "custom" && (
+              <label className="db-field">
+                <span>Authorization (Custom)</span>
+                <input className="input mono" value={auth} onChange={(e) => setHeader("Authorization", e.target.value || null)} />
+              </label>
+            )}
             {authKind === "bearer" && (
               <label className="db-field">
                 <span>Token</span>

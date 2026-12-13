@@ -10,6 +10,7 @@ vi.mock("electron", () => ({ BrowserWindow: class {}, WebContentsView: class {},
 const {
   normalizeUrl,
   answerDialog,
+  setBounds,
   destroyBrowser,
   recordConsoleEntry,
   recordNetworkFailure,
@@ -101,6 +102,55 @@ describe("dialog halaman di tab browser", () => {
     await done;
     expect(signal?.aborted).toBe(true);
     expect(e.returnValue).toBe(false);
+  });
+
+  it("[BE-B4-009] membatasi flood dialog, mendukung opsi suppress checkbox, dan membatalkan dialog saat tab disembunyikan", async () => {
+    // 1. Flood > 4 dialogs in 3s auto-suppresses further dialogs
+    dialogMock.showMessageBox.mockClear();
+    fakeTab(4, 104);
+    for (let i = 0; i < 4; i++) {
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
+      await answerDialog(ev(104), "alert", `msg-${i}`);
+    }
+    expect(dialogMock.showMessageBox).toHaveBeenCalledTimes(4);
+    const floodEv = ev(104);
+    await answerDialog(floodEv, "confirm", "loop");
+    expect(dialogMock.showMessageBox).toHaveBeenCalledTimes(4);
+    expect(floodEv.returnValue).toBe(false);
+
+    // 2. Checkbox suppress on 2nd dialog blocks 3rd dialog
+    dialogMock.showMessageBox.mockClear();
+    fakeTab(5, 105);
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+    await answerDialog(ev(105), "alert", "first");
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: true });
+    await answerDialog(ev(105), "alert", "second");
+    const suppressedEv = ev(105);
+    await answerDialog(suppressedEv, "alert", "third");
+    expect(dialogMock.showMessageBox).toHaveBeenCalledTimes(2);
+    expect(suppressedEv.returnValue).toBeNull();
+
+    // 3. setBounds(..., visible: false) aborts active dialogs
+    const wc = { id: 106, isDestroyed: () => false, close: vi.fn() };
+    _test.views.set(6, {
+      view: { webContents: wc, setBounds: vi.fn(), setVisible: vi.fn() } as never,
+      win: { webContents: { getZoomFactor: () => 1 }, contentView: { removeChildView: vi.fn() } } as never,
+      visible: true,
+      dialogs: new Set(),
+    });
+    let hideSignal: AbortSignal | undefined;
+    dialogMock.showMessageBox.mockImplementationOnce((_w: unknown, o: { signal: AbortSignal; cancelId: number }) => {
+      hideSignal = o.signal;
+      return new Promise((r) => o.signal.addEventListener("abort", () => r({ response: o.cancelId })));
+    });
+    const hideEv = ev(106);
+    const pending = answerDialog(hideEv, "confirm", "Tunggu?");
+    await Promise.resolve();
+    setBounds(6, { x: 0, y: 0, width: 800, height: 600, visible: false });
+    await pending;
+    expect(hideSignal?.aborted).toBe(true);
+    expect(hideEv.returnValue).toBe(false);
+    destroyBrowser(6);
   });
 });
 
@@ -207,5 +257,36 @@ describe("telemetri browser, inspect element & capture (@browser)", () => {
       title: "Dashboard App",
     });
     destroyBrowser(22);
+  });
+
+  it("[BE-B4-012] cancelling inspect emits null (not stale inspected) and enforces winId ownership", async () => {
+    const { events } = setupTab(23, 204, "nozel:browser:t23");
+    const tab = _test.views.get(23)!;
+    tab.ctx = { windowId: 7, emit: (event: string, payload: unknown) => events.push({ event, payload }) } as never;
+
+    // Cross-window capture/inspect/clearTelemetry are blocked
+    expect(await browserCapture(23, 8)).toBeNull();
+    expect(await browserInspectMode(23, true, 8)).toEqual({ ok: false });
+    expect(await browserCapture(23, 7)).not.toBeNull();
+
+    // Inspect an element, then start inspect again and cancel (payload === null)
+    await browserInspectMode(23, true, 7);
+    const tok1 = tab.inspectToken!;
+    expect(handleInspectedMessage(204, tok1, { selector: "#old", tag: "div", text: "old", rect: { x: 0, y: 0, width: 1, height: 1 }, styles: {} })).toBe(true);
+    expect(browserTelemetry(23, 7).inspected?.selector).toBe("#old");
+
+    await browserInspectMode(23, true, 7);
+    const tok2 = tab.inspectToken!;
+    expect(handleInspectedMessage(204, tok2, null)).toBe(true);
+    const lastEvent = events[events.length - 1].payload as { type: string; inspected: unknown };
+    expect(lastEvent.type).toBe("inspected");
+    expect(lastEvent.inspected).toBeNull();
+
+    // Cross-window clearTelemetry does not wipe owner telemetry
+    browserClearTelemetry(23, 8);
+    expect(browserTelemetry(23, 7).inspected?.selector).toBe("#old");
+    browserClearTelemetry(23, 7);
+    expect(browserTelemetry(23, 7).inspected).toBeNull();
+    destroyBrowser(23, 7);
   });
 });

@@ -195,7 +195,7 @@ export function spawnNodeStdioWorker(script: string, args: string[] = [], opts: 
       },
       write(chunk: string | Buffer | Uint8Array) {
         if (stdinDestroyed || exitCode !== null || killed) return false;
-        const data = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+        const data = typeof chunk === "string" ? chunk : new Uint8Array(chunk);
         child.postMessage({ t: "stdin", data });
         return true;
       },

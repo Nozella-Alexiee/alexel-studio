@@ -54,6 +54,8 @@ interface Entry {
   ctx?: Ctx;
   /** Dialog alert/confirm yang sedang terbuka untuk tab ini; ditutup (= dibatalkan) saat tab ditutup. */
   dialogs: Set<AbortController>;
+  dialogsSuppressed?: boolean;
+  dialogTimestamps?: number[];
   console?: BrowserConsoleEntry[];
   network?: BrowserNetworkEntry[];
   inspected?: BrowserInspectedElement | null;
@@ -67,6 +69,14 @@ const views = new Map<number, Entry>();
 interface DialogEvent {
   sender: { id: number; getURL(): string };
   returnValue: unknown;
+}
+
+const DIALOG_FLOOD_WINDOW_MS = 3_000;
+const DIALOG_FLOOD_MAX = 4;
+
+function abortDialogs(e: Entry) {
+  for (const ac of e.dialogs) ac.abort();
+  e.dialogs.clear();
 }
 
 // alert/confirm/prompt dari halaman (lihat browserPreload.ts) → dialog native yang memblokir halaman
@@ -96,16 +106,33 @@ export async function answerDialog(e: DialogEvent, kind: string, message: string
     return reply(kind === "confirm" ? true : null);
   }
   if (!owner.visible || owner.dialogs.size >= 3) return reply(null);
+  if (owner.dialogsSuppressed) return reply(kind === "confirm" ? false : null);
+  const now = Date.now();
+  owner.dialogTimestamps = (owner.dialogTimestamps ?? []).filter((t) => now - t < DIALOG_FLOOD_WINDOW_MS);
+  if (owner.dialogTimestamps.length >= DIALOG_FLOOD_MAX) {
+    owner.dialogsSuppressed = true;
+    return reply(kind === "confirm" ? false : null);
+  }
+  owner.dialogTimestamps.push(now);
+  const showSuppressOpt = owner.dialogTimestamps.length >= 2;
   const text = String(message ?? "").slice(0, 4000);
   const ac = new AbortController();
   owner.dialogs.add(ac);
-  const opts = { title: host || "Browser", message: host ? `${host}` : "Browser", detail: text, signal: ac.signal };
+  const opts = {
+    title: host || "Browser",
+    message: host ? `${host}` : "Browser",
+    detail: text,
+    signal: ac.signal,
+    ...(showSuppressOpt ? { checkboxLabel: "Cegah halaman ini menampilkan dialog tambahan", checkboxChecked: false } : {}),
+  };
   try {
     if (kind === "confirm") {
       const r = await dialog.showMessageBox(owner.win, { ...opts, type: "question", buttons: ["OK", "Batal"], defaultId: 0, cancelId: 1 });
+      if (r?.checkboxChecked) owner.dialogsSuppressed = true;
       reply(!ac.signal.aborted && r.response === 0);
     } else {
-      await dialog.showMessageBox(owner.win, { ...opts, type: "info", buttons: ["OK"], ...(kind === "alert" ? {} : { detail: `${text}\n\n(prompt() tidak didukung di tab browser; dianggap dibatalkan.)` }) });
+      const r = await dialog.showMessageBox(owner.win, { ...opts, type: "info", buttons: ["OK"], ...(kind === "alert" ? {} : { detail: `${text}\n\n(prompt() tidak didukung di tab browser; dianggap dibatalkan.)` }) });
+      if (r?.checkboxChecked) owner.dialogsSuppressed = true;
       reply(null);
     }
   } catch {
@@ -150,7 +177,7 @@ export function handleInspectedMessage(senderId: number, token: string, payload:
       id,
       tag: owner.tag,
       type: "inspected",
-      inspected: inspected ?? owner.inspected ?? null,
+      inspected,
       enabled: false,
     });
     return true;
@@ -233,6 +260,14 @@ function browserSession(): Session {
   // Kamera, mikrofon, lokasi, notifikasi, dsb. ditolak: halaman uji tidak butuh akses perangkat.
   s.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "clipboard-sanitized-write" || permission === "fullscreen"));
   s.setPermissionCheckHandler((_wc, permission) => permission === "clipboard-sanitized-write" || permission === "fullscreen");
+  s.on?.("will-download", (event, item) => {
+    event.preventDefault();
+    try {
+      item.cancel();
+    } catch {
+      /* already cancelled */
+    }
+  });
   s.webRequest?.onCompleted({ urls: ["http://*/*", "https://*/*"] }, (details) => {
     if (details.statusCode < 400) return;
     const hit = findByWebContentsId(details.webContentsId);
@@ -289,6 +324,9 @@ export function createBrowser(ctx: Ctx, win: BrowserWindow, url: string, tag: st
   wc.on("did-navigate", () => {
     const e = views.get(id);
     if (e) {
+      abortDialogs(e);
+      e.dialogsSuppressed = false;
+      e.dialogTimestamps = [];
       e.inspectMode = false;
       e.inspectToken = null;
     }
@@ -318,6 +356,9 @@ export function createBrowser(ctx: Ctx, win: BrowserWindow, url: string, tag: st
   wc.on("will-navigate", (e, u) => {
     if (!allowed(u)) e.preventDefault();
   });
+  wc.on("will-frame-navigate", (e) => {
+    if (!allowed(e.url)) e.preventDefault();
+  });
   wc.on("will-redirect", (e, u) => {
     if (!allowed(u)) e.preventDefault();
   });
@@ -325,7 +366,11 @@ export function createBrowser(ctx: Ctx, win: BrowserWindow, url: string, tag: st
     if (allowed(u)) ctx.emit("browser-event", { id, tag, type: "open", url: u });
     return { action: "deny" };
   });
-  wc.on("render-process-gone", (_e, d) => state("error", { error: `Proses halaman berhenti (${d.reason}).` }));
+  wc.on("render-process-gone", (_e, d) => {
+    const e = views.get(id);
+    if (e) abortDialogs(e);
+    state("error", { error: `Proses halaman berhenti (${d.reason}).` });
+  });
   void wc.loadURL(normalizeUrl(url)).catch(() => {});
   return id;
 }
@@ -339,23 +384,27 @@ function entry(id: number, winId?: number): Entry {
   return e;
 }
 
-function resolveEntry(id?: string | number | null): { id: number; entry: Entry } | null {
+function ownsEntry(e: Entry, winId?: number): boolean {
+  return !(winId && winId > 0 && e.ctx?.windowId && e.ctx.windowId !== winId);
+}
+
+function resolveEntry(id?: string | number | null, winId?: number): { id: number; entry: Entry } | null {
   const raw = id == null ? "" : String(id).trim();
   if (raw && raw !== "active") {
     if (/^\d+$/.test(raw)) {
       const n = Number(raw);
       const e = views.get(n);
-      if (e && !e.view.webContents.isDestroyed()) return { id: n, entry: e };
+      if (e && !e.view.webContents.isDestroyed() && ownsEntry(e, winId)) return { id: n, entry: e };
     }
     for (const [k, e] of views.entries()) {
-      if (!e.view.webContents.isDestroyed() && e.tag === raw) return { id: k, entry: e };
+      if (!e.view.webContents.isDestroyed() && e.tag === raw && ownsEntry(e, winId)) return { id: k, entry: e };
     }
     return null;
   }
   let bestVisible: { id: number; entry: Entry } | null = null;
   let bestAny: { id: number; entry: Entry } | null = null;
   for (const [k, e] of views.entries()) {
-    if (e.view.webContents.isDestroyed()) continue;
+    if (e.view.webContents.isDestroyed() || !ownsEntry(e, winId)) continue;
     if (e.visible && (!bestVisible || (e.lastActiveAt ?? 0) >= (bestVisible.entry.lastActiveAt ?? 0))) {
       bestVisible = { id: k, entry: e };
     }
@@ -379,6 +428,7 @@ export function setBounds(id: number, b: { x: number; y: number; width: number; 
   if (vis !== e.visible) {
     e.visible = vis;
     e.view.setVisible(vis);
+    if (!vis) abortDialogs(e);
   }
 }
 
@@ -436,22 +486,19 @@ function telemetryOf(e: Entry): BrowserTelemetry {
 }
 
 export function browserTelemetry(id?: string | number, winId?: number): BrowserTelemetry {
-  const hit = resolveEntry(id);
+  const hit = resolveEntry(id, winId);
   if (!hit) return { url: "", title: "", console: [], network: [], inspected: null };
-  if (winId && winId > 0 && hit.entry.ctx?.windowId && hit.entry.ctx.windowId !== winId) {
-    return { url: "", title: "", console: [], network: [], inspected: null };
-  }
   return telemetryOf(hit.entry);
 }
 
-export function getActiveBrowserTelemetry(): BrowserTelemetry | null {
-  const hit = resolveEntry("active");
+export function getActiveBrowserTelemetry(winId?: number): BrowserTelemetry | null {
+  const hit = resolveEntry("active", winId);
   if (!hit) return null;
   return telemetryOf(hit.entry);
 }
 
-export async function browserCapture(id?: string | number): Promise<{ dataUrl: string; width: number; height: number } | null> {
-  const hit = resolveEntry(id);
+export async function browserCapture(id?: string | number, winId?: number): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  const hit = resolveEntry(id, winId);
   if (!hit) return null;
   try {
     const img = await hit.entry.view.webContents.capturePage();
@@ -463,10 +510,10 @@ export async function browserCapture(id?: string | number): Promise<{ dataUrl: s
   }
 }
 
-export async function captureActiveBrowser(): Promise<{ dataUrl: string; width: number; height: number; url: string; title: string } | null> {
-  const hit = resolveEntry("active");
+export async function captureActiveBrowser(winId?: number): Promise<{ dataUrl: string; width: number; height: number; url: string; title: string } | null> {
+  const hit = resolveEntry("active", winId);
   if (!hit) return null;
-  const cap = await browserCapture(hit.id);
+  const cap = await browserCapture(hit.id, winId);
   if (!cap) return null;
   const wc = hit.entry.view.webContents;
   return {
@@ -586,8 +633,8 @@ function buildInspectScript(token: string): string {
   })()`;
 }
 
-export async function browserInspectMode(id: string | number, enabled: boolean): Promise<{ ok: boolean }> {
-  const hit = resolveEntry(id);
+export async function browserInspectMode(id: string | number, enabled: boolean, winId?: number): Promise<{ ok: boolean }> {
+  const hit = resolveEntry(id, winId);
   if (!hit) return { ok: false };
   const e = hit.entry;
   const wc = e.view.webContents;
@@ -616,8 +663,8 @@ export async function browserInspectMode(id: string | number, enabled: boolean):
   }
 }
 
-export function browserClearTelemetry(id?: string | number): void {
-  const hit = resolveEntry(id);
+export function browserClearTelemetry(id?: string | number, winId?: number): void {
+  const hit = resolveEntry(id, winId);
   if (!hit) return;
   hit.entry.console = [];
   hit.entry.network = [];
@@ -635,8 +682,7 @@ export function destroyBrowser(id: number, winId?: number) {
   if (!e) return;
   if (winId && winId > 0 && e.ctx?.windowId && e.ctx.windowId !== winId) return;
   views.delete(id);
-  for (const ac of e.dialogs) ac.abort();
-  e.dialogs.clear();
+  abortDialogs(e);
   try {
     e.win.contentView.removeChildView(e.view);
   } catch {

@@ -155,8 +155,32 @@ export default function DockerPanel() {
   }, [refresh]);
   useEffect(() => {
     if (!info?.installed || !info?.running) return;
-    const t = setInterval(() => document.visibilityState === "visible" && void api.dockerContainers().then(setContainers).catch(() => {}), 5000);
-    return () => clearInterval(t);
+    let alive = true;
+    let inFlight = false;
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible" || inFlight) return;
+      inFlight = true;
+      void api
+        .dockerInfo()
+        .then(async (nextInfo) => {
+          if (!alive) return;
+          setInfo(nextInfo);
+          if (nextInfo.running) {
+            const list = await api.dockerContainers();
+            if (alive) setContainers(list);
+          } else {
+            setContainers([]);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
   }, [info?.installed, info?.running]);
   useEffect(() => {
     if (!root) return setComposeFiles([]);
@@ -285,8 +309,8 @@ export default function DockerPanel() {
           );
         })}
         <Group title={tl("Image")} count={images.length} defaultOpen={false}>
-          {images.map((im) => (
-            <div key={im.id + im.tag} className="tree-row dk-row" title={`${im.id} · ${im.created}`}>
+          {images.map((im, idx) => (
+            <div key={`${im.id}-${im.repo}-${im.tag}-${idx}`} className="tree-row dk-row" title={`${im.id} · ${im.created}`}>
               <span className="dk-main">
                 <span className="dk-name">
                   {im.repo}

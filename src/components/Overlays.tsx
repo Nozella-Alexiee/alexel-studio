@@ -7,9 +7,22 @@ import { tl } from "../i18n";
 
 // ---------------- Dialog (confirm / prompt / pilihan) ----------------
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"]):not(:disabled)';
+
+const trapStack: HTMLElement[] = [];
+
+function getFocusables(el: HTMLElement): HTMLElement[] {
+  return Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (node) => !node.closest("[hidden]") && getComputedStyle(node).visibility !== "hidden"
+  );
+}
+
 /**
  * Kunci Tab di dalam dialog dan kembalikan fokus saat ditutup. Dipasang SEKALI per dialog terbuka
  * (bukan tiap render), supaya fokus tidak dilempar balik ke editor saat pengguna mengetik.
+ * Listener dipasang di document dengan stack modal teratas agar Escape & Tab langsung bekerja
+ * segera setelah modal dibuka meski fokus belum berada di dalam kotak modal.
  */
 export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape: () => void, active: unknown) {
   const esc = useRef(onEscape);
@@ -18,28 +31,53 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape:
     const el = ref.current;
     if (!active || !el) return;
     const prev = document.activeElement as HTMLElement | null;
+    trapStack.push(el);
+
+    const raf = requestAnimationFrame(() => {
+      if (!el.isConnected) return;
+      if (!el.contains(document.activeElement)) {
+        const focusables = getFocusables(el);
+        if (focusables.length) focusables[0].focus();
+        else {
+          if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+          el.focus();
+        }
+      }
+    });
+
     const onKey = (e: KeyboardEvent) => {
+      if (trapStack[trapStack.length - 1] !== el) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         esc.current();
       } else if (e.key === "Tab") {
-        const f = el.querySelectorAll<HTMLElement>('button, input, textarea, [tabindex]:not([tabindex="-1"])');
-        if (!f.length) return;
+        const f = getFocusables(el);
+        if (!f.length) {
+          e.preventDefault();
+          return;
+        }
         const first = f[0];
         const last = f[f.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const cur = document.activeElement as HTMLElement | null;
+        if (!cur || !el.contains(cur)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && cur === first) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && cur === last) {
           e.preventDefault();
           first.focus();
         }
       }
     };
-    el.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey);
     return () => {
-      el.removeEventListener("keydown", onKey);
+      cancelAnimationFrame(raf);
+      document.removeEventListener("keydown", onKey);
+      const idx = trapStack.lastIndexOf(el);
+      if (idx >= 0) trapStack.splice(idx, 1);
       prev?.focus?.();
     };
   }, [ref, active]);

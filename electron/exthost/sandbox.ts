@@ -1,13 +1,37 @@
 // True Node-level Capability Sandboxing for Extension Host (v3.0.0 Phase 5).
 // Wraps Node built-in modules (`fs`, `fs/promises`, `child_process`, `net`, `tls`, `http`, `https`,
-// `http2`, `dgram`, `dns`, `os`) per extension ID inside `Module._load` so extensions cannot bypass
-// `vscode.*` capability gates (`filesystem`, `network`, `terminal`, `env`).
+// `http2`, `dgram`, `dns`, `os`, `module`, `async_hooks`) per extension ID and blocks escape modules
+// (`worker_threads`, `vm`, `inspector`, `v8`, `cluster`, `repl`, `diagnostics_channel`, `trace_events`, `wasi`)
+// so extensions cannot bypass `vscode.*` capability gates (`filesystem`, `network`, `terminal`, `env`).
 
+import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { requireCapability, type HostCtx, type LoadedExt } from "./context";
 
 type Capability = "filesystem" | "network" | "terminal" | "env";
 
+const IS_WIN = process.platform === "win32";
+
+/** Built-in modules completely blocked for extension code (escape / cross-realm / native inspection). */
+const BLOCKED_MODULES = new Set([
+  "worker_threads",
+  "vm",
+  "inspector",
+  "inspector/promises",
+  "v8",
+  "cluster",
+  "repl",
+  "diagnostics_channel",
+  "trace_events",
+  "wasi",
+  "sqlite",
+]);
+
+/** Non-I/O constructors / pure helpers on `fs` that do not touch the filesystem by themselves. */
+const FS_SAFE_NON_IO = new Set(["Dir", "Dirent", "Stats", "_toUnixTimestamp"]);
+
+/** Read-only path-based `fs` / `fs/promises` methods: allowed within extension's own dir, gated elsewhere. */
 const FS_READ_ONLY_PROPS = new Set([
   "readFile",
   "readFileSync",
@@ -17,23 +41,39 @@ const FS_READ_ONLY_PROPS = new Set([
   "lstatSync",
   "readdir",
   "readdirSync",
+  "exists",
   "existsSync",
   "access",
   "accessSync",
   "realpath",
   "realpathSync",
-  "open",
-  "openSync",
+  "readlink",
+  "readlinkSync",
+  "opendir",
+  "opendirSync",
+  "openAsBlob",
+  "statfs",
+  "statfsSync",
   "createReadStream",
+  "ReadStream",
+  "FileReadStream",
 ]);
 
-const FS_MUTATING_PROPS = new Set([
+/** Open methods: read-only only if flags don't request write/create/truncate/append AND target is in own dir. */
+const FS_OPEN_PROPS = new Set(["open", "openSync"]);
+
+/** Mutating, FD-based, glob, or watcher `fs` methods: always require `'filesystem'` capability. */
+const FS_MUTATING_OR_GATED_PROPS = new Set([
   "writeFile",
   "writeFileSync",
   "appendFile",
   "appendFileSync",
   "mkdir",
   "mkdirSync",
+  "mkdtemp",
+  "mkdtempSync",
+  "mkdtempDisposable",
+  "mkdtempDisposableSync",
   "rm",
   "rmSync",
   "rmdir",
@@ -48,8 +88,30 @@ const FS_MUTATING_PROPS = new Set([
   "cpSync",
   "chmod",
   "chmodSync",
+  "lchmod",
+  "lchmodSync",
+  "fchmod",
+  "fchmodSync",
   "chown",
   "chownSync",
+  "lchown",
+  "lchownSync",
+  "fchown",
+  "fchownSync",
+  "fdatasync",
+  "fdatasyncSync",
+  "fstat",
+  "fstatSync",
+  "fsync",
+  "fsyncSync",
+  "ftruncate",
+  "ftruncateSync",
+  "futimes",
+  "futimesSync",
+  "utimes",
+  "utimesSync",
+  "lutimes",
+  "lutimesSync",
   "symlink",
   "symlinkSync",
   "link",
@@ -57,8 +119,24 @@ const FS_MUTATING_PROPS = new Set([
   "truncate",
   "truncateSync",
   "createWriteStream",
+  "WriteStream",
+  "FileWriteStream",
+  "Utf8Stream",
   "watch",
   "watchFile",
+  "unwatchFile",
+  "glob",
+  "globSync",
+  "read",
+  "readSync",
+  "readv",
+  "readvSync",
+  "write",
+  "writeSync",
+  "writev",
+  "writevSync",
+  "close",
+  "closeSync",
 ]);
 
 const CHILD_PROCESS_PROPS = new Set([
@@ -75,22 +153,106 @@ const NETWORK_MODULES = new Set(["net", "tls", "http", "https", "http2", "dgram"
 
 const OS_SENSITIVE_PROPS = new Set(["userInfo", "networkInterfaces"]);
 
-function normalizeBuiltin(request: string): string {
-  return request.startsWith("node:") ? request.slice(5) : request;
+const ASYNC_HOOKS_BLOCKED_PROPS = new Set(["createHook", "executionAsyncResource"]);
+
+const MODULE_BLOCKED_PROPS = new Set([
+  "_load",
+  "register",
+  "registerHooks",
+  "syncBuiltinESMExports",
+  "runMain",
+  "_initPaths",
+  "_nodeModulePaths",
+  "_resolveFilename",
+  "_resolveLookupPaths",
+  "_findPath",
+  "_preloadModules",
+  "enableCompileCache",
+  "flushCompileCache",
+]);
+
+const MODULE_HIDDEN_INTERNALS = new Set(["_cache", "_pathCache", "_extensions", "globalPaths"]);
+
+export function normalizeBuiltin(request: string): string {
+  const clean = request.split(/[?#]/)[0];
+  return clean.startsWith("node:") ? clean.slice(5) : clean;
 }
 
-function isWithinOwnExtensionDirs(hc: HostCtx, ext: LoadedExt, rawTarget: unknown): boolean {
-  if (typeof rawTarget !== "string" && !(rawTarget instanceof URL)) return false;
-  let target: string;
+export function isBlockedBuiltin(request: string): boolean {
+  return BLOCKED_MODULES.has(normalizeBuiltin(request));
+}
+
+export function isGatedBuiltin(request: string): boolean {
+  const norm = normalizeBuiltin(request);
+  return norm === "fs" || norm === "fs/promises" || norm === "child_process" || NETWORK_MODULES.has(norm) || norm === "os" || norm === "module" || norm === "async_hooks";
+}
+
+function normCase(p: string): string {
+  return IS_WIN ? p.toLowerCase() : p;
+}
+
+function resolveRealWithAncestor(p: string): string | null {
+  const abs = path.resolve(p);
   try {
-    target = rawTarget instanceof URL ? rawTarget.pathname : rawTarget;
+    return fs.realpathSync(abs);
   } catch {
+    let cur = abs;
+    const tail: string[] = [];
+    for (let i = 0; i < 64; i++) {
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      tail.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(fs.realpathSync(cur), ...tail);
+      } catch {
+        /* continue walking up */
+      }
+    }
+    return abs;
+  }
+}
+
+export function isPathInsideDir(dir: string, targetPath: string): boolean {
+  if (!dir) return false;
+  const realDir = resolveRealWithAncestor(dir);
+  const realTarget = resolveRealWithAncestor(targetPath);
+  if (!realDir || !realTarget) return false;
+  const a = normCase(realTarget);
+  const b = normCase(realDir);
+  return a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
+}
+
+export function isWithinOwnExtensionDirs(hc: HostCtx, ext: LoadedExt, rawTarget: unknown): boolean {
+  let target: string;
+  if (typeof rawTarget === "string") {
+    target = rawTarget;
+  } else if (rawTarget instanceof URL) {
+    if (rawTarget.protocol !== "file:") return false;
+    try {
+      target = fileURLToPath(rawTarget);
+    } catch {
+      return false;
+    }
+  } else {
     return false;
   }
-  const abs = path.resolve(target);
-  const allowedRoots = [path.resolve(ext.dir)];
-  if (hc.userData) allowedRoots.push(path.resolve(hc.userData, "exthost", ext.id));
-  return allowedRoots.some((root) => abs === root || abs.startsWith(root + path.sep));
+  const allowedRoots: string[] = [];
+  if (ext.dir) allowedRoots.push(ext.dir);
+  if (hc.userData && ext.id && ext.id !== "<unattributed>") {
+    allowedRoots.push(path.join(hc.userData, "exthost", ext.id));
+  }
+  return allowedRoots.some((root) => isPathInsideDir(root, target));
+}
+
+function isReadOnlyOpenFlag(flags: unknown): boolean {
+  if (flags === undefined || flags === null) return true;
+  if (typeof flags === "string") return flags === "r" || flags === "rs" || flags === "sr";
+  if (typeof flags === "number") {
+    const writeBits = (fs.constants.O_WRONLY ?? 1) | (fs.constants.O_RDWR ?? 2) | (fs.constants.O_CREAT ?? 0) | (fs.constants.O_TRUNC ?? 0) | (fs.constants.O_APPEND ?? 0);
+    return (flags & writeBits) === 0;
+  }
+  return false;
 }
 
 function enforce(hc: HostCtx, ext: LoadedExt, cap: Capability, modName: string, prop: string): void {
@@ -101,34 +263,139 @@ function enforce(hc: HostCtx, ext: LoadedExt, cap: Capability, modName: string, 
   }
 }
 
+const PROMISIFY_CUSTOM = Symbol.for("nodejs.util.promisify.custom");
+
+function wrapCallable<F extends (...args: unknown[]) => unknown>(
+  fn: F,
+  guard: (args: unknown[]) => void,
+  asyncReject = false,
+  wrapPromisify = true
+): F {
+  const rawCustom = wrapPromisify ? (fn as unknown as Record<symbol, unknown>)[PROMISIFY_CUSTOM] : undefined;
+  const hasCustom = typeof rawCustom === "function";
+  const wrappedCustom = hasCustom
+    ? wrapCallable(rawCustom as (...a: unknown[]) => unknown, guard, true, false)
+    : null;
+  // Fresh target avoids JS Proxy invariant errors when `util.promisify.custom` is non-configurable on `fn`.
+  const proxyTarget = hasCustom
+    ? (Object.defineProperty(
+        function (this: unknown, ...args: unknown[]) {
+          return Reflect.apply(fn, this, args);
+        },
+        "name",
+        { value: fn.name, configurable: true }
+      ) as unknown as F)
+    : fn;
+
+  return new Proxy(proxyTarget, {
+    get(target, prop, receiver) {
+      if (prop === PROMISIFY_CUSTOM && wrappedCustom) return wrappedCustom;
+      if (hasCustom) {
+        const v = Reflect.get(fn, prop, fn);
+        return typeof v === "function" ? v.bind(fn) : v;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      return Reflect.has(hasCustom ? fn : target, prop);
+    },
+    apply(_target, thisArg, argArray) {
+      if (asyncReject) {
+        try {
+          guard(argArray);
+        } catch (e) {
+          return Promise.reject(e);
+        }
+        return Reflect.apply(fn, thisArg, argArray);
+      }
+      guard(argArray);
+      return Reflect.apply(fn, thisArg, argArray);
+    },
+    construct(_target, argArray, newTarget) {
+      guard(argArray);
+      return Reflect.construct(fn as unknown as new (...a: unknown[]) => object, argArray, newTarget === proxyTarget ? fn : newTarget);
+    },
+  });
+}
+
 function wrapFsModule<T extends object>(hc: HostCtx, ext: LoadedExt, modName: string, rawMod: T): T {
+  const isAsyncMod = modName === "fs/promises";
+  const fnCache = new Map<string, unknown>();
+  let wrappedPromises: unknown = null;
   return new Proxy(rawMod, {
     get(target, prop, receiver) {
       if (prop === "promises" && "promises" in target) {
-        const inner = Reflect.get(target, prop, receiver);
-        if (inner && typeof inner === "object") {
-          return wrapFsModule(hc, ext, "fs/promises", inner as object);
+        if (!wrappedPromises) {
+          const inner = Reflect.get(target, prop, receiver);
+          if (inner && typeof inner === "object") {
+            wrappedPromises = wrapFsModule(hc, ext, "fs/promises", inner as object);
+          }
         }
+        return wrappedPromises ?? Reflect.get(target, prop, receiver);
       }
       const val = Reflect.get(target, prop, receiver);
       if (typeof prop !== "string" || typeof val !== "function") return val;
+      if (FS_SAFE_NON_IO.has(prop)) return val;
 
-      if (FS_MUTATING_PROPS.has(prop)) {
-        return (...args: unknown[]) => {
-          enforce(hc, ext, "filesystem", modName, prop);
-          return (val as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      }
-      if (FS_READ_ONLY_PROPS.has(prop)) {
-        return (...args: unknown[]) => {
-          // Allow reading extension's own bundled files/storage; gate all external host/workspace reads.
-          if (!isWithinOwnExtensionDirs(hc, ext, args[0])) {
+      const cached = fnCache.get(prop);
+      if (cached) return cached;
+
+      const asyncProp = isAsyncMod || prop === "openAsBlob";
+      let wrapped: unknown;
+      if (FS_OPEN_PROPS.has(prop)) {
+        wrapped = wrapCallable(
+          val as (...a: unknown[]) => unknown,
+          (args) => {
+            if (!isReadOnlyOpenFlag(args[1]) || !isWithinOwnExtensionDirs(hc, ext, args[0])) {
+              enforce(hc, ext, "filesystem", modName, prop);
+            }
+          },
+          asyncProp
+        );
+      } else if (FS_READ_ONLY_PROPS.has(prop)) {
+        const base = wrapCallable(
+          val as (...a: unknown[]) => unknown,
+          (args) => {
+            if (!isWithinOwnExtensionDirs(hc, ext, args[0])) {
+              enforce(hc, ext, "filesystem", modName, prop);
+            }
+          },
+          asyncProp
+        );
+        if ((prop === "realpathSync" || prop === "realpath") && typeof (val as unknown as { native?: unknown }).native === "function") {
+          const nativeFn = wrapCallable(
+            (val as unknown as { native: (...a: unknown[]) => unknown }).native,
+            (args) => {
+              if (!isWithinOwnExtensionDirs(hc, ext, args[0])) {
+                enforce(hc, ext, "filesystem", modName, `${prop}.native`);
+              }
+            },
+            asyncProp
+          );
+          wrapped = new Proxy(base, {
+            get(t, p, r) {
+              if (p === "native") return nativeFn;
+              return Reflect.get(t, p, r);
+            },
+          });
+        } else {
+          wrapped = base;
+        }
+      } else if (FS_MUTATING_OR_GATED_PROPS.has(prop) || typeof val === "function") {
+        // Default-gate any unknown future `fs` function with `'filesystem'`
+        wrapped = wrapCallable(
+          val as (...a: unknown[]) => unknown,
+          () => {
             enforce(hc, ext, "filesystem", modName, prop);
-          }
-          return (val as (...a: unknown[]) => unknown).apply(target, args);
-        };
+          },
+          asyncProp
+        );
+      } else {
+        wrapped = val;
       }
-      return val;
+
+      fnCache.set(prop, wrapped);
+      return wrapped;
     },
   });
 }
@@ -141,15 +408,78 @@ function wrapAllFunctions<T extends object>(
   rawMod: T,
   filter?: Set<string>
 ): T {
+  const fnCache = new Map<string, unknown>();
   return new Proxy(rawMod, {
     get(target, prop, receiver) {
       const val = Reflect.get(target, prop, receiver);
       if (typeof prop !== "string" || typeof val !== "function") return val;
       if (filter && !filter.has(prop)) return val;
-      return (...args: unknown[]) => {
+      const cached = fnCache.get(prop);
+      if (cached) return cached;
+      const wrapped = wrapCallable(val as (...a: unknown[]) => unknown, () => {
         enforce(hc, ext, cap, modName, prop);
-        return (val as (...a: unknown[]) => unknown).apply(target, args);
-      };
+      });
+      fnCache.set(prop, wrapped);
+      return wrapped;
+    },
+  });
+}
+
+function wrapBlockedProps<T extends object>(
+  ext: LoadedExt,
+  modName: string,
+  rawMod: T,
+  blockedFns: Set<string>,
+  hiddenProps?: Set<string>
+): T {
+  const fnCache = new Map<string, unknown>();
+  return new Proxy(rawMod, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && hiddenProps?.has(prop)) return undefined;
+      const val = Reflect.get(target, prop, receiver);
+      if (typeof prop !== "string") return val;
+      if (blockedFns.has(prop) && typeof val === "function") {
+        let wrapped = fnCache.get(prop);
+        if (!wrapped) {
+          wrapped = () => {
+            throw new Error(`Permission denied: extension '${ext.id}' cannot call '${modName}.${prop}'.`);
+          };
+          fnCache.set(prop, wrapped);
+        }
+        return wrapped;
+      }
+      return val;
+    },
+  });
+}
+
+function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod: T): T {
+  const base = wrapBlockedProps(ext, "node:module", rawMod, MODULE_BLOCKED_PROPS, MODULE_HIDDEN_INTERNALS);
+  const origCreateRequire = Reflect.get(rawMod, "createRequire") as ((filename: string | URL) => NodeRequire) | undefined;
+  let wrappedCreateRequire: ((filename: string | URL) => NodeRequire) | undefined;
+  if (typeof origCreateRequire === "function") {
+    wrappedCreateRequire = (filename: string | URL) => {
+      if (!ext.dir || !isWithinOwnExtensionDirs(hc, ext, filename)) {
+        throw new Error(`Permission denied: extension '${ext.id}' cannot call 'module.createRequire' outside its extension directory.`);
+      }
+      const rawReq = origCreateRequire.call(rawMod, filename);
+      const wrappedReq = ((id: string) => {
+        if (isBlockedBuiltin(id)) {
+          throw new Error(`Permission denied: extension '${ext.id}' cannot load restricted module '${id}'.`);
+        }
+        const loaded = rawReq(id);
+        return wrapNodeModuleForExtension(hc, ext, id, loaded);
+      }) as NodeRequire;
+      Object.assign(wrappedReq, rawReq);
+      wrappedReq.resolve = rawReq.resolve;
+      return wrappedReq;
+    };
+  }
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === "createRequire" && wrappedCreateRequire) return wrappedCreateRequire;
+      if (prop === "Module") return receiver;
+      return Reflect.get(target, prop, receiver);
     },
   });
 }
@@ -162,8 +492,11 @@ const sandboxCache = new WeakMap<LoadedExt, Map<string, unknown>>();
  * returns `rawMod` untouched.
  */
 export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null, request: string, rawMod: T): T {
-  if (!ext || !rawMod || typeof rawMod !== "object") return rawMod;
+  if (!ext || !rawMod || (typeof rawMod !== "object" && typeof rawMod !== "function")) return rawMod;
   const norm = normalizeBuiltin(request);
+  if (BLOCKED_MODULES.has(norm)) {
+    throw new Error(`Permission denied: extension '${ext.id}' cannot load restricted module '${request}'.`);
+  }
 
   let perExt = sandboxCache.get(ext);
   if (!perExt) {
@@ -181,6 +514,10 @@ export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null
     wrapped = wrapAllFunctions(hc, ext, "network", norm, rawMod as object);
   } else if (norm === "os") {
     wrapped = wrapAllFunctions(hc, ext, "env", "os", rawMod as object, OS_SENSITIVE_PROPS);
+  } else if (norm === "module") {
+    wrapped = wrapModuleBuiltin(hc, ext, rawMod as object);
+  } else if (norm === "async_hooks") {
+    wrapped = wrapBlockedProps(ext, "node:async_hooks", rawMod as object, ASYNC_HOOKS_BLOCKED_PROPS);
   } else {
     return rawMod;
   }

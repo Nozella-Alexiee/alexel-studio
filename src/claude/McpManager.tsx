@@ -1,7 +1,7 @@
-import { ArrowLeft, Check, Copy, FlaskConical, Globe, Loader2, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, TerminalSquare, Trash2, Wrench } from "lucide-react";
+import { ArrowLeft, BookOpen, Check, Copy, FileText, FlaskConical, Globe, Loader2, MessageSquareText, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, TerminalSquare, Trash2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconButton } from "../components/ui";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
 import { MCP_GALLERY } from "../agents/mcpGallery";
 import { confirmDialog, promptDialog, toast, useStore } from "../state/store";
@@ -119,6 +119,23 @@ interface Draft {
   url: string;
   headers: string;
   enabled: boolean;
+  preservedSecretEnv?: Record<string, string>;
+  preservedSecretHeaders?: Record<string, string>;
+}
+
+function splitSecretRefs(map: Record<string, string> | undefined): { plain: Record<string, string>; secrets: Record<string, string> } {
+  const plain: Record<string, string> = {};
+  const secrets: Record<string, string> = {};
+  for (const [k, v] of Object.entries(map ?? {})) {
+    if (typeof v === "string" && v.startsWith("secret:")) secrets[k] = v;
+    else plain[k] = v;
+  }
+  return { plain, secrets };
+}
+
+function mergeSecretRefs(parsed: Record<string, string> | undefined, preserved: Record<string, string> | undefined): Record<string, string> | undefined {
+  const out: Record<string, string> = { ...(preserved ?? {}), ...(parsed ?? {}) };
+  return Object.keys(out).length ? out : undefined;
 }
 
 const emptyDraft = (scope: McpScope = "global"): Draft => ({
@@ -162,11 +179,23 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
   const [pgRes, setPgRes] = useState<{ text: string; isError: boolean; ms: number } | null>(null);
   const [pgCopied, setPgCopied] = useState(false);
 
+  // Full MCP v3.0.0: Built-in IDE server status, Resources, and Prompts
+  const [builtinStatus, setBuiltinStatus] = useState<{ running: boolean; url: string | null; tools: number; resources: number; prompts: number } | null>(null);
+  const [resources, setResources] = useState<{ serverId: string; serverName: string; resource: { uri: string; name: string; description?: string; mimeType?: string } }[]>([]);
+  const [resourcePreview, setResourcePreview] = useState<{ uri: string; text: string } | null>(null);
+  const [prompts, setPrompts] = useState<{ serverId: string; serverName: string; prompt: { name: string; description?: string; arguments?: { name: string; description?: string; required?: boolean }[] } }[]>([]);
+  const [promptPreview, setPromptPreview] = useState<{ name: string; text: string } | null>(null);
+  const [loadingCaps, setLoadingCaps] = useState(false);
+
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await mcpLoad(root);
+      const [list, builtin] = await Promise.all([
+        mcpLoad(root),
+        api.mcpBuiltinStatus().catch(() => null),
+      ]);
       setServers(list);
+      setBuiltinStatus(builtin);
       setUnwired(false);
     } catch (e) {
       if (isUnwiredIpcError(e)) setUnwired(true);
@@ -175,6 +204,55 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
       setLoading(false);
     }
   }, [root]);
+
+  const discoverFullMcp = async () => {
+    setLoadingCaps(true);
+    try {
+      const [resList, promptList, builtin] = await Promise.all([
+        api.mcpResources(root).catch(() => ({ resources: [], errors: [] })),
+        api.mcpPrompts(root).catch(() => ({ prompts: [], errors: [] })),
+        api.mcpBuiltinStatus().catch(() => null),
+      ]);
+      setResources(resList.resources);
+      setPrompts(promptList.prompts);
+      if (builtin) setBuiltinStatus(builtin);
+    } finally {
+      setLoadingCaps(false);
+    }
+  };
+
+  const readResource = async (serverId: string, uri: string) => {
+    try {
+      const chunks = await api.mcpReadResource(serverId, uri, root);
+      const text = chunks.map((c) => c.text ?? (c.blob ? `[binary ${c.mimeType ?? "blob"}]` : "")).join("\n\n") || tl("(kosong)");
+      setResourcePreview({ uri, text });
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+
+  const runPromptTemplate = async (
+    serverId: string,
+    p: { name: string; arguments?: { name: string; description?: string; required?: boolean }[] }
+  ) => {
+    const args: Record<string, string> = {};
+    for (const a of p.arguments ?? []) {
+      const val = await promptDialog(`${p.name}: ${a.name}`, {
+        message: a.description,
+        placeholder: a.name,
+        validate: (v) => (a.required && !v.trim() ? tl("{label} wajib diisi.", { label: a.name }) : null),
+      });
+      if (val === null) return;
+      if (val.trim()) args[a.name] = val.trim();
+    }
+    try {
+      const res = await api.mcpGetPrompt(serverId, p.name, Object.keys(args).length ? args : undefined, root);
+      const text = res.messages.map((m) => `[${m.role}] ${m.content.text ?? ""}`).join("\n\n") || tl("(kosong)");
+      setPromptPreview({ name: p.name, text });
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
 
   useEffect(() => {
     void reload();
@@ -306,6 +384,12 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
     if (draft.transport === "stdio" && !draft.command.trim()) return toast(tl("Perintah server stdio tidak boleh kosong."), "error");
     if (draft.transport !== "stdio" && !/^https?:\/\/\S+$/i.test(draft.url.trim())) return toast(tl("URL server harus diawali http:// atau https://."), "error");
     if (draft.scope === "project" && !root) return toast(tl("Buka folder project dulu."), "error");
+    if (!draft.editingId && servers.some((s) => s.id === id && (s.scope ?? "global") === draft.scope)) {
+      return toast(
+        lang === "en" ? `Server ID "${id}" already exists in this scope.` : `ID server "${id}" sudah ada di cakupan ini.`,
+        "error"
+      );
+    }
 
     const item: McpServerConfig =
       draft.transport === "stdio"
@@ -318,7 +402,7 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
             command: draft.command.trim(),
             args: splitArgs(draft.args),
             cwd: draft.cwd.trim() || undefined,
-            env: parseKvLines(draft.env, "="),
+            env: mergeSecretRefs(parseKvLines(draft.env, "="), draft.preservedSecretEnv),
           }
         : {
             id,
@@ -327,7 +411,7 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
             enabled: draft.enabled,
             scope: draft.scope,
             url: draft.url.trim(),
-            headers: parseKvLines(draft.headers, ":"),
+            headers: mergeSecretRefs(parseKvLines(draft.headers, ":"), draft.preservedSecretHeaders),
           };
 
     const filtered = servers.filter((s) => !(s.id === (draft.editingId ?? id) && (s.scope ?? "global") === draft.scope));
@@ -414,7 +498,7 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
             <>
               <label className="ag-field">
                 <span>URL</span>
-                <input className="input mono" value={draft.url} placeholder="https://example.com/mcp" onChange={(e) => setDraft({ ...draft, url: e.target.value })} aria-label="URL MCP" />
+                <input className="input mono" value={draft.url} placeholder="https://example.com/mcp" onChange={(e) => setDraft({ ...draft, url: e.target.value })} aria-label={lang === "en" ? "MCP URL" : "URL MCP"} />
               </label>
               <label className="ag-field">
                 <span>{tl("Headers (Header: Value per baris)")}</span>
@@ -433,6 +517,20 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
         </div>
       ) : (
         <div className="ag-subbody">
+          {builtinStatus && (
+            <div className="ag-card" style={{ marginBottom: 8 }}>
+              <div className="ag-card-head">
+                <Server size={13} aria-hidden />
+                <strong className="ag-card-title">{tl("Built-in IDE MCP Server")}</strong>
+                <span className="ag-badge">{builtinStatus.running ? tl("Aktif") : tl("Siaga")}</span>
+              </div>
+              <div className="ag-card-sub mono">
+                {builtinStatus.tools} tools · {builtinStatus.resources} resources · {builtinStatus.prompts} prompts
+                {builtinStatus.url ? ` · ${builtinStatus.url}` : ""}
+              </div>
+            </div>
+          )}
+
           {loading ? (
             <p className="hint">{tl("Memuat…")}</p>
           ) : servers.length === 0 ? (
@@ -473,7 +571,9 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
                       </button>
                       <IconButton
                         label={tl("Edit {name}", { name: srv.name })}
-                        onClick={() =>
+                        onClick={() => {
+                          const envSplit = splitSecretRefs(srv.env);
+                          const hdrSplit = splitSecretRefs(srv.headers);
                           setDraft({
                             editingId: srv.id,
                             id: srv.id,
@@ -483,12 +583,14 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
                             command: srv.command ?? "",
                             args: formatArgs(srv.args),
                             cwd: srv.cwd ?? "",
-                            env: formatKvLines(srv.env, "="),
+                            env: formatKvLines(envSplit.plain, "="),
                             url: srv.url ?? "",
-                            headers: formatKvLines(srv.headers, ":"),
+                            headers: formatKvLines(hdrSplit.plain, ":"),
                             enabled: srv.enabled,
-                          })
-                        }
+                            preservedSecretEnv: envSplit.secrets,
+                            preservedSecretHeaders: hdrSplit.secrets,
+                          });
+                        }}
                       >
                         <Pencil size={12} />
                       </IconButton>
@@ -633,6 +735,57 @@ export function McpManager({ onClose, cwd }: { onClose: () => void; cwd?: string
               )}
             </section>
           )}
+          <section className="ag-playground" aria-label={tl("MCP Resources & Prompts")}>
+            <div className="ag-playground-head">
+              <BookOpen size={13} aria-hidden />
+              <strong>{tl("MCP Resources & Prompts")}</strong>
+              <span className="spacer" />
+              <button type="button" className="btn btn-xs" disabled={loadingCaps} onClick={() => void discoverFullMcp()}>
+                {loadingCaps ? <Loader2 size={11} className="spin" aria-hidden /> : <RefreshCw size={11} aria-hidden />} {tl("Muat Resources & Prompts")}
+              </button>
+            </div>
+            {resources.length > 0 && (
+              <ul className="ag-tool-list">
+                {resources.map((r) => (
+                  <li key={`${r.serverId}:${r.resource.uri}`} className="ag-tool-row">
+                    <span className="ag-tool-info">
+                      <FileText size={11} aria-hidden /> <code>{r.resource.name || r.resource.uri}</code>
+                      <span className="hint"> ({r.serverName})</span>
+                    </span>
+                    <button type="button" className="btn btn-xs" onClick={() => void readResource(r.serverId, r.resource.uri)}>
+                      {tl("Baca")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {resourcePreview && (
+              <pre className="ag-playground-res selectable">
+                {`${resourcePreview.uri}\n\n${resourcePreview.text}`}
+              </pre>
+            )}
+            {prompts.length > 0 && (
+              <ul className="ag-tool-list">
+                {prompts.map((p) => (
+                  <li key={`${p.serverId}:${p.prompt.name}`} className="ag-tool-row">
+                    <span className="ag-tool-info">
+                      <MessageSquareText size={11} aria-hidden /> <code>{p.prompt.name}</code>
+                      {p.prompt.description && <span> — {p.prompt.description}</span>}
+                    </span>
+                    <button type="button" className="btn btn-xs" onClick={() => void runPromptTemplate(p.serverId, p.prompt)}>
+                      {tl("Jalankan")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {promptPreview && (
+              <pre className="ag-playground-res selectable">
+                {`/${promptPreview.name}\n\n${promptPreview.text}`}
+              </pre>
+            )}
+          </section>
+
           <McpGalleryAndSkillPacks cwd={cwd} onInstalled={reload} />
         </div>
       )}

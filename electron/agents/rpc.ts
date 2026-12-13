@@ -52,6 +52,7 @@ export class LineRpc {
     } catch {
       return;
     }
+    if (!m || typeof m !== "object" || Array.isArray(m)) return;
     if (m.id !== undefined && m.method === undefined) {
       const p = this.pending.get(m.id);
       if (!p) return;

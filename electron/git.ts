@@ -37,9 +37,9 @@ function orErr(c: Captured, what: string): string {
   throw new Error(`${what} gagal: ${(c.stderr.trim() || c.stdout.trim())}`);
 }
 
-export async function git(dir: string, args: string[], what: string, timeoutMs = SHORT): Promise<string> {
+export function gitHardenedArgs(args: string[]): string[] {
   const hookOff = process.platform === "win32" ? "NUL" : "/dev/null";
-  const safeArgs = [
+  return [
     "-c", "core.fsmonitor=false",
     "-c", `core.hooksPath=${hookOff}`,
     "-c", "diff.external=",
@@ -47,7 +47,23 @@ export async function git(dir: string, args: string[], what: string, timeoutMs =
     "-c", "protocol.ext.allow=never",
     ...args,
   ];
-  return orErr(await runCapture("git", safeArgs, { cwd: dir, env: gitEnv(), timeoutMs }), what);
+}
+
+function runGitRaw(
+  dir: string,
+  args: string[],
+  opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string } = {}
+): Promise<Captured> {
+  return runCapture("git", gitHardenedArgs(args), {
+    cwd: dir,
+    env: opts.env ?? gitEnv(),
+    timeoutMs: opts.timeoutMs ?? SHORT,
+    input: opts.input,
+  });
+}
+
+export async function git(dir: string, args: string[], what: string, timeoutMs = SHORT): Promise<string> {
+  return orErr(await runGitRaw(dir, args, { timeoutMs }), what);
 }
 
 /** Parse `git status --porcelain=v1 -b -z`. */
@@ -155,7 +171,7 @@ export async function gitPush(dir: string, extraEnv?: NodeJS.ProcessEnv): Promis
   );
   const env = extraEnv ? { ...gitEnv(), ...extraEnv } : gitEnv();
   let r: Captured;
-  if (hasUpstream) r = await runCapture("git", ["push"], { cwd: dir, env, timeoutMs: NETWORK });
+  if (hasUpstream) r = await runGitRaw(dir, ["push"], { env, timeoutMs: NETWORK });
   else {
     const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
     if (!branch || branch === "HEAD") throw new Error("Push gagal: HEAD terlepas (detached HEAD).");
@@ -163,7 +179,7 @@ export async function gitPush(dir: string, extraEnv?: NodeJS.ProcessEnv): Promis
     const remote = remotes.includes("origin") ? "origin" : remotes[0];
     if (!remote) throw new Error("Repo ini belum punya remote. Tambahkan dulu: git remote add origin <url>");
     if (remote.startsWith("-")) throw new Error("Nama remote tidak valid.");
-    r = await runCapture("git", ["push", "-u", "--", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    r = await runGitRaw(dir, ["push", "-u", "--", remote, branch], { env, timeoutMs: NETWORK });
   }
   orErr(r, "Push");
   return (r.stdout + r.stderr).trim();
@@ -174,7 +190,7 @@ export type PullStrategy = "ff-only" | "rebase" | "merge";
 export async function gitPull(dir: string, strategy: PullStrategy = "ff-only", extraEnv?: NodeJS.ProcessEnv): Promise<string> {
   const args = strategy === "rebase" ? ["pull", "--rebase"] : strategy === "merge" ? ["pull", "--no-rebase", "--no-edit"] : ["pull", "--ff-only"];
   const baseEnv = strategy === "ff-only" ? gitEnv() : noEditor();
-  const r = await runCapture("git", args, { cwd: dir, env: extraEnv ? { ...baseEnv, ...extraEnv } : baseEnv, timeoutMs: NETWORK });
+  const r = await runGitRaw(dir, args, { env: extraEnv ? { ...baseEnv, ...extraEnv } : baseEnv, timeoutMs: NETWORK });
   if (!r.success && strategy === "ff-only") {
     const out = (r.stderr.trim() || r.stdout.trim());
     if (/not possible to fast-forward|diverging branches|non-fast-forward/i.test(out)) {
@@ -188,7 +204,7 @@ export async function gitPull(dir: string, strategy: PullStrategy = "ff-only", e
 /** Pull aman dengan dukungan fallback `rebase` / `merge` dan pelaporan konflik terstruktur. */
 export async function gitPullSafe(dir: string, strategy: PullStrategy = "ff-only"): Promise<OpResult & { needsStrategy?: boolean }> {
   if (strategy === "ff-only") {
-    const r = await runCapture("git", ["pull", "--ff-only"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    const r = await runGitRaw(dir, ["pull", "--ff-only"], { timeoutMs: NETWORK });
     const output = (r.stdout + r.stderr).trim();
     if (r.timedOut) throw new Error("Pull terlalu lama dan dihentikan.");
     if (r.success) return { ok: true, conflicts: false, output };
@@ -290,7 +306,7 @@ export async function gitHeadContent(file: string, projectDir?: string): Promise
   }
   const rel = path.relative(dir, targetFile).split(path.sep).join("/");
   if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  const r = await runCapture("git", ["cat-file", "blob", `HEAD:./${rel}`], { cwd: dir, env: gitEnv(), timeoutMs: SHORT });
+  const r = await runGitRaw(dir, ["cat-file", "blob", `HEAD:./${rel}`]);
   return r.success ? r.stdout : null;
 }
 
@@ -303,7 +319,7 @@ export async function gitShowIndex(dir: string, file: string): Promise<string | 
   }
   const rel = rawRel.split(path.sep).join("/").replace(/^\.\//, "").replace(/\/+$/, "");
   if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  const r = await runCapture("git", ["cat-file", "blob", `:0:./${rel}`], { cwd: dir, env: gitEnv(), timeoutMs: SHORT });
+  const r = await runGitRaw(dir, ["cat-file", "blob", `:0:./${rel}`]);
   return r.success ? r.stdout : null;
 }
 export const gitIndex = gitShowIndex;
@@ -394,7 +410,7 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
     throw new Error(`Git Bot tidak meng-commit ${name} karena kelihatan seperti berkas rahasia.`);
   }
   await git(dir, ["add", "--", file], "Stage");
-  const quiet = await runCapture("git", ["diff", "--cached", "--quiet", "--", file], { cwd: dir, env: gitEnv(), timeoutMs: SHORT });
+  const quiet = await runGitRaw(dir, ["diff", "--cached", "--quiet", "--", file]);
   if (quiet.success) return "Tidak ada perubahan untuk di-commit.";
   await git(dir, ["commit", "-q", "-m", `auto: perbarui ${path.basename(file)}`, "--", file], "Commit");
   const short = (await git(dir, ["rev-parse", "--short", "HEAD"], "rev-parse")).trim();
@@ -407,13 +423,13 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
   );
   let r: Captured;
   if (hasUpstream) {
-    r = await runCapture("git", ["push"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    r = await runGitRaw(dir, ["push"], { timeoutMs: NETWORK });
   } else {
     const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
     if (!branch || branch === "HEAD") throw new Error(`Commit ${short} dibuat, tapi push gagal: HEAD terlepas (detached HEAD).`);
     const remote = remotes.includes("origin") ? "origin" : remotes[0];
     if (remote.startsWith("-")) throw new Error("Nama remote tidak valid.");
-    r = await runCapture("git", ["push", "-u", "--", remote, branch], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+    r = await runGitRaw(dir, ["push", "-u", "--", remote, branch], { timeoutMs: NETWORK });
   }
   if (!r.success) throw new Error(`Commit ${short} dibuat, tapi push gagal: ${(r.stderr.trim() || r.stdout.trim())}`);
   return `Commit ${short} dan push berhasil`;
@@ -424,7 +440,10 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
 /** Nama ref aman: bukan opsi, tanpa `..`, spasi, atau karakter yang ditolak git. */
 export function validRef(name: string): boolean {
   // eslint-disable-next-line no-control-regex -- git check-ref-format melarang karakter kontrol
-  return /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[^\s~^:?*[\\\x00-\x1f\x7f]+$/.test(name) && !name.endsWith(".lock") && !name.endsWith("/") && !name.endsWith(".");
+  const m = /^((?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[^\s~^:?*[\\\x00-\x1f\x7f]+?)((?:[~^]\d*)*)$/.exec(name);
+  if (!m) return false;
+  const base = m[1];
+  return !base.endsWith(".lock") && !base.endsWith("/") && !base.endsWith(".");
 }
 const validSha = (s: string) => /^[0-9a-f]{4,64}$/i.test(s);
 const validStash = (s: string) => /^stash@\{\d{1,4}\}$/.test(s);
@@ -466,7 +485,7 @@ export async function gitStashDrop(dir: string, ref: string) {
 }
 
 export async function gitFetch(dir: string): Promise<string> {
-  const r = await runCapture("git", ["fetch", "--all", "--prune"], { cwd: dir, env: gitEnv(), timeoutMs: NETWORK });
+  const r = await runGitRaw(dir, ["fetch", "--all", "--prune"], { timeoutMs: NETWORK });
   orErr(r, "Fetch");
   return (r.stdout + r.stderr).trim();
 }
@@ -531,7 +550,7 @@ async function conflictCount(dir: string): Promise<number> {
 
 /** Jalankan operasi yang bisa berhenti di konflik: konflik bukan galat, melainkan status. */
 async function opRun(dir: string, args: string[], what: string, timeoutMs = 60_000): Promise<OpResult> {
-  const r = await runCapture("git", args, { cwd: dir, env: noEditor(), timeoutMs });
+  const r = await runGitRaw(dir, args, { env: noEditor(), timeoutMs });
   const output = (r.stdout + r.stderr).trim();
   if (r.timedOut) throw new Error(`${what} terlalu lama dan dihentikan.`);
   if (r.success) return { ok: true, conflicts: false, output };
@@ -594,7 +613,7 @@ export async function gitApplyPatch(dir: string, patch: string, cached: boolean,
   if (cached) args.push("--cached");
   if (reverse) args.push("--reverse");
   args.push("-");
-  orErr(await runCapture("git", args, { cwd: dir, env: gitEnv(), timeoutMs: SHORT, input: patch }), "Terapkan patch");
+  orErr(await runGitRaw(dir, args, { input: patch }), "Terapkan patch");
 }
 
 export interface BlameCommit {
@@ -630,7 +649,7 @@ export function parseBlame(out: string): { commits: Record<string, BlameCommit>;
 export async function gitBlame(file: string): Promise<ReturnType<typeof parseBlame> | null> {
   const dir = path.dirname(file);
   if (!fs.existsSync(file)) return null;
-  const r = await runCapture("git", ["blame", "--porcelain", "--", path.basename(file)], { cwd: dir, env: gitEnv(), timeoutMs: 30_000 });
+  const r = await runGitRaw(dir, ["blame", "--porcelain", "--", path.basename(file)], { timeoutMs: 30_000 });
   return r.success ? parseBlame(r.stdout) : null;
 }
 
@@ -688,7 +707,7 @@ export async function gitLogFiltered(
   if (opts.author?.trim()) args.push(`--author=${opts.author.trim()}`);
   if (opts.query?.trim()) args.push(`--grep=${opts.query.trim()}`, "-i");
   if (opts.filePath?.trim()) args.push("--", opts.filePath.trim());
-  const r = await runCapture("git", args, { cwd: dir, env: gitEnv(), timeoutMs: 20_000 });
+  const r = await runGitRaw(dir, args, { timeoutMs: 20_000 });
   if (!r.success) return [];
   const out: { sha: string; short: string; subject: string; author: string; time_s: number; refs: string; parents: string[] }[] = [];
   for (const line of r.stdout.split(/\r?\n/)) {
@@ -784,9 +803,9 @@ export async function gitInteractiveRebase(
     const quotedSeq = `'${seqFile.replace(/'/g, "'\\''")}'`;
     fs.writeFileSync(editorScript, `#!/bin/sh\ncp ${quotedSeq} "$1"\n`, { encoding: "utf8", mode: 0o700 });
   }
+  let keepTmp = false;
   try {
-    const r = await runCapture("git", ["rebase", "-i", onto], {
-      cwd: dir,
+    const r = await runGitRaw(dir, ["rebase", "-i", onto], {
       env: {
         ...noEditor(),
         GIT_SEQUENCE_EDITOR: JSON.stringify(editorScript),
@@ -795,10 +814,13 @@ export async function gitInteractiveRebase(
     });
     const output = (r.stdout + r.stderr).trim();
     if (r.success) return { ok: true, conflicts: false, output };
-    const conf = await runCapture("git", ["diff", "--name-only", "--diff-filter=U"], { cwd: dir, env: gitEnv() });
-    if (conf.stdout.trim() || /CONFLICT/i.test(output)) return { ok: false, conflicts: true, output };
+    const conf = await runGitRaw(dir, ["diff", "--name-only", "--diff-filter=U"]);
+    if (conf.stdout.trim() || /CONFLICT/i.test(output)) {
+      keepTmp = true;
+      return { ok: false, conflicts: true, output };
+    }
     throw new Error(`Interactive rebase gagal: ${output}`);
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (!keepTmp) fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alexel Studio v3.0.0 — the code editor that works with you</title>
+<title>Alexel Studio v3.1.0 — the code editor that works with you</title>
 <meta name="description" content="Free, open source, local-first code editor with AI agents you approve, Worker-Isolated AST + SQLite FTS5, Remote Server v4, CRDT Live Share, database &amp; HTTP clients, Docker, notebooks, and a built-in browser.">
-<meta property="og:title" content="Alexel Studio v3.0.0">
+<meta property="og:title" content="Alexel Studio v3.1.0">
 <meta property="og:description" content="AI agents you approve, Worker-Isolated AST, Remote Server v4, CRDT Live Share, plus database, API, Docker, notebooks, and a browser — in one light editor.">
 <meta property="og:image" content="https://alexel-studio.netlify.app/img/designs/antartika.jpg">
 <meta property="og:url" content="https://alexel-studio.netlify.app/">
@@ -161,6 +161,25 @@ h2{font-size:clamp(30px,4.2vw,52px);line-height:1.03;letter-spacing:-.03em;font-
 .night .card{background:var(--night2);border-color:#2b4170;box-shadow:4px 4px 0 #000}
 .wave{position:absolute;left:0;right:0;height:34px;width:100%;color:var(--snow)}
 .wave.top{top:-1px}.wave.bot{bottom:-1px;transform:scaleY(-1)}
+
+/* v3.1.0 what's new */
+.wn-sec{padding:28px 0 56px}
+.wn-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:24px}
+.wn-head .sub{margin:0}
+.wn-badges{display:flex;flex-wrap:wrap;gap:8px}
+.wn-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border:2px solid var(--ink);border-radius:999px;background:var(--paper);font:700 12.5px var(--mono);box-shadow:var(--shadow-sm)}
+.wn-badge i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
+.wn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.wn-card{padding:22px 24px;display:flex;flex-direction:column;gap:12px;transition:transform .16s,box-shadow .16s}
+.wn-card:hover{transform:translate(-2px,-3px);box-shadow:6px 7px 0 var(--ink)}
+.wn-top{display:flex;align-items:center;gap:12px}
+.wn-ic{width:42px;height:42px;border-radius:12px;border:2px solid var(--ink);display:grid;place-items:center;flex:none;box-shadow:var(--shadow-sm)}
+.wn-kind{font:600 11.5px var(--mono);color:var(--ice2);text-transform:uppercase;letter-spacing:.04em}
+.wn-card h3{margin:2px 0 0;font-size:20px;line-height:1.18;letter-spacing:-.015em}
+.wn-list{margin:0;padding:0;list-style:none;display:grid;gap:8px;flex:1}
+.wn-list li{display:grid;grid-template-columns:18px 1fr;gap:8px;font-size:14.8px;line-height:1.48;color:var(--ink2)}
+.wn-list li svg{margin-top:3px;color:var(--ok)}
+@media (max-width:820px){.wn-grid{grid-template-columns:1fr}}
 
 /* v3.0.0 6-pillar showcase */
 .v3-sec{padding:32px 0 84px}
@@ -323,6 +342,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 :focus-visible{outline:3px solid var(--ice2);outline-offset:3px;border-radius:6px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.squig path{stroke-dashoffset:0}.reveal{opacity:1!important;transform:none!important}}
 </style>
+<noscript><style>.reveal{opacity:1!important;transform:none!important}</style></noscript>
 </head>
 <body>
 <canvas id="snow" aria-hidden="true"></canvas>
@@ -351,7 +371,8 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
   <div class="wrap bar">
     <a class="logo" href="#top"><svg aria-hidden="true"><use href="#nozi-mini"/></svg>alexel studio</a>
     <div class="links">
-      <a href="#v3" data-en="v3.0.0" data-id="v3.0.0">v3.0.0</a>
+      <a href="#whatsnew" data-en="v3.1.0" data-id="Baru di v3.1.0">v3.1.0</a>
+      <a href="#v3" data-en="Pillars" data-id="Pilar">Pillars</a>
       <a href="#tools" data-en="Tools" data-id="Fitur">Tools</a>
       <a href="#designs" data-en="Designs" data-id="Desain">Designs</a>
       <a href="#founder" data-en="Founder" data-id="Pengembang">Founder</a>
@@ -366,9 +387,10 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
       <button type="button" class="menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false" aria-controls="mobDrawer"><svg width="20" height="20" aria-hidden="true"><use href="#i-menu"/></svg></button>
     </div>
   </div>
-  <div class="mob-drawer" id="mobDrawer">
+  <div class="mob-drawer" id="mobDrawer" aria-hidden="true">
     <div class="mob-links">
-      <a href="#v3" data-en="What's new v3.0.0" data-id="Baru di v3.0.0">What's new v3.0.0</a>
+      <a href="#whatsnew" data-en="What's new in v3.1.0" data-id="Baru di v3.1.0">What's new in v3.1.0</a>
+      <a href="#v3" data-en="6 Pillars" data-id="6 Pilar">6 Pillars</a>
       <a href="#tools" data-en="Tools" data-id="Fitur">Tools</a>
       <a href="#designs" data-en="Designs" data-id="Desain">Designs</a>
       <a href="#status" data-en="Status" data-id="Status">Status</a>
@@ -387,14 +409,14 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 <section class="hero">
   <div class="wrap grid">
     <div>
-      <span class="sticker"><i></i><span data-en="v3.0.0 · Major Release · Open Source" data-id="v3.0.0 · Rilis Besar · Open Source">v3.0.0 · Major Release · Open Source</span></span>
-      <h1 id="h1"></h1>
-      <p class="lead" data-en="Your AI agent of choice, worker-isolated AST search, Remote Server v4, CRDT Live Share, database &amp; API clients, Docker, notebooks, and a browser — in one lightweight editor where every agent change waits for your approval." data-id="Agen AI pilihan Anda, pencarian AST terisolasi, Remote Server v4, CRDT Live Share, klien database &amp; API, Docker, notebook, dan browser — dalam satu editor ringan di mana setiap perubahan agen menunggu persetujuan Anda."></p>
+      <span class="sticker"><i></i><span data-en="v3.1.0 · Feature, Security &amp; Stability Update" data-id="v3.1.0 · Pembaruan Fitur, Keamanan &amp; Stabilitas">v3.1.0 · Feature, Security &amp; Stability Update</span></span>
+      <h1 id="h1">The code editor that works with you.</h1>
+      <p class="lead" data-en="Your AI agent of choice, worker-isolated AST search, Remote Server v4, CRDT Live Share, database &amp; API clients, Docker, notebooks, and a browser — in one lightweight editor where every agent change waits for your approval." data-id="Agen AI pilihan Anda, pencarian AST terisolasi, Remote Server v4, CRDT Live Share, klien database &amp; API, Docker, notebook, dan browser — dalam satu editor ringan di mana setiap perubahan agen menunggu persetujuan Anda.">Your AI agent of choice, worker-isolated AST search, Remote Server v4, CRDT Live Share, database &amp; API clients, Docker, notebooks, and a browser — in one lightweight editor where every agent change waits for your approval.</p>
       <div class="cta-row">
         <a class="btn btn-main" id="ctaMain" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span id="ctaLabel">Download</span></a>
-        <a class="btn" href="#v3" data-en="See what's new in v3.0.0" data-id="Lihat pembaruan v3.0.0">See what's new in v3.0.0</a>
+        <a class="btn" href="#whatsnew" data-en="What's new in v3.1.0" data-id="Apa yang baru di v3.1.0">What's new in v3.1.0</a>
       </div>
-      <p class="cta-note" data-en="Available for macOS, Windows, and Linux. Local-first, no account required, and zero telemetry." data-id="Tersedia untuk macOS, Windows, dan Linux. Local-first, tanpa akun, dan tanpa telemetri."></p>
+      <p class="cta-note" data-en="Available for macOS, Windows, and Linux. Local-first, no account required, and zero telemetry." data-id="Tersedia untuk macOS, Windows, dan Linux. Local-first, tanpa akun, dan tanpa telemetri.">Available for macOS, Windows, and Linux. Local-first, no account required, and zero telemetry.</p>
     </div>
 
     <div class="stage">
@@ -440,19 +462,34 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 <div class="stats-wrap">
   <div class="wrap">
     <div class="stats-grid reveal">
-      <div class="card stat"><strong>6 <em>v3.0.0</em></strong><span data-en="Major architecture pillars shipped" data-id="Pilar arsitektur utama dirilis">Major architecture pillars shipped</span></div>
-      <div class="card stat"><strong>6+ <em>AI &amp; MCP</em></strong><span data-en="AI agents, BYOK, Ollama &amp; built-in MCP" data-id="Agen AI, BYOK, Ollama &amp; MCP bawaan">AI agents, BYOK, Ollama &amp; built-in MCP</span></div>
+      <div class="card stat"><strong>207 <em>v3.1.0</em></strong><span data-en="Audit bug fixes, security &amp; UX refinements" data-id="Perbaikan bug audit, keamanan &amp; polesan UX">Audit bug fixes, security &amp; UX refinements</span></div>
+      <div class="card stat"><strong>6+ <em>AI &amp; MCP</em></strong><span data-en="AI agents, BYOK, Ollama &amp; built-in MCP" data-id="Agen AI, BYOK, Ollama &amp; MCP bawaan">AI agents, BYOK, Ollama &amp; MCP bawaan</span></div>
       <div class="card stat"><strong>8 <em>WCAG AA</em></strong><span data-en="Adaptive layouts &amp; designs in EN / ID" data-id="Tata letak &amp; desain adaptif EN / ID">Adaptive layouts &amp; designs in EN / ID</span></div>
       <div class="card stat"><strong>100% <em>MIT</em></strong><span data-en="Free, open source &amp; local-first" data-id="Gratis, open source &amp; local-first">Free, open source &amp; local-first</span></div>
     </div>
   </div>
 </div>
 
+<section class="wn-sec" id="whatsnew">
+  <div class="wrap">
+    <span class="kicker" data-en="Release Notes · v3.1.0" data-id="Catatan Rilis · v3.1.0">Release Notes · v3.1.0</span>
+    <h2 data-en="What's new in v3.1.0" data-id="Apa yang baru di v3.1.0">What's new in v3.1.0</h2>
+    <div class="wn-head">
+      <p class="sub" data-en="A comprehensive feature-adjustment, security-hardening, and bug-fix release — wiring every v3 pillar end-to-end and refining stability across macOS, Windows, and Linux." data-id="Pembaruan menyeluruh untuk penyesuaian fitur, penguatan keamanan, dan perbaikan bug — menyambungkan seluruh pilar v3 secara penuh serta menyempurnakan stabilitas dan UI/UX di macOS, Windows, dan Linux.">A comprehensive feature-adjustment, security-hardening, and bug-fix release — wiring every v3 pillar end-to-end and refining stability across macOS, Windows, and Linux.</p>
+      <div class="wn-badges">
+        <span class="wn-badge"><i></i><span data-en="207 fixes verified" data-id="207 perbaikan terverifikasi">207 fixes verified</span></span>
+        <span class="wn-badge"><span data-en="662 tests passing" data-id="662 test lulus">662 tests passing</span></span>
+      </div>
+    </div>
+    <div class="wn-grid reveal" id="wnGrid"></div>
+  </div>
+</section>
+
 <section class="v3-sec" id="v3">
   <div class="wrap">
-    <span class="kicker" data-en="Major Update · v3.0.0" data-id="Pembaruan Besar · v3.0.0"></span>
-    <h2 data-en="Six new pillars under the hood." data-id="Enam pilar baru di balik layar."></h2>
-    <p class="sub" data-en="Built hybrid local-first with optional cloud: fast SQLite FTS5 indexing, test-gated autonomous agents, true remote daemons, WebRTC Live Share, and sandboxed extensions." data-id="Dibangun hybrid local-first dengan opsi cloud: indeks SQLite FTS5 cepat, agen otonom ber-Test-Gate, daemon remote penuh, Live Share WebRTC, dan ekstensi ber-sandbox."></p>
+    <span class="kicker" data-en="Core Architecture · v3" data-id="Arsitektur Inti · v3">Core Architecture · v3</span>
+    <h2 data-en="Six new pillars under the hood." data-id="Enam pilar baru di balik layar.">Six new pillars under the hood.</h2>
+    <p class="sub" data-en="Built hybrid local-first with optional cloud: fast SQLite FTS5 indexing, test-gated autonomous agents, true remote daemons, WebRTC Live Share, and sandboxed extensions." data-id="Dibangun hybrid local-first dengan opsi cloud: indeks SQLite FTS5 cepat, agen otonom ber-Test-Gate, daemon remote penuh, Live Share WebRTC, dan ekstensi ber-sandbox.">Built hybrid local-first with optional cloud: fast SQLite FTS5 indexing, test-gated autonomous agents, true remote daemons, WebRTC Live Share, and sandboxed extensions.</p>
     <div class="chips" id="v3Filters" role="group" aria-label="Filter pillars"></div>
     <div class="pillars" id="v3Grid"></div>
   </div>
@@ -461,21 +498,21 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
 <section class="night" id="tools">
   <svg class="wave top" viewBox="0 0 1200 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h1200v12c-60 14-120 14-180 4s-120-10-180 0-120 12-180 2-120-12-180-2-120 12-180 4S60 8 0 18Z" fill="currentColor"/></svg>
   <div class="wrap">
-    <span class="kicker" data-en="One window" data-id="Satu jendela"></span>
-    <h2 data-en="Six tools, one window." data-id="Enam alat, satu jendela."></h2>
-    <p class="sub" data-en="The tools you usually open in separate apps are built right into the editor. Try them — each demo works the way it does in the app." data-id="Alat yang biasanya dibuka di aplikasi terpisah kini tersedia langsung di editor. Silakan coba — setiap demo bekerja seperti di aplikasinya."></p>
+    <span class="kicker" data-en="One window" data-id="Satu jendela">One window</span>
+    <h2 data-en="Six tools, one window." data-id="Enam alat, satu jendela.">Six tools, one window.</h2>
+    <p class="sub" data-en="The tools you usually open in separate apps are built right into the editor. Try them — each demo works the way it does in the app." data-id="Alat yang biasanya dibuka di aplikasi terpisah kini tersedia langsung di editor. Silakan coba — setiap demo bekerja seperti di aplikasinya.">The tools you usually open in separate apps are built right into the editor. Try them — each demo works the way it does in the app.</p>
     <div class="tools reveal">
       <div class="tool-list" role="tablist" aria-label="Tools" id="toolList"></div>
       <div class="card demo">
-        <div class="demo-head"><span class="dots"><i></i><i></i><i></i></span><span id="demoTitle"></span></div>
+        <div class="demo-head"><span class="dots"><i></i><i></i><i></i></span><span id="demoTitle">queries.sql</span></div>
         <div class="demo-body">
-          <div class="demo-panel on" data-panel="db">
-            <div class="ask"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.4L21 11l-6.6 2.6L12 20l-2.4-6.4L3 11l6.6-2.6Z"/></svg><span id="askText"></span></div>
+          <div class="demo-panel on" data-panel="db" role="tabpanel" id="panel-db" aria-labelledby="tab-db">
+            <div class="ask"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.4L21 11l-6.6 2.6L12 20l-2.4-6.4L3 11l6.6-2.6Z"/></svg><span id="askText">Show the top 3 customers by total spend</span></div>
             <pre class="code" id="sqlCode"></pre>
-            <div class="demo-actions"><button class="btn btn-sm btn-main" id="sqlRun" type="button" data-en="▶ Ask &amp; run" data-id="▶ Tanya &amp; jalankan"></button><span class="pill dim" id="sqlMeta">PostgreSQL · shop</span></div>
+            <div class="demo-actions"><button class="btn btn-sm btn-main" id="sqlRun" type="button" data-en="▶ Ask &amp; run" data-id="▶ Tanya &amp; jalankan">▶ Ask &amp; run</button><span class="pill dim" id="sqlMeta">PostgreSQL · shop</span></div>
             <div id="sqlRes"></div>
           </div>
-          <div class="demo-panel" data-panel="api">
+          <div class="demo-panel" data-panel="api" role="tabpanel" id="panel-api" aria-labelledby="tab-api">
             <pre class="code"><span class="c">### login</span>
 <span class="k">POST</span> {{host}}/login
 Content-Type: application/json
@@ -485,24 +522,24 @@ Content-Type: application/json
 <span class="c">###</span>
 <span class="k">GET</span> {{host}}/users
 Authorization: Bearer {{login.response.body.$.token}}</pre>
-            <div class="demo-actions"><button class="btn btn-sm btn-main" id="apiSend" type="button" data-en="▶ Send both requests" data-id="▶ Kirim kedua request"></button><span class="pill dim">env: dev</span></div>
+            <div class="demo-actions"><button class="btn btn-sm btn-main" id="apiSend" type="button" data-en="▶ Send both requests" data-id="▶ Kirim kedua request">▶ Send both requests</button><span class="pill dim">env: dev</span></div>
             <pre class="code" id="apiRes"></pre>
           </div>
-          <div class="demo-panel" data-panel="docker" id="dockerPanel"></div>
-          <div class="demo-panel" data-panel="nb">
+          <div class="demo-panel" data-panel="docker" role="tabpanel" id="dockerPanel" aria-labelledby="tab-docker"></div>
+          <div class="demo-panel" data-panel="nb" role="tabpanel" id="panel-nb" aria-labelledby="tab-nb">
             <pre class="code"><span class="k">import</span> matplotlib.pyplot <span class="k">as</span> plt
 sales = {<span class="s">"Mon"</span>: <span class="n">12</span>, <span class="s">"Tue"</span>: <span class="n">19</span>, <span class="s">"Wed"</span>: <span class="n">9</span>, <span class="s">"Thu"</span>: <span class="n">24</span>, <span class="s">"Fri"</span>: <span class="n">31</span>}
 plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
-            <div class="demo-actions"><button class="btn btn-sm btn-main" id="nbRun" type="button" data-en="▶ Run cell" data-id="▶ Jalankan sel"></button><span class="pill dim" id="nbCount">[ ]</span></div>
+            <div class="demo-actions"><button class="btn btn-sm btn-main" id="nbRun" type="button" data-en="▶ Run cell" data-id="▶ Jalankan sel">▶ Run cell</button><span class="pill dim" id="nbCount">[ ]</span></div>
             <div class="chart" id="chart" role="img" aria-label="Bar chart"></div>
           </div>
-          <div class="demo-panel" data-panel="browser">
+          <div class="demo-panel" data-panel="browser" role="tabpanel" id="panel-browser" aria-labelledby="tab-browser">
             <div class="devices" id="devices"></div>
             <div class="frame-stage"><div class="frame" id="frame"><div class="url">localhost:5173</div><div class="page"><h4>Kedai Kopi Nozi</h4><div></div><div></div><div></div><div></div><div></div><div></div></div></div></div>
           </div>
-          <div class="demo-panel" data-panel="ssh">
+          <div class="demo-panel" data-panel="ssh" role="tabpanel" id="panel-ssh" aria-labelledby="tab-ssh">
             <div class="term" id="term"></div>
-            <div class="demo-actions"><button class="btn btn-sm btn-main" id="sshGo" type="button" data-en="▶ Connect" data-id="▶ Sambungkan"></button></div>
+            <div class="demo-actions"><button class="btn btn-sm btn-main" id="sshGo" type="button" data-en="▶ Connect" data-id="▶ Sambungkan">▶ Connect</button></div>
           </div>
         </div>
       </div>
@@ -513,39 +550,39 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
 <section id="real">
   <div class="wrap">
-    <span class="kicker" data-en="Real screenshots" data-id="Tangkapan layar asli"></span>
-    <h2 data-en="Straight from the app." data-id="Langsung dari aplikasinya."></h2>
-    <p class="sub" data-en="Captured from Alexel Studio connected to a real PostgreSQL database, HTTP server, and Python kernel." data-id="Diambil dari Alexel Studio yang terhubung ke database PostgreSQL, server HTTP, dan kernel Python sungguhan."></p>
+    <span class="kicker" data-en="Real screenshots" data-id="Tangkapan layar asli">Real screenshots</span>
+    <h2 data-en="Straight from the app." data-id="Langsung dari aplikasinya.">Straight from the app.</h2>
+    <p class="sub" data-en="Captured from Alexel Studio connected to a real PostgreSQL database, HTTP server, and Python kernel." data-id="Diambil dari Alexel Studio yang terhubung ke database PostgreSQL, server HTTP, dan kernel Python sungguhan.">Captured from Alexel Studio connected to a real PostgreSQL database, HTTP server, and Python kernel.</p>
     <div class="chips" id="shotTabs" role="group" aria-label="Screenshots"></div>
-    <div class="card shot-frame reveal"><img id="shotImg" src="img/db.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="shotTitle"></b><span id="shotDesc"></span></div></div>
+    <div class="card shot-frame reveal"><img id="shotImg" src="img/db.jpg" alt="Alexel Studio database client screenshot" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="shotTitle">Database</b><span id="shotDesc">A .sql file run with Mod+Enter against PostgreSQL; results in the bottom panel.</span></div></div>
   </div>
 </section>
 
 <section id="designs" style="padding-top:20px">
   <div class="wrap">
-    <span class="kicker" data-en="Eight designs" data-id="Delapan desain"></span>
-    <h2 data-en="More than a theme." data-id="Lebih dari sekadar tema."></h2>
-    <p class="sub" data-en="Each design changes the layout, not just the colours. Choose one to preview it." data-id="Setiap desain mengubah tata letak, bukan hanya warna. Pilih salah satu untuk melihat pratinjaunya."></p>
+    <span class="kicker" data-en="Eight designs" data-id="Delapan desain">Eight designs</span>
+    <h2 data-en="More than a theme." data-id="Lebih dari sekadar tema.">More than a theme.</h2>
+    <p class="sub" data-en="Each design changes the layout, not just the colours. Choose one to preview it." data-id="Setiap desain mengubah tata letak, bukan hanya warna. Pilih salah satu untuk melihat pratinjaunya.">Each design changes the layout, not just the colours. Choose one to preview it.</p>
     <div class="chips" id="designTabs" role="group" aria-label="Designs"></div>
-    <div class="card shot-frame reveal"><img id="designImg" src="img/designs/antartika.jpg" alt="" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="designName"></b><span id="designDesc"></span></div></div>
+    <div class="card shot-frame reveal"><img id="designImg" src="img/designs/antartika.jpg" alt="Antartika design preview" width="1600" height="1000" loading="lazy"><div class="shot-cap"><b id="designName">Antartika</b><span id="designDesc">Dark ice blue with the Nozi mascot and orange accents.</span></div></div>
   </div>
 </section>
 
 <section id="status">
   <div class="wrap">
-    <span class="kicker" data-en="Feature status" data-id="Status fitur"></span>
-    <h2 data-en="What's ready today, and what we're still building." data-id="Yang sudah tersedia, dan yang sedang kami kerjakan."></h2>
+    <span class="kicker" data-en="Feature status" data-id="Status fitur">Feature status</span>
+    <h2 data-en="What's ready today, and what we're still building." data-id="Yang sudah tersedia, dan yang sedang kami kerjakan.">What's ready today, and what we're still building.</h2>
     <div class="honest reveal">
-      <div class="card"><h3><svg width="22" height="22" style="color:var(--ok)" aria-hidden="true"><use href="#i-check"/></svg><span data-en="Available now" data-id="Sudah tersedia"></span></h3><ul id="aheadList"></ul></div>
-      <div class="card meh"><h3><svg width="22" height="22" style="color:var(--beak2)" aria-hidden="true"><use href="#i-dot"/></svg><span data-en="In progress" data-id="Sedang dikerjakan"></span></h3><ul id="behindList"></ul></div>
+      <div class="card"><h3><svg width="22" height="22" style="color:var(--ok)" aria-hidden="true"><use href="#i-check"/></svg><span data-en="Available now" data-id="Sudah tersedia">Available now</span></h3><ul id="aheadList"></ul></div>
+      <div class="card meh"><h3><svg width="22" height="22" style="color:var(--beak2)" aria-hidden="true"><use href="#i-dot"/></svg><span data-en="In progress" data-id="Sedang dikerjakan">In progress</span></h3><ul id="behindList"></ul></div>
     </div>
   </div>
 </section>
 
 <section id="founder" style="padding-top:16px">
   <div class="wrap">
-    <span class="kicker" data-en="About the Founder" data-id="Tentang Pengembang"></span>
-    <h2 data-en="Built in the open, from Indonesia." data-id="Dibangun terbuka, dari Indonesia."></h2>
+    <span class="kicker" data-en="About the Founder" data-id="Tentang Pengembang">About the Founder</span>
+    <h2 data-en="Built in the open, from Indonesia." data-id="Dibangun terbuka, dari Indonesia.">Built in the open, from Indonesia.</h2>
     <div class="card founder-card reveal">
       <div class="founder-visual">
         <div class="founder-arch" aria-hidden="true">
@@ -556,15 +593,15 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
       <div class="founder-body">
         <span class="sticker"><i></i><span data-en="Creator &amp; Founder" data-id="Pembuat &amp; Founder">Creator &amp; Founder</span></span>
         <h3>Alexander <span style="font-weight:500;font-size:.62em;color:var(--ink2)">(Ahmad Zulfikri Alexander Disyin)</span></h3>
-        <p class="founder-role" data-en="Software Engineering Student (XII RPL) · Indie Builder · @Nozella-Alexiee" data-id="Siswa Rekayasa Perangkat Lunak (XII RPL) · Pengembang Independen · @Nozella-Alexiee"></p>
-        <p class="founder-story" data-en="Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where databases, APIs, Docker, notebooks, remote servers, and AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase." data-id="Alexel Studio lahir dari misi pribadi untuk menghadirkan editor kode desktop open-source yang ringan, tempat database, API, Docker, notebook, remote server, dan agen AI menyatu rapi dalam satu jendela — tanpa langganan, tanpa lock-in, dan kendali penuh tetap di tangan developer."></p>
+        <p class="founder-role" data-en="Software Engineering Student (XII RPL) · Indie Builder · @Nozella-Alexiee" data-id="Siswa Rekayasa Perangkat Lunak (XII RPL) · Pengembang Independen · @Nozella-Alexiee">Software Engineering Student (XII RPL) · Indie Builder · @Nozella-Alexiee</p>
+        <p class="founder-story" data-en="Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where databases, APIs, Docker, notebooks, remote servers, and AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase." data-id="Alexel Studio lahir dari misi pribadi untuk menghadirkan editor kode desktop open-source yang ringan, tempat database, API, Docker, notebook, remote server, dan agen AI menyatu rapi dalam satu jendela — tanpa langganan, tanpa lock-in, dan kendali penuh tetap di tangan developer.">Alexel Studio started as a personal mission to craft a fast, open-source desktop code editor where databases, APIs, Docker, notebooks, remote servers, and AI agents live peacefully in one window — without subscriptions, lock-in, or giving up control of your codebase.</p>
         <div class="founder-facts">
-          <span data-en="Open Source MIT" data-id="Open Source MIT"></span>
-          <span data-en="Local-First Philosophy" data-id="Filosofi Local-First"></span>
-          <span data-en="Built in Gresik, East Java" data-id="Dibuat di Gresik, Jawa Timur"></span>
+          <span data-en="Open Source MIT" data-id="Open Source MIT">Open Source MIT</span>
+          <span data-en="Local-First Philosophy" data-id="Filosofi Local-First">Local-First Philosophy</span>
+          <span data-en="Built in Gresik, East Java" data-id="Dibuat di Gresik, Jawa Timur">Built in Gresik, East Java</span>
         </div>
         <div class="founder-actions">
-          <a class="btn btn-main" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder · nozel.my.id" data-id="Tentang Founder · nozel.my.id"></span><svg width="16" height="16" aria-hidden="true"><use href="#i-ext"/></svg></a>
+          <a class="btn btn-main" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder · nozel.my.id" data-id="Tentang Founder · nozel.my.id">About Founder · nozel.my.id</span><svg width="16" height="16" aria-hidden="true"><use href="#i-ext"/></svg></a>
           <a class="btn" href="https://github.com/Nozella-Alexiee" target="_blank" rel="noopener noreferrer">GitHub @Nozella-Alexiee</a>
         </div>
       </div>
@@ -574,33 +611,33 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 
 <section id="download">
   <div class="wrap">
-    <span class="kicker" data-en="Download · v3.0.0" data-id="Unduh · v3.0.0"></span>
-    <h2 data-en="Download for free." data-id="Unduh gratis."></h2>
-    <p class="sub" id="dlSub"></p>
+    <span class="kicker" data-en="Download · v3.1.0" data-id="Unduh · v3.1.0">Download · v3.1.0</span>
+    <h2 data-en="Download for free." data-id="Unduh gratis.">Download for free.</h2>
+    <p class="sub" id="dlSub">Choose your operating system below.</p>
     <div class="dl reveal">
-      <div class="card os" data-os="mac"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda"></span>
-        <h3>macOS</h3><p data-en="macOS 12 or newer" data-id="macOS 12 atau lebih baru"></p>
-        <div class="files"><a class="file" data-file="Alexel-Studio-mac-arm64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Apple Silicon<span class="x">.dmg</span></a><a class="file" data-file="Alexel-Studio-mac-x64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Intel<span class="x">.dmg</span></a></div>
+      <div class="card os" data-os="mac"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda">Your system</span>
+        <h3>macOS</h3><p data-en="macOS 12 or newer" data-id="macOS 12 atau lebih baru">macOS 12 or newer</p>
+        <div class="files"><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-mac-arm64.dmg" data-file="Alexel-Studio-mac-arm64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Apple Silicon<span class="x">.dmg</span></a><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-mac-x64.dmg" data-file="Alexel-Studio-mac-x64.dmg"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Intel<span class="x">.dmg</span></a></div>
       </div>
-      <div class="card os" data-os="win"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda"></span>
-        <h3>Windows</h3><p data-en="Windows 10 or 11" data-id="Windows 10 atau 11"></p>
-        <div class="files"><a class="file" data-file="Alexel-Studio-win-x64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · x64<span class="x">.exe</span></a><a class="file" data-file="Alexel-Studio-win-arm64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · ARM64<span class="x">.exe</span></a></div>
+      <div class="card os" data-os="win"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda">Your system</span>
+        <h3>Windows</h3><p data-en="Windows 10 or 11" data-id="Windows 10 atau 11">Windows 10 or 11</p>
+        <div class="files"><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-win-x64.exe" data-file="Alexel-Studio-win-x64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · x64<span class="x">.exe</span></a><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-win-arm64.exe" data-file="Alexel-Studio-win-arm64.exe"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Installer · ARM64<span class="x">.exe</span></a></div>
       </div>
-      <div class="card os" data-os="linux"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda"></span>
-        <h3>Linux</h3><p data-en="x64 · deb, AppImage, or rpm" data-id="x64 · deb, AppImage, atau rpm"></p>
-        <div class="files"><a class="file" data-file="Alexel-Studio-linux-amd64.deb"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Debian, Ubuntu<span class="x">.deb</span></a><a class="file" data-file="Alexel-Studio-linux-x86_64.AppImage"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Any distribution" data-id="Semua distribusi"></span><span class="x">.AppImage</span></a><a class="file" data-file="Alexel-Studio-linux-x86_64.rpm"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Fedora, RHEL<span class="x">.rpm</span></a></div>
-        <div class="copy"><code>sudo apt install ./Alexel-Studio-linux-amd64.deb</code><button type="button" id="copyDeb" data-en="Copy" data-id="Salin"></button></div>
+      <div class="card os" data-os="linux"><svg class="peek" aria-hidden="true"><use href="#nozi-mini"/></svg><span class="mine-tag" data-en="Your system" data-id="Sistem Anda">Your system</span>
+        <h3>Linux</h3><p data-en="x64 · deb, AppImage, or rpm" data-id="x64 · deb, AppImage, atau rpm">x64 · deb, AppImage, or rpm</p>
+        <div class="files"><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-linux-amd64.deb" data-file="Alexel-Studio-linux-amd64.deb"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Debian, Ubuntu<span class="x">.deb</span></a><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-linux-x86_64.AppImage" data-file="Alexel-Studio-linux-x86_64.AppImage"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Any distribution" data-id="Semua distribusi">Any distribution</span><span class="x">.AppImage</span></a><a class="file" href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest/download/Alexel-Studio-linux-x86_64.rpm" data-file="Alexel-Studio-linux-x86_64.rpm"><svg width="16" height="16" aria-hidden="true"><use href="#i-down"/></svg>Fedora, RHEL<span class="x">.rpm</span></a></div>
+        <div class="copy"><code>sudo apt install ./Alexel-Studio-linux-amd64.deb</code><button type="button" id="copyDeb" data-en="Copy" data-id="Salin">Copy</button></div>
       </div>
     </div>
-    <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-256 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-256."></span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="All releases →" data-id="Semua rilis →"></a></p>
-    <p class="dl-note"><span data-en="macOS: if Gatekeeper blocks the app, run" data-id="macOS: jika Gatekeeper memblokir aplikasi, jalankan"></span> <code>xattr -cr "/Applications/Alexel Studio.app"</code> <span data-en="or right-click → Open. Windows: SmartScreen → More info → Run anyway." data-id="atau klik kanan → Open. Windows: SmartScreen → More info → Run anyway."></span></p>
+    <p class="dl-note"><span data-en="Updates install from inside the app. Every release includes SHA-256 checksums." data-id="Pembaruan dapat dipasang langsung dari dalam aplikasi. Setiap rilis disertai checksum SHA-256.">Updates install from inside the app. Every release includes SHA-256 checksums.</span> <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="All releases →" data-id="Semua rilis →">All releases →</a></p>
+    <p class="dl-note"><span data-en="macOS: if Gatekeeper blocks the app, run" data-id="macOS: jika Gatekeeper memblokir aplikasi, jalankan">macOS: if Gatekeeper blocks the app, run</span> <code>xattr -cr "/Applications/Alexel Studio.app"</code> <span data-en="or right-click → Open. Windows: SmartScreen → More info → Run anyway." data-id="atau klik kanan → Open. Windows: SmartScreen → More info → Run anyway.">or right-click → Open. Windows: SmartScreen → More info → Run anyway.</span></p>
   </div>
 </section>
 
 <section id="faq" style="padding-top:20px">
   <div class="wrap">
     <span class="kicker">FAQ</span>
-    <h2 data-en="Frequently asked questions" data-id="Pertanyaan yang sering diajukan"></h2>
+    <h2 data-en="Frequently asked questions" data-id="Pertanyaan yang sering diajukan">Frequently asked questions</h2>
     <div class="faq reveal" id="faqList"></div>
   </div>
 </section>
@@ -608,10 +645,10 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
 <section style="padding-top:0">
   <div class="wrap">
     <div class="card big-cta reveal">
-      <h2 data-en="Start building with v3.0.0 today." data-id="Mulai berkarya dengan v3.0.0 hari ini."></h2>
+      <h2 data-en="Start building with v3.1.0 today." data-id="Mulai berkarya dengan v3.1.0 hari ini.">Start building with v3.1.0 today.</h2>
       <div class="big-cta-btns">
-        <a class="btn" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Download Alexel Studio" data-id="Unduh Alexel Studio"></span></a>
-        <a class="btn" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder" data-id="Tentang Founder"></span><svg width="15" height="15" aria-hidden="true"><use href="#i-ext"/></svg></a>
+        <a class="btn" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span data-en="Download Alexel Studio" data-id="Unduh Alexel Studio">Download Alexel Studio</span></a>
+        <a class="btn" href="https://nozel.my.id" target="_blank" rel="noopener noreferrer"><span data-en="About Founder" data-id="Tentang Founder">About Founder</span><svg width="15" height="15" aria-hidden="true"><use href="#i-ext"/></svg></a>
       </div>
     </div>
   </div>
@@ -623,13 +660,13 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     <div class="row">
       <a class="logo" href="#top"><svg aria-hidden="true"><use href="#nozi-mini"/></svg>alexel studio</a>
       <div class="links">
-        <a href="https://nozel.my.id" target="_blank" rel="noopener noreferrer" data-en="About Founder (nozel.my.id)" data-id="Tentang Founder (nozel.my.id)"></a>
+        <a href="https://nozel.my.id" target="_blank" rel="noopener noreferrer" data-en="About Founder (nozel.my.id)" data-id="Tentang Founder (nozel.my.id)">About Founder (nozel.my.id)</a>
         <a href="https://github.com/Nozella-Alexiee/alexel-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="Releases" data-id="Rilis"></a>
-        <a href="https://github.com/Nozella-Alexiee/alexel-studio/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-en="Security" data-id="Keamanan"></a>
+        <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases" target="_blank" rel="noopener noreferrer" data-en="Releases" data-id="Rilis">Releases</a>
+        <a href="https://github.com/Nozella-Alexiee/alexel-studio/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-en="Security" data-id="Keamanan">Security</a>
       </div>
     </div>
-    <small data-en="Made in Indonesia by Alexander (Ahmad Zulfikri Alexander Disyin). All product names and trademarks belong to their respective owners. Alexel Studio is an independent open-source project and is not affiliated with or endorsed by them." data-id="Dibuat di Indonesia oleh Alexander (Ahmad Zulfikri Alexander Disyin). Seluruh nama produk dan merek dagang adalah milik pemiliknya masing-masing. Alexel Studio adalah proyek open-source independen dan tidak berafiliasi dengan atau didukung oleh mereka."></small>
+    <small data-en="Made in Indonesia by Alexander (Ahmad Zulfikri Alexander Disyin). All product names and trademarks belong to their respective owners. Alexel Studio is an independent open-source project and is not affiliated with or endorsed by them." data-id="Dibuat di Indonesia oleh Alexander (Ahmad Zulfikri Alexander Disyin). Seluruh nama produk dan merek dagang adalah milik pemiliknya masing-masing. Alexel Studio adalah proyek open-source independen dan tidak berafiliasi dengan atau didukung oleh mereka.">Made in Indonesia by Alexander (Ahmad Zulfikri Alexander Disyin). All product names and trademarks belong to their respective owners. Alexel Studio is an independent open-source project and is not affiliated with or endorsed by them.</small>
   </div>
 </footer>
 
@@ -662,14 +699,16 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   /* nav scroll + mobile drawer */
   const nav = $("#nav"), menuBtn = $("#menuBtn"), mobDrawer = $("#mobDrawer");
   addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 10), { passive: true });
-  const closeDrawer = () => { mobDrawer.classList.remove("open"); menuBtn.setAttribute("aria-expanded", "false"); };
+  const closeDrawer = () => { mobDrawer.classList.remove("open"); mobDrawer.setAttribute("aria-hidden", "true"); menuBtn.setAttribute("aria-expanded", "false"); };
   menuBtn.addEventListener("click", () => {
     const next = !mobDrawer.classList.contains("open");
     mobDrawer.classList.toggle("open", next);
+    mobDrawer.setAttribute("aria-hidden", String(!next));
     menuBtn.setAttribute("aria-expanded", String(next));
   });
   $$("a", mobDrawer).forEach((a) => a.addEventListener("click", closeDrawer));
   addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+  addEventListener("resize", () => { if (innerWidth > 1040 && mobDrawer.classList.contains("open")) closeDrawer(); });
 
   /* scroll reveal */
   const reveals = $$(".reveal");
@@ -720,9 +759,9 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   }, { passive: true });
   if (!reduce) (function blink() { setTimeout(() => { nozi.classList.add("blink"); setTimeout(() => nozi.classList.remove("blink"), 130); blink(); }, 2400 + Math.random() * 3000); })();
   const LINES = [
-    ["Welcome to v3.0.0! Six major pillars just landed.", "Selamat datang di v3.0.0! Enam pilar besar baru saja hadir."],
+    ["Welcome to v3.1.0! 207+ audit fixes and feature refinements are live.", "Selamat datang di v3.1.0! 207+ perbaikan bug dan penyesuaian fitur sudah hadir."],
     ["Every change is reviewed before it touches your files.", "Setiap perubahan ditinjau sebelum menyentuh berkas Anda."],
-    ["Try CRDT Live Share & Remote Server v4 inside v3.0.0!", "Coba CRDT Live Share & Remote Server v4 di v3.0.0!"],
+    ["Try Orchestrator v2, Remote Server v4 & CRDT Live Share in v3.1.0!", "Coba Orchestrator v2, Remote Server v4 & CRDT Live Share di v3.1.0!"],
     ["Database passwords stay encrypted in your OS keychain.", "Password database tetap terenkripsi di keychain OS Anda."],
     ["Pick an AI agent above to change my beanie.", "Pilih agen AI di atas untuk mengganti kupluk saya."],
   ];
@@ -730,7 +769,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   const poke = () => { jump(); setMood("happy", 1200); say(...LINES[li++ % LINES.length]); };
   wrap.addEventListener("click", poke);
   wrap.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); poke(); } });
-  setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi! Welcome to v3.0.0 — pick an AI agent and review its diff.", "Halo, saya Nozi! Selamat datang di v3.0.0 — pilih agen AI dan tinjau diff-nya.", 5200); }, 700);
+  setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi! Welcome to v3.1.0 — pick an AI agent and review its diff.", "Halo, saya Nozi! Selamat datang di v3.1.0 — pilih agen AI dan tinjau diff-nya.", 5200); }, 700);
 
   /* agen & diff */
   const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Antigravity", "#3b82f6"], ["BYOK / Ollama", "#8b5cf6"], ["ACP Custom", "#4285f4"], ["Cline", "#6cc4ff"]];
@@ -773,6 +812,62 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     const cols = ["#ff9a3c", "#6cc4ff", "#1f9d6b", "#ff8fa3"];
     for (let i = 0; i < 26; i++) flakes.push({ x: (r.left + r.width * Math.random()) / innerWidth, y: r.top / innerHeight, r: 2 + Math.random() * 3, s: -2.4 - Math.random() * 3, w: Math.random() * 6, tmp: 1, c: cols[i % 4] });
   }
+
+  /* Apa yang baru di v3.1.0 */
+  const WHATS_NEW = [
+    {
+      bg: "#fff1de",
+      icon: '<path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/>',
+      kind: ["Feature Refinements", "Penyesuaian Fitur"],
+      title: ["Full v3 UI Wiring & Workflow Polish", "Penyambungan Penuh Fitur & Alur Kerja"],
+      items: [
+        ["Orchestrator v2 is now wired into Agent Arena & Command Palette with isolated Git Worktree runs and Test-Gate merge checks.", "Orchestrator v2 kini terhubung langsung di Agent Arena & Command Palette dengan Git Worktree terisolasi dan verifikasi Test-Gate."],
+        ["Remote Server v4 controls (SSH, WSL, Docker, remote LSP & file watcher) and Full MCP Resources/Prompts/Built-in status live in the UI.", "Kontrol Remote Server v4 (SSH, WSL, Docker, remote LSP & file watcher) serta MCP Resources, Prompts, dan status MCP bawaan aktif di UI."],
+        ["Live Share CRDT document sync, shared terminal streams, cursor presence, and VS Code Phase 5 ExtHost RPCs wired end-to-end.", "Sinkronisasi dokumen CRDT Live Share, terminal bersama, kehadiran kursor, dan paritas RPC ExtHost Phase 5 tersambung penuh."],
+      ],
+      tags: ["Orchestrator v2", "Remote v4", "Full MCP", "Live Share"],
+    },
+    {
+      bg: "#ffe8ec",
+      icon: '<path d="M12 3 4 7v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7l-8-4Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/>',
+      kind: ["Security Hardening", "Penguatan Keamanan"],
+      title: ["Tighter Sandboxing & Workspace Trust", "Sandbox & Workspace Trust Lebih Ketat"],
+      items: [
+        ["Closed 8 Extension Host Node sandbox escape vectors, enforced disk-backed capabilities, and isolated GitHub keychain auth per extension.", "Menutup 8 celah escape sandbox Node di Extension Host, menegakkan kapabilitas berbasis disk, dan mengisolasi token GitHub per ekstensi."],
+        ["Hardened BYOK auto-mode command policy, symlink-aware sensitive-file guards (.env, keys), and SSRF redirect blocking.", "Memperketat kebijakan perintah mode auto BYOK, pelindung file sensitif berbasis realpath/symlink (.env, kunci), dan blokir redirect SSRF."],
+        ["Unified Workspace Trust enforcement across Git, Worktree, HTTP client, Jupyter, LSP/DAP, and Project Rules, plus CSV formula protection.", "Menyeragamkan gerbang Workspace Trust pada Git, Worktree, HTTP client, Jupyter, LSP/DAP, dan Project Rules, ditambah proteksi formula CSV."],
+      ],
+      tags: ["Node Sandbox", "Workspace Trust", "SSRF Guard", "Ed25519"],
+    },
+    {
+      bg: "#e2f7ee",
+      icon: '<path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M20 4v4.5h-4.5M4 20v-4.5h4.5"/>',
+      kind: ["Bug Fixes & Stability", "Perbaikan Bug & Stabilitas"],
+      title: ["Data Safety, Concurrency & Crash Fixes", "Keamanan Data, Konkurensi & Anti-Crash"],
+      items: [
+        ["Added SQLite busy_timeout & serialized embeddings, transactional DB row edits with multi-row rollback, and Live Share WebSocket crash guards.", "Menambahkan SQLite busy_timeout & serialisasi embedding, edit baris DB transaksional dengan rollback, serta proteksi crash WebSocket Live Share."],
+        ["Eliminated editor save/rename races, window-close modal deadlocks, EnvTab/Notebook draft loss on unmount, and BYOK /compact IPC failures.", "Menghapus race save/rename editor, deadlock tutup jendela, hilangnya draft EnvTab/Notebook saat pindah tab, dan memperbaiki /compact BYOK."],
+        ["Fixed Windows PowerShell env quoting, Git interactive rebase HEAD~5/reword conflicts, atomic extension installs, and multi-window process cleanup.", "Memperbaiki quoting env PowerShell Windows, interactive rebase HEAD~5/konflik reword, instalasi ekstensi atomik, dan pembersihan proses antar jendela."],
+      ],
+      tags: ["Zero Data Loss", "Concurrency", "Windows & macOS"],
+    },
+    {
+      bg: "#dff1ff",
+      icon: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M9 4v14M15 4v14M3 10h18"/>',
+      kind: ["UI/UX & Accessibility", "UI/UX & Aksesibilitas"],
+      title: ["Responsive Layouts, Contrast & i18n Polish", "Layout Responsif, Kontras & Poles i18n"],
+      items: [
+        ["Pure responsive layout fitting keeps desktop sidebar/AI state intact after resizing, auto-hides minimap in narrow split panes, and fixes ZenShell controls.", "Perhitungan layout responsif murni menjaga state sidebar/AI tetap utuh setelah resize, menyembunyikan minimap di split sempit, dan melengkapi kontrol ZenShell."],
+        ["Upgraded modal focus traps & Escape handling across Security Center, Live Share, Command Palette, and dialogs, plus WCAG AA contrast fixes across all 8 designs.", "Memperkuat focus trap & tombol Escape di seluruh modal (Security Center, Live Share, Command Palette, dialog) serta memperbaiki kontras WCAG AA di 8 desain."],
+        ["Completed EN/ID i18n parity, deduplicated Command Palette prefixes, moved browser preview banner inline, and enabled Extensions preview browsing.", "Menyelesaikan paritas bahasa EN/ID, merapikan prefiks ganda Command Palette, memindahkan banner pratinjau ke StatusBar, dan membuka katalog pratinjau Ekstensi."],
+      ],
+      tags: ["Responsive", "WCAG AA", "Focus Trap", "EN / ID"],
+    },
+  ];
+  function renderWhatsNew() {
+    $("#wnGrid").innerHTML = WHATS_NEW.map((w) => `<article class="card wn-card"><div class="wn-top"><span class="wn-ic" style="background:${w.bg}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${w.icon}</svg></span><div><div class="wn-kind">${T(...w.kind)}</div><h3>${T(...w.title)}</h3></div></div><ul class="wn-list">${w.items.map((it) => `<li><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span>${T(...it)}</span></li>`).join("")}</ul><div class="tags">${w.tags.map((t) => `<span class="tag">${t}</span>`).join("")}</div></article>`).join("");
+  }
+  rerender.push(renderWhatsNew);
 
   /* 6 Pilar v3.0.0 */
   const V3_CATS = [
@@ -853,7 +948,7 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   ];
   const list = $("#toolList");
   TOOLS.forEach((t, i) => {
-    const b = document.createElement("button"); b.type = "button"; b.className = "tool-btn"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(i === 0));
+    const b = document.createElement("button"); b.type = "button"; b.className = "tool-btn"; b.id = `tab-${t.id}`; b.setAttribute("role", "tab"); b.setAttribute("aria-controls", t.id === "docker" ? "dockerPanel" : `panel-${t.id}`); b.setAttribute("aria-selected", String(i === 0));
     b.innerHTML = `<span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t.icon}</svg></span><span><b></b><small></small></span>`;
     b.addEventListener("click", () => { $$(".tool-btn").forEach((x) => x.setAttribute("aria-selected", String(x === b))); $$(".demo-panel").forEach((p) => p.classList.toggle("on", p.dataset.panel === t.id)); $("#demoTitle").textContent = t.title; });
     list.append(b);

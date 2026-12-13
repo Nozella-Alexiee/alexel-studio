@@ -2,22 +2,53 @@
 // di VS Code. Nilai disimpan di settings.extSettings dan terbaca ekstensi lewat getConfiguration().
 
 import { RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { configProperties } from "../extensions/featureList";
 import { useExtensions } from "../extensions/registry";
 import { useStore } from "../state/store";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 
 type Prop = ReturnType<typeof configProperties>[number];
 
 function Control({ p, value, onChange }: { p: Prop; value: unknown; onChange: (v: unknown) => void }) {
   const [text, setText] = useState<string | null>(null);
+  const [numText, setNumText] = useState<string | null>(null);
   const [err, setErr] = useState(false);
-  if (p.type === "boolean") return <button role="switch" aria-checked={!!value} aria-label={p.key} className={`switch ${value ? "is-on" : ""}`} onClick={() => onChange(!value)} />;
+  const lastCommitted = useRef<unknown>(value);
+
+  useEffect(() => {
+    if (!Object.is(value, lastCommitted.current)) {
+      lastCommitted.current = value;
+      setText(null);
+      setNumText(null);
+      setErr(false);
+    }
+  }, [value]);
+
+  const commit = (v: unknown) => {
+    lastCommitted.current = v;
+    onChange(v);
+  };
+
+  if (p.type === "boolean") return <button role="switch" aria-checked={!!value} aria-label={p.key} className={`switch ${value ? "is-on" : ""}`} onClick={() => commit(!value)} />;
   if (p.enum) {
+    const hasVal = value !== undefined && p.enum.some((x) => String(x) === String(value));
     return (
-      <select className="input select" value={String(value ?? "")} onChange={(e) => onChange(p.enum!.find((x) => String(x) === e.target.value) ?? e.target.value)} aria-label={p.key}>
+      <select
+        className="input select"
+        value={hasVal ? String(value) : ""}
+        onChange={(e) => {
+          if (e.target.value === "") return;
+          commit(p.enum!.find((x) => String(x) === e.target.value) ?? e.target.value);
+        }}
+        aria-label={p.key}
+      >
+        {!hasVal && (
+          <option value="" disabled>
+            {lang === "en" ? "(select…)" : "(pilih…)"}
+          </option>
+        )}
         {p.enum.map((x, i) => (
           <option key={String(x)} value={String(x)} title={p.enumDescriptions?.[i]}>
             {String(x)}
@@ -27,7 +58,25 @@ function Control({ p, value, onChange }: { p: Prop; value: unknown; onChange: (v
     );
   }
   if (p.type === "number" || p.type === "integer") {
-    return <input className="input" type="number" value={typeof value === "number" ? value : ""} onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))} aria-label={p.key} />;
+    return (
+      <input
+        className="input"
+        type="number"
+        value={numText !== null ? numText : typeof value === "number" ? String(value) : ""}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setNumText(raw);
+          if (raw === "") {
+            commit(undefined);
+            return;
+          }
+          const parsed = p.type === "integer" ? parseInt(raw, 10) : Number(raw);
+          if (Number.isFinite(parsed)) commit(parsed);
+        }}
+        onBlur={() => setNumText(null)}
+        aria-label={p.key}
+      />
+    );
   }
   if (p.type === "array" || p.type === "object") {
     return (
@@ -38,7 +87,7 @@ function Control({ p, value, onChange }: { p: Prop; value: unknown; onChange: (v
         onChange={(e) => {
           setText(e.target.value);
           try {
-            onChange(JSON.parse(e.target.value));
+            commit(JSON.parse(e.target.value));
             setErr(false);
           } catch {
             setErr(true);
@@ -50,7 +99,7 @@ function Control({ p, value, onChange }: { p: Prop; value: unknown; onChange: (v
       />
     );
   }
-  return <input className="input" value={typeof value === "string" ? value : value == null ? "" : String(value)} onChange={(e) => onChange(e.target.value)} aria-label={p.key} />;
+  return <input className="input" value={typeof value === "string" ? value : value == null ? "" : String(value)} onChange={(e) => commit(e.target.value)} aria-label={p.key} />;
 }
 
 export function ExtensionSettings() {

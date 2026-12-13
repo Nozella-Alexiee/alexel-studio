@@ -111,12 +111,18 @@ async function windowsPorts(): Promise<ListeningPort[]> {
   const ps = 'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; [pscustomobject]@{a=[string]$_.LocalAddress;port=[int]$_.LocalPort;pid=[int]$_.OwningProcess;name=[string]$p.ProcessName;cmd=[string]$p.Path} } | ConvertTo-Json -Compress';
   const r = await runCapture("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeoutMs: 8000 }).catch(() => null);
   if (r?.success && r.stdout.trim()) {
-    const j = JSON.parse(r.stdout) as { a: string; port: number; pid: number; name: string; cmd: string } | { a: string; port: number; pid: number; name: string; cmd: string }[];
-    const seen = new Set<string>();
-    return (Array.isArray(j) ? j : [j])
-      .filter((x) => !seen.has(`${x.port}-${x.pid}`) && seen.add(`${x.port}-${x.pid}`))
-      .map((x) => ({ pid: x.pid, process: x.name ?? "", port: x.port, address: x.a, command: x.cmd ?? "" }))
-      .sort((a, b) => a.port - b.port);
+    try {
+      const j = JSON.parse(r.stdout) as { a: string; port: number; pid: number; name: string; cmd: string } | { a: string; port: number; pid: number; name: string; cmd: string }[];
+      const seen = new Set<string>();
+      const list = Array.isArray(j) ? j : j && typeof j === "object" ? [j] : [];
+      return list
+        .filter((x) => x && typeof x === "object" && Number.isInteger(x.port) && Number.isInteger(x.pid))
+        .filter((x) => !seen.has(`${x.port}-${x.pid}`) && seen.add(`${x.port}-${x.pid}`))
+        .map((x) => ({ pid: x.pid, process: x.name ?? "", port: x.port, address: x.a ?? "", command: x.cmd ?? "" }))
+        .sort((a, b) => a.port - b.port);
+    } catch {
+      /* fallback bersih ke netstat bila output PowerShell bukan JSON valid */
+    }
   }
   const n = await runCapture("netstat", ["-ano", "-p", "TCP"], { timeoutMs: 6000 });
   return parseNetstat(n.stdout);

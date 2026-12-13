@@ -26,8 +26,12 @@ export function hunkMenu(view: EditorView, path: string, head: string, line: num
       label: tl("Stage bagian ini"),
       disabled: !rel,
       run: async () => {
+        if (!view.dom.isConnected) return;
+        const liveCur = view.state.doc.toString();
+        const fresh = hunkAtLine(head, liveCur, line);
+        if (!fresh) return;
         try {
-          await api.gitApplyPatch(repo, hunkPatch(rel!, head, cur, h), true);
+          await api.gitApplyPatch(repo, hunkPatch(rel!, head, liveCur, fresh), true);
           toast(tl("Bagian di-stage"), "success");
           await A.refreshGit();
         } catch (e) {
@@ -38,18 +42,25 @@ export function hunkMenu(view: EditorView, path: string, head: string, line: num
     {
       label: tl("Kembalikan bagian ini"),
       run: () => {
-        // Ganti baris baru dengan isi HEAD di editor (bisa di-undo), tidak langsung menulis disk.
+        if (!view.dom.isConnected) return;
+        // Validasi ulang hunk & baris terkini sebelum mengganti isi editor (bisa di-undo), tidak langsung menulis disk.
         const doc = view.state.doc;
+        const fresh = hunkAtLine(head, doc.toString(), line);
+        if (!fresh) return;
         const eol = "\n";
-        if (h.newLines.length) {
-          const from = doc.line(h.newStart + 1).from;
-          const lastLine = doc.line(h.newStart + h.newLines.length);
-          const to = h.oldLines.length || lastLine.number === doc.lines ? lastLine.to : Math.min(lastLine.to + 1, doc.length);
-          view.dispatch({ changes: { from, to, insert: h.oldLines.join(eol) }, userEvent: "revert.hunk" });
+        if (fresh.newLines.length) {
+          const firstNum = fresh.newStart + 1;
+          const lastNum = fresh.newStart + fresh.newLines.length;
+          if (firstNum < 1 || lastNum > doc.lines) return;
+          const from = doc.line(firstNum).from;
+          const lastLine = doc.line(lastNum);
+          const to = fresh.oldLines.length || lastLine.number === doc.lines ? lastLine.to : Math.min(lastLine.to + 1, doc.length);
+          view.dispatch({ changes: { from, to, insert: fresh.oldLines.join(eol) }, userEvent: "revert.hunk" });
         } else {
           // Hapus murni: sisipkan lagi baris lama sebelum baris `newStart + 1`.
-          const at = h.newStart < doc.lines ? doc.line(h.newStart + 1).from : doc.length;
-          const text = h.newStart < doc.lines ? h.oldLines.join(eol) + eol : (doc.length ? eol : "") + h.oldLines.join(eol);
+          const targetNum = Math.min(Math.max(1, fresh.newStart + 1), doc.lines);
+          const at = fresh.newStart < doc.lines ? doc.line(targetNum).from : doc.length;
+          const text = fresh.newStart < doc.lines ? fresh.oldLines.join(eol) + eol : (doc.length ? eol : "") + fresh.oldLines.join(eol);
           view.dispatch({ changes: { from: at, insert: text }, userEvent: "revert.hunk" });
         }
       },

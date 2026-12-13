@@ -120,7 +120,11 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
   };
 
   const fsApi = {
-    stat: (u: Uri) => wrapFs(u, () => toStat(fs.statSync(u.fsPath))),
+    stat: (u: Uri) =>
+      wrapFs(u, () => {
+        requireCapability(hc, ext, "filesystem");
+        return toStat(fs.statSync(u.fsPath));
+      }),
     readFile: (u: Uri) =>
       wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
@@ -215,10 +219,12 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
       const uri = typeof arg === "string" ? Uri.file(arg) : (arg as Uri);
       const open = hc.docs.get(uri.toString());
       if (open && !open.isClosed) return open;
+      requireCapability(hc, ext, "filesystem");
       return readDocFromDisk(hc, uri);
     },
     async applyEdit(edit: WorkspaceEdit): Promise<boolean> {
       // Operasi berkas (buat/hapus/ganti nama) dijalankan langsung di host; gagal = seluruh edit dianggap gagal.
+      if (edit.fileOps.length) requireCapability(hc, ext, "filesystem");
       for (const o of edit.fileOps) {
         try {
           if (o.op === "create") {
@@ -228,7 +234,10 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
             }
             fs.mkdirSync(path.dirname(o.uri.fsPath), { recursive: true });
             fs.writeFileSync(o.uri.fsPath, "");
-          } else if (o.op === "delete") fs.rmSync(o.uri.fsPath, { recursive: !!o.recursive, force: false });
+          } else if (o.op === "delete") {
+            if (!fs.existsSync(o.uri.fsPath) && o.ignoreIfNotExists) continue;
+            fs.rmSync(o.uri.fsPath, { recursive: !!o.recursive, force: !!o.ignoreIfNotExists });
+          }
           else if (o.op === "rename" && o.to) {
             if (fs.existsSync(o.to.fsPath) && !o.overwrite) {
               if (o.ignoreIfExists) continue;
@@ -249,6 +258,7 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
       return true;
     },
     async findFiles(include: string | RelativePattern, exclude?: string | RelativePattern | null, maxResults = 20_000, token?: { isCancellationRequested: boolean }) {
+      requireCapability(hc, ext, "filesystem");
       const bases = include instanceof RelativePattern ? [include.baseUri.fsPath] : hc.root ? [hc.root, ...hc.extraFolders] : [];
       if (!bases.length) return [];
       const inc = include instanceof RelativePattern ? include.pattern : include;

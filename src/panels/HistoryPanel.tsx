@@ -19,20 +19,37 @@ export default function HistoryPanel() {
   const historyFor = useStore((s) => s.historyFor);
   const active = useStore((s) => activeTab(s));
   const path = historyFor ?? (active?.kind === "text" ? active.id : null);
-  const dirty = useStore((s) => (path ? s.tabs[path]?.dirty : false));
   const [snaps, setSnaps] = useState<Snapshot[] | null>(null);
   const [idx, setIdx] = useState(0);
   const [content, setContent] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!path) return;
+    if (!path) {
+      setSnaps(null);
+      return;
+    }
+    let alive = true;
     setSnaps(null);
     setIdx(0);
-    api
-      .historyList(path)
-      .then(setSnaps)
-      .catch(() => setSnaps([]));
-  }, [path, dirty]);
+    const load = () => {
+      void api
+        .historyList(path)
+        .then((list) => {
+          if (alive) setSnaps(list);
+        })
+        .catch(() => {
+          if (alive) setSnaps([]);
+        });
+    };
+    load();
+    const off = docs.onDocEvent((ev) => {
+      if (ev.type === "save" && ev.path === path) load();
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [path]);
 
   const snap = snaps?.[idx];
   useEffect(() => {
@@ -45,16 +62,17 @@ export default function HistoryPanel() {
   }, [path, snap]);
 
   const current = path ? docs.currentText(path) ?? "" : "";
-  const stats = useMemo(() => (content !== null ? diffStats(content, current) : null), [content, current]);
+  const normalizedContent = useMemo(() => (content !== null ? content.replace(/\r\n/g, "\n") : null), [content]);
+  const stats = useMemo(() => (normalizedContent !== null ? diffStats(normalizedContent, current) : null), [normalizedContent, current]);
 
   if (!path) return <Empty icon={<History size={22} />} title={tl("Buka berkas dulu")}>{tl("Setiap kali kamu menyimpan, Alexel Studio menyimpan salinannya. Di sini kamu bisa kembali ke versi mana pun.")}</Empty>;
   if (snaps === null) return <div className="pad"><Spinner /></div>;
   if (!snaps.length) return <Empty icon={<History size={22} />} title={tl("Belum ada riwayat untuk {name}", { name: basename(path) })}>{tl("Simpan berkas ini ({keys}) dan versinya mulai tercatat.", { keys: prettyKeys("Mod+S") })}</Empty>;
 
   const restore = () => {
-    if (content === null || !snap) return;
+    if (normalizedContent === null || !snap) return;
     if (!docs.getDoc(path)) return toast(tl("Buka berkasnya dulu untuk memulihkan."), "error");
-    docs.setDocumentText(path, content);
+    docs.setDocumentText(path, normalizedContent);
     toast(tl("Dipulihkan ke versi {time}. Simpan untuk menetapkan, atau {keys} untuk batal.", { time: clockTime(snap.time_ms), keys: prettyKeys("Mod+Z") }), "success");
   };
 

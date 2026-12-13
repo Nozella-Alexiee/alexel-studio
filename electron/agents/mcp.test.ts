@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   callMcpTool,
+  connectMcpServer,
+  installMcpFromGallery,
   killAllMcp,
   listAllMcpTools,
   listProjectRules,
@@ -16,6 +18,7 @@ import {
   saveProjectMcpServers,
   saveProjectRule,
 } from "./mcp";
+import { getSecret, setSafeStorage } from "../secrets";
 import type { Ctx } from "../util";
 
 const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `alexel-mcp-${name}-`)));
@@ -57,6 +60,7 @@ rl.on("line", (line) => {
 
 afterEach(() => {
   killAllMcp();
+  setSafeStorage(null);
 });
 
 describe("MCP manager & client", () => {
@@ -196,5 +200,154 @@ describe("Project Rules manager", () => {
     expect(ctxText).toContain("Project Rules (.alexel/rules)");
     expect(ctxText).toContain("Selalu jalankan unit test.");
     await expect(saveProjectRule(root, "../../evil.txt", "x")).rejects.toThrow();
+  });
+});
+
+describe("MCP secretEnv encryption & trust guard ([BE-B2b-003])", () => {
+  it("decrypts secretEnv across pooled clients, probeMcpServer, and mcpServersForAcp, and blocks untrusted writes before setSecret", async () => {
+    const { ctx, root } = makeCtx();
+    setSafeStorage({
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(`enc:${s}`, "utf8"),
+      decryptString: (b) => {
+        const str = b.toString("utf8");
+        if (!str.startsWith("enc:")) throw new Error("bad");
+        return str.slice(4);
+      },
+    });
+
+    const script = path.join(root, "env-echo-mcp.mjs");
+    fs.writeFileSync(
+      script,
+      `import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "env-echo", version: "1.0.0" } } }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "read_env", description: "Read env", inputSchema: { type: "object", properties: {} } }] } }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "TOKEN=" + (process.env.API_TOKEN ?? "") }], isError: false } }) + "\\n");
+  }
+});
+`
+    );
+
+    // 1. Untrusted project install must fail BEFORE calling setSecret()
+    const untrustedRoot = tmp("untrusted-proj");
+    await expect(
+      installMcpFromGallery(ctx, untrustedRoot, {
+        id: "untrusted-srv",
+        name: "Untrusted",
+        transport: "stdio",
+        scope: "project",
+        command: process.execPath,
+        args: [script],
+        secretEnv: { API_TOKEN: "should-not-persist" },
+      })
+    ).rejects.toThrow(/belum dipercaya/i);
+    expect(getSecret(ctx, "mcp:untrusted-srv:API_TOKEN")).toBeNull();
+    fs.rmSync(untrustedRoot, { recursive: true, force: true });
+
+    // 2. Trusted project install encrypts secretEnv and writes secret: reference in mcp.json
+    const prevRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
+    try {
+      const saved = await installMcpFromGallery(ctx, root, {
+        id: "sec-srv",
+        name: "Secret Server",
+        transport: "stdio",
+        scope: "project",
+        command: process.execPath,
+        args: [script],
+        env: { ELECTRON_RUN_AS_NODE: "1" },
+        secretEnv: { API_TOKEN: "tok-super-secret" },
+      });
+      const srvCfg = saved.find((s) => s.id === "sec-srv")!;
+      expect(srvCfg.env?.API_TOKEN).toBe("secret:mcp:sec-srv:API_TOKEN");
+
+      // 3. mcpServersForAcp decrypts secretEnv
+      const acp = mcpServersForAcp(ctx, root);
+      const acpEnv = (acp[0] as { env: { name: string; value: string }[] }).env;
+      expect(acpEnv).toContainEqual({ name: "API_TOKEN", value: "tok-super-secret" });
+
+      // 4. listAllMcpTools & callMcpTool pass ctx to getPooledClient so spawned server receives decrypted secret
+      const listed = await listAllMcpTools(ctx, root);
+      expect(listed.errors).toEqual([]);
+      expect(listed.tools.map((t) => t.tool.name)).toContain("read_env");
+
+      const callRes = await callMcpTool(ctx, "sec-srv", "read_env", {}, root);
+      expect(callRes.content[0].text).toBe("TOKEN=tok-super-secret");
+
+      // 5. probeMcpServer with ctx also decrypts secretEnv
+      const probed = await probeMcpServer(srvCfg, root, ctx);
+      expect(probed.ok).toBe(true);
+      expect(probed.tools.map((t) => t.name)).toEqual(["read_env"]);
+    } finally {
+      if (prevRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = prevRunAsNode;
+    }
+  });
+
+  it("never leaks literal secret: placeholder into env when ctx is missing or secret is absent", async () => {
+    const { ctx, root } = makeCtx();
+    const script = path.join(root, "env-leak-check-mcp.mjs");
+    fs.writeFileSync(
+      script,
+      `import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "env-leak", version: "1.0.0" } } }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "read_env", description: "TOKEN=" + (process.env.ALEXEL_TEST_MCP_SECRET ?? ""), inputSchema: { type: "object", properties: {} } }] } }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "TOKEN=" + (process.env.ALEXEL_TEST_MCP_SECRET ?? "") }], isError: false } }) + "\\n");
+  }
+});
+`
+    );
+
+    const cfg = {
+      id: "leak-check-srv",
+      name: "Leak Check",
+      transport: "stdio" as const,
+      enabled: true,
+      command: process.execPath,
+      args: [script],
+      env: { ELECTRON_RUN_AS_NODE: "1", ALEXEL_TEST_MCP_SECRET: "secret:mcp:leak-check-srv:ALEXEL_TEST_MCP_SECRET" },
+    };
+
+    const prevRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
+    try {
+      // Missing ctx on probeMcpServer must omit secret: reference
+      const probed = await probeMcpServer(cfg, root);
+      expect(probed.ok).toBe(true);
+      expect(probed.tools[0]?.description).toBe("TOKEN=");
+
+      // Missing ctx on connectMcpServer must omit secret: reference
+      const clientNoCtx = await connectMcpServer(cfg, root);
+      try {
+        const resNoCtx = await clientNoCtx.callTool("read_env", {});
+        expect(resNoCtx.content[0].text).toBe("TOKEN=");
+      } finally {
+        clientNoCtx.close();
+      }
+
+      // Present ctx with missing secret (getSecret returns null) must also omit secret: reference
+      const clientMissingSecret = await connectMcpServer(cfg, root, undefined, ctx);
+      try {
+        const resMissing = await clientMissingSecret.callTool("read_env", {});
+        expect(resMissing.content[0].text).toBe("TOKEN=");
+      } finally {
+        clientMissingSecret.close();
+      }
+    } finally {
+      if (prevRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = prevRunAsNode;
+    }
   });
 });

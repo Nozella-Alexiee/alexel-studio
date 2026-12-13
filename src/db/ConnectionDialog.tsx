@@ -2,12 +2,13 @@
 // read-only, tanda lingkungan, dan uji koneksi.
 
 import { CheckCircle2, FolderOpen, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DbConnection, DbKind } from "../../electron/db/types";
+import { useFocusTrap } from "../components/Overlays";
 import { IconButton, Segmented, Spinner } from "../components/ui";
 import { api, errMsg, pickFile } from "../lib/ipc";
 import { toast } from "../state/store";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 import { KIND_LABEL, loadSchema, refreshConns, refreshDetected, useDb } from "./state";
 
 const PORTS: Record<DbKind, number> = { postgres: 5432, mysql: 3306, sqlite: 0, mongodb: 27017, redis: 6379 };
@@ -18,22 +19,21 @@ export function ConnectionDialog() {
   const [mode, setMode] = useState<"url" | "form">("form");
   const [test, setTest] = useState<{ busy?: boolean; ok?: string; err?: string }>({});
   const [saving, setSaving] = useState(false);
+  const [clearPassword, setClearPassword] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => useDb.setState({ editing: null }), []);
+
+  useFocusTrap(boxRef, close, Boolean(editing));
 
   useEffect(() => {
     if (!editing) return;
     setC({ kind: "postgres", ...editing });
     setMode(editing.url ? "url" : "form");
     setTest({});
-  }, [editing]);
-  useEffect(() => {
-    if (!editing) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    setClearPassword(false);
   }, [editing]);
 
   if (!editing) return null;
-  const close = () => useDb.setState({ editing: null });
   const kind = (c.kind ?? "postgres") as DbKind;
   const up = (p: Partial<typeof c>) => {
     setC((x) => ({ ...x, ...p }));
@@ -48,7 +48,11 @@ export function ConnectionDialog() {
       delete out.port;
       delete out.user;
     } else delete out.url;
-    if (out.password === undefined || (out.password === "" && c.hasPassword)) delete out.password;
+    if (clearPassword) {
+      out.password = "";
+    } else if (out.password === undefined || (out.password === "" && c.hasPassword)) {
+      delete out.password;
+    }
     return out;
   };
   const runTest = async () => {
@@ -77,7 +81,7 @@ export function ConnectionDialog() {
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog db-dialog" role="dialog" aria-modal="true" aria-labelledby="db-dlg-title">
+      <div ref={boxRef} className="dialog db-dialog" role="dialog" aria-modal="true" aria-labelledby="db-dlg-title">
         <div className="db-dialog-head">
           <h2 id="db-dlg-title" className="dialog-title">
             {c.id ? tl("Ubah koneksi") : tl("Koneksi database baru")}
@@ -145,7 +149,39 @@ export function ConnectionDialog() {
             )}
             <label className="db-field">
               <span>Password</span>
-              <input className="input" type="password" value={c.password ?? ""} placeholder={c.hasPassword ? tl("(tersimpan — kosongkan untuk tetap)") : ""} onChange={(e) => up({ password: e.target.value })} autoComplete="new-password" />
+              <div className="db-row-inline">
+                <input
+                  className="input"
+                  type="password"
+                  value={c.password ?? ""}
+                  placeholder={
+                    clearPassword
+                      ? lang === "en"
+                        ? "(password will be cleared on save)"
+                        : "(password akan dihapus saat disimpan)"
+                      : c.hasPassword
+                        ? tl("(tersimpan — kosongkan untuk tetap)")
+                        : ""
+                  }
+                  onChange={(e) => {
+                    if (clearPassword) setClearPassword(false);
+                    up({ password: e.target.value });
+                  }}
+                  autoComplete="new-password"
+                />
+                {c.hasPassword && !clearPassword && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      setClearPassword(true);
+                      up({ password: "" });
+                    }}
+                  >
+                    {tl("Hapus")}
+                  </button>
+                )}
+              </div>
             </label>
             {(kind === "postgres" || kind === "mysql") && (
               <label className="db-check">

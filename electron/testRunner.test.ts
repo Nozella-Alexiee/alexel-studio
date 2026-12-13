@@ -55,6 +55,12 @@ describe("built-in test runner", () => {
     expect(res?.passed).toBe(1);
     expect(res?.failed).toBe(1);
     expect(res?.cases[1].error).toBe("Expected 2 to be 3");
+
+    // Stray `{` and `}` in stdout before/after the JSON reporter payload
+    const noisy = `console.log("debug { broken")\n${json}\ntrailing } noise`;
+    const resNoisy = parseVitestOrJestJson("vitest", noisy, noisy);
+    expect(resNoisy?.passed).toBe(1);
+    expect(resNoisy?.failed).toBe(1);
   });
 
   it("parses pytest, go test -json, and cargo test output", () => {

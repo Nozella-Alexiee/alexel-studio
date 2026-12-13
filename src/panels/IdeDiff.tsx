@@ -10,11 +10,14 @@ import { nozelEditorTheme } from "../editor/theme";
 import { resolveIdeDiff } from "../ide/ide";
 import { basename } from "../lib/paths";
 import { useStore } from "../state/store";
+import { useFocusTrap } from "../components/Overlays";
 import { tl } from "../i18n";
 
 export function IdeDiffHost() {
   const d = useStore((s) => s.ideDiff);
   const host = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(boxRef, () => resolveIdeDiff(false), Boolean(d));
 
   useEffect(() => {
     if (!d || !host.current) return;
@@ -29,8 +32,7 @@ export function IdeDiffHost() {
         view = new MergeView({ a: { doc: d.oldText, extensions: ext }, b: { doc: d.newText, extensions: ext }, parent: host.current, highlightChanges: true, gutter: true });
       });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") resolveIdeDiff(false);
-      else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) resolveIdeDiff(true);
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) resolveIdeDiff(true);
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -43,7 +45,7 @@ export function IdeDiffHost() {
   if (!d) return null;
   return (
     <div className="scrim">
-      <div className="dialog ide-diff" role="dialog" aria-modal="true" aria-label={d.tab}>
+      <div className="dialog ide-diff" ref={boxRef} role="dialog" aria-modal="true" aria-label={d.tab}>
         <h2 className="dialog-title">{tl("Perubahan dari agen: {name}", { name: basename(d.path) })}</h2>
         <p className="dialog-msg">{d.tab}</p>
         {/* Path lengkap yang akan ditulis: nama berkas saja bisa menyesatkan (mis. ~/.zshrc). */}

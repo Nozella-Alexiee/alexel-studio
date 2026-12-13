@@ -22,6 +22,26 @@ parentPort.on("message", (m) => {
       const st = db.prepare(m.sql);
       const r = st.run(...(m.params || []));
       parentPort.postMessage({ id: m.id, ok: { affected: Number(r.changes) } });
+    } else if (m.op === "runTx") {
+      db.exec("BEGIN");
+      try {
+        const st = db.prepare(m.sql);
+        const r = st.run(...(m.params || []));
+        const affected = Number(r.changes);
+        if (typeof m.maxAffected === "number" && affected > m.maxAffected) {
+          db.exec("ROLLBACK");
+          parentPort.postMessage({ id: m.id, err: \`Peringatan: \${affected} baris terpengaruh (PK tidak unik?). Perubahan dibatalkan.\` });
+        } else if (typeof m.maxAffected === "number" && affected === 0) {
+          db.exec("ROLLBACK");
+          parentPort.postMessage({ id: m.id, ok: { affected: 0 } });
+        } else {
+          db.exec("COMMIT");
+          parentPort.postMessage({ id: m.id, ok: { affected } });
+        }
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw e;
+      }
     } else if (m.op === "query") {
       const t0 = Date.now();
       const st = db.prepare(m.sql);
@@ -49,6 +69,7 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
   let seq = 0;
   let restarting: Promise<void> | null = null;
   const pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();
+  let closing = false;
   const spawn = () => {
     worker = new Worker(WORKER, { eval: true, workerData: { file, readOnly } });
     worker.on("message", (m: { id: number; ok?: unknown; err?: string }) => {
@@ -60,6 +81,12 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
     worker.on("error", (e: Error) => {
       for (const p of pending.values()) p.rej(e);
       pending.clear();
+    });
+    worker.on("exit", (code) => {
+      if (!closing && pending.size) {
+        for (const p of pending.values()) p.rej(new Error(`Worker SQLite berhenti (kode ${code}).`));
+        pending.clear();
+      }
     });
   };
   spawn();
@@ -123,8 +150,14 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
     async exec(sql, params) {
       return call<{ affected: number }>({ op: "run", sql, params });
     },
+    async execTx(sql, params, opts) {
+      return call<{ affected: number }>({ op: "runTx", sql, params, maxAffected: opts?.maxAffected });
+    },
     cancel,
     async close() {
+      closing = true;
+      for (const p of pending.values()) p.rej(new Error("Koneksi SQLite ditutup."));
+      pending.clear();
       await worker.terminate();
     },
   };

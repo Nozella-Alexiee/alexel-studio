@@ -12,7 +12,7 @@ import path from "node:path";
 import { writeText } from "../fsOps";
 import { walkFiles } from "../search";
 import { getSecret, hasSecret, secretsPersistent, setSecret } from "../secrets";
-import { childEnv, isWithin, killTree, posixShell, spawnable, type Ctx } from "../util";
+import { childEnv, isSensitiveFilePath, isWithin, killTree, posixShell, spawnable, type Ctx } from "../util";
 import type { AgentStatus } from "./index";
 import { callMcpTool, isValidHttpUrl, listAllMcpTools, readProjectRulesContext, type DiscoveredMcpTool } from "./mcp";
 
@@ -94,29 +94,64 @@ const PRUNE_MAX_OLD_CHARS = 1600;
 export const DANGEROUS_CMD_RE = new RegExp(
   [
     // Privilege escalation, disk/system formatting, power, fork bombs
-    String.raw`(?:^|[;&|\s])(?:sudo|mkfs(?:\.\w+)?|shutdown|reboot|halt|poweroff|diskpart|bcdedit|cipher\s+/w)\b`,
-    String.raw`(?:^|[;&|\s])dd\s+if=`,
+    String.raw`(?:^|[;&|(\s])(?:sudo|mkfs(?:\.\w+)?|shutdown|reboot|halt|poweroff|diskpart|bcdedit|cipher\s+/w)\b`,
+    String.raw`(?:^|[;&|(\s])dd\s+if=`,
     String.raw`:\(\)\s*\{`,
-    // Destructive Unix rm targeting root, glob *, home ~, $HOME, ., ..
-    String.raw`(?:^|[;&|\s])rm\s+(?:-[a-z]*[rf][a-z]*\s+){1,3}(?:--\s+)?(?:/(?:\s|$|\*)|\*|~(?:/|\s|$)|\$HOME(?:/|\s|$)|\.\.?(?:/|\s|$))`,
-    String.raw`(?:^|[;&|\s])rm\s+[^\n]*(?:--recursive[^\n]*--force|--force[^\n]*--recursive)[^\n]*(?:/(?:\s|$|\*)|\*|~|\$HOME|\.\.?(?:/|\s|$))`,
+    // Destructive Unix rm targeting root, glob *, home ~, $HOME, ., .. (including quoted/braced targets)
+    String.raw`(?:^|[;&|(\s])rm\s+(?:-[a-z]*[rf][a-z]*\s+){1,3}(?:--\s+)?["']?(?:/(?:\s|$|\*|["'])|\*|~(?:/|\s|$|["'])|\$(?:\{)?HOME(?:\})?(?:/|\s|$|["'])|\.\.?(?:/|\s|$|["']))`,
+    String.raw`(?:^|[;&|(\s])rm\s+[^\n]*(?:--recursive[^\n]*--force|--force[^\n]*--recursive)[^\n]*["']?(?:/(?:\s|$|\*|["'])|\*|~|\$(?:\{)?HOME(?:\})?|\.\.?(?:/|\s|$|["']))`,
     // Destructive git operations
-    String.raw`(?:^|[;&|\s])git\s+reset\s+--hard\b`,
-    String.raw`(?:^|[;&|\s])git\s+clean\s+(?:[^\n]*-[a-z]*f[a-z]*d|[^\n]*-[a-z]*d[a-z]*f|[^\n]*-f\s+[^\n]*-d|[^\n]*-d\s+[^\n]*-f)`,
+    String.raw`(?:^|[;&|(\s])git\s+reset\s+--hard\b`,
+    String.raw`(?:^|[;&|(\s])git\s+clean\s+(?:[^\n]*-[a-z]*f[a-z]*d|[^\n]*-[a-z]*d[a-z]*f|[^\n]*-f\s+[^\n]*-d|[^\n]*-d\s+[^\n]*-f)`,
     // Remote script piping to shell
-    String.raw`(?:^|[;&|\s])(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b`,
+    String.raw`(?:^|[;&|(\s])(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b`,
     // Windows destructive commands (cmd.exe & PowerShell)
-    String.raw`(?:^|[;&|\s])(?:rmdir|rd)\s+[^\n]*\/s\b`,
-    String.raw`(?:^|[;&|\s])(?:del|erase)\s+(?:[^\n]*\/f[^\n]*\/s|[^\n]*\/s[^\n]*\/f)\b`,
-    String.raw`(?:^|[;&|\s])format(?:\.com)?\s+(?:[a-z]:|\/)|(?:^|[;&|\s])format-volume\b`,
-    String.raw`(?:^|[;&|\s])(?:remove-item|ri|rm|del)\b(?:[^\n]*-recurse[^\n]*-force|[^\n]*-force[^\n]*-recurse)`,
-    String.raw`(?:^|[;&|\s])reg\s+delete\b`,
+    String.raw`(?:^|[;&|(\s])(?:rmdir|rd)\s+[^\n]*\/s\b`,
+    String.raw`(?:^|[;&|(\s])(?:del|erase)\s+(?:[^\n]*\/f[^\n]*\/s|[^\n]*\/s[^\n]*\/f)\b`,
+    String.raw`(?:^|[;&|(\s])format(?:\.com)?\s+(?:[a-z]:|\/)|(?:^|[;&|(\s])format-volume\b`,
+    String.raw`(?:^|[;&|(\s])(?:remove-item|ri|rm|del)\b(?:[^\n]*-recurse[^\n]*-force|[^\n]*-force[^\n]*-recurse)`,
+    String.raw`(?:^|[;&|(\s])reg\s+delete\b`,
   ].join("|"),
   "i"
 );
 
 export function isDangerousCommand(command: string): boolean {
-  return !!command && DANGEROUS_CMD_RE.test(command);
+  if (!command) return false;
+  if (DANGEROUS_CMD_RE.test(command)) return true;
+  // Unquote/unescape shell segments so obfuscations like `rm -rf "/"` or `r\m -rf \/` are also caught.
+  const segments = splitShellSegmentsForDangerCheck(command);
+  for (const seg of segments) {
+    if (!seg.length) continue;
+    if (DANGEROUS_CMD_RE.test(seg.join(" "))) return true;
+    const bin = path.basename(seg[0]).toLowerCase().replace(/\.(exe|cmd|bat|com)$/i, "");
+    if (bin === "rm") {
+      let hasRec = false;
+      let hasForce = false;
+      const targets: string[] = [];
+      let endOfFlags = false;
+      for (const arg of seg.slice(1)) {
+        if (!endOfFlags && arg === "--") {
+          endOfFlags = true;
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith("--")) {
+          if (arg === "--recursive") hasRec = true;
+          else if (arg === "--force") hasForce = true;
+          continue;
+        }
+        if (!endOfFlags && arg.startsWith("-") && arg.length > 1) {
+          if (/[rR]/.test(arg)) hasRec = true;
+          if (/f/.test(arg)) hasForce = true;
+          continue;
+        }
+        targets.push(arg);
+      }
+      if (hasRec && hasForce && targets.some((t) => /^(?:\/+\*?|\*|~(?:\/.*)?|\$\{?HOME\}?(?:\/.*)?|\.\.?(?:\/.*)?)$/i.test(t))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function isOpenAiReasoningModel(model: string): boolean {
@@ -178,13 +213,102 @@ export function registerBrowserBridge(bridge: BrowserBridge | null): void {
 
 // ---------------- Config & Secrets ----------------
 
+const CLOUD_PROFILE_IDS = new Set(["openai", "openrouter", "anthropic", "gemini"]);
+
+function normalizeHost(rawHost: string): string {
+  return rawHost.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+}
+
+export function isLoopbackUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    const h = normalizeHost(u.hostname);
+    return (
+      h === "localhost" ||
+      h.endsWith(".localhost") ||
+      /^127(?:\.\d{1,3}){3}$/.test(h) ||
+      h === "::1" ||
+      h === "0:0:0:0:0:0:0:1" ||
+      /^::ffff:127(?:\.\d{1,3}){3}$/.test(h) ||
+      /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(h)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedMetadataHost(host: string): boolean {
+  const h = normalizeHost(host);
+  if (
+    h === "0.0.0.0" ||
+    h === "::" ||
+    h === "0:0:0:0:0:0:0:0" ||
+    h === "100.100.100.200" ||
+    h === "fd00:ec2::254" ||
+    h === "metadata" ||
+    h === "metadata.google.internal" ||
+    h === "metadata.goog" ||
+    h === "instance-data" ||
+    h.endsWith(".metadata.google.internal")
+  ) {
+    return true;
+  }
+  // IPv4 link-local 169.254.0.0/16 (AWS/GCP/Azure/ECS metadata)
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  // IPv6 link-local fe80::/10
+  if (/^fe[89ab][0-9a-f]:/.test(h)) return true;
+  // IPv4-mapped IPv6 forms for 169.254.0.0/16, 0.0.0.0, 100.100.100.200
+  if (
+    /^::ffff:169\.254\.\d{1,3}\.\d{1,3}$/.test(h) ||
+    /^::ffff:a9fe:[0-9a-f]{1,4}$/.test(h) ||
+    h === "::ffff:0.0.0.0" ||
+    h === "::ffff:0:0" ||
+    h === "::ffff:100.100.100.200" ||
+    h === "::ffff:6464:64c8"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Validate BYOK HTTP(S) URL against cloud-metadata SSRF and (optionally) loopback addresses. */
+export function isSafeByokUrl(raw: string, opts?: { allowLoopback?: boolean }): boolean {
+  if (!isValidHttpUrl(raw)) return false;
+  try {
+    const u = new URL(raw);
+    if (isBlockedMetadataHost(u.hostname)) return false;
+    if (opts?.allowLoopback === false && isLoopbackUrl(raw)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function byokFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  if (!isSafeByokUrl(url, { allowLoopback: true })) {
+    throw new Error("URL endpoint BYOK diblokir oleh kebijakan keamanan SSRF.");
+  }
+  const res = await fetch(url, { ...init, redirect: "error" });
+  if (res.status >= 300 && res.status < 400) {
+    try {
+      await res.body?.cancel();
+    } catch {
+      /* ignore */
+    }
+    throw new Error(`Redirect HTTP (${res.status}) tidak diizinkan untuk permintaan BYOK.`);
+  }
+  return res;
+}
+
 export function sanitizeByokProfile(raw: Partial<ByokProfile>): ByokProfile | null {
   if (!raw || typeof raw !== "object") return null;
   const id = typeof raw.id === "string" && VALID_PROFILE_ID.test(raw.id.trim()) ? raw.id.trim() : "";
   if (!id) return null;
   const provider: ByokProvider = raw.provider === "anthropic" || raw.provider === "gemini" ? raw.provider : "openai";
   const baseUrl = typeof raw.baseUrl === "string" ? raw.baseUrl.trim().replace(/\/+$/, "") : "";
-  if (!isValidHttpUrl(baseUrl)) return null;
+  const requiresKey = raw.requiresKey !== false;
+  const allowLoopback = !(CLOUD_PROFILE_IDS.has(id) && requiresKey);
+  if (!isSafeByokUrl(baseUrl, { allowLoopback })) return null;
   const model = typeof raw.model === "string" ? raw.model.trim().slice(0, 160) : "";
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 80) : id;
   const models = Array.isArray(raw.models) ? raw.models.filter((m): m is string => typeof m === "string" && !!m.trim()).slice(0, 100) : undefined;
@@ -200,7 +324,7 @@ export function sanitizeByokProfile(raw: Partial<ByokProfile>): ByokProfile | nu
     model: model || "default",
     ...(models?.length ? { models } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
-    requiresKey: raw.requiresKey !== false,
+    requiresKey,
     ...(typeof raw.temperature === "number" && raw.temperature >= 0 && raw.temperature <= 2 ? { temperature: raw.temperature } : {}),
     ...(typeof raw.maxTokens === "number" && raw.maxTokens >= 64 && raw.maxTokens <= 200_000 ? { maxTokens: Math.round(raw.maxTokens) } : {}),
   };
@@ -252,11 +376,13 @@ export function getByokPublicConfig(ctx: Ctx) {
   };
 }
 
-function urlOriginOf(raw: string): string {
+function urlTargetOf(raw: string): string {
   try {
-    return new URL(raw).origin;
+    const u = new URL(raw);
+    const normPath = u.pathname.replace(/\/+$/, "") || "/";
+    return `${u.origin}${normPath}${u.search}`;
   } catch {
-    return raw;
+    return raw.trim().replace(/\/+$/, "");
   }
 }
 
@@ -266,11 +392,18 @@ export function resolveByokProfileAndKey(ctx: Ctx, rawCfg?: Record<string, unkno
   let profile = stored.profiles.find((p) => p.id === reqId) ?? stored.profiles[0];
   let targetChanged = false;
   if (rawCfg?.profile && typeof rawCfg.profile === "object") {
-    const custom = sanitizeByokProfile(rawCfg.profile as Partial<ByokProfile>);
+    const rawProf = rawCfg.profile as Partial<ByokProfile>;
+    if (typeof rawProf.baseUrl === "string" && rawProf.baseUrl.trim() && !isSafeByokUrl(rawProf.baseUrl.trim(), { allowLoopback: true })) {
+      throw new Error("Base URL profil BYOK diblokir oleh kebijakan keamanan SSRF.");
+    }
+    const custom = sanitizeByokProfile(rawProf);
     if (custom) {
       const orig = stored.profiles.find((p) => p.id === custom.id);
-      if (!orig || urlOriginOf(orig.baseUrl) !== urlOriginOf(custom.baseUrl)) {
+      if (!orig || urlTargetOf(orig.baseUrl) !== urlTargetOf(custom.baseUrl) || orig.provider !== custom.provider) {
         targetChanged = true;
+      }
+      if (targetChanged && custom.requiresKey !== false && isLoopbackUrl(custom.baseUrl)) {
+        throw new Error("Override Base URL ke loopback hanya diizinkan untuk profil lokal (requiresKey: false).");
       }
       profile = custom;
     }
@@ -325,7 +458,11 @@ const isOpenAiChatModel = (id: string) => {
   return !NON_CHAT_OPENAI_MODEL_RE.test(id) && !NON_CHAT_OPENAI_MODEL_RE.test(base);
 };
 
-export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>): Promise<{ value: string; displayName: string; description?: string }[]> {
+export async function listByokModels(
+  ctx: Ctx,
+  rawCfg?: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<{ value: string; displayName: string; description?: string }[]> {
   const { profile, apiKey } = resolveByokProfileAndKey(ctx, rawCfg);
   const out = new Map<string, { value: string; displayName: string; description?: string }>();
   const add = (id: string, name?: string, desc?: string) => {
@@ -334,11 +471,13 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
   if (profile.model && profile.model !== "default") add(profile.model, profile.model, profile.name);
   for (const m of profile.models ?? []) add(m, m, profile.name);
 
+  const mkSig = (ms: number) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
+
   try {
     if (profile.provider === "openai") {
       const headers: Record<string, string> = { ...(profile.headers ?? {}) };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const r = await fetch(`${profile.baseUrl}/models`, { headers, signal: AbortSignal.timeout(10_000) });
+      const r = await byokFetch(`${profile.baseUrl}/models`, { headers, signal: mkSig(10_000) });
       if (r.ok) {
         const j = (await r.json()) as { data?: { id?: string }[]; models?: { name?: string; model?: string }[] };
         for (const m of j.data ?? []) if (m.id && isOpenAiChatModel(m.id)) add(m.id);
@@ -348,7 +487,7 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
         }
       } else if (/11434/.test(profile.baseUrl)) {
         const rootUrl = profile.baseUrl.replace(/\/v1$/, "");
-        const tags = await fetch(`${rootUrl}/api/tags`, { signal: AbortSignal.timeout(8_000) });
+        const tags = await byokFetch(`${rootUrl}/api/tags`, { signal: mkSig(8_000) });
         if (tags.ok) {
           const tj = (await tags.json()) as { models?: { name?: string }[] };
           for (const m of tj.models ?? []) if (m.name) add(m.name, m.name, "Ollama");
@@ -360,9 +499,9 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
       for (let page = 0; page < 5; page++) {
         const qs = new URLSearchParams({ limit: "100" });
         if (afterId) qs.set("after_id", afterId);
-        const r = await fetch(`${base}/v1/models?${qs.toString()}`, {
+        const r = await byokFetch(`${base}/v1/models?${qs.toString()}`, {
           headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", ...(profile.headers ?? {}) },
-          signal: AbortSignal.timeout(10_000),
+          signal: mkSig(10_000),
         });
         if (!r.ok) break;
         const j = (await r.json()) as { data?: { id?: string; display_name?: string }[]; has_more?: boolean; last_id?: string };
@@ -377,9 +516,9 @@ export async function listByokModels(ctx: Ctx, rawCfg?: Record<string, unknown>)
       for (let page = 0; page < 5; page++) {
         const qs = new URLSearchParams({ pageSize: "100" });
         if (pageToken) qs.set("pageToken", pageToken);
-        const r = await fetch(`${profile.baseUrl}/models?${qs.toString()}`, {
+        const r = await byokFetch(`${profile.baseUrl}/models?${qs.toString()}`, {
           headers: { "x-goog-api-key": apiKey, ...(profile.headers ?? {}) },
-          signal: AbortSignal.timeout(10_000),
+          signal: mkSig(10_000),
         });
         if (!r.ok) break;
         const j = (await r.json()) as { models?: { name?: string; displayName?: string; supportedGenerationMethods?: string[] }[]; nextPageToken?: string };
@@ -403,8 +542,8 @@ export async function testByokConnection(ctx: Ctx, rawCfg?: Record<string, unkno
   const { profile, apiKey } = resolveByokProfileAndKey(ctx, rawCfg);
   if (profile.requiresKey && !apiKey) return { ok: false, latencyMs: 0, model: profile.model, error: "API key belum diatur." };
   try {
-    const text = await runCompletionOnce(profile, apiKey, "Reply with OK.", [], { maxTokens: 16 });
-    return { ok: true, latencyMs: Date.now() - started, model: profile.model, ...(text ? {} : {}) };
+    await runCompletionOnce(profile, apiKey, "Reply with OK.", [], { maxTokens: 16 });
+    return { ok: true, latencyMs: Date.now() - started, model: profile.model };
   } catch (e) {
     return { ok: false, latencyMs: Date.now() - started, model: profile.model, error: e instanceof Error ? e.message : String(e) };
   }
@@ -692,6 +831,8 @@ interface ApprovalWaiter {
 
 interface ByokSession {
   id: string;
+  tabKey: string;
+  winId: number;
   cwd: string;
   mode: string;
   allowDangerous: boolean;
@@ -703,15 +844,20 @@ interface ByokSession {
   abort: AbortController | null;
   activeChild: { pid?: number; kill: (sig?: NodeJS.Signals) => boolean } | null;
   running: boolean;
+  closed: boolean;
   seq: number;
 }
 
 const sessions = new Map<string, ByokSession>();
 const warmSeq = new Map<string, number>();
+const sessionKeyOf = (key: string, winId?: number) => `${winId ?? 0}:${key}`;
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
 
-export function getSessionTodos(key: string): TodoItem[] {
-  return (sessions.get(key)?.todos ?? []).map((t) => ({ ...t }));
+export function getSessionTodos(key: string, winId?: number): TodoItem[] {
+  const direct = sessions.get(sessionKeyOf(key, winId));
+  const found =
+    direct ?? (winId === undefined ? [...sessions.values()].find((s) => s.tabKey === key) : undefined);
+  return (found?.todos ?? []).map((t) => ({ ...t }));
 }
 
 function byokSessionDir(ctx: Ctx, cwd: string) {
@@ -784,11 +930,21 @@ export function byokSessionLoad(ctx: Ctx, cwd: string, id: string): string[] {
 }
 
 function loadCanonicalFromHistory(ctx: Ctx, cwd: string, id: string): CanonicalMsg[] {
+  if (!VALID_KEY.test(id)) throw new Error("Sesi tidak valid.");
+  const full = path.join(byokSessionDir(ctx, cwd), `${id}.jsonl`);
+  if (!fs.existsSync(full)) throw new Error("Sesi tidak ditemukan.");
   const msgs: CanonicalMsg[] = [];
-  for (const line of byokSessionLoad(ctx, cwd, id)) {
+  for (const line of fs.readFileSync(full, "utf8").split("\n")) {
+    if (!line.trim()) continue;
     try {
-      const ev = JSON.parse(line) as { type: string; message?: { content?: unknown } };
-      if (ev.type === "user") {
+      const ev = JSON.parse(line) as { type?: string; summary?: unknown; message?: { content?: unknown } };
+      if (ev.type === "compact" && typeof ev.summary === "string") {
+        msgs.length = 0;
+        msgs.push(
+          { role: "user", parts: [{ type: "text", text: `[Compacted Session Context]\n${ev.summary}` }] },
+          { role: "assistant", text: "Konteks percakapan sebelumnya telah diringkas. Siap melanjutkan.", toolCalls: [] }
+        );
+      } else if (ev.type === "user") {
         const c = ev.message?.content;
         if (typeof c === "string") msgs.push({ role: "user", parts: [{ type: "text", text: c }] });
         else if (Array.isArray(c)) {
@@ -855,15 +1011,218 @@ export function isMcpToolReadOnly(mcpTarget: DiscoveredMcpTool): boolean {
   return MCP_READONLY_RE.test(name);
 }
 
-const SHELL_CHAIN_RE = /[;&|`\n\r<>]|\$\(/;
-const TWO_TOKEN_RUNNERS = new Set(["npm", "pnpm", "yarn", "npx", "bun", "git", "cargo", "go", "python", "python3", "pip", "uv", "composer", "php", "docker", "kubectl", "dotnet"]);
+const TWO_TOKEN_RUNNERS = new Set(["npm", "pnpm", "yarn", "git", "cargo", "go", "docker", "kubectl", "dotnet"]);
 const NEVER_ALWAYS_ALLOW_BINS = new Set([
+  // Shells & command wrappers
   "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh",
-  "pwsh", "powershell", "powershell.exe", "cmd", "cmd.exe",
-  "node", "python", "python3", "perl", "ruby", "php", "lua",
+  "pwsh", "powershell", "cmd",
+  "command", "nohup", "nice", "time", "timeout", "env", "exec", "eval", "xargs", "sudo", "su", "doas",
+  "builtin", "strace", "ltrace", "watch", "setsid", "stdbuf",
+  // Scripting & package-exec runtimes
+  "node", "bun", "deno", "npx", "tsx", "ts-node", "uvx", "pipx", "pnpx",
+  "python", "python3", "perl", "ruby", "php", "lua", "uv", "pip", "pip3",
+  // Network / remote / arbitrary file-action utilities
   "curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "socat",
-  "awk", "sed", "find", "xargs", "env", "sudo", "su", "doas", "eval", "exec",
+  "awk", "sed", "find",
 ]);
+
+interface ShellToken {
+  raw: string;
+  value: string;
+  quoted: boolean;
+  escaped: boolean;
+  hasExpansion: boolean;
+}
+
+interface ShellParseResult {
+  ok: boolean;
+  hasMeta: boolean;
+  hasExpansion: boolean;
+  tokens: ShellToken[];
+}
+
+function splitShellSegmentsForDangerCheck(cmd: string): string[][] {
+  const segments: string[][] = [[]];
+  let cur = "";
+  let inToken = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\" && i + 1 < cmd.length && (cmd[i + 1] === '"' || cmd[i + 1] === "\\" || cmd[i + 1] === "$" || cmd[i + 1] === "`")) {
+        cur += cmd[++i];
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < cmd.length && !/^[A-Za-z]:\\/.test(cmd.slice(Math.max(0, i - 2), i + 2))) {
+      cur += cmd[++i];
+      inToken = true;
+      continue;
+    }
+    if (ch === ";" || ch === "&" || ch === "|" || ch === "\n" || ch === "\r" || ch === "(" || ch === ")") {
+      if (inToken) {
+        segments[segments.length - 1].push(cur);
+        cur = "";
+        inToken = false;
+      }
+      if (segments[segments.length - 1].length) segments.push([]);
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      if (inToken) {
+        segments[segments.length - 1].push(cur);
+        cur = "";
+        inToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    inToken = true;
+  }
+  if (inToken) segments[segments.length - 1].push(cur);
+  return segments;
+}
+
+function tokenizeShellCommand(cmd: string): ShellParseResult {
+  const tokens: ShellToken[] = [];
+  let hasMeta = false;
+  let hasExpansion = false;
+  let cur: ShellToken | null = null;
+  let quote: "'" | '"' | null = null;
+  const ensureCur = () => {
+    if (!cur) cur = { raw: "", value: "", quoted: false, escaped: false, hasExpansion: false };
+    return cur;
+  };
+  const flushCur = () => {
+    if (cur) {
+      tokens.push(cur);
+      cur = null;
+    }
+  };
+
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (ch === "\0" || ch === "\r" || ch === "\n") {
+      hasMeta = true;
+      break;
+    }
+    if (quote === "'") {
+      const t = ensureCur();
+      t.raw += ch;
+      if (ch === "'") quote = null;
+      else t.value += ch;
+      continue;
+    }
+    if (quote === '"') {
+      const t = ensureCur();
+      t.raw += ch;
+      if (ch === '"') {
+        quote = null;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < cmd.length) {
+        t.escaped = true;
+        const next = cmd[++i];
+        t.raw += next;
+        t.value += next;
+        continue;
+      }
+      if (ch === "$" || ch === "`") {
+        t.hasExpansion = true;
+        hasExpansion = true;
+        if (ch === "`" || (ch === "$" && cmd[i + 1] === "(")) hasMeta = true;
+      }
+      t.value += ch;
+      continue;
+    }
+
+    if (ch === " " || ch === "\t") {
+      flushCur();
+      continue;
+    }
+    if (!cur && ch === "#") {
+      hasMeta = true;
+      break;
+    }
+    if (ch === ";" || ch === "&" || ch === "|" || ch === "<" || ch === ">" || ch === "`" || ch === "(" || ch === ")" || ch === "{" || ch === "}") {
+      hasMeta = true;
+      if (ch === "`") hasExpansion = true;
+      break;
+    }
+    if (ch === "'" || ch === '"') {
+      const t = ensureCur();
+      t.quoted = true;
+      t.raw += ch;
+      quote = ch;
+      continue;
+    }
+    if (ch === "\\") {
+      const t = ensureCur();
+      t.raw += ch;
+      // Preserve Windows path separators on win32; on POSIX unquoted `\` is an escape.
+      if (process.platform !== "win32") {
+        t.escaped = true;
+        if (i + 1 >= cmd.length) {
+          hasMeta = true;
+          break;
+        }
+        const next = cmd[++i];
+        t.raw += next;
+        t.value += next;
+      } else {
+        t.value += ch;
+      }
+      continue;
+    }
+    const t = ensureCur();
+    if (ch === "$") {
+      t.hasExpansion = true;
+      hasExpansion = true;
+      if (cmd[i + 1] === "(") hasMeta = true;
+    }
+    t.raw += ch;
+    t.value += ch;
+  }
+  flushCur();
+  if (quote !== null) hasMeta = true;
+  for (const t of tokens) {
+    if (/%[A-Za-z_][A-Za-z0-9_]*%|![A-Za-z_][A-Za-z0-9_]*!/.test(t.value)) {
+      t.hasExpansion = true;
+      hasExpansion = true;
+    }
+  }
+  return { ok: !hasMeta && !hasExpansion, hasMeta, hasExpansion, tokens };
+}
+
+function isUnsafeShellPathArg(cwd: string, rawArg: string): boolean {
+  const arg = rawArg.trim();
+  if (!arg) return false;
+  if (arg === "~" || arg.startsWith("~/") || arg.startsWith("~\\") || /^~[^/\\]+/.test(arg)) return true;
+  if (arg.startsWith("\\\\") || arg.startsWith("//")) return true;
+  const segments = arg.replace(/\\/g, "/").split("/");
+  if (segments.includes("..")) return true;
+  if (arg.startsWith("/") || /^[A-Za-z]:/.test(arg)) {
+    return !isInsideWorkspace(cwd, arg);
+  }
+  const resolved = path.resolve(cwd, arg);
+  if (!isInsideWorkspace(cwd, resolved)) return true;
+  if (isSensitiveTarget(resolved)) return true;
+  return false;
+}
 
 export function computeAlwaysKey(
   toolName: string,
@@ -872,6 +1231,7 @@ export function computeAlwaysKey(
   command?: string,
   mcpTarget?: DiscoveredMcpTool
 ): string | null {
+  if (targetPath && isSensitiveTarget(targetPath)) return null;
   if (mcpTarget) {
     return `mcp:${mcpTarget.serverId}:${mcpTarget.tool.name}`;
   }
@@ -881,19 +1241,39 @@ export function computeAlwaysKey(
   }
   if (toolName === "Bash") {
     const cmd = (command ?? "").trim();
-    if (!cmd || isDangerousCommand(cmd) || SHELL_CHAIN_RE.test(cmd)) return null;
-    const tokens = cmd.split(/\s+/).filter(Boolean);
-    if (!tokens.length) return null;
-    // Refuse always-allow scoping if command explicitly targets paths outside workspace
-    for (const t of tokens.slice(1)) {
-      if (t === ".." || t.startsWith("../") || t.startsWith("..\\") || t.startsWith("~/") || t === "~") return null;
-      if ((t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t)) && !isInsideWorkspace(cwd, t)) return null;
+    if (!cmd || isDangerousCommand(cmd)) return null;
+    const parsed = tokenizeShellCommand(cmd);
+    if (!parsed.ok || !parsed.tokens.length) return null;
+    for (const t of parsed.tokens) {
+      if (t.quoted || t.hasExpansion || (process.platform !== "win32" && t.escaped)) return null;
     }
-    const base = path.basename(tokens[0]).toLowerCase();
-    if (NEVER_ALWAYS_ALLOW_BINS.has(base)) return null;
-    if (tokens.slice(1).some((t) => /^-(c|e|exec|-eval)$/i.test(t))) return null;
-    const prefix = TWO_TOKEN_RUNNERS.has(base) && tokens[1] && !tokens[1].startsWith("-") ? `${base} ${tokens[1]}` : base;
-    return `Bash:${prefix}`;
+    const tok0 = parsed.tokens[0].value;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok0)) return null;
+    if ((tok0.includes("/") || tok0.includes("\\") || tok0.startsWith("~")) && isUnsafeShellPathArg(cwd, tok0)) {
+      return null;
+    }
+    for (const tok of parsed.tokens.slice(1)) {
+      const v = tok.value;
+      if (/^-(?:c|e|exec|-eval|-command|-encodedcommand)$/i.test(v)) return null;
+      if (isUnsafeShellPathArg(cwd, v)) return null;
+      const eq = v.indexOf("=");
+      if (eq >= 0) {
+        const rhs = v.slice(eq + 1);
+        if (rhs.startsWith("!") || isUnsafeShellPathArg(cwd, rhs)) return null;
+      }
+      if (/^-[A-Za-z].+/.test(v) && !v.startsWith("--")) {
+        const attached = v.slice(2);
+        if ((attached.startsWith("/") || attached.startsWith("\\") || attached.startsWith("~") || attached.startsWith(".") || /^[A-Za-z]:/.test(attached)) && isUnsafeShellPathArg(cwd, attached)) {
+          return null;
+        }
+      }
+    }
+    const base = path.basename(tok0).toLowerCase().replace(/\.(exe|cmd|bat|com)$/i, "");
+    if (!base || NEVER_ALWAYS_ALLOW_BINS.has(base) || /^python\d*(?:\.\d+)*$/.test(base)) return null;
+    const tok1 = parsed.tokens[1]?.value;
+    const prefix = TWO_TOKEN_RUNNERS.has(base) && tok1 && !tok1.startsWith("-") ? `${base} ${tok1}` : base;
+    const key = `Bash:${prefix}`;
+    return SAFE_ALWAYS_KEY_RE.test(key) ? key : null;
   }
   if (toolName === "Read" || toolName === "Glob" || toolName === "Grep") {
     if (targetPath && isInsideWorkspace(cwd, targetPath)) return `${toolName}:inside`;
@@ -941,25 +1321,58 @@ async function requestPermission(
   });
 }
 
-function realAncestor(p: string): string {
+function resolvePathThroughSymlinks(p: string, maxHops = 40): string | null {
   let cur = path.resolve(p);
-  while (!fs.existsSync(cur)) {
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
+  let hops = 0;
+  while (hops <= maxHops) {
+    const parts: string[] = [];
+    let node = cur;
+    while (true) {
+      const lst = fs.lstatSync(node, { throwIfNoEntry: false });
+      if (lst) {
+        if (lst.isSymbolicLink()) {
+          try {
+            const real = fs.realpathSync(node);
+            return parts.length ? path.join(real, ...parts) : real;
+          } catch {
+            // Broken/dangling symlink: follow readlink target manually instead of falling back to parent!
+            if (++hops > maxHops) return null;
+            const linkRaw = fs.readlinkSync(node);
+            const linkAbs = path.resolve(path.dirname(node), linkRaw);
+            cur = parts.length ? path.join(linkAbs, ...parts) : linkAbs;
+            break;
+          }
+        }
+        try {
+          const real = fs.realpathSync(node);
+          return parts.length ? path.join(real, ...parts) : real;
+        } catch {
+          return parts.length ? path.join(node, ...parts) : node;
+        }
+      }
+      const parent = path.dirname(node);
+      if (parent === node) {
+        return parts.length ? path.join(node, ...parts) : node;
+      }
+      parts.unshift(path.basename(node));
+      node = parent;
+    }
   }
-  try {
-    return fs.realpathSync(cur);
-  } catch {
-    return cur;
-  }
+  return null;
+}
+
+function isSensitiveTarget(targetPath: string): boolean {
+  if (isSensitiveFilePath(targetPath)) return true;
+  const resolved = resolvePathThroughSymlinks(targetPath);
+  return resolved ? isSensitiveFilePath(resolved) : true;
 }
 
 function isInsideWorkspace(cwd: string, targetPath: string): boolean {
   if (!isWithin(cwd, targetPath, true)) return false;
   try {
     const realRoot = fs.realpathSync(cwd);
-    const realTarget = realAncestor(targetPath);
+    const realTarget = resolvePathThroughSymlinks(targetPath);
+    if (!realTarget) return false;
     return isWithin(realRoot, realTarget, true);
   } catch {
     return false;
@@ -978,6 +1391,10 @@ export function checkPermissionPolicy(
 ): "allow" | "ask" | "deny" {
   if (mode === "bypassPermissions" && opts?.allowDangerous === true) return "allow";
   const inside = targetPath ? isInsideWorkspace(cwd, targetPath) : true;
+  const sensitive = targetPath ? isSensitiveTarget(targetPath) : false;
+  if (sensitive) {
+    return mode === "plan" ? "deny" : "ask";
+  }
   if (ALWAYS_READ_ONLY_BUILTINS.has(toolName) && inside) return "allow";
   if (mode === "plan") {
     if ((toolName === "Read" || toolName === "Glob" || toolName === "Grep" || ALWAYS_READ_ONLY_BUILTINS.has(toolName)) && inside) return "allow";
@@ -1063,6 +1480,7 @@ async function executeReadOnlyTool(cwd: string, name: string, input: Record<stri
     const all = await walkFiles(base);
     const rx = globPatternToRegExp(pattern);
     const hits = all
+      .filter((p) => !isSensitiveTarget(p))
       .map((p) => path.relative(base, p).split(path.sep).join("/"))
       .filter((r) => rx.test(r))
       .slice(0, 200);
@@ -1080,7 +1498,9 @@ async function executeReadOnlyTool(cwd: string, name: string, input: Record<stri
     }
     const base = targetPath ?? cwd;
     const inc = typeof input.include === "string" ? input.include.toLowerCase() : "";
-    const candidates = fs.existsSync(base) && fs.statSync(base).isFile() ? [base] : await walkFiles(base);
+    const candidates = (fs.existsSync(base) && fs.statSync(base).isFile() ? [base] : await walkFiles(base)).filter(
+      (p) => !isSensitiveTarget(p)
+    );
     const out: string[] = [];
     for (const p of candidates) {
       if (out.length >= 150) break;
@@ -1170,8 +1590,8 @@ async function runReadOnlySubAgent(
         else if ((tc.name === "Glob" || tc.name === "Grep") && typeof tc.input.path === "string" && tc.input.path.trim()) {
           targetPath = resolveToolPath(s.cwd, tc.input.path);
         }
-        if (targetPath && !isInsideWorkspace(s.cwd, targetPath)) {
-          throw new Error("Sub-agen read-only hanya boleh mengakses berkas di dalam workspace.");
+        if (targetPath && (!isInsideWorkspace(s.cwd, targetPath) || isSensitiveTarget(targetPath))) {
+          throw new Error("Sub-agen read-only hanya boleh mengakses berkas non-sensitif di dalam workspace.");
         }
         out = (await executeReadOnlyTool(s.cwd, tc.name, tc.input, targetPath)).slice(0, MAX_TOOL_OUT);
       } catch (e) {
@@ -1201,11 +1621,27 @@ async function executeToolCall(
   try {
     if (tc.name === "Read" || tc.name === "Write" || tc.name === "Edit") {
       targetPath = resolveToolPath(s.cwd, execInput.file_path);
-      cardInput = { ...execInput, file_path: targetPath };
+      const resolved = resolvePathThroughSymlinks(targetPath);
+      const pointsOutside = !isInsideWorkspace(s.cwd, targetPath) && isWithin(s.cwd, targetPath, true);
+      if (resolved && (pointsOutside || (isSensitiveFilePath(resolved) && !isSensitiveFilePath(targetPath)))) {
+        cardInput = { ...execInput, file_path: resolved, symlink_path: targetPath, resolved_path: resolved };
+      } else {
+        cardInput = { ...execInput, file_path: targetPath };
+      }
     } else if ((tc.name === "Glob" || tc.name === "Grep") && typeof execInput.path === "string" && execInput.path.trim()) {
       targetPath = resolveToolPath(s.cwd, execInput.path);
+      const resolved = resolvePathThroughSymlinks(targetPath);
+      const pointsOutside = !isInsideWorkspace(s.cwd, targetPath) && isWithin(s.cwd, targetPath, true);
+      if (resolved && (pointsOutside || (isSensitiveFilePath(resolved) && !isSensitiveFilePath(targetPath)))) {
+        cardInput = { ...execInput, path: resolved, symlink_path: targetPath, resolved_path: resolved };
+      }
     } else if (tc.name === "GetDiagnostics" && typeof execInput.file_path === "string" && execInput.file_path.trim()) {
       targetPath = resolveToolPath(s.cwd, execInput.file_path);
+      const resolved = resolvePathThroughSymlinks(targetPath);
+      const pointsOutside = !isInsideWorkspace(s.cwd, targetPath) && isWithin(s.cwd, targetPath, true);
+      if (resolved && (pointsOutside || (isSensitiveFilePath(resolved) && !isSensitiveFilePath(targetPath)))) {
+        cardInput = { ...execInput, file_path: resolved, symlink_path: targetPath, resolved_path: resolved };
+      }
     } else if (tc.name === "TodoWrite") {
       const rawTodos = Array.isArray(execInput.todos) ? execInput.todos : [];
       const normalized: TodoItem[] = rawTodos.map((item: unknown, idx: number) => {
@@ -1395,24 +1831,39 @@ interface ModelTurnOut {
 interface TurnCallbacks {
   onDelta: (t: string) => void;
   onThinkingDelta?: (t: string) => void;
+  onActivity?: () => void;
 }
+
+const PROVIDER_STALL_TIMEOUT_MS = 120_000;
 
 async function* iterateSseLines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const reader = body.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl).replace(/\r$/, "");
-      buf = buf.slice(nl + 1);
-      yield line;
+  let finished = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        yield line;
+      }
     }
+    buf += dec.decode();
+    if (buf.trim()) yield buf.replace(/\r$/, "");
+  } finally {
+    if (!finished) {
+      await reader.cancel().catch(() => {});
+    }
+    reader.releaseLock();
   }
-  if (buf.trim()) yield buf.replace(/\r$/, "");
 }
 
 function safeParseJsonObj(raw: string): Record<string, unknown> {
@@ -1482,7 +1933,7 @@ async function callOpenAiTurn(
     ...(tools.length ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
   };
 
-  let res = await fetch(`${profile.baseUrl}/chat/completions`, {
+  let res = await byokFetch(`${profile.baseUrl}/chat/completions`, {
     method: "POST",
     headers,
     body: JSON.stringify({ ...baseBody, stream_options: { include_usage: true } }),
@@ -1490,8 +1941,15 @@ async function callOpenAiTurn(
   });
   // Graceful fallback when a local OpenAI-compatible server rejects `stream_options`.
   if ((res.status === 400 || res.status === 422) && !signal.aborted) {
-    const errBody = await res.text();
-    const retry = await fetch(`${profile.baseUrl}/chat/completions`, {
+    let errBody = "";
+    try {
+      errBody = await res.text();
+    } catch {
+      /* abaikan error baca body pertama */
+    } finally {
+      if (res.body && !res.bodyUsed) await res.body.cancel().catch(() => {});
+    }
+    const retry = await byokFetch(`${profile.baseUrl}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify(baseBody),
@@ -1531,6 +1989,7 @@ async function callOpenAiTurn(
   let nextAutoIdx = 0;
 
   for await (const line of iterateSseLines(res.body)) {
+    cbs.onActivity?.();
     if (!line.startsWith("data:")) continue;
     const data = line.slice(5).trim();
     if (!data || data === "[DONE]") continue;
@@ -1641,7 +2100,7 @@ async function callAnthropicTurn(
   }));
 
   const base = profile.baseUrl.replace(/\/v1$/, "");
-  const res = await fetch(`${base}/v1/messages`, {
+  const res = await byokFetch(`${base}/v1/messages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1699,6 +2158,7 @@ async function callAnthropicTurn(
   let cacheCreationTokens: number | undefined;
   const blocks = new Map<number, { type: string; id?: string; name?: string; buf: string }>();
   for await (const line of iterateSseLines(res.body)) {
+    cbs.onActivity?.();
     if (!line.startsWith("data:")) continue;
     let ev: {
       type?: string;
@@ -1812,7 +2272,7 @@ async function callGeminiTurn(
   };
 
   const url = `${profile.baseUrl}/models/${encodeURIComponent(profile.model)}:streamGenerateContent?alt=sse`;
-  const res = await fetch(url, {
+  const res = await byokFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1886,6 +2346,7 @@ async function callGeminiTurn(
   }
 
   for await (const line of iterateSseLines(res.body)) {
+    cbs.onActivity?.();
     if (!line.startsWith("data:")) continue;
     try {
       consumeCandidate(JSON.parse(line.slice(5).trim()));
@@ -1910,12 +2371,42 @@ async function callProviderTurn(
   tools: ToolSchema[],
   signal: AbortSignal,
   onDelta: (t: string) => void,
-  opts?: { maxTokens?: number; onThinkingDelta?: (t: string) => void }
+  opts?: { maxTokens?: number; onThinkingDelta?: (t: string) => void; stallTimeoutMs?: number }
 ): Promise<ModelTurnOut> {
-  const cbs: TurnCallbacks = { onDelta, onThinkingDelta: opts?.onThinkingDelta };
-  if (profile.provider === "anthropic") return callAnthropicTurn(profile, apiKey, systemPrompt, messages, tools, signal, cbs, opts);
-  if (profile.provider === "gemini") return callGeminiTurn(profile, apiKey, systemPrompt, messages, tools, signal, cbs, opts);
-  return callOpenAiTurn(profile, apiKey, systemPrompt, messages, tools, signal, cbs, opts);
+  const stallMs = opts?.stallTimeoutMs ?? PROVIDER_STALL_TIMEOUT_MS;
+  const stallCtrl = new AbortController();
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetStallTimer = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => stallCtrl.abort(new Error("Model tidak merespons (inactivity timeout).")), stallMs);
+  };
+  resetStallTimer();
+  const combinedSignal = AbortSignal.any([signal, stallCtrl.signal]);
+  const cbs: TurnCallbacks = {
+    onDelta: (t) => {
+      resetStallTimer();
+      onDelta(t);
+    },
+    onThinkingDelta: opts?.onThinkingDelta
+      ? (t) => {
+          resetStallTimer();
+          opts.onThinkingDelta!(t);
+        }
+      : undefined,
+    onActivity: resetStallTimer,
+  };
+  try {
+    if (profile.provider === "anthropic") return await callAnthropicTurn(profile, apiKey, systemPrompt, messages, tools, combinedSignal, cbs, opts);
+    if (profile.provider === "gemini") return await callGeminiTurn(profile, apiKey, systemPrompt, messages, tools, combinedSignal, cbs, opts);
+    return await callOpenAiTurn(profile, apiKey, systemPrompt, messages, tools, combinedSignal, cbs, opts);
+  } catch (e) {
+    if (stallCtrl.signal.aborted && !signal.aborted) {
+      throw new Error("Model tidak merespons (inactivity timeout).", { cause: e });
+    }
+    throw e;
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+  }
 }
 
 // ---------------- Session Send / Compact / Control / Warm / Once ----------------
@@ -1937,9 +2428,10 @@ function parseUserParts(content: unknown): ContentPart[] {
   return out;
 }
 
-export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unknown> = {}) {
-  const token = (warmSeq.get(key) ?? 0) + 1;
-  warmSeq.set(key, token);
+export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unknown> = {}, signal?: AbortSignal) {
+  const sk = sessionKeyOf(key, ctx.windowId);
+  const token = (warmSeq.get(sk) ?? 0) + 1;
+  warmSeq.set(sk, token);
   const { profile } = resolveByokProfileAndKey(ctx, rawCfg);
   const localModels = [profile.model, ...(profile.models ?? [])]
     .filter((v, i, a) => v && v !== "default" && a.indexOf(v) === i)
@@ -1963,17 +2455,18 @@ export async function byokWarm(ctx: Ctx, key: string, rawCfg: Record<string, unk
       },
     });
   const force = rawCfg?.force === true;
+  if (signal?.aborted) return;
   if (!force) emitModels(localModels);
-  emitLine(ctx, key, { type: "system", subtype: "init", session_id: sessions.get(key)?.id ?? key, model: profile.model });
-  const pending = listByokModels(ctx, rawCfg)
+  emitLine(ctx, key, { type: "system", subtype: "init", session_id: sessions.get(sk)?.id ?? key, model: profile.model });
+  const pending = listByokModels(ctx, rawCfg, signal)
     .then((models) => {
-      if (warmSeq.get(key) === token) {
+      if (!signal?.aborted && warmSeq.get(sk) === token) {
         if (models.length) emitModels(models);
         else if (force) emitModels(localModels);
       }
     })
     .catch(() => {
-      if (force && warmSeq.get(key) === token) emitModels(localModels);
+      if (force && !signal?.aborted && warmSeq.get(sk) === token) emitModels(localModels);
     });
   if (force) await pending;
 }
@@ -1983,7 +2476,8 @@ export async function byokCompact(
   opts: { key: string; cwd?: string; profileId?: string; model?: string }
 ): Promise<{ ok: boolean; beforeCount: number; afterCount: number; summary: string }> {
   if (!VALID_KEY.test(opts.key)) throw new Error("Sesi tidak valid.");
-  const s = sessions.get(opts.key);
+  const sk = sessionKeyOf(opts.key, ctx.windowId);
+  const s = sessions.get(sk);
   if (!s) {
     return { ok: false, beforeCount: 0, afterCount: 0, summary: "Belum ada sesi BYOK aktif untuk diringkas." };
   }
@@ -2049,7 +2543,10 @@ export async function byokCompact(
       type: "assistant",
       message: { id: noticeId, content: [{ type: "text", text: noticeText }] },
     });
-    appendHistoryLines(ctx, s.cwd, s.id, [{ type: "assistant", message: { id: noticeId, content: [{ type: "text", text: noticeText }] } }]);
+    appendHistoryLines(ctx, s.cwd, s.id, [
+      { type: "assistant", message: { id: noticeId, content: [{ type: "text", text: noticeText }] } },
+      { type: "compact", summary },
+    ]);
     return { ok: true, beforeCount, afterCount, summary };
   } finally {
     s.running = false;
@@ -2063,17 +2560,22 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
   const { profile, apiKey } = resolveByokProfileAndKey(ctx, raw);
   if (profile.requiresKey && !apiKey) throw new Error(`API key untuk ${profile.name} belum diatur.`);
 
+  const winId = ctx.windowId ?? 0;
+  const sk = sessionKeyOf(key, winId);
   const cwd = typeof raw.cwd === "string" && raw.cwd && fs.existsSync(raw.cwd) ? path.resolve(raw.cwd) : os.homedir();
   const allowDangerous = Boolean(raw.allowDangerous ?? raw.allowDangerousModes);
   const rawMode = typeof raw.mode === "string" ? raw.mode : "default";
   const mode = rawMode === "bypassPermissions" && !allowDangerous ? "default" : rawMode;
   const resume = typeof raw.resume === "string" && VALID_KEY.test(raw.resume) ? raw.resume : null;
 
-  let s = sessions.get(key);
+  let s = sessions.get(sk);
   if (s && s.cwd !== cwd) {
-    byokClose(key);
+    byokClose(key, winId);
     s = undefined;
   }
+
+  let needsWarm = false;
+  const turnAbort = new AbortController();
   if (!s) {
     const sid = resume ?? `byok-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let restoredMsgs: CanonicalMsg[] = [];
@@ -2086,6 +2588,8 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
     }
     s = {
       id: sid,
+      tabKey: key,
+      winId,
       cwd,
       mode,
       allowDangerous,
@@ -2094,20 +2598,38 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
       todos: [],
       alwaysAllowed: new Set(),
       approvals: new Map(),
-      abort: null,
+      abort: turnAbort,
       activeChild: null,
-      running: false,
+      running: true,
+      closed: false,
       seq: 0,
     };
-    sessions.set(key, s);
-    await byokWarm(ctx, key, raw);
+    sessions.set(sk, s);
+    needsWarm = true;
   } else {
+    if (s.running) throw new Error("Sesi BYOK masih memproses permintaan sebelumnya.");
     s.profile = profile;
     s.allowDangerous = allowDangerous;
     s.mode = mode;
+    s.running = true;
+    s.abort = turnAbort;
   }
 
-  if (s.running) throw new Error("Sesi BYOK masih memproses permintaan sebelumnya.");
+  if (needsWarm) {
+    try {
+      await byokWarm(ctx, key, raw, turnAbort.signal);
+    } catch (e) {
+      s.running = false;
+      if (s.abort === turnAbort) s.abort = null;
+      throw e;
+    }
+    // If closed, interrupted, or superseded while warming, abort cleanly instead of starting an orphaned loop.
+    if (s.closed || turnAbort.signal.aborted || sessions.get(sk) !== s) {
+      s.running = false;
+      if (s.abort === turnAbort) s.abort = null;
+      return;
+    }
+  }
 
   // Normalize prior history before appending so we never send bricked turns
   s.messages = reconcileHistory(s.messages);
@@ -2123,14 +2645,13 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
   appendHistoryLines(ctx, s.cwd, s.id, [{ type: "user", message: { role: "user", content } }]);
 
   const sess = s;
-  sess.running = true;
-  sess.abort = new AbortController();
   const started = Date.now();
 
   void (async () => {
     let steps = 0;
     let failed = false;
     let hitMaxTurns = false;
+    let completedCleanly = false;
     let errText = "";
     let pushedAssistantInTurn = false;
     try {
@@ -2236,7 +2757,10 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
           });
           pushedAssistantInTurn = true;
         }
-        if (!turn.toolCalls.length) break;
+        if (!turn.toolCalls.length) {
+          completedCleanly = true;
+          break;
+        }
 
         // Execute contiguous `Task` calls in parallel; all other tools sequentially to preserve permission & checkpoint ordering.
         for (let i = 0; i < turn.toolCalls.length; ) {
@@ -2276,7 +2800,7 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
           }
         }
       }
-      if (steps >= MAX_TOOL_TURNS) {
+      if (!completedCleanly && steps >= MAX_TOOL_TURNS) {
         hitMaxTurns = true;
       }
     } catch (e) {
@@ -2331,7 +2855,7 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
 }
 
 export function byokControl(ctx: Ctx, key: string, msg: unknown): boolean {
-  const s = sessions.get(key);
+  const s = sessions.get(sessionKeyOf(key, ctx.windowId));
   if (!s) return false;
   const m = msg as {
     type?: string;
@@ -2388,24 +2912,49 @@ export function byokControl(ctx: Ctx, key: string, msg: unknown): boolean {
   return false;
 }
 
-export function byokClose(key: string) {
-  warmSeq.delete(key);
-  const s = sessions.get(key);
+function closeByokEntry(sk: string) {
+  warmSeq.delete(sk);
+  const s = sessions.get(sk);
   if (!s) return;
-  sessions.delete(key);
+  s.closed = true;
+  sessions.delete(sk);
   s.abort?.abort();
   if (s.activeChild) killTree(s.activeChild, "SIGKILL");
   for (const [, w] of s.approvals) w.resolve({ allowed: false, reason: "Ditutup." });
   s.approvals.clear();
 }
 
+export function byokClose(key: string, winId?: number) {
+  if (winId !== undefined) {
+    closeByokEntry(sessionKeyOf(key, winId));
+    return;
+  }
+  const zeroKey = sessionKeyOf(key, 0);
+  if (sessions.has(zeroKey) || warmSeq.has(zeroKey)) {
+    closeByokEntry(zeroKey);
+    return;
+  }
+  for (const [sk, s] of [...sessions.entries()]) {
+    if (s.tabKey === key) closeByokEntry(sk);
+  }
+}
+
+export function closeWindowByok(winId: number) {
+  const prefix = `${winId}:`;
+  for (const sk of [...warmSeq.keys()]) if (sk.startsWith(prefix)) warmSeq.delete(sk);
+  for (const [sk, s] of [...sessions.entries()]) {
+    if (s.winId === winId) closeByokEntry(sk);
+  }
+}
+
 export function killAllByok() {
-  for (const key of [...sessions.keys()]) byokClose(key);
+  for (const sk of [...sessions.keys()]) closeByokEntry(sk);
+  warmSeq.clear();
 }
 
 // ---------------- One-shot (Cmd+K, commit msg, DB/HTTP AI) ----------------
 
-const onceControllers = new Map<string, AbortController>();
+const onceControllers = new Map<string, { ctrl: AbortController; winId: number }>();
 
 async function runCompletionOnce(
   profile: ByokProfile,
@@ -2424,8 +2973,10 @@ async function runCompletionOnce(
 export async function byokOnce(ctx: Ctx, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>): Promise<string> {
   const { profile, apiKey } = resolveByokProfileAndKey(ctx, cfg);
   if (profile.requiresKey && !apiKey) throw new Error(`API key untuk ${profile.name} belum diatur.`);
+  onceControllers.get(runId)?.ctrl.abort();
   const ctrl = new AbortController();
-  onceControllers.set(runId, ctrl);
+  const entry = { ctrl, winId: ctx.windowId ?? 0 };
+  onceControllers.set(runId, entry);
   try {
     const rules = cwd && fs.existsSync(cwd) ? readProjectRulesContext(cwd, ctx) : "";
     return await runCompletionOnce(profile, apiKey, prompt, rules ? [rules] : [], { signal: ctrl.signal });
@@ -2433,13 +2984,25 @@ export async function byokOnce(ctx: Ctx, runId: string, cwd: string, prompt: str
     if (ctrl.signal.aborted) throw new Error("Dibatalkan.", { cause: e });
     throw e;
   } finally {
-    onceControllers.delete(runId);
+    if (onceControllers.get(runId) === entry) onceControllers.delete(runId);
   }
 }
 
 export function byokOnceCancel(runId: string): boolean {
-  const c = onceControllers.get(runId);
-  if (!c) return false;
-  c.abort();
+  const entry = onceControllers.get(runId);
+  if (!entry) return false;
+  entry.ctrl.abort();
   return true;
+}
+
+export function byokOnceCancelWindow(winId: number): number {
+  let count = 0;
+  for (const [id, entry] of [...onceControllers.entries()]) {
+    if (entry.winId === winId) {
+      entry.ctrl.abort();
+      onceControllers.delete(id);
+      count++;
+    }
+  }
+  return count;
 }

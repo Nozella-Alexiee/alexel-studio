@@ -36,7 +36,7 @@ export function tl(s: string, vars?: Record<string, string | number>): string {
   let out = lang === "en" ? (EN[s] ?? s) : s;
   // Bentuk tunggal|jamak (bahasa Inggris), dipilih dari {n}: "{n} file|{n} files".
   if (vars && "n" in vars && out.includes("{n}") && /^[^|]*\{n\}[^|]*\|[^|]*\{n\}[^|]*$/.test(out)) out = out.split("|")[Number(vars.n) === 1 ? 0 : 1];
-  if (vars) for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v));
+  if (vars) out = out.replace(/\{(\w+)\}/g, (m, k: string) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
   return out;
 }
 

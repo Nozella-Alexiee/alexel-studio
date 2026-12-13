@@ -12,7 +12,8 @@ import os from "node:os";
 import path from "node:path";
 import { getSecret, setSecret } from "./secrets";
 import { recordSecurityAudit } from "./security";
-import { childEnv, findExecutable, gitEnv, isTrustedWorkspace, runCapture, type Ctx } from "./util";
+import { gitHardenedArgs } from "./git";
+import { childEnv, findExecutable, gitEnv, isTrustedWorkspace, isWithin, runCapture, type Ctx } from "./util";
 
 const GITHUB_SECRET_KEY = "github:token";
 const GH_UA = { "User-Agent": "Alexel-Studio", Accept: "application/vnd.github+json" };
@@ -72,7 +73,10 @@ const STATE_SET = new Set(["open", "closed", "all"]);
 
 export function parseGitHubSlugFromRemote(url: string): string | null {
   const m = /github\.com[/:]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i.exec(url.trim());
-  return m && SLUG_RE.test(m[1]) ? m[1] : null;
+  if (!m || !SLUG_RE.test(m[1])) return null;
+  const [owner, repo] = m[1].split("/");
+  if (!owner || !repo || owner === "." || owner === ".." || repo === "." || repo === "..") return null;
+  return m[1];
 }
 
 export function validatePrOrIssueNumber(num: number | string): string {
@@ -108,8 +112,30 @@ async function fetchGitHubApi<T>(token: string, apiPath: string, init?: RequestI
 
 async function repoSlugFromDir(dir?: string | null): Promise<string | null> {
   if (!dir || !fs.existsSync(dir)) return null;
-  const r = await runCapture("git", ["remote", "get-url", "origin"], { cwd: dir, env: gitEnv(), timeoutMs: 5_000 }).catch(() => null);
+  const r = await runCapture("git", gitHardenedArgs(["remote", "get-url", "origin"]), { cwd: dir, env: gitEnv(), timeoutMs: 5_000 }).catch(() => null);
   return r?.success ? parseGitHubSlugFromRemote(r.stdout) : null;
+}
+
+/** Build the ephemeral GIT_ASKPASS script body for Windows or POSIX. */
+export function askpassScriptBody(isWin: boolean): string {
+  if (isWin) {
+    return [
+      "@echo off",
+      "setlocal DisableDelayedExpansion",
+      "set \"P=%~1\"",
+      "setlocal EnableDelayedExpansion",
+      "if not defined P goto :tok",
+      "set \"P=!P:\"=!\"",
+      "if not defined P goto :tok",
+      "if /I \"!P:Username=!\"==\"!P!\" goto :tok",
+      "echo(x-access-token",
+      "exit /b 0",
+      ":tok",
+      "echo(!ALEXEL_GH_TOKEN!",
+      "",
+    ].join("\r\n");
+  }
+  return "#!/bin/sh\ncase \"$1\" in *Username*) printf '%s\\n' 'x-access-token' ;; *) printf '%s\\n' \"$ALEXEL_GH_TOKEN\" ;; esac\n";
 }
 
 /** Jalankan callback git dengan `GIT_ASKPASS` sementara bila pengguna login memakai token Keychain. */
@@ -119,9 +145,7 @@ export async function withGitAuthEnv<T>(ctx: Ctx, fn: (extraEnv: NodeJS.ProcessE
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-askpass-"));
   const isWin = process.platform === "win32";
   const scriptPath = path.join(tmpDir, isWin ? "askpass.cmd" : "askpass.sh");
-  const scriptBody = isWin
-    ? "@echo off\r\nif \"%~1\"==\"Username\" (echo x-access-token) else (echo %ALEXEL_GH_TOKEN%)\r\n"
-    : "#!/bin/sh\ncase \"$1\" in *Username*) printf '%s\\n' 'x-access-token' ;; *) printf '%s\\n' \"$ALEXEL_GH_TOKEN\" ;; esac\n";
+  const scriptBody = askpassScriptBody(isWin);
   fs.writeFileSync(scriptPath, scriptBody, { encoding: "utf8", mode: 0o700 });
   try {
     return await fn({
@@ -346,12 +370,16 @@ export async function ghCloneRepo(ctx: Ctx, repoOrUrl: string, parentDir: string
   if (!parentDir || !fs.existsSync(parentDir)) throw new Error("Folder tujuan tidak ditemukan.");
   const slug = SLUG_RE.test(raw) ? raw : parseGitHubSlugFromRemote(raw);
   if (!slug) throw new Error("Hanya repositori GitHub (`owner/repo` atau `https://github.com/owner/repo`) yang didukung.");
-  const repoName = slug.split("/")[1];
+  const [owner, repoName] = slug.split("/");
+  if (!owner || !repoName || owner === "." || owner === ".." || repoName === "." || repoName === "..") {
+    throw new Error("Nama pemilik atau repositori GitHub tidak valid.");
+  }
   const dest = path.join(parentDir, repoName);
+  if (!isWithin(parentDir, dest, false)) throw new Error("Tujuan clone berada di luar folder induk.");
   const cloneUrl = `https://github.com/${slug}.git`;
 
   await withGitAuthEnv(ctx, async (authEnv) => {
-    const r = await runCapture("git", ["clone", "--", cloneUrl, dest], {
+    const r = await runCapture("git", gitHardenedArgs(["clone", "--", cloneUrl, dest]), {
       cwd: parentDir,
       env: { ...gitEnv(), ...authEnv },
       timeoutMs: 120_000,
@@ -488,7 +516,7 @@ export async function ghPrCreate(
   if (token && slug) {
     const headBranch =
       input.head?.trim() ||
-      (await runCapture("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir, env: gitEnv(), timeoutMs: 5_000 })).stdout.trim();
+      (await runCapture("git", gitHardenedArgs(["rev-parse", "--abbrev-ref", "HEAD"]), { cwd: dir, env: gitEnv(), timeoutMs: 5_000 })).stdout.trim();
     const created = await fetchGitHubApi<{ html_url: string; number: number }>(token, `/repos/${slug}/pulls`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -610,6 +638,7 @@ export async function ghPrComment(ctx: Ctx, dir: string, num: number | string, b
   if (token && slug) {
     const res = await fetchGitHubApi<{ html_url?: string }>(token, `/repos/${slug}/issues/${n}/comments`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body: text }),
     });
     return { ok: true, url: res.html_url };

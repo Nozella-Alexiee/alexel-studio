@@ -1,17 +1,17 @@
-import { BatteryCharging, Leaf, Plug } from "lucide-react";
+import { BatteryCharging, Leaf, Plug, X } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { serverStatus, type ServerStatus } from "../editor/lsp";
 import { COMMANDS, commandWithKeys, defaultKeysOf, keysOf, prettyKeys, recordCombo } from "../app/commands";
 import * as A from "../app/actions";
 import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
-import { Segmented } from "../components/ui";
+import { IconButton, Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
 import { confirmDialog, isSaver, promptDialog, toast, toastOnError, useStore, type Settings } from "../state/store";
 import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
 import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
 import { api, errMsg, isMac, type CodebaseIndexStats, type EmbeddingConfigView, type EmbeddingProvider } from "../lib/ipc";
 import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -131,8 +131,10 @@ function Keybindings() {
       e.stopPropagation();
       if (e.key === "Escape") return setEditing(null);
       const next = { ...useStore.getState().settings.keybindings };
-      if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) next[editing] = "";
-      else {
+      if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        next[editing] = "";
+        setWarn(null);
+      } else {
         const combo = recordCombo(e);
         if (!combo) return;
         const other = commandWithKeys(combo);
@@ -172,6 +174,7 @@ function Keybindings() {
                       onClick={() => {
                         const next = { ...over };
                         delete next[c.id];
+                        setWarn(null);
                         A.updateSettings({ keybindings: next });
                       }}
                       title={defaultKeysOf(c.id) ? tl("Bawaan: {keys}", { keys: prettyKeys(defaultKeysOf(c.id)) }) : tl("Bawaan: tanpa shortcut")}
@@ -296,26 +299,45 @@ export default function SettingsView() {
   const [q, setQ] = useState("");
   const [noHits, setNoHits] = useState(false);
   const rootEl = useRef<HTMLDivElement>(null);
-  // Saring baris & bagian berdasarkan teksnya (judul, label, petunjuk).
+  // Saring baris, kartu desain & bagian berdasarkan teksnya (judul, label, petunjuk).
   useEffect(() => {
     const el = rootEl.current;
     if (!el) return;
-    const needle = q.trim().toLowerCase();
-    let hits = 0;
-    for (const sec of el.querySelectorAll<HTMLElement>(".set-section")) {
-      const head = sec.querySelector("h2")?.textContent?.toLowerCase() ?? "";
-      const headHit = !!needle && head.includes(needle);
-      let any = false;
-      for (const row of sec.querySelectorAll<HTMLElement>(".set-row, .shortcut-table tr")) {
-        const hit = !needle || headHit || (row.textContent ?? "").toLowerCase().includes(needle);
-        row.style.display = hit ? "" : "none";
-        if (hit) any = true;
+    const applyFilter = () => {
+      const needle = q.trim().toLowerCase();
+      let hits = 0;
+      for (const sec of el.querySelectorAll<HTMLElement>(".set-section")) {
+        const head = sec.querySelector("h2")?.textContent?.toLowerCase() ?? "";
+        const headHit = !!needle && head.includes(needle);
+        let any = false;
+        for (const row of sec.querySelectorAll<HTMLElement>(".set-row, .shortcut-table tr, .design-card")) {
+          const hit = !needle || headHit || (row.textContent ?? "").toLowerCase().includes(needle);
+          row.style.display = hit ? "" : "none";
+          if (hit) any = true;
+        }
+        const show = !needle || headHit || any;
+        sec.style.display = show ? "" : "none";
+        if (show && needle) hits++;
       }
-      const show = !needle || headHit || any;
-      sec.style.display = show ? "" : "none";
-      if (show && needle) hits++;
-    }
-    setNoHits(!!needle && hits === 0);
+      setNoHits(!!needle && hits === 0);
+    };
+    applyFilter();
+    if (!q.trim()) return;
+    let raf = 0;
+    const mo = new MutationObserver(() => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        mo.disconnect();
+        applyFilter();
+        mo.observe(el, { childList: true, subtree: true, characterData: true });
+      });
+    });
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      mo.disconnect();
+    };
   }, [q]);
 
   return (
@@ -326,6 +348,9 @@ export default function SettingsView() {
         <button className="btn btn-sm" onClick={() => void A.openSettingsJson()} title={tl("Edit semua pengaturan sebagai JSON")}>
           {tl("Buka settings.json")}
         </button>
+        <IconButton label={tl("Tutup")} onClick={() => void A.closeTab("nozel:settings")}>
+          <X size={15} />
+        </IconButton>
       </div>
       {q && noHits && <p className="hint">{tl("Tidak ada pengaturan yang cocok dengan \"{q}\".", { q })}</p>}
 
@@ -641,13 +666,48 @@ function SyncAndGitHubSettings() {
   const [gistId, setGistId] = useState("");
   const [gitUrl, setGitUrl] = useState("");
 
+  const aliveRef = useRef(true);
   useEffect(() => {
-    void api.ghStatus().then((st) => setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null)).catch(() => {});
+    aliveRef.current = true;
+    const load = () => {
+      void api
+        .ghStatus()
+        .then((st) => {
+          if (aliveRef.current) setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null);
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener("alexel:gh-auth", load);
+    return () => {
+      aliveRef.current = false;
+      window.removeEventListener("alexel:gh-auth", load);
+    };
   }, []);
 
   const refreshGh = async () => {
     const st = await api.ghStatus().catch(() => null);
-    setGhUser(st?.authenticated ? st.user?.login ?? "authenticated" : null);
+    if (aliveRef.current) {
+      setGhUser(st?.authenticated ? st.user?.login ?? "authenticated" : null);
+    }
+  };
+
+  const ghLogout = async () => {
+    const ok = await confirmDialog(
+      tl("Keluar dari akun GitHub?"),
+      tl("Token GitHub di OS Keychain dan sesi gh CLI akan dihapus."),
+      tl("Keluar"),
+      true
+    );
+    if (!ok) return;
+    try {
+      await api.ghLogout();
+      await refreshGh();
+      window.dispatchEvent(new Event("alexel:gh-auth"));
+      toast(tl("Berhasil keluar dari akun GitHub."), "info");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
   };
 
   return (
@@ -657,7 +717,7 @@ function SyncAndGitHubSettings() {
         {ghUser ? (
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <span className="tone-success-fg">@{ghUser}</span>
-            <button type="button" className="btn btn-sm" onClick={() => void api.ghLogout().then(refreshGh)}>
+            <button type="button" className="btn btn-sm" onClick={() => void ghLogout()}>
               {tl("Keluar")}
             </button>
           </div>
@@ -666,7 +726,15 @@ function SyncAndGitHubSettings() {
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => void api.ghLoginWeb().then(refreshGh).catch((e) => toast(errMsg(e), "error"))}
+              onClick={() =>
+                void api
+                  .ghLoginWeb()
+                  .then(async () => {
+                    await refreshGh();
+                    window.dispatchEvent(new Event("alexel:gh-auth"));
+                  })
+                  .catch((e) => toast(errMsg(e), "error"))
+              }
             >
               {tl("Masuk via Browser")}
             </button>
@@ -681,7 +749,18 @@ function SyncAndGitHubSettings() {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => void api.ghLoginToken(pat).then(() => { setPat(""); return refreshGh(); }).catch((e) => toast(errMsg(e), "error"))}
+              disabled={!pat.trim()}
+              onClick={() => {
+                if (!pat.trim()) return;
+                void api
+                  .ghLoginToken(pat.trim())
+                  .then(async () => {
+                    setPat("");
+                    await refreshGh();
+                    window.dispatchEvent(new Event("alexel:gh-auth"));
+                  })
+                  .catch((e) => toast(errMsg(e), "error"));
+              }}
             >
               {tl("Simpan PAT")}
             </button>
@@ -772,7 +851,10 @@ function SyncAndGitHubSettings() {
             onClick={() =>
               void api
                 .syncExport(passphrase || undefined)
-                .then((txt) => navigator.clipboard?.writeText(txt).then(() => toast(tl("Bundle sync disalin ke clipboard"), "success")))
+                .then((txt) => {
+                  if (!navigator.clipboard?.writeText) throw new Error(tl("Tidak bisa menyalin ke clipboard."));
+                  return navigator.clipboard.writeText(txt).then(() => toast(tl("Bundle sync disalin ke clipboard"), "success"));
+                })
                 .catch((e) => toast(errMsg(e), "error"))
             }
           >
@@ -821,28 +903,48 @@ function CodebaseIntelligenceSettings() {
   const [baseUrl, setBaseUrl] = useState("");
   const [autoEmbed, setAutoEmbed] = useState(false);
   const [apiKey, setApiKey] = useState("");
+  const [sanitizedNote, setSanitizedNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<"reindex" | "save" | "test" | "embed" | null>(null);
+  const aliveRef = useRef(true);
 
-  const refresh = () => {
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
     void api
       .codebaseEmbedConfigGet()
       .then((c) => {
+        if (!alive) return;
         setCfg(c);
         setProvider(c.provider);
         setModel(c.model);
         setBaseUrl(c.baseUrl);
         setAutoEmbed(c.autoEmbed);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (alive) toast(errMsg(e), "error");
+      });
     if (root) {
       void api
         .codebaseIndexStats(root)
-        .then(setStats)
-        .catch(() => {});
+        .then((st) => {
+          if (alive) setStats(st);
+        })
+        .catch((e) => {
+          if (alive) toast(errMsg(e), "error");
+        });
+    } else {
+      setStats(null);
     }
-  };
-
-  useEffect(refresh, [root]);
+    return () => {
+      alive = false;
+    };
+  }, [root]);
 
   const onProviderChange = (next: EmbeddingProvider) => {
     setProvider(next);
@@ -850,14 +952,28 @@ function CodebaseIntelligenceSettings() {
     setModel(def.model);
     setBaseUrl(def.baseUrl);
     setApiKey("");
+    setSanitizedNote(null);
   };
 
   const meta = EMBED_PROVIDER_DEFAULTS[provider];
   const savedHasKey = cfg?.hasKeyByProvider?.[provider] ?? false;
+  const hasUnsaved =
+    cfg !== null &&
+    (cfg.provider !== provider ||
+      cfg.model !== model ||
+      cfg.baseUrl !== baseUrl ||
+      cfg.autoEmbed !== autoEmbed ||
+      apiKey.trim().length > 0);
 
   const save = async (clearKey = false) => {
     setBusy("save");
     try {
+      const submitted = {
+        provider,
+        model: model.trim(),
+        baseUrl: baseUrl.trim().replace(/\/+$/, ""),
+        autoEmbed,
+      };
       const next = await api.codebaseEmbedConfigSave({
         provider,
         model,
@@ -865,14 +981,47 @@ function CodebaseIntelligenceSettings() {
         autoEmbed,
         ...(clearKey ? { apiKey: null } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       });
+      if (!aliveRef.current) return;
       setCfg(next);
+      setProvider(next.provider);
+      setModel(next.model);
+      setBaseUrl(next.baseUrl);
+      setAutoEmbed(next.autoEmbed);
       setApiKey("");
-      toast(tl("Konfigurasi embedding disimpan."), "success");
-      if (root) void api.codebaseIndexStats(root).then(setStats).catch(() => {});
+      const wasSanitized =
+        next.provider !== submitted.provider ||
+        next.model !== submitted.model ||
+        (EMBED_PROVIDER_DEFAULTS[next.provider].hasUrl && next.baseUrl !== submitted.baseUrl) ||
+        next.autoEmbed !== submitted.autoEmbed;
+      setSanitizedNote(
+        wasSanitized
+          ? lang === "en"
+            ? "Invalid or empty values were reset to safe defaults."
+            : "Nilai tidak valid atau kosong disesuaikan ke bawaan."
+          : null
+      );
+      toast(
+        wasSanitized
+          ? lang === "en"
+            ? "Embedding configuration saved (invalid values reset to defaults)."
+            : "Konfigurasi embedding disimpan (nilai tidak valid disesuaikan ke bawaan)."
+          : tl("Konfigurasi embedding disimpan."),
+        wasSanitized ? "info" : "success"
+      );
+      if (root) {
+        void api
+          .codebaseIndexStats(root)
+          .then((st) => {
+            if (aliveRef.current) setStats(st);
+          })
+          .catch((e) => {
+            if (aliveRef.current) toast(errMsg(e), "error");
+          });
+      }
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
     } finally {
-      setBusy(null);
+      if (aliveRef.current) setBusy(null);
     }
   };
 
@@ -885,15 +1034,16 @@ function CodebaseIntelligenceSettings() {
         baseUrl,
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       });
+      if (!aliveRef.current) return;
       if (res.ok) {
         toast(tl("Embedding siap: {model} ({dims} dimensi, {ms}ms)", { model: res.model || res.provider, dims: res.dims ?? 0, ms: res.latencyMs }), "success");
       } else {
         toast(tl("Gagal uji embedding: {error}", { error: res.error ?? "error" }), "error");
       }
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
     } finally {
-      setBusy(null);
+      if (aliveRef.current) setBusy(null);
     }
   };
 
@@ -902,13 +1052,14 @@ function CodebaseIntelligenceSettings() {
     setBusy("reindex");
     try {
       const r = await api.codebaseReindex(root);
+      if (!aliveRef.current) return;
       toast(tl("Indeks codebase diperbarui ({files} berkas, {symbols} simbol)", { files: r.files, symbols: r.symbols }), "success");
       const st = await api.codebaseIndexStats(root);
-      setStats(st);
+      if (aliveRef.current) setStats(st);
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
     } finally {
-      setBusy(null);
+      if (aliveRef.current) setBusy(null);
     }
   };
 
@@ -917,14 +1068,15 @@ function CodebaseIntelligenceSettings() {
     setBusy("embed");
     try {
       const r = await api.codebaseEmbedSync(root);
+      if (!aliveRef.current) return;
       if (r.error) toast(tl("Gagal uji embedding: {error}", { error: r.error }), "error");
       else toast(tl("Embedding selesai: {embedded} baru, {skipped} dilewati ({total} berkas)", { embedded: r.embedded, skipped: r.skipped, total: r.total }), "success");
       const st = await api.codebaseIndexStats(root);
-      setStats(st);
+      if (aliveRef.current) setStats(st);
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (aliveRef.current) toast(errMsg(e), "error");
     } finally {
-      setBusy(null);
+      if (aliveRef.current) setBusy(null);
     }
   };
 
@@ -978,7 +1130,10 @@ function CodebaseIntelligenceSettings() {
               aria-label={tl("Model Embedding")}
               value={model}
               placeholder={meta.model}
-              onChange={(e) => setModel(e.target.value)}
+              onChange={(e) => {
+                setModel(e.target.value);
+                setSanitizedNote(null);
+              }}
             />
           </Row>
           {meta.hasUrl && (
@@ -988,7 +1143,10 @@ function CodebaseIntelligenceSettings() {
                 aria-label={tl("Base URL Embedding")}
                 value={baseUrl}
                 placeholder={meta.baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
+                onChange={(e) => {
+                  setBaseUrl(e.target.value);
+                  setSanitizedNote(null);
+                }}
               />
             </Row>
           )}
@@ -1005,7 +1163,10 @@ function CodebaseIntelligenceSettings() {
                   aria-label={tl("API Key Embedding")}
                   placeholder={tl("Masukkan API key…")}
                   value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
+                  onChange={(e) => {
+                    setApiKey(e.target.value);
+                    setSanitizedNote(null);
+                  }}
                 />
                 {savedHasKey && (
                   <button type="button" className="btn btn-sm btn-ghost" disabled={busy !== null} onClick={() => void save(true)}>
@@ -1016,9 +1177,26 @@ function CodebaseIntelligenceSettings() {
             </Row>
           )}
           <Row label={tl("Bangun embedding otomatis saat reindex")}>
-            <Toggle label={tl("Bangun embedding otomatis saat reindex")} value={autoEmbed} onChange={setAutoEmbed} />
+            <Toggle
+              label={tl("Bangun embedding otomatis saat reindex")}
+              value={autoEmbed}
+              onChange={(v) => {
+                setAutoEmbed(v);
+                setSanitizedNote(null);
+              }}
+            />
           </Row>
         </>
+      )}
+
+      {(hasUnsaved || sanitizedNote) && (
+        <p className="hint" role="status" style={{ marginTop: 4 }}>
+          {hasUnsaved
+            ? lang === "en"
+              ? "Unsaved changes — save configuration before building embeddings."
+              : "Ada perubahan belum disimpan — simpan konfigurasi sebelum membangun embedding."
+            : sanitizedNote}
+        </p>
       )}
 
       <Row label="">
@@ -1031,7 +1209,19 @@ function CodebaseIntelligenceSettings() {
               <button type="button" className="btn btn-sm" disabled={busy !== null} onClick={() => void testEmbed()}>
                 {tl("Uji Embedding")}
               </button>
-              <button type="button" className="btn btn-sm" disabled={!root || busy !== null} onClick={() => void buildEmbeddings()}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!root || busy !== null || hasUnsaved || !cfg || cfg.provider === "none"}
+                title={
+                  hasUnsaved
+                    ? lang === "en"
+                      ? "Save configuration first"
+                      : "Simpan konfigurasi terlebih dahulu"
+                    : undefined
+                }
+                onClick={() => void buildEmbeddings()}
+              >
                 {tl("Bangun Embedding Sekarang")}
               </button>
             </>

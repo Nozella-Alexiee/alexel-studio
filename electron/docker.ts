@@ -73,7 +73,14 @@ export function parsePorts(s: string): { host: number; container: number }[] {
   return out;
 }
 
-const label = (labels: string, key: string) => new RegExp(`(?:^|,)${key.replace(/\./g, "\\.")}=([^,]*)`).exec(labels)?.[1] ?? null;
+function label(labels: string, key: string): string | null {
+  for (const part of labels.split(",")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx) === key) return part.slice(idx + 1);
+  }
+  return null;
+}
 
 export async function dockerInfo(): Promise<{ installed: boolean; running: boolean; version: string | null }> {
   if (!docker()) return { installed: false, running: false, version: null };
@@ -132,7 +139,13 @@ export async function removeImage(id: string) {
 /** Nilai env container (dipakai hanya di main untuk kredensial DB). */
 async function containerEnv(id: string): Promise<Record<string, string>> {
   const raw = JSON.parse((await run(["inspect", "--format", "{{json .Config.Env}}", id])).trim() || "[]") as string[];
-  return Object.fromEntries((raw ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
+  const out: Record<string, string> = {};
+  for (const kv of raw ?? []) {
+    const idx = kv.indexOf("=");
+    if (idx === -1 || idx === 0) continue;
+    out[kv.slice(0, idx)] = kv.slice(idx + 1);
+  }
+  return out;
 }
 
 /** Simpan container database sebagai koneksi (password dari env container, terenkripsi). */

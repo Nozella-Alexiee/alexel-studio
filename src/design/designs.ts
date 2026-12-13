@@ -128,11 +128,16 @@ export function hexLuminance(hex: string): number | null {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
+const DARK_ACCENT_FG = "#05070c";
+const DARK_ACCENT_FG_LUM = hexLuminance(DARK_ACCENT_FG) ?? 0;
+
 /** Hitung warna teks di atas tombol aksen (--accent-fg) dan warna teks aksen terbaca (--accent-text). */
 export function computeAccentTokens(hex: string, scheme: "dark" | "light"): { fg: string; text: string } {
   const lum = hexLuminance(hex);
   if (lum === null) return { fg: scheme === "light" ? "#ffffff" : "#0b0e16", text: hex };
-  const fg = lum > 0.42 ? "#111318" : "#ffffff";
+  const darkContrast = (lum + 0.05) / (DARK_ACCENT_FG_LUM + 0.05);
+  const whiteContrast = 1.05 / (lum + 0.05);
+  const fg = darkContrast > whiteContrast ? DARK_ACCENT_FG : "#ffffff";
   const text =
     scheme === "light"
       ? lum > 0.3

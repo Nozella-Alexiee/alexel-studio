@@ -22,10 +22,10 @@ let sessionTimer = 0;
 let settingsTimer = 0;
 let restoring = true;
 
-export function persistSession() {
-  if (restoring || bridge?.noRestore) return;
+export function persistSession(immediate = false): Promise<void> {
+  if (restoring || bridge?.noRestore) return Promise.resolve();
   clearTimeout(sessionTimer);
-  sessionTimer = window.setTimeout(() => {
+  const save = () => {
     const s = getState();
     const file: SessionFile = {
       v: 1,
@@ -37,8 +37,13 @@ export function persistSession() {
       extraRoots: s.extraRoots,
       workspaceFile: s.workspaceFile,
     };
-    void api.storeSave("session", JSON.stringify(file)).catch(() => {});
+    return api.storeSave("session", JSON.stringify(file)).catch(() => {});
+  };
+  if (immediate) return save();
+  sessionTimer = window.setTimeout(() => {
+    void save();
   }, 500);
+  return Promise.resolve();
 }
 
 setLayoutPersistHook(persistSession);
@@ -52,6 +57,11 @@ export function persistSettings(immediate = false): Promise<void> {
     void api.storeSave("settings", JSON.stringify(getState().settings)).catch(() => {});
   }, 300);
   return Promise.resolve();
+}
+
+/** Segera tulis sesi & pengaturan yang tertunda (dipakai sebelum tutup jendela / buka settings.json). */
+export async function flushPersist(): Promise<void> {
+  await Promise.all([persistSession(true), persistSettings(true)]);
 }
 
 function parse<T>(s: string | null): T | null {
@@ -80,8 +90,8 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   // Versi lama menampilkan dialog di setiap pesan; sekarang cukup persetujuan sekali.
   if (raw && !("claudeConsent" in raw)) {
     s.claudeConfirm = false;
-    // Pengguna versi Nozel: pindah sekali ke tata letak Studio (seperti VS Code). Bisa diganti lagi kapan saja.
-    s.design = "studio";
+    // Pengguna versi Nozel: pindah sekali ke tata letak Studio (seperti VS Code) bila desain belum disetel eksplisit.
+    if (raw.design === undefined) s.design = "studio";
   }
   s.claudeConsent = s.claudeConsent === true;
   s.agentReview = s.agentReview !== false;
@@ -118,10 +128,39 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   if (!["auto", "id", "en"].includes(s.language)) s.language = "auto";
   if ((s.agent as string) === "gemini") s.agent = "antigravity";
   if (!["claude", "codex", "antigravity", "acp", "byok"].includes(s.agent)) s.agent = "claude";
-  if (!s.agentPrefs || typeof s.agentPrefs !== "object") s.agentPrefs = {};
+  const prefs: Settings["agentPrefs"] = {};
+  if (s.agentPrefs && typeof s.agentPrefs === "object" && !Array.isArray(s.agentPrefs)) {
+    for (const [k, v] of Object.entries(s.agentPrefs)) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const entry: { model?: string; effort?: string; mode?: string } = {};
+        if (typeof v.model === "string") entry.model = v.model;
+        if (typeof v.effort === "string") entry.effort = v.effort;
+        if (typeof v.mode === "string") entry.mode = v.mode;
+        prefs[k] = entry;
+      }
+    }
+  }
+  s.agentPrefs = prefs;
+  const validCaps = new Set(["filesystem", "network", "terminal", "env"] as const);
+  const extCaps: NonNullable<Settings["extCapabilities"]> = {};
+  if (s.extCapabilities && typeof s.extCapabilities === "object" && !Array.isArray(s.extCapabilities)) {
+    for (const [k, v] of Object.entries(s.extCapabilities)) {
+      if (Array.isArray(v)) {
+        extCaps[k] = v.filter((x): x is "filesystem" | "network" | "terminal" | "env" => typeof x === "string" && validCaps.has(x as never));
+      }
+    }
+  }
+  s.extCapabilities = extCaps;
+  const memAuto: NonNullable<Settings["memoryAutoInject"]> = {};
+  if (s.memoryAutoInject && typeof s.memoryAutoInject === "object" && !Array.isArray(s.memoryAutoInject)) {
+    for (const [k, v] of Object.entries(s.memoryAutoInject)) {
+      if (typeof v === "boolean") memAuto[k] = v;
+    }
+  }
+  s.memoryAutoInject = memAuto;
   if (typeof s.acpCommand !== "string") s.acpCommand = "";
   const kb: Record<string, string> = {};
-  if (s.keybindings && typeof s.keybindings === "object") for (const [k, v] of Object.entries(s.keybindings)) if (typeof v === "string" && /^[\w:.-]{1,64}$/.test(k) && v.length < 40) kb[k] = v;
+  if (s.keybindings && typeof s.keybindings === "object" && !Array.isArray(s.keybindings)) for (const [k, v] of Object.entries(s.keybindings)) if (typeof v === "string" && /^[\w:.-]{1,64}$/.test(k) && v.length < 40) kb[k] = v;
   s.keybindings = kb;
   if (s.claudeInlineModel !== "default") s.claudeInlineModel = "fast";
   return s;
@@ -133,45 +172,69 @@ export const whenRestored = () => restoreDone;
 /** Dipanggil sekali saat aplikasi mulai. */
 export function restoreAll(): Promise<void> {
   restoreDone = (async () => {
-    const [settingsRaw, sessionRaw, recentsRaw] = await Promise.all([
-      api.storeLoad("settings").catch(() => null),
-      api.storeLoad("session").catch(() => null),
-      api.storeLoad("recents").catch(() => null),
-    ]);
-    const settings = sanitizeSettings(parse<Partial<Settings>>(settingsRaw), true);
-    const session = parse<SessionFile>(sessionRaw);
-    const recents = parse<string[]>(recentsRaw)?.filter((r) => typeof r === "string") ?? [];
-    const layouts = { ...DEFAULT_LAYOUTS };
-    if (session?.layouts) {
-      for (const k of Object.keys(DEFAULT_LAYOUTS) as (keyof typeof DEFAULT_LAYOUTS)[]) {
-        if (session.layouts[k]) layouts[k] = { ...DEFAULT_LAYOUTS[k], ...session.layouts[k] };
+    try {
+      const [settingsRaw, sessionRaw, recentsRaw] = await Promise.all([
+        api.storeLoad("settings").catch(() => null),
+        api.storeLoad("session").catch(() => null),
+        api.storeLoad("recents").catch(() => null),
+      ]);
+      const settings = sanitizeSettings(parse<Partial<Settings>>(settingsRaw), true);
+      const parsedSession = parse<unknown>(sessionRaw);
+      const session = parsedSession && typeof parsedSession === "object" && !Array.isArray(parsedSession) ? (parsedSession as SessionFile) : null;
+      const parsedRecents = parse<unknown>(recentsRaw);
+      const recents = Array.isArray(parsedRecents) ? parsedRecents.filter((r): r is string => typeof r === "string") : [];
+      const layouts = { ...DEFAULT_LAYOUTS };
+      const validPanelTabs = new Set(["terminal", "problems", "output", "ports", "todo", "history", "debug", "db"]);
+      const validRightViews = new Set(["claude", "git", "extviews"]);
+      if (session?.layouts && typeof session.layouts === "object" && !Array.isArray(session.layouts)) {
+        for (const k of Object.keys(DEFAULT_LAYOUTS) as (keyof typeof DEFAULT_LAYOUTS)[]) {
+          const lay = session.layouts[k] as Partial<Layout> | undefined;
+          const def = DEFAULT_LAYOUTS[k];
+          if (lay && typeof lay === "object" && !Array.isArray(lay)) {
+            layouts[k] = {
+              sidebar: typeof lay.sidebar === "boolean" ? lay.sidebar : def.sidebar,
+              sidebarW: typeof lay.sidebarW === "number" && Number.isFinite(lay.sidebarW) ? Math.min(600, Math.max(140, lay.sidebarW)) : def.sidebarW,
+              sideView: typeof lay.sideView === "string" && lay.sideView ? (lay.sideView as Layout["sideView"]) : def.sideView,
+              panel: typeof lay.panel === "boolean" ? lay.panel : def.panel,
+              panelH: typeof lay.panelH === "number" && Number.isFinite(lay.panelH) ? Math.min(800, Math.max(80, lay.panelH)) : def.panelH,
+              panelTab: typeof lay.panelTab === "string" && validPanelTabs.has(lay.panelTab) ? (lay.panelTab as Layout["panelTab"]) : def.panelTab,
+              right: typeof lay.right === "boolean" ? lay.right : def.right,
+              rightW: typeof lay.rightW === "number" && Number.isFinite(lay.rightW) ? Math.min(700, Math.max(200, lay.rightW)) : def.rightW,
+              rightView: typeof lay.rightView === "string" && validRightViews.has(lay.rightView) ? (lay.rightView as Layout["rightView"]) : def.rightView,
+              ...(lay.extContainer === null || typeof lay.extContainer === "string" ? { extContainer: lay.extContainer } : {}),
+            };
+          }
+        }
       }
-    }
-    setState({ settings, layouts, recents });
-    // Bahasa disimpan di pengaturan; bila berbeda dari yang sedang dipakai, muat ulang sekali.
-    const { langPref, setLanguage } = await import("../i18n");
-    if (settings.language !== langPref()) {
-      setLanguage(settings.language);
-      return;
-    }
-    applyKeybindings(settings.keybindings);
-    applyDesign(settings.design, settings.accent);
-    A.syncTrafficLights();
+      setState({ settings, layouts, recents });
+      // Bahasa disimpan di pengaturan; bila berbeda dari yang sedang dipakai, muat ulang sekali.
+      const { langPref, setLanguage } = await import("../i18n");
+      if (settings.language !== langPref()) {
+        setLanguage(settings.language);
+        return;
+      }
+      applyKeybindings(settings.keybindings);
+      applyDesign(settings.design, settings.accent);
+      A.syncTrafficLights();
 
-    if (session?.root && !bridge?.noRestore) {
-      try {
-        // session.json bisa rusak/diedit tangan: tab yang bukan string dibuang supaya pemulihan tidak berhenti di tengah.
-        const groups: Group[] = (Array.isArray(session.groups) ? session.groups : []).map((g) => ({
-          tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string") : [],
-          active: typeof g?.active === "string" ? g.active : null,
-        }));
-        await A.openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
-      } catch {
-        /* folder sudah tidak ada */
+      if (typeof session?.root === "string" && session.root && !bridge?.noRestore) {
+        try {
+          // session.json bisa rusak/diedit tangan: tab yang bukan string dibuang supaya pemulihan tidak berhenti di tengah.
+          const groups: Group[] = (Array.isArray(session.groups) ? session.groups : []).map((g) => ({
+            tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string") : [],
+            active: typeof g?.active === "string" ? g.active : null,
+          }));
+          await A.openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
+        } catch {
+          /* folder sudah tidak ada */
+        }
       }
+    } catch (e) {
+      console.warn("restoreAll failed", e);
+    } finally {
+      restoring = false;
+      setState({ ready: true });
     }
-    restoring = false;
-    setState({ ready: true });
   })();
   return restoreDone;
 }
@@ -185,12 +248,13 @@ void api
 /** settings.json disimpan dari editor: terapkan isinya (nilai tidak valid diganti bawaan). */
 export async function settingsFileSaved(path: string) {
   if (!settingsFile || path !== settingsFile) return;
-  const raw = parse<Partial<Settings>>((await api.readText(path).catch(() => null))?.content ?? null);
-  if (!raw) {
+  const raw = parse<unknown>((await api.readText(path).catch(() => null))?.content ?? null);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     toast(tl("settings.json bukan JSON yang valid; pengaturan tidak diubah."), "error");
     return;
   }
-  const next = sanitizeSettings({ ...raw, claudeConsent: raw.claudeConsent ?? getState().settings.claudeConsent, language: raw.language ?? getState().settings.language });
+  const obj = raw as Partial<Settings>;
+  const next = sanitizeSettings({ ...obj, claudeConsent: obj.claudeConsent ?? getState().settings.claudeConsent, language: obj.language ?? getState().settings.language });
   A.updateSettings(next);
   toast(tl("Pengaturan dari settings.json diterapkan."), "success");
 }

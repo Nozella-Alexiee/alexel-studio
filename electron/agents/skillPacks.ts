@@ -102,6 +102,20 @@ export async function previewSkillPack(source: string): Promise<SkillPackPreview
   }
 }
 
+function hasSymlinkComponent(rootDir: string, targetPath: string): boolean {
+  const absRoot = path.resolve(rootDir);
+  const absTarget = path.resolve(targetPath);
+  const rel = path.relative(absRoot, absTarget);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  let cur = absRoot;
+  for (const seg of rel.split(path.sep).filter(Boolean)) {
+    cur = path.join(cur, seg);
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) return true;
+  }
+  return false;
+}
+
 export async function installSkillPack(
   ctx: Ctx,
   source: string,
@@ -121,8 +135,12 @@ export async function installSkillPack(
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 48) || "skill-pack";
+    const scopeRoot = opts.scope === "global" ? ctx.userData : opts.root!;
     const baseSkills = opts.scope === "global" ? path.join(ctx.userData, "skills") : path.join(opts.root!, ".alexel", "skills");
     const targetDir = path.join(baseSkills, packSlug);
+    if (!isRealPathWithin(scopeRoot, targetDir, false) || hasSymlinkComponent(scopeRoot, targetDir)) {
+      throw new Error("Target instalasi berada di luar folder skills.");
+    }
     fs.mkdirSync(targetDir, { recursive: true });
     if (!isRealPathWithin(baseSkills, targetDir)) {
       throw new Error("Target instalasi berada di luar folder skills.");
@@ -134,8 +152,12 @@ export async function installSkillPack(
       if (norm.startsWith("..") || path.isAbsolute(norm)) continue;
       const srcFile = path.join(dir, ...norm.split("/"));
       const destFile = path.join(targetDir, ...norm.split("/"));
-      fs.mkdirSync(path.dirname(destFile), { recursive: true });
-      if (!isRealPathWithin(baseSkills, path.dirname(destFile))) continue;
+      const destDir = path.dirname(destFile);
+      if (!isRealPathWithin(targetDir, destDir, true) || hasSymlinkComponent(targetDir, destFile)) continue;
+      fs.mkdirSync(destDir, { recursive: true });
+      if (!isRealPathWithin(baseSkills, destDir, true)) continue;
+      const destStat = fs.lstatSync(destFile, { throwIfNoEntry: false });
+      if (destStat?.isSymbolicLink()) continue;
       fs.copyFileSync(srcFile, destFile);
       installed++;
     }

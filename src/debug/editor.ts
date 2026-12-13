@@ -3,27 +3,38 @@
 
 import { RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, gutter, GutterMarker, hoverTooltip, type DecorationSet } from "@codemirror/view";
-import { dbg, setDbg, type Breakpoint } from "./state";
+import { dbg, type Breakpoint } from "./state";
 import { tl } from "../i18n";
 
 class BpMarker extends GutterMarker {
-  constructor(readonly verified: boolean, readonly conditional: boolean) {
+  constructor(
+    readonly verified: boolean | undefined,
+    readonly conditional: boolean,
+    readonly condition?: string,
+    readonly message?: string
+  ) {
     super();
   }
   eq(o: BpMarker) {
-    return o.verified === this.verified && o.conditional === this.conditional;
+    return (
+      o.verified === this.verified &&
+      o.conditional === this.conditional &&
+      o.condition === this.condition &&
+      o.message === this.message
+    );
   }
   toDOM() {
     const el = document.createElement("span");
-    el.className = `cm-bp ${this.verified ? "" : "is-unverified"} ${this.conditional ? "is-cond" : ""}`;
-    el.title = this.conditional ? tl("Breakpoint bersyarat") : this.verified ? "Breakpoint" : tl("Breakpoint (belum terikat)");
+    const isVerified = this.verified !== false;
+    el.className = `cm-bp ${isVerified ? "" : "is-unverified"} ${this.conditional ? "is-cond" : ""}`;
+    el.title = this.conditional ? tl("Breakpoint bersyarat") : isVerified ? "Breakpoint" : tl("Breakpoint (belum terikat)");
     return el;
   }
 }
 
 /** Ganti seluruh breakpoint dokumen (dari store). */
 export const setBpsEffect = StateEffect.define<Breakpoint[]>();
-const markerFor = (b: Breakpoint) => new BpMarker(b.verified !== false, !!b.condition);
+const markerFor = (b: Breakpoint) => new BpMarker(b.verified, !!b.condition, b.condition, b.message);
 
 function fromList(doc: { lines: number; line: (n: number) => { from: number } }, list: Breakpoint[]) {
   return RangeSet.of(
@@ -32,13 +43,26 @@ function fromList(doc: { lines: number; line: (n: number) => { from: number } },
   );
 }
 
-/** Baris breakpoint saat ini dari state editor (setelah teks berubah). */
-function linesOf(view: EditorView, set: RangeSet<GutterMarker>): number[] {
-  const out: number[] = [];
-  set.between(0, view.state.doc.length, (from) => {
-    out.push(view.state.doc.lineAt(from).number);
+/** Ekstrak breakpoint beserta metadata aslinya dari RangeSet gutter setelah teks berubah. */
+function breakpointsOf(view: EditorView, set: RangeSet<GutterMarker>): Breakpoint[] {
+  const byLine = new Map<number, Breakpoint>();
+  set.between(0, view.state.doc.length, (from, _to, marker) => {
+    const line = view.state.doc.lineAt(from).number;
+    const bp: Breakpoint =
+      marker instanceof BpMarker
+        ? {
+            line,
+            ...(marker.condition ? { condition: marker.condition } : {}),
+            ...(marker.verified !== undefined ? { verified: marker.verified } : {}),
+            ...(marker.message ? { message: marker.message } : {}),
+          }
+        : { line };
+    const existing = byLine.get(line);
+    if (!existing || (!existing.condition && bp.condition)) {
+      byLine.set(line, bp);
+    }
   });
-  return [...new Set(out)];
+  return [...byLine.values()].sort((a, b) => a.line - b.line);
 }
 
 export const setDebugLineEffect = StateEffect.define<number | null>();
@@ -83,15 +107,21 @@ export function debugExtension(path: string): Extension {
         },
       },
     }),
-    // Baris bergeser karena editan: simpan baris baru ke store.
+    // Baris bergeser karena editan: pertahankan metadata per marker lalu sinkronkan (persist + DAP).
     EditorView.updateListener.of((u) => {
       if (!u.docChanged || !(dbg().breakpoints[path]?.length ?? 0)) return;
       clearTimeout(syncTimer);
       syncTimer = window.setTimeout(() => {
-        const lines = linesOf(u.view, u.view.state.field(bpField));
+        const set = u.view.state.field(bpField, false);
+        if (!set) return;
+        const next = breakpointsOf(u.view, set);
         const prev = dbg().breakpoints[path] ?? [];
-        const next = lines.map((l, i) => ({ ...(prev[i] ?? {}), line: l }));
-        setDbg((s) => ({ breakpoints: { ...s.breakpoints, [path]: next } }));
+        const unchanged =
+          prev.length === next.length &&
+          prev.every((b, idx) => b.line === next[idx].line && b.condition === next[idx].condition);
+        if (!unchanged) {
+          void import("./debug").then((m) => m.setBreakpoints(path, next));
+        }
       }, 400);
     }),
     hoverTooltip(async (view, pos) => {

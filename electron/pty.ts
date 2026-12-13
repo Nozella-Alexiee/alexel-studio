@@ -6,6 +6,7 @@ import path from "node:path";
 import type { IPty } from "node-pty";
 import { spawn } from "node:child_process";
 import { buildDockerExecPtyCommand, buildWslPtyCommand } from "./containers";
+import { applyExtensionEnvCollections } from "./exthost/manager";
 import { childEnv, findExecutable, isWin, posixShell, refreshPath, type Ctx } from "./util";
 
 interface Session {
@@ -101,8 +102,11 @@ export function ptySpawn(
   // Variabel tambahan (mis. env dari debug adapter): hanya nama valid & nilai string.
   const extra: Record<string, string> = {};
   for (const [k, v] of Object.entries(extraEnv ?? {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === "string") extra[k] = v;
-  const env = childEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "AlexelStudio", ...(process.env.LANG ? {} : { LANG: "en_US.UTF-8" }), ...extra }) as Record<string, string>;
-  const p = pty.spawn(shell, args, { name: "xterm-256color", cols: Math.max(10, cols), rows: Math.max(2, rows), cwd: dir, env });
+  const baseEnv = childEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "AlexelStudio", ...(process.env.LANG ? {} : { LANG: "en_US.UTF-8" }), ...extra }) as Record<string, string>;
+  const env = applyExtensionEnvCollections(ctx.windowId ?? 0, baseEnv);
+  const safeCols = Number.isFinite(cols) ? Math.max(10, Math.round(cols)) : 80;
+  const safeRows = Number.isFinite(rows) ? Math.max(2, Math.round(rows)) : 24;
+  const p = pty.spawn(shell, args, { name: "xterm-256color", cols: safeCols, rows: safeRows, cwd: dir, env });
   const id = ++next;
   const s: Session = { winId: ctx.windowId ?? 0, pty: p, buf: "", timer: null, started: Date.now() };
   sessions.set(id, s);
@@ -144,21 +148,36 @@ export function ptySpawn(
   return id;
 }
 
-export function ptyWrite(id: number, data: string) {
+export function ptyWrite(id: number, data: string, winId?: number) {
   const s = sessions.get(id);
   if (!s) throw new Error("Terminal sudah ditutup.");
+  if (winId && winId > 0 && s.winId > 0 && s.winId !== winId) throw new Error("Akses terminal lintas jendela ditolak.");
   s.pty.write(data);
 }
 
-export function ptyResize(id: number, cols: number, rows: number) {
-  sessions.get(id)?.pty.resize(Math.max(10, cols), Math.max(2, rows));
+export function ptyResize(id: number, cols: number, rows: number, winId?: number) {
+  const s = sessions.get(id);
+  if (!s) return;
+  if (winId && winId > 0 && s.winId > 0 && s.winId !== winId) return;
+  const safeCols = Number.isFinite(cols) ? Math.max(10, Math.round(cols)) : 80;
+  const safeRows = Number.isFinite(rows) ? Math.max(2, Math.round(rows)) : 24;
+  s.pty.resize(safeCols, safeRows);
 }
 
 /** Hentikan sesi: SIGHUP ke seluruh grup proses, lalu SIGKILL kalau masih hidup. */
-export function ptyKill(id: number) {
+export function ptyKill(id: number, winId?: number) {
   const s = sessions.get(id);
   if (!s) return;
+  if (winId && winId > 0 && s.winId > 0 && s.winId !== winId) return;
   const pid = s.pty.pid;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    try {
+      s.pty.kill();
+    } catch {
+      /* sudah mati */
+    }
+    return;
+  }
   if (isWin) {
     // Windows tidak punya sinyal/grup proses: hentikan seluruh pohon proses.
     spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {});

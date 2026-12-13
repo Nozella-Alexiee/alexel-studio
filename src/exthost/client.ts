@@ -11,6 +11,7 @@ import { startSync, stopSync } from "./sync";
 let wired = false;
 let restartTimer: number | null = null;
 let restarts = 0;
+let hostGen = 0;
 
 export const hostRunning = () => useExtHost.getState().running;
 
@@ -67,27 +68,37 @@ export async function startHost(): Promise<void> {
     return;
   }
   wire();
+  const gen = ++hostGen;
   const s = getState();
   useExtHost.setState({ starting: true });
   clearHostUi();
   try {
     const r = await call<{ count: number }>("exthost_start", { root: s.root, folders: s.extraRoots, settings: s.settings.extSettings, core: coreSettings(), trusted: s.settings.trustedExts, disabled: s.settings.disabledExts });
+    if (gen !== hostGen) return;
     resetExtHost();
     if (r.count > 0) {
       useExtHost.setState({ running: true, count: r.count });
       startSync();
       // Task dari ekstensi baru tersedia setelah ekstensinya aktif.
-      setTimeout(() => void A.refreshRunTargets(), 4000);
+      setTimeout(() => {
+        if (gen === hostGen) void A.refreshRunTargets();
+      }, 4000);
     }
   } catch (e) {
+    if (gen !== hostGen) return;
     console.warn("Extension host gagal dimulai", e);
     useExtHost.setState({ running: false });
   } finally {
-    useExtHost.setState({ starting: false });
+    if (gen === hostGen) useExtHost.setState({ starting: false });
   }
 }
 
 export async function stopHost() {
+  hostGen++;
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
   stopSync();
   await call("exthost_stop").catch(() => {});
   clearHostUi();
@@ -124,6 +135,10 @@ export function watchHostInputs() {
     if (k === key) return;
     key = k;
     restarts = 0;
+    if (getState().restricted && hostRunning()) {
+      void stopHost();
+      return;
+    }
     scheduleRestart();
   });
   // Pengaturan berubah: cukup kabari host (tanpa restart).

@@ -1,6 +1,7 @@
 import { Copy, Download, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { IconButton, Segmented } from "../components/ui";
+import { useFocusTrap } from "../components/Overlays";
 import * as docs from "../editor/documents";
 import { renderSnapshot, type SnapshotOptions } from "../editor/snapshot";
 import { api, call, errMsg, isNative, pickSavePath } from "../lib/ipc";
@@ -14,6 +15,9 @@ export function SnapshotDialog() {
   const [o, setO] = useState<Omit<SnapshotOptions, "title" | "scale">>({ lineNumbers: true, chrome: true, padding: 48, fontSize: 14, background: "design" });
   const stage = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const close = () => setState({ snapshotOpen: false });
+  useFocusTrap(boxRef, close, open);
 
   useEffect(() => {
     if (!open || !stage.current) return;
@@ -30,15 +34,7 @@ export function SnapshotDialog() {
     canvasRef.current = c;
   }, [open, o, design]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setState({ snapshotOpen: false });
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-
   if (!open) return null;
-  const close = () => setState({ snapshotOpen: false });
 
   const copy = async () => {
     const c = canvasRef.current;
@@ -73,7 +69,7 @@ export function SnapshotDialog() {
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="snapshot" role="dialog" aria-modal="true" aria-label={tl("Snapshot kode")}>
+      <div className="snapshot" ref={boxRef} role="dialog" aria-modal="true" aria-label={tl("Snapshot kode")}>
         <div className="compare-head">
           <strong>{tl("Snapshot kode")}</strong>
           <span className="hint">{docs.selectionText(getState().focusedGroup).trim() ? tl("dari seleksi") : tl("seluruh berkas (maks 400 baris)")}</span>

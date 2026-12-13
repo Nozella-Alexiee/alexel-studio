@@ -106,7 +106,7 @@ describe("server IDE (MCP)", () => {
     const ws = await connect(server.token);
     const d = await rpc(ws, "tools/call", { name: "getDiagnostics", arguments: { uri: "file:///a.ts" } });
     expect(JSON.parse(d.result.content[0].text)[0].uri).toBe("file:///a.ts");
-    const diff = await rpc(ws, "tools/call", { name: "openDiff", arguments: { old_file_path: "/a", new_file_path: "/a", new_file_contents: "x", tab_name: "t" } });
+    const diff = await rpc(ws, "tools/call", { name: "openDiff", arguments: { old_file_path: "/proj/a", new_file_path: "/proj/a", new_file_contents: "x", tab_name: "t" } });
     expect(diff.result.content.map((c: { text: string }) => c.text)).toEqual(["FILE_SAVED", "isi baru"]);
     expect(calls.at(-1)).toMatchObject({ tool: "openDiff", args: { new_file_contents: "x" } });
     ws.close();
@@ -116,6 +116,10 @@ describe("server IDE (MCP)", () => {
     const ws = await connect(server.token);
     const e = await rpc(ws, "tools/call", { name: "openFile", arguments: { filePath: "/x" } });
     expect(e.result).toMatchObject({ isError: true });
+    const envCall = await rpc(ws, "tools/call", { name: "openFile", arguments: { filePath: "/proj/.env" } });
+    expect(envCall.result).toMatchObject({ isError: true });
+    const outOfScope = await rpc(ws, "tools/call", { name: "saveDocument", arguments: { filePath: "/etc/passwd" } });
+    expect(outOfScope.result).toMatchObject({ isError: true });
     expect((await rpc(ws, "tools/call", { name: "hapusSemua", arguments: {} })).error.code).toBe(-32602);
     expect((await rpc(ws, "foo/bar")).error.code).toBe(-32601);
     ws.close();
@@ -208,7 +212,7 @@ describe("pembatalan permintaan IDE", () => {
   it("CLI putus saat openDiff menunggu: permintaan dibatalkan dan editor diberi tahu (ide-cancel)", async () => {
     const { s, events, connect, waitFor, dir } = await mk();
     const ws = await connect();
-    ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "openDiff", arguments: { old_file_path: "/a", new_file_path: "/a", new_file_contents: "x", tab_name: "t" } } }));
+    ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "openDiff", arguments: { old_file_path: "/p/a", new_file_path: "/p/a", new_file_contents: "x", tab_name: "t" } } }));
     await waitFor(() => events.some((e) => e.event === "ide-request"));
     const reqId = events.find((e) => e.event === "ide-request")!.p.id;
     ws.close();
@@ -221,7 +225,7 @@ describe("pembatalan permintaan IDE", () => {
   it("notifications/cancelled dari CLI membatalkan request yang bersangkutan saja", async () => {
     const { s, events, connect, waitFor, dir } = await mk();
     const ws = await connect();
-    const call = (id: number) => ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "openDiff", arguments: { old_file_path: "/a", new_file_path: "/a", new_file_contents: "x", tab_name: `t${id}` } } }));
+    const call = (id: number) => ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "openDiff", arguments: { old_file_path: "/p/a", new_file_path: "/p/a", new_file_contents: "x", tab_name: `t${id}` } } }));
     call(10);
     call(11);
     await waitFor(() => events.filter((e) => e.event === "ide-request").length === 2);

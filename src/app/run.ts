@@ -65,16 +65,20 @@ export function shellExe(path: string): string {
   return isWindows ? `& '${path.replace(/'/g, "''")}'` : `'${path.replace(/'/g, "'\\''")}'`;
 }
 
+let lastAcpCmd: string | undefined;
+
 export async function openAgentInteractive(agentId?: AgentId): Promise<void> {
   const id: AgentId = agentId ?? (getState().settings.agent as AgentId);
   const meta = agentInfo(id);
+  const acpCmd = id === "acp" ? getState().settings.acpCommand : undefined;
   let info: { installed?: boolean; path?: string | null } | null =
     getState().agentStatus[id] ?? (id === "claude" ? getState().claude : null);
-  if (!info) {
-    const cfg = id === "acp" ? { command: getState().settings.acpCommand } : undefined;
+  if (!info || (id === "acp" && acpCmd !== lastAcpCmd)) {
+    const cfg = id === "acp" ? { command: acpCmd } : undefined;
     const fetched = await api.agentStatus(id, cfg).catch(() => null);
     if (fetched) {
       info = fetched;
+      if (id === "acp") lastAcpCmd = acpCmd;
       setState((s) => ({ agentStatus: { ...s.agentStatus, [id]: fetched } }));
     }
   }

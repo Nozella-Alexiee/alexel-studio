@@ -60,6 +60,8 @@ export function formatLike(original: string, pickedHex: string): string {
   return original.length === 4 && a === 1 && /^#(.)\1(.)\2(.)\3$/.test(out) ? `#${out[1]}${out[3]}${out[5]}` : out;
 }
 
+let activeColorInput: HTMLInputElement | null = null;
+
 class Swatch extends WidgetType {
   constructor(readonly color: string, readonly from: number, readonly to: number) {
     super();
@@ -76,23 +78,42 @@ class Swatch extends WidgetType {
     s.setAttribute("aria-label", `Pilih warna ${this.color}`);
     s.addEventListener("mousedown", (e) => {
       e.preventDefault();
+      activeColorInput?.remove();
       const input = document.createElement("input");
       input.type = "color";
       const c = parseColor(this.color);
       input.value = c ? toHex({ ...c, a: 1 }) : "#000000";
       input.style.cssText = "position:fixed;opacity:0;pointer-events:none;left:" + e.clientX + "px;top:" + e.clientY + "px";
       document.body.appendChild(input);
-      let from = this.from;
+      activeColorInput = input;
       let current = this.color;
+      let from = this.from;
+      try {
+        const domPos = view.posAtDOM(s);
+        if (domPos >= 0 && domPos + current.length <= view.state.doc.length && view.state.sliceDoc(domPos, domPos + current.length) === current) {
+          from = domPos;
+        }
+      } catch {
+        /* fallback ke this.from */
+      }
+      const cleanup = () => {
+        if (activeColorInput === input) activeColorInput = null;
+        input.remove();
+      };
       input.addEventListener("input", () => {
+        if (!view.dom.isConnected) return cleanup();
+        const docLen = view.state.doc.length;
+        if (from < 0 || from + current.length > docLen || view.state.sliceDoc(from, from + current.length) !== current) {
+          return cleanup();
+        }
         const next = formatLike(current, input.value);
+        if (next === current) return;
         view.dispatch({ changes: { from, to: from + current.length, insert: next }, userEvent: "input.color" });
         current = next;
       });
-      input.addEventListener("change", () => input.remove());
-      input.addEventListener("blur", () => setTimeout(() => input.remove(), 0));
+      input.addEventListener("change", cleanup);
+      input.addEventListener("cancel", cleanup);
       input.click();
-      from = this.from;
     });
     return s;
   }

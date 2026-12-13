@@ -3,11 +3,13 @@
 // Placeholder {{$secret NAMA}} dan {{$dotenv NAMA}} baru diisi di sini: nilainya tidak pernah
 // melewati renderer, riwayat, atau agen AI.
 
+import dns from "node:dns/promises";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { getSecret, setSecret } from "./secrets";
 import { storeLoad } from "./store";
-import { isWithin, type Ctx } from "./util";
+import { isWithin, resolveRealPath, type Ctx } from "./util";
 import { parseEnv } from "./db/detect";
 import type { HttpRequest, HttpResponse } from "./httpTypes";
 
@@ -62,19 +64,18 @@ export function isTrustedWorkspace(ctx: Ctx, root: string): boolean {
 
 function resolveBodyFile(ctx: Ctx, req: HttpRequest & { trusted?: boolean }): string {
   if (req.trusted === false) throw new Error("Workspace belum dipercaya: pengiriman berkas lokal diblokir.");
-  if (req.root && !isTrustedWorkspace(ctx, req.root)) {
+  if (typeof req.root !== "string" || !req.root.trim() || !isTrustedWorkspace(ctx, req.root)) {
     throw new Error("Workspace belum dipercaya: pengiriman berkas lokal diblokir di mode terbatas.");
   }
-  const boundaryRaw = req.root ?? req.baseDir;
-  if (!boundaryRaw) throw new Error("Folder kerja tidak diketahui untuk membaca berkas body.");
+  const boundaryRaw = req.root;
   let realBoundary: string;
   try {
     realBoundary = fs.realpathSync(boundaryRaw);
   } catch {
     throw new Error("Folder project tidak ditemukan.");
   }
-  if (req.root && req.baseDir) {
-    let realBase: string;
+  let realBase: string | undefined;
+  if (req.baseDir) {
     try {
       realBase = fs.realpathSync(req.baseDir);
     } catch {
@@ -84,8 +85,8 @@ function resolveBodyFile(ctx: Ctx, req: HttpRequest & { trusted?: boolean }): st
       throw new Error("Akses ditolak: folder asal berkas berada di luar folder project.");
     }
   }
-  const candidate = path.resolve(req.baseDir ?? req.root!, req.bodyFile!);
-  if (!isWithin(path.resolve(boundaryRaw), candidate, false)) {
+  const candidate = path.resolve(realBase ?? realBoundary, req.bodyFile!);
+  if (!isWithin(realBoundary, resolveRealPath(candidate), false)) {
     throw new Error("Akses ditolak: berkas body berada di luar folder project.");
   }
   let realTarget: string;
@@ -148,6 +149,55 @@ const SENSITIVE_REDIRECT_HEADERS = ["authorization", "proxy-authorization", "coo
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 10;
 
+function isPrivateIp(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (net.isIPv4(clean)) {
+    const [a, b] = clean.split(".").map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (net.isIPv6(clean)) {
+    if (clean === "::" || clean === "::1") return true;
+    if (/^fe[89ab][0-9a-f]?:/i.test(clean)) return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(clean)) return true;
+    const mappedDotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(clean);
+    if (mappedDotted) return isPrivateIp(mappedDotted[1]);
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(clean);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      return isPrivateIp(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+    }
+    return false;
+  }
+  return false;
+}
+
+/** True if hostname is loopback, link-local metadata, or RFC1918/ULA private IP. */
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!h) return true;
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  if (h === "metadata.google.internal" || h === "metadata.goog") return true;
+  return isPrivateIp(h);
+}
+
+async function isPrivateRedirectTarget(hostname: string): Promise<boolean> {
+  if (isPrivateOrLocalHost(hostname)) return true;
+  const bare = hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(bare)) return false;
+  try {
+    const addrs = await dns.lookup(bare, { all: true });
+    return addrs.some((a) => isPrivateIp(a.address));
+  } catch {
+    return false;
+  }
+}
+
 const running = new Map<string, AbortController>();
 
 export function cancelHttp(id: string) {
@@ -155,29 +205,42 @@ export function cancelHttp(id: string) {
 }
 
 export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { trusted?: boolean }): Promise<HttpResponse> {
-  const allowPrivate = req.trusted !== false && req.root !== "" && (!req.root || isTrustedWorkspace(ctx, req.root));
+  const allowPrivate =
+    req.trusted !== false &&
+    typeof req.root === "string" &&
+    req.root.trim().length > 0 &&
+    isTrustedWorkspace(ctx, req.root);
   let envCache: Record<string, string> | null = null;
   const env = () => {
     if (!allowPrivate) throw new Error("Workspace belum dipercaya: pembacaan .env diblokir di mode terbatas.");
     return (envCache ??= dotenv(req.root));
   };
-  const redactedValues: string[] = [];
+  const redactedSet = new Set<string>();
+  const trackSecret = (v: string) => {
+    if (!v || v.length < 3) return;
+    redactedSet.add(v);
+    const enc = encodeURIComponent(v);
+    if (enc.length >= 3) redactedSet.add(enc);
+    const jsonEsc = JSON.stringify(v).slice(1, -1);
+    if (jsonEsc !== v && jsonEsc.length >= 3) redactedSet.add(jsonEsc);
+  };
   const fill = (s: string) => {
     const res = fillPrivate(ctx, s, env, { allowPrivate });
     if (PRIVATE_PLACEHOLDER_RE.test(s) && res !== s) {
-      s.replace(/\{\{\s*\$(?:secret|dotenv)\s+([\w.-]+)\s*\}\}/g, (_m, _k) => "");
-      // Track resolved secret values to prevent reflection in returned URL/error strings
+      // Track resolved secret values (and encoded forms) to prevent reflection in returned URL/headers/body/errors.
       const matches = s.matchAll(/\{\{\s*\$(secret|dotenv)\s+([\w.-]+)\s*\}\}/g);
       for (const m of matches) {
         const v = m[1] === "secret" ? getSecret(ctx, secretKey(m[2])) : env()[m[2]];
-        if (v && v.length >= 3) redactedValues.push(v);
+        if (v) trackSecret(v);
       }
     }
     return res;
   };
   const redact = (text: string) => {
+    if (!redactedSet.size || !text) return text;
     let out = text;
-    for (const v of redactedValues) out = out.split(v).join("***");
+    const sorted = [...redactedSet].sort((a, b) => b.length - a.length);
+    for (const v of sorted) out = out.split(v).join("***");
     return out;
   };
   const url = fill(req.url.trim());
@@ -207,6 +270,8 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
   } else if (req.body !== undefined && req.body !== null && req.body !== "") body = fill(req.body);
   if (body !== undefined && (method === "GET" || method === "HEAD")) body = undefined;
 
+  const prev = running.get(id);
+  if (prev) prev.abort();
   const ac = new AbortController();
   running.set(id, ac);
   const timeout = Math.max(1000, Math.min(req.timeoutMs ?? 60_000, 600_000));
@@ -214,6 +279,7 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
   const t0 = performance.now();
   try {
     let currentUrl = parsed;
+    const initialIsPrivate = isPrivateOrLocalHost(parsed.hostname);
     let currentMethod = method;
     const currentHeaders = new Headers(headers);
     let currentBody = body;
@@ -240,6 +306,9 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
       }
       await res.body?.cancel().catch(() => {});
       if (nextUrl.origin !== currentUrl.origin) {
+        if (!initialIsPrivate && (await isPrivateRedirectTarget(nextUrl.hostname))) {
+          throw new Error("Pengalihan lintas-origin ke alamat lokal atau jaringan privat diblokir.");
+        }
         for (const h of SENSITIVE_REDIRECT_HEADERS) currentHeaders.delete(h);
         for (const h of secretHeaders) currentHeaders.delete(h);
         if (usedSensitiveBody && currentBody !== undefined) {
@@ -280,9 +349,9 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
     const isText = TEXT_TYPE.test(contentType) || (!contentType && !buf.subarray(0, 512).includes(0));
     return {
       status: res.status,
-      statusText: res.statusText,
-      headers: [...res.headers.entries()],
-      text: isText ? buf.toString("utf8") : null,
+      statusText: redact(res.statusText),
+      headers: [...res.headers.entries()].map(([k, v]) => [k, redact(v)] as [string, string]),
+      text: isText ? redact(buf.toString("utf8")) : null,
       base64: isText ? null : buf.toString("base64"),
       contentType,
       size,
@@ -297,6 +366,6 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
     throw new Error(redact(err.cause?.code ? `${err.cause.code}: ${err.cause.message ?? err.message}` : err.message), { cause: e });
   } finally {
     clearTimeout(timer);
-    running.delete(id);
+    if (running.get(id) === ac) running.delete(id);
   }
 }

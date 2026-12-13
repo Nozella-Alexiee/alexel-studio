@@ -31,14 +31,23 @@ async function hasRunnableConfig(dir: string): Promise<boolean> {
 
 /** Dipanggil saat folder dibuka: tentukan mode terbatas atau tanya pemakai. */
 export async function checkFolderTrust(dirs: string[]): Promise<void> {
-  const untrusted = dirs.filter((d) => !isFolderTrusted(d));
-  if (!untrusted.length) return setState({ restricted: false });
   const s = getState();
+  const roots = A.workspaceRoots(s);
+  const allRootsChecked = !roots.length || roots.every((r) => dirs.includes(r));
+  const otherUntrusted = roots.some((r) => !dirs.includes(r) && !isFolderTrusted(r, s.settings.trustedFolders));
+  const untrusted = dirs.filter((d) => !isFolderTrusted(d));
+  if (!untrusted.length) {
+    if (allRootsChecked || (!s.restricted && !otherUntrusted)) setState({ restricted: false });
+    return;
+  }
   const codeExts = s.settings.trustedExts.length > 0;
   let risky = codeExts;
   for (const d of untrusted) if (!risky && (await hasRunnableConfig(d))) risky = true;
   // Tidak ada yang bisa dijalankan otomatis: tidak perlu bertanya.
-  if (!risky) return setState({ restricted: false });
+  if (!risky) {
+    if (allRootsChecked || (!s.restricted && !otherUntrusted)) setState({ restricted: false });
+    return;
+  }
   const r = await ask({
     kind: "choice",
     title: tl("Percayai pembuat berkas di folder ini?"),
@@ -57,8 +66,12 @@ export async function checkFolderTrust(dirs: string[]): Promise<void> {
 export function trustFolders(dirs: string[]) {
   const cur = getState().settings.trustedFolders;
   const added = dirs.filter((d) => !cur.includes(d));
-  A.updateSettings({ trustedFolders: [...cur, ...added] });
-  setState({ restricted: false });
+  const nextTrusted = [...cur, ...added];
+  A.updateSettings({ trustedFolders: nextTrusted });
+  const roots = A.workspaceRoots();
+  if (!roots.length || roots.every((r) => isFolderTrusted(r, nextTrusted))) {
+    setState({ restricted: false });
+  }
   void A.refreshRunTargets();
   for (const d of added) {
     void api.securityAuditRecord({ category: "trust", action: "trust_workspace", target: d, decision: "allowed" }).catch(() => {});

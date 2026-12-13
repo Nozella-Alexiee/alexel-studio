@@ -1,16 +1,15 @@
-import { Suspense, lazy, useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { Suspense, lazy, useEffect } from "react";
 import * as A from "./app/actions";
 import { handleGlobalKey } from "./app/commands";
 import * as docs from "./editor/documents";
 import { loadExtensions } from "./extensions/registry";
-import { restoreAll, whenRestored } from "./app/persist";
+import { flushPersist, restoreAll, whenRestored } from "./app/persist";
 import { detectAgent, detectClaude } from "./claude/claude";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { designById } from "./design/designs";
 import { ContextMenuHost, DialogHost, Toasts } from "./components/Overlays";
 import { TourHost } from "./components/Tour";
-import { api, call, cancelWindowClose, confirmWindowClose, isDemo, on, pathForFile } from "./lib/ipc";
+import { api, call, cancelWindowClose, confirmWindowClose, on, pathForFile } from "./lib/ipc";
 import { afterFirstPaint, markFirstPaint } from "./lib/idle";
 import { CommandPalette } from "./panels/CommandPalette";
 import { QuickPickHost } from "./panels/QuickPick";
@@ -29,33 +28,68 @@ const LiveShareModal = lazy(() => import("./panels/LiveShareModal"));
 const IdeDiffHost = lazy(() => import("./panels/IdeDiff").then((m) => ({ default: m.IdeDiffHost })));
 
 let booted = false;
+let closingWindow = false;
+
+export async function handleWindowCloseRequested(): Promise<boolean> {
+  if (closingWindow) return false;
+  closingWindow = true;
+  let confirmed = false;
+  try {
+    const running = getState().terminals.filter((t) => t.status === "running" && t.kind !== "shell");
+    if (running.length) {
+      const r = await ask({
+        kind: "confirm",
+        title: tl("{n} proses masih berjalan", { n: running.length }),
+        message: tl("{list} akan dihentikan.", { list: running.map((t) => t.title).join(", ") }),
+        okLabel: tl("Hentikan & keluar"),
+        danger: true,
+      });
+      if (r !== true) return false;
+    }
+    const dirty = Object.values(getState().tabs).filter((t) => t.dirty);
+    if (dirty.length && !(await A.closeAllTabs())) return false;
+    await flushPersist();
+    confirmed = true;
+    await confirmWindowClose();
+    return true;
+  } finally {
+    if (!confirmed) void cancelWindowClose();
+    closingWindow = false;
+  }
+}
 
 function useBackgroundTasks() {
   useEffect(() => {
     const cancelPaint = afterFirstPaint(() => {
       markFirstPaint();
     }, 500);
+    let mounted = true;
+    let updateTimer = 0;
     // StrictMode menjalankan effect dua kali di dev; pemulihan sesi cukup sekali.
     if (!booted) {
       booted = true;
-      void restoreAll().then(() => {
-        afterFirstPaint(() => {
-          void loadExtensions().then(() => import("./exthost/boot")).then((b) => b.bootExtHost());
-          void import("./ide/ide").then((m) => m.bootIde());
-          void detectAgent(getState().settings.agent);
-          if (getState().settings.agent !== "claude") void detectClaude();
-        }, 1200);
-        // Cek pembaruan sekali sehari (bisa dimatikan di Pengaturan).
-        try {
-          const last = Number(localStorage.getItem("as.updateChecked") || 0);
-          if (getState().settings.updateCheck && Date.now() - last > 86_400_000) {
-            localStorage.setItem("as.updateChecked", String(Date.now()));
-            setTimeout(() => void A.checkForUpdates(false), 8000);
+      void restoreAll()
+        .catch(() => {
+          setState({ ready: true });
+        })
+        .then(() => {
+          afterFirstPaint(() => {
+            void loadExtensions().then(() => import("./exthost/boot")).then((b) => b.bootExtHost());
+            void import("./ide/ide").then((m) => m.bootIde());
+            void detectAgent(getState().settings.agent);
+            if (getState().settings.agent !== "claude") void detectClaude();
+          }, 1200);
+          // Cek pembaruan sekali sehari (bisa dimatikan di Pengaturan).
+          try {
+            const last = Number(localStorage.getItem("as.updateChecked") || 0);
+            if (mounted && getState().settings.updateCheck && Date.now() - last > 86_400_000) {
+              localStorage.setItem("as.updateChecked", String(Date.now()));
+              updateTimer = window.setTimeout(() => void A.checkForUpdates(false), 8000);
+            }
+          } catch {
+            /* localStorage tidak tersedia */
           }
-        } catch {
-          /* localStorage tidak tersedia */
-        }
-      });
+        });
     }
 
     window.addEventListener("keydown", handleGlobalKey, true);
@@ -120,28 +154,7 @@ function useBackgroundTasks() {
 
     // Jangan kehilangan editan saat jendela ditutup (⌘Q / tombol merah).
     // Main process menahan penutupan dan bertanya ke sini dulu.
-    let closing = false;
-    offs.push(
-      on("window-close-requested", async () => {
-        if (closing) return;
-        closing = true;
-        let confirmed = false;
-        try {
-          const dirty = Object.values(getState().tabs).filter((t) => t.dirty);
-          const running = getState().terminals.filter((t) => t.status === "running" && t.kind !== "shell");
-          if (dirty.length && !(await A.closeAllTabs())) return;
-          if (running.length) {
-            const r = await ask({ kind: "confirm", title: tl("{n} proses masih berjalan", { n: running.length }), message: tl("{list} akan dihentikan.", { list: running.map((t) => t.title).join(", ") }), okLabel: tl("Hentikan & keluar"), danger: true });
-            if (r !== true) return;
-          }
-          confirmed = true;
-          await confirmWindowClose();
-        } finally {
-          if (!confirmed) void cancelWindowClose();
-          closing = false;
-        }
-      })
-    );
+    offs.push(on("window-close-requested", () => void handleWindowCloseRequested()));
     // Dibuka dari Finder ("Open With"), dock, atau baris perintah.
     offs.push(
       on<{ path: string }>("open-path", async ({ path }) => {
@@ -177,6 +190,8 @@ function useBackgroundTasks() {
     };
 
     return () => {
+      mounted = false;
+      clearTimeout(updateTimer);
       cancelPaint();
       cancelPower();
       window.removeEventListener("keydown", handleGlobalKey, true);
@@ -201,22 +216,8 @@ export default function App() {
   const ideDiff = useStore((s) => !!s.ideDiff);
   const shell = designById(design).shell;
   const Shell = shell === "studio" ? StudioShell : shell === "zen" ? ZenShell : shell === "control" ? ControlShell : AuroraShell;
-  const [demoDismissed, setDemoDismissed] = useState(false);
   return (
     <>
-      {isDemo && !demoDismissed && (
-        <div className="demo-ribbon" role="status">
-          <span>{tl("Pratinjau browser")}</span>
-          <button
-            type="button"
-            className="demo-ribbon-x"
-            aria-label={tl("Tutup")}
-            onClick={() => setDemoDismissed(true)}
-          >
-            <X size={11} aria-hidden />
-          </button>
-        </div>
-      )}
       {ready ? (
         <ErrorBoundary label={tl("Tampilan mengalami error")} onReset={() => A.resetLayout()}>
           <Suspense fallback={<div className="boot" />}>
@@ -228,10 +229,6 @@ export default function App() {
       )}
       <CommandPalette />
       <QuickPickHost />
-      <DialogHost />
-      <ContextMenuHost />
-      <Toasts />
-      <TourHost />
       <Suspense fallback={null}>
         {ideDiff && <IdeDiffHost />}
         {compare && <CompareModal />}
@@ -240,6 +237,10 @@ export default function App() {
         {securityCenter && <SecurityCenter />}
         {liveShareOpen && <LiveShareModal />}
       </Suspense>
+      <DialogHost />
+      <ContextMenuHost />
+      <Toasts />
+      <TourHost />
     </>
   );
 }

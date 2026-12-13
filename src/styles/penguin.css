@@ -206,10 +206,18 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  color: var(--fg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
 }
 .nozi-peek-x:hover {
   color: var(--fg-strong);
+  border-color: var(--fg-muted);
   background: var(--surface-hover);
 }
 .nozi-peek-body {

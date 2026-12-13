@@ -38,6 +38,8 @@ export function parseEnv(text: string): Record<string, string> {
 
 const keyOf = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 16);
 
+const SENSITIVE_QUERY_PARAM = /^(?:password|passwd|pwd|pass|secret|token|auth_?token|api_?key|access_?key|sslpassword|sslkey|credentials?)$/i;
+
 function fromUrl(url: string, source: string, root: string): Full | null {
   const kind = kindFromUrl(url);
   if (!kind) return null;
@@ -48,14 +50,26 @@ function fromUrl(url: string, source: string, root: string): Full | null {
   }
   if (/\$\{|\{\{/.test(url)) return null;
   const s = splitUrlPassword(url);
+  let password = s.password;
+  let cleanUrl = s.url;
   let name: string;
   try {
     const u = new URL(s.url);
+    let stripped = false;
+    for (const key of [...u.searchParams.keys()]) {
+      if (SENSITIVE_QUERY_PARAM.test(key)) {
+        const val = u.searchParams.get(key);
+        if (!password && val && /^(?:password|passwd|pwd|pass)$/i.test(key)) password = val;
+        u.searchParams.delete(key);
+        stripped = true;
+      }
+    }
+    if (stripped) cleanUrl = u.toString();
     name = `${u.hostname}${u.port ? ":" + u.port : ""}${u.pathname && u.pathname !== "/" ? u.pathname : ""}`;
   } catch {
     return null;
   }
-  return { key: keyOf(source + s.url), name, kind, url: s.url, source, hasPassword: !!s.password, password: s.password };
+  return { key: keyOf(source + cleanUrl), name, kind, url: cleanUrl, source, hasPassword: !!password, password };
 }
 
 function readSafe(p: string, max = 512 * 1024): string | null {

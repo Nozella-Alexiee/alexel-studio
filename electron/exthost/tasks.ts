@@ -3,7 +3,7 @@
 // CustomExecution (pseudoterminal) belum didukung.
 
 import path from "node:path";
-import type { HostCtx, LoadedExt } from "./context";
+import { requireCapability, type HostCtx, type LoadedExt } from "./context";
 import * as T from "./types";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -49,6 +49,7 @@ export function tasksApi(hc: HostCtx, ext: LoadedExt | null) {
       return collectTasks(hc, filter?.type);
     },
     async executeTask(task: Any) {
+      requireCapability(hc, ext, "terminal");
       const c = taskCommand(task, hc.root);
       if (!c) throw new Error(`Task "${task?.name}" tidak bisa dijalankan (CustomExecution belum didukung).`);
       await hc.rpc.request("ui/runTask", { label: `${task.name}${task.source ? ` (${task.source})` : ""}`, ...c });

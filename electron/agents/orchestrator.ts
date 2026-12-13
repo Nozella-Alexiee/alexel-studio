@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import { git, validRef } from "../git";
-import { detectTestFrameworks, runBuiltInTests, type TestCaseResult, type TestFramework, type TestRunResult } from "../testRunner";
+import { cancelBuiltInTests, detectTestFrameworks, runBuiltInTests, type TestCaseResult, type TestFramework, type TestRunResult } from "../testRunner";
 import { gitEnv, isTrustedWorkspace, runCapture, type Ctx } from "../util";
 import { agentClose, agentSend, type AgentId } from "./index";
 import { createAgentWorktree, diffAgentWorktree, mergeAgentWorktree, removeAgentWorktree, type WorktreeInfo } from "./worktree";
@@ -60,7 +60,28 @@ export type TestGateRunner = (
   opts?: { framework?: TestFramework }
 ) => Promise<TestRunResult>;
 
+const MAX_RETAINED_COMPLETED_RUNS = 50;
 const orchestratorRuns = new Map<string, OrchestratorRun>();
+const runWindowIds = new Map<string, number | undefined>();
+const runEmitters = new Map<string, () => void>();
+const activeTests = new Map<string, Promise<unknown>>();
+const mergingRuns = new Set<string>();
+
+function isTerminalRunStatus(status: OrchestratorStatus): boolean {
+  return status === "merged" || status === "error" || status === "cancelled";
+}
+
+function pruneCompletedOrchestratorRuns(): void {
+  const completed = [...orchestratorRuns.values()]
+    .filter((r) => isTerminalRunStatus(r.status) && !mergingRuns.has(r.id))
+    .sort((a, b) => (a.finishedAt ?? a.createdAt) - (b.finishedAt ?? b.createdAt));
+  while (completed.length > MAX_RETAINED_COMPLETED_RUNS) {
+    const oldest = completed.shift()!;
+    orchestratorRuns.delete(oldest.id);
+    runWindowIds.delete(oldest.id);
+    runEmitters.delete(oldest.id);
+  }
+}
 
 function toView(r: OrchestratorRun): OrchestratorRunView {
   const { worktree, ...rest } = r;
@@ -205,8 +226,11 @@ export async function startOrchestratorRun(
     createdAt: Date.now(),
   };
   orchestratorRuns.set(id, run);
+  runWindowIds.set(id, ctx.windowId);
+  pruneCompletedOrchestratorRuns();
 
   const emitUpdate = () => ctx.emit("orchestrator-event", toView(run));
+  runEmitters.set(id, emitUpdate);
   emitUpdate();
 
   const finalizeAfterAgent = async () => {
@@ -218,10 +242,22 @@ export async function startOrchestratorRun(
     if (run.requireTestGate) {
       run.status = "testing";
       emitUpdate();
-      const report = await runWorktreeTestGate(ctx, run.repoDir, run.worktree.path, {
+      const testPromise = runWorktreeTestGate(ctx, run.repoDir, run.worktree.path, {
         framework: run.testFramework,
         testRunner: opts.testRunner,
       });
+      activeTests.set(id, testPromise);
+      let report: TestGateReport;
+      try {
+        report = await testPromise;
+      } finally {
+        if (activeTests.get(id) === testPromise) activeTests.delete(id);
+      }
+      if ((run.status as OrchestratorStatus) === "cancelled") {
+        run.finishedAt = Date.now();
+        emitUpdate();
+        return;
+      }
       run.testGate = report;
       run.status = report.status === "failed" ? "test_failed" : "ready_to_merge";
     } else {
@@ -291,13 +327,31 @@ export async function retestOrchestratorRun(
 ): Promise<OrchestratorRunView> {
   const run = orchestratorRuns.get(runId);
   if (!run) throw new Error("Tugas Orchestrator tidak ditemukan.");
+  if (run.status === "merged" || run.status === "running" || run.status === "testing" || run.status === "cancelled" || run.status === "queued") {
+    throw new Error(`Tidak dapat menjalankan ulang Test-Gate pada status '${run.status}'.`);
+  }
+  if (!fs.existsSync(run.worktree.path)) {
+    throw new Error("Folder worktree untuk tugas Orchestrator ini sudah tidak ada.");
+  }
   run.status = "testing";
   ctx.emit("orchestrator-event", toView(run));
-  run.testGate = await runWorktreeTestGate(ctx, run.repoDir, run.worktree.path, {
+  const testPromise = runWorktreeTestGate(ctx, run.repoDir, run.worktree.path, {
     framework: opts?.framework ?? run.testFramework,
     testRunner: opts?.testRunner,
   });
-  run.status = run.testGate.status === "failed" ? "test_failed" : "ready_to_merge";
+  activeTests.set(runId, testPromise);
+  let report: TestGateReport;
+  try {
+    report = await testPromise;
+  } finally {
+    if (activeTests.get(runId) === testPromise) activeTests.delete(runId);
+  }
+  if ((run.status as OrchestratorStatus) === "cancelled") {
+    ctx.emit("orchestrator-event", toView(run));
+    return toView(run);
+  }
+  run.testGate = report;
+  run.status = report.status === "failed" ? "test_failed" : "ready_to_merge";
   ctx.emit("orchestrator-event", toView(run));
   return toView(run);
 }
@@ -339,6 +393,21 @@ export async function mergeOrchestratorRun(
 ): Promise<{ ok: boolean; conflicts: boolean; output: string }> {
   const run = orchestratorRuns.get(runId);
   if (!run) throw new Error("Tugas Orchestrator tidak ditemukan.");
+  if (run.status === "queued" || run.status === "running") {
+    throw new Error("Agen Orchestrator masih berjalan; tunggu sampai selesai sebelum merge.");
+  }
+  if (run.status === "testing") {
+    throw new Error("Test-Gate sedang berjalan; tunggu sampai selesai sebelum merge.");
+  }
+  if (run.status === "merged") {
+    throw new Error("Tugas Orchestrator ini sudah digabungkan sebelumnya.");
+  }
+  if (run.status === "cancelled") {
+    throw new Error("Tugas Orchestrator telah dibatalkan dan tidak dapat digabungkan.");
+  }
+  if (mergingRuns.has(runId)) {
+    throw new Error("Proses merge untuk tugas Orchestrator ini sedang berlangsung.");
+  }
   if (run.requireTestGate && !opts?.forceBypassTestGate) {
     if (!run.testGate) {
       throw new Error("Test-Gate belum dijalankan untuk worktree ini. Jalankan verifikasi test terlebih dahulu.");
@@ -347,22 +416,35 @@ export async function mergeOrchestratorRun(
       throw new Error(`Merge diblokir oleh Test-Gate (${run.testGate.summary}). Perbaiki test atau paksa merge secara eksplisit.`);
     }
   }
-  const merged = await mergeAgentWorktree(run.repoDir, run.worktree.path, run.worktree.branch, run.worktree.baseBranch);
-  if (merged.ok) {
-    run.status = "merged";
-    await removeAgentWorktree(run.repoDir, run.worktree.path, run.worktree.branch, true).catch(() => {});
-    ctx.emit("orchestrator-event", toView(run));
+  mergingRuns.add(runId);
+  try {
+    const merged = await mergeAgentWorktree(run.repoDir, run.worktree.path, run.worktree.branch, run.worktree.baseBranch, ctx);
+    if (merged.ok) {
+      run.status = "merged";
+      run.finishedAt = Date.now();
+      await removeAgentWorktree(run.repoDir, run.worktree.path, run.worktree.branch, true, ctx).catch(() => {});
+      ctx.emit("orchestrator-event", toView(run));
+      pruneCompletedOrchestratorRuns();
+    }
+    return merged;
+  } finally {
+    mergingRuns.delete(runId);
   }
-  return merged;
 }
 
 export function cancelOrchestratorRun(runId: string): boolean {
   const run = orchestratorRuns.get(runId);
   if (!run) return false;
-  if (run.status === "running" || run.status === "queued") {
-    agentClose(run.agent, run.sessionKey);
+  if (run.status === "running" || run.status === "queued" || run.status === "testing") {
+    if (run.status === "running" || run.status === "queued") {
+      agentClose(run.agent, run.sessionKey, runWindowIds.get(runId));
+    }
+    if (run.status === "testing") {
+      cancelBuiltInTests(run.worktree.path);
+    }
     run.status = "cancelled";
     run.finishedAt = Date.now();
+    runEmitters.get(runId)?.();
   }
   return true;
 }
@@ -371,7 +453,21 @@ export async function cleanupOrchestratorRun(runId: string): Promise<boolean> {
   const run = orchestratorRuns.get(runId);
   if (!run) return false;
   cancelOrchestratorRun(runId);
+  const pendingTest = activeTests.get(runId);
+  if (pendingTest) {
+    await Promise.race([pendingTest.catch(() => {}), new Promise<void>((r) => setTimeout(r, 3_000))]);
+  }
   await removeAgentWorktree(run.repoDir, run.worktree.path, run.worktree.branch, true).catch(() => {});
   orchestratorRuns.delete(runId);
+  runWindowIds.delete(runId);
+  runEmitters.delete(runId);
   return true;
+}
+
+/** Stop all active orchestrator agents and test runners (used on app quit). */
+export function stopAllOrchestratorRuns(): void {
+  for (const id of [...orchestratorRuns.keys()]) {
+    cancelOrchestratorRun(id);
+  }
+  pruneCompletedOrchestratorRuns();
 }

@@ -18,22 +18,52 @@ export default function ReviewMode() {
   const [commentText, setCommentText] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
   const skipNextBaseFetch = useRef(false);
+  const aliveRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  const prevRootRef = useRef(root);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevRootRef.current !== root) {
+      prevRootRef.current = root;
+      skipNextBaseFetch.current = false;
+      setBaseRef("");
+      setBranches([]);
+      if (!prReview) {
+        setFiles([]);
+        setActiveIdx(0);
+        setReviewed({});
+      }
+    }
+  }, [root, prReview]);
 
   const loadDiff = useCallback(async () => {
     if (prReview) {
+      skipNextBaseFetch.current = false;
       setFiles(parseUnifiedDiff(prReview.diffText));
       setActiveIdx(0);
       setReviewed({});
       return;
     }
-    if (!root) return;
+    if (!root) {
+      setFiles([]);
+      return;
+    }
     if (skipNextBaseFetch.current) {
       skipNextBaseFetch.current = false;
       return;
     }
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const br = await api.gitBranches(root).catch(() => ({ current: "HEAD", local: [] as string[] }));
+      if (!aliveRef.current || reqSeqRef.current !== seq) return;
       setBranches(br.local);
       let targetBase = baseRef;
       if (!targetBase) {
@@ -43,13 +73,15 @@ export default function ReviewMode() {
         setBaseRef(targetBase);
       }
       const res = await api.gitDiffBranch(root, targetBase, "HEAD");
+      if (!aliveRef.current || reqSeqRef.current !== seq) return;
       setFiles(res.files);
       setActiveIdx(0);
       setReviewed({});
     } catch (e) {
+      if (!aliveRef.current || reqSeqRef.current !== seq) return;
       toast(errMsg(e), "error");
     } finally {
-      setLoading(false);
+      if (aliveRef.current && reqSeqRef.current === seq) setLoading(false);
     }
   }, [root, baseRef, prReview]);
 
@@ -121,7 +153,14 @@ export default function ReviewMode() {
         </span>
         <span className="spacer" />
         {prReview ? (
-          <button type="button" className="btn btn-sm" onClick={() => setState({ prReview: null })}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              skipNextBaseFetch.current = false;
+              setState({ prReview: null });
+            }}
+          >
             <ArrowLeft size={12} aria-hidden /> {tl("Kembali ke Diff Branch Lokal")}
           </button>
         ) : (
@@ -202,7 +241,7 @@ export default function ReviewMode() {
                       disabled={commentBusy}
                       onChange={(e) => setCommentText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
+                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                           e.preventDefault();
                           void submitPrComment();
                         }

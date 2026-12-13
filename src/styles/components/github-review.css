@@ -154,6 +154,7 @@
 .codediff-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
@@ -172,8 +173,16 @@
   font-size: 12px;
 }
 
-@media (max-width: 960px) {
-  .right-panel {
-    width: clamp(240px, 34vw, 310px) !important;
+@media (max-width: 640px) {
+  .review-root {
+    padding: 8px;
+  }
+  .review-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(96px, 30%) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .review-diff-path {
+    flex-basis: 100%;
   }
 }

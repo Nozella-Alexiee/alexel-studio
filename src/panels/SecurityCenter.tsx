@@ -1,13 +1,17 @@
 import { CheckCircle2, FolderCheck, KeyRound, Lock, RefreshCw, Server, Shield, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { checkFolderTrust, trustFolders } from "../app/workspaceTrust";
+import { isFolderTrusted, trustFolders } from "../app/workspaceTrust";
 import * as A from "../app/actions";
+import { persistSettings } from "../app/persist";
 import { useFocusTrap } from "../components/Overlays";
+import { startHost, stopHost } from "../exthost/client";
 import { tl } from "../i18n";
 import { api, errMsg, pickFolder, type SecurityAuditEntry, type SecurityStatus } from "../lib/ipc";
 import { getState, setState, toast, useStore } from "../state/store";
 
 type TabId = "workspace" | "extensions" | "mcp" | "audit";
+const ALL_CAPS = ["filesystem", "network", "terminal", "env"] as const;
+type ExtCap = (typeof ALL_CAPS)[number];
 
 export function SecurityCenter() {
   const open = useStore((s) => s.securityCenterOpen);
@@ -15,10 +19,13 @@ export function SecurityCenter() {
   const restricted = useStore((s) => s.restricted);
   const trustedFolders = useStore((s) => s.settings.trustedFolders);
   const trustedExts = useStore((s) => s.settings.trustedExts);
+  const extCapabilities = useStore((s) => s.settings.extCapabilities);
 
   const [tab, setTab] = useState<TabId>("workspace");
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [loading, setLoading] = useState(false);
+  const [capBusy, setCapBusy] = useState<Record<string, boolean>>({});
+  const capBusyRef = useRef<Set<string>>(new Set());
   const [auditFilter, setAuditFilter] = useState<"all" | SecurityAuditEntry["category"]>("all");
   const box = useRef<HTMLDivElement>(null);
 
@@ -28,7 +35,7 @@ export function SecurityCenter() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      await api.storeSave("settings", JSON.stringify(getState().settings)).catch(() => {});
+      await persistSettings(true);
       const data = await api.securityStatus(getState().root);
       setStatus(data);
     } catch (e) {
@@ -44,7 +51,7 @@ export function SecurityCenter() {
 
   if (!open) return null;
 
-  const isTrustedRoot = !!root && trustedFolders.some((f) => root === f || root.startsWith(f + "/") || root.startsWith(f + "\\"));
+  const isTrustedRoot = !!root && isFolderTrusted(root, trustedFolders);
 
   const addTrustedFolder = async () => {
     const picked = await pickFolder();
@@ -56,9 +63,11 @@ export function SecurityCenter() {
   const revokeTrustedFolder = async (folder: string) => {
     const next = trustedFolders.filter((f) => f !== folder);
     A.updateSettings({ trustedFolders: next });
-    if (root && !next.some((f) => root === f || root.startsWith(f + "/") || root.startsWith(f + "\\"))) {
+    const roots = A.workspaceRoots();
+    if (roots.some((r) => !isFolderTrusted(r, next))) {
       setState({ restricted: true });
-      void checkFolderTrust([root]).catch(() => {});
+      await stopHost();
+      await A.refreshRunTargets();
     }
     await api.securityAuditRecord({ category: "trust", action: "revoke_workspace", target: folder, decision: "revoked" }).catch(() => {});
     await refresh();
@@ -66,9 +75,17 @@ export function SecurityCenter() {
 
   const toggleExtensionTrust = async (extId: string, grant: boolean) => {
     const next = grant
-      ? [...trustedExts, ...(trustedExts.includes(extId) ? [] : [extId])]
+      ? [...trustedExts, ...(trustedExts.some((id) => id.toLowerCase() === extId.toLowerCase()) ? [] : [extId])]
       : trustedExts.filter((id) => id.toLowerCase() !== extId.toLowerCase());
     A.updateSettings({ trustedExts: next });
+    await persistSettings(true);
+    if (!grant) {
+      await stopHost();
+      if (!getState().restricted && next.length > 0) await startHost();
+    } else if (!getState().restricted) {
+      await startHost();
+    }
+    await A.refreshRunTargets();
     await api.securityAuditRecord({
       category: "extension",
       action: grant ? "grant_extension_trust" : "revoke_extension_trust",
@@ -76,6 +93,38 @@ export function SecurityCenter() {
       decision: grant ? "allowed" : "revoked",
     }).catch(() => {});
     await refresh();
+  };
+
+  const toggleExtCapability = async (extId: string, cap: ExtCap, fallbackCaps?: ExtCap[]) => {
+    const key = extId.toLowerCase();
+    if (capBusyRef.current.has(key)) return;
+    capBusyRef.current.add(key);
+    setCapBusy((b) => ({ ...b, [key]: true }));
+    try {
+      const prevMap = getState().settings.extCapabilities ?? {};
+      const curCaps: ExtCap[] = prevMap[key] ?? fallbackCaps ?? [...ALL_CAPS];
+      const hasCap = curCaps.includes(cap);
+      const nextCaps: ExtCap[] = hasCap ? curCaps.filter((c) => c !== cap) : [...curCaps, cap];
+      const nextMap = { ...prevMap, [key]: nextCaps };
+      A.updateSettings({ extCapabilities: nextMap });
+      await persistSettings(true);
+      try {
+        await api.exthostUpdateCapabilities(extId, nextMap, cap, !hasCap);
+      } catch (e) {
+        A.updateSettings({ extCapabilities: prevMap });
+        await persistSettings(true);
+        toast(errMsg(e), "error");
+        return;
+      }
+      await refresh();
+    } finally {
+      capBusyRef.current.delete(key);
+      setCapBusy((b) => {
+        const next = { ...b };
+        delete next[key];
+        return next;
+      });
+    }
   };
 
   const toggleMcpEnabled = async (scope: "global" | "project", index: number) => {
@@ -238,8 +287,9 @@ export function SecurityCenter() {
                       </div>
                       <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
                         {granted &&
-                          (["filesystem", "network", "terminal", "env"] as const).map((cap) => {
-                            const caps = ext.capabilities ?? ["filesystem", "network", "terminal", "env"];
+                          ALL_CAPS.map((cap) => {
+                            const key = ext.id.toLowerCase();
+                            const caps = extCapabilities?.[key] ?? ext.capabilities ?? ALL_CAPS;
                             const hasCap = caps.includes(cap);
                             const label = cap === "filesystem" ? "FS" : cap === "network" ? "Net" : cap === "terminal" ? "Term" : "Env";
                             return (
@@ -248,15 +298,8 @@ export function SecurityCenter() {
                                 type="button"
                                 className={`chip ${hasCap ? "is-on" : ""}`}
                                 title={`${cap}: ${hasCap ? tl("diizinkan") : tl("diblokir")}`}
-                                onClick={async () => {
-                                  const nextCaps = hasCap ? caps.filter((c) => c !== cap) : [...caps, cap];
-                                  const curMap = getState().settings.extCapabilities ?? {};
-                                  const nextMap = { ...curMap, [ext.id.toLowerCase()]: nextCaps };
-                                  setState((s) => ({ settings: { ...s.settings, extCapabilities: nextMap } }));
-                                  await api.storeSave("settings", JSON.stringify(getState().settings));
-                                  await api.exthostUpdateCapabilities(ext.id, nextMap, cap, !hasCap).catch(() => {});
-                                  await refresh();
-                                }}
+                                disabled={Boolean(capBusy[key])}
+                                onClick={() => void toggleExtCapability(ext.id, cap, ext.capabilities)}
                               >
                                 {label}
                               </button>

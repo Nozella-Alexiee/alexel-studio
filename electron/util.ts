@@ -166,13 +166,23 @@ export function warmPath() {
   setTimeout(() => augmentedPath(), 50);
 }
 
-export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+const DANGEROUS_CHILD_ENV_KEYS = ["ELECTRON_RUN_AS_NODE", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES"] as const;
+
+export function childEnv(extra: Record<string, string> = {}, opts?: { allowDangerousEnv?: boolean }): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   // Windows: "Path" dan "PATH" bisa sama-sama ada; sisakan satu.
   for (const k of Object.keys(env)) if (k.toUpperCase() === "PATH") delete env[k];
   // AppImage menyuntikkan variabel yang tidak boleh bocor ke program pengguna.
-  for (const k of ["APPIMAGE", "APPDIR", "OWD", "ARGV0", "LD_LIBRARY_PATH", "ELECTRON_RUN_AS_NODE"]) delete env[k];
-  return { ...env, PATH: augmentedPath(), ...extra };
+  for (const k of ["APPIMAGE", "APPDIR", "OWD", "ARGV0", ...DANGEROUS_CHILD_ENV_KEYS]) delete env[k];
+  const merged: NodeJS.ProcessEnv = { ...env, PATH: augmentedPath(), ...extra };
+  if (!opts?.allowDangerousEnv) {
+    for (const k of Object.keys(merged)) {
+      if (DANGEROUS_CHILD_ENV_KEYS.includes(k.toUpperCase() as (typeof DANGEROUS_CHILD_ENV_KEYS)[number])) {
+        delete merged[k];
+      }
+    }
+  }
+  return merged;
 }
 
 /**
@@ -224,11 +234,59 @@ export function spawnable(file: string, args: string[]): { cmd: string; args: st
   return { cmd: file, args, verbatim: false };
 }
 
-/** Hentikan proses beserta anak-anaknya (Windows: taskkill /T; lainnya: sinyal biasa). */
-export function killTree(child: { pid?: number; kill: (sig?: NodeJS.Signals) => boolean }, signal: NodeJS.Signals = "SIGTERM") {
+/** Hentikan proses beserta anak-anaknya (Windows: taskkill /T; POSIX: process group + eskalasi SIGTERM -> SIGKILL). */
+export function killTree(
+  child: {
+    pid?: number;
+    exitCode?: number | null;
+    kill: (sig?: NodeJS.Signals) => boolean;
+    once?: (event: string, cb: (...args: any[]) => void) => unknown; // eslint-disable-line @typescript-eslint/no-explicit-any
+  },
+  signal: NodeJS.Signals = "SIGTERM",
+  graceMs = 2_000
+) {
   if (isWin && child.pid) {
     spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {});
-  } else child.kill(signal);
+    return;
+  }
+  const sendSig = (sig: NodeJS.Signals) => {
+    if (child.pid && child.pid > 0) {
+      try {
+        process.kill(-child.pid, sig);
+        return;
+      } catch {
+        /* bukan process group leader atau sudah berhenti */
+      }
+    }
+    try {
+      child.kill(sig);
+    } catch {
+      /* sudah berhenti */
+    }
+  };
+  sendSig(signal);
+  if (signal === "SIGKILL" || graceMs <= 0) return;
+  let exited = child.exitCode !== undefined && child.exitCode !== null;
+  if (exited) return;
+  const timer = setTimeout(() => {
+    if (exited) return;
+    if (child.exitCode !== undefined && child.exitCode !== null) return;
+    if (child.pid && child.pid > 0) {
+      try {
+        process.kill(child.pid, 0);
+      } catch {
+        return;
+      }
+    }
+    sendSig("SIGKILL");
+  }, graceMs);
+  timer.unref?.();
+  const markDone = () => {
+    exited = true;
+    clearTimeout(timer);
+  };
+  child.once?.("exit", markDone);
+  child.once?.("close", markDone);
 }
 
 /** Quote untuk PowerShell: '...' dengan ' digandakan. */

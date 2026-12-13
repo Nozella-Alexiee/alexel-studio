@@ -1,10 +1,11 @@
 // Tur singkat 4 langkah: muncul sekali setelah project pertama dibuka, bisa diulang dari
 // palette perintah ("Tur singkat") atau Pengaturan. Menyorot elemen asli di layar.
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { prettyKeys } from "../app/commands";
 import { useStore } from "../state/store";
+import { useFocusTrap } from "./Overlays";
 import { PenguinMascot, usePenguinVariant } from "./PenguinMascot";
 import { ActiveAgentIcon } from "./AgentIcon";
 import { tl } from "../i18n";
@@ -82,44 +83,67 @@ export function TourHost() {
     return () => window.removeEventListener("resize", update);
   }, [step]);
 
-  useEffect(() => {
-    if (step < 0) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") end();
-      if (e.key === "ArrowRight" || e.key === "Enter") next();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  });
-
-  if (step < 0) return null;
-  const s = STEPS[step];
+  const boxRef = useRef<HTMLDivElement>(null);
   const end = () => {
     markDone();
     useTour.setState({ step: -1 });
   };
+  useFocusTrap(boxRef, end, step >= 0);
+
   const next = () => {
     if (step >= STEPS.length - 1) {
       end();
       void import("./PenguinMascot").then((m) => m.flashPenguin("jempol", 2600));
     } else useTour.setState({ step: step + 1 });
   };
+
+  useEffect(() => {
+    if (step < 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (step >= STEPS.length - 1) {
+          markDone();
+          useTour.setState({ step: -1 });
+          void import("./PenguinMascot").then((m) => m.flashPenguin("jempol", 2600));
+        } else {
+          useTour.setState({ step: step + 1 });
+        }
+      } else if (e.key === "Enter") {
+        const activeEl = document.activeElement;
+        if (activeEl instanceof HTMLButtonElement && boxRef.current?.contains(activeEl)) return;
+        e.preventDefault();
+        if (step >= STEPS.length - 1) {
+          markDone();
+          useTour.setState({ step: -1 });
+          void import("./PenguinMascot").then((m) => m.flashPenguin("jempol", 2600));
+        } else {
+          useTour.setState({ step: step + 1 });
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [step]);
+
+  if (step < 0) return null;
+  const s = STEPS[step];
   // Letak gelembung: di samping sorotan, tetap di dalam jendela.
-  const W = 320;
   const pad = 14;
-  let left = window.innerWidth / 2 - W / 2;
-  let top = window.innerHeight / 2 - 90;
+  const W = Math.min(320, window.innerWidth - pad * 2);
+  let left = Math.max(pad, window.innerWidth / 2 - W / 2);
+  let top = Math.max(pad, window.innerHeight / 2 - 90);
   if (rect) {
     const roomRight = window.innerWidth - rect.right;
     if (roomRight > W + pad * 2) left = rect.right + pad;
     else if (rect.left > W + pad * 2) left = rect.left - W - pad;
     else left = Math.min(Math.max(pad, rect.left), window.innerWidth - W - pad);
-    top = roomRight > W + pad * 2 || rect.left > W + pad * 2 ? Math.min(Math.max(pad, rect.top + 20), window.innerHeight - 220) : Math.min(rect.bottom + pad, window.innerHeight - 220);
+    top = roomRight > W + pad * 2 || rect.left > W + pad * 2 ? Math.min(Math.max(pad, rect.top + 20), window.innerHeight - 220) : Math.min(Math.max(pad, rect.bottom + pad), window.innerHeight - 220);
   }
   return (
     <div className="tour" role="dialog" aria-modal="true" aria-labelledby="tour-title">
       {rect ? <div className="tour-spot" style={{ left: rect.left - 6, top: rect.top - 6, width: rect.width + 12, height: rect.height + 12 }} /> : <div className="tour-dim" />}
-      <div className="tour-card" style={{ left, top, width: W }}>
+      <div className="tour-card" ref={boxRef} style={{ left, top, width: W }}>
         <div className="tour-head">
           {step === 2 ? <ActiveAgentIcon size={32} badge /> : penguin ? <PenguinMascot variant={penguin} mood="sukses" size={34} /> : <ActiveAgentIcon size={32} badge />}
           <div>

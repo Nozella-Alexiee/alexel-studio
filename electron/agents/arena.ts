@@ -8,7 +8,7 @@ import { gitEnv, isTrustedWorkspace, runCapture, type Ctx } from "../util";
 import { agentClose, agentSend, type AgentId } from "./index";
 import { createAgentWorktree, diffAgentWorktree, mergeAgentWorktree, removeAgentWorktree, type WorktreeInfo } from "./worktree";
 import { runWorktreeTestGate, type TestGateReport } from "./orchestrator";
-import type { TestFramework } from "../testRunner";
+import { cancelBuiltInTests, type TestFramework } from "../testRunner";
 
 export interface ArenaContender {
   agent: AgentId;
@@ -40,7 +40,25 @@ export interface ArenaDiffResult {
   hasChanges: boolean;
 }
 
+const MAX_RETAINED_COMPLETED_RUNS = 50;
 const runs = new Map<string, ArenaRun>();
+const runWindowIds = new Map<string, number | undefined>();
+const pickingRuns = new Set<string>();
+
+function isCompletedArenaRun(r: ArenaRun): boolean {
+  return !Object.values(r.contenders).some((c) => c.status === "running");
+}
+
+function pruneCompletedArenaRuns(): void {
+  const completed = [...runs.values()]
+    .filter((r) => isCompletedArenaRun(r) && !pickingRuns.has(r.id))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  while (completed.length > MAX_RETAINED_COMPLETED_RUNS) {
+    const oldest = completed.shift()!;
+    runs.delete(oldest.id);
+    runWindowIds.delete(oldest.id);
+  }
+}
 
 function summarizeStreamLine(raw: string): { text?: string; error?: string } {
   try {
@@ -154,6 +172,8 @@ function arenaAgentMode(agent: AgentId, override?: string): string {
     contenders,
   };
   runs.set(runId, run);
+  runWindowIds.set(runId, ctx.windowId);
+  pruneCompletedArenaRuns();
 
   const arenaCtx: Ctx = {
     ...ctx,
@@ -193,6 +213,7 @@ function arenaAgentMode(agent: AgentId, override?: string): string {
             status: contender.status,
             error: contender.error ?? null,
           });
+          pruneCompletedArenaRuns();
         }
       }
       ctx.emit(event, payload);
@@ -251,8 +272,10 @@ export async function getArenaDiff(runId: string, agentId: AgentId): Promise<Are
 export function cancelArenaRun(runId: string): boolean {
   const run = runs.get(runId);
   if (!run) return false;
+  const winId = runWindowIds.get(runId);
   for (const c of Object.values(run.contenders)) {
-    agentClose(c.agent, c.sessionKey);
+    agentClose(c.agent, c.sessionKey, winId);
+    cancelBuiltInTests(c.worktree.path);
     if (c.status === "running") {
       c.status = "cancelled";
       c.finishedAt = Date.now();
@@ -271,32 +294,41 @@ export async function pickArenaWinner(
   const run = runs.get(runId);
   const winner = run?.contenders[winnerAgentId];
   if (!run || !winner) throw new Error("Kandidat pemenang Arena tidak ditemukan.");
+  if (pickingRuns.has(runId)) throw new Error("Penggabungan pemenang Arena sedang berlangsung.");
 
-  for (const c of Object.values(run.contenders)) {
-    agentClose(c.agent, c.sessionKey);
+  pickingRuns.add(runId);
+  try {
+    const winId = runWindowIds.get(runId) ?? ctx.windowId;
+    for (const c of Object.values(run.contenders)) {
+      agentClose(c.agent, c.sessionKey, winId);
+      cancelBuiltInTests(c.worktree.path);
+    }
+
+    const mergeRes = await mergeAgentWorktree(
+      run.repoDir,
+      winner.worktree.path,
+      winner.worktree.branch,
+      winner.worktree.baseBranch,
+      ctx
+    );
+
+    const cleanedLosers: AgentId[] = [];
+    if (mergeRes.ok && !mergeRes.conflicts) {
+      for (const c of Object.values(run.contenders)) {
+        if (c.agent === winnerAgentId) continue;
+        await removeAgentWorktree(run.repoDir, c.worktree.path, c.worktree.branch, true, ctx).catch(() => {});
+        cleanedLosers.push(c.agent);
+      }
+      await removeAgentWorktree(run.repoDir, winner.worktree.path, winner.worktree.branch, true, ctx).catch(() => {});
+      run.winner = winnerAgentId;
+      runs.delete(runId);
+      runWindowIds.delete(runId);
+    }
+
+    return { ...mergeRes, cleanedLosers };
+  } finally {
+    pickingRuns.delete(runId);
   }
-
-  const mergeRes = await mergeAgentWorktree(
-    run.repoDir,
-    winner.worktree.path,
-    winner.worktree.branch,
-    winner.worktree.baseBranch
-  );
-
-  const cleanedLosers: AgentId[] = [];
-  for (const c of Object.values(run.contenders)) {
-    if (c.agent === winnerAgentId) continue;
-    await removeAgentWorktree(run.repoDir, c.worktree.path, c.worktree.branch, true).catch(() => {});
-    cleanedLosers.push(c.agent);
-  }
-
-  if (mergeRes.ok && !mergeRes.conflicts) {
-    await removeAgentWorktree(run.repoDir, winner.worktree.path, winner.worktree.branch, true).catch(() => {});
-    run.winner = winnerAgentId;
-    runs.delete(runId);
-  }
-
-  return { ...mergeRes, cleanedLosers };
 }
 
 export async function cleanupArenaRun(runId: string): Promise<boolean> {
@@ -307,7 +339,16 @@ export async function cleanupArenaRun(runId: string): Promise<boolean> {
     await removeAgentWorktree(run.repoDir, c.worktree.path, c.worktree.branch, true).catch(() => {});
   }
   runs.delete(runId);
+  runWindowIds.delete(runId);
   return true;
+}
+
+/** Stop all active Arena contender agents and test runners (used on app quit). */
+export function stopAllArenaRuns(): void {
+  for (const id of [...runs.keys()]) {
+    cancelArenaRun(id);
+  }
+  pruneCompletedArenaRuns();
 }
 
 /** Run automated Test-Gate verification inside a specific Arena contender's isolated worktree. */

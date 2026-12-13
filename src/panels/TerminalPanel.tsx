@@ -1,15 +1,16 @@
-import { Columns2, Loader2, Play, Plus, RotateCw, Sparkles, Square, Trash2, X, TerminalSquare } from "lucide-react";
+import { Columns2, Loader2, Lock, Play, Plus, Radio, RotateCw, Sparkles, Square, Trash2, X, TerminalSquare } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useRef, useState } from "react";
 import { openShell } from "../app/run";
 import { agentOnceCall } from "../claude/agentIpc";
 import { agentNow, ensureConsent, explainTerminal, useAgentSessions } from "../claude/claude";
+import { useCollabStore } from "../collab/liveShareClient";
 import { Empty, IconButton } from "../components/ui";
 import { errMsg, isMac, platform } from "../lib/ipc";
 import { getState, setState, toast, useStore } from "../state/store";
 import * as T from "../terminal/terminals";
 import { prettyKeys, shellName } from "../lib/keys";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 
 const ERROR_TRACE_RE = /(?:^|\b)(?:error:|ERR!|Traceback \(most recent call last\)|SyntaxError:|TypeError:|ReferenceError:|RangeError:|ModuleNotFoundError:|ImportError:|FATAL:|panic:|command not found|exit code [1-9]|exited with code [1-9]|FAILED\b|ENOENT|EACCES|Permission denied|Compilation failed|Build failed)/im;
 
@@ -41,6 +42,8 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
   const active = useStore((s) => s.activeTerminal);
   const split = useStore((s) => s.terminalSplit);
   const root = useStore((s) => s.root);
+  const collabConnected = useCollabStore((s) => s.connected);
+  const collabTerminals = useCollabStore((s) => s.terminals);
   const host = useRef<HTMLDivElement>(null);
   const host2 = useRef<HTMLDivElement>(null);
   const aiInputRef = useRef<HTMLInputElement>(null);
@@ -149,11 +152,25 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
     }
   };
 
+  const activeShared = sess ? T.getSharedTerminalInfo(sess.key) : null;
   const showFixFab = !!sessKey && !!errorFp && dismissedFp[sessKey] !== errorFp;
 
   if (!terminals.length) {
     return (
-      <Empty icon={<TerminalSquare size={22} />} title={tl("Belum ada terminal")} action={<button className="btn btn-primary" onClick={() => void openShell()}>{tl("Buka terminal")}</button>}>
+      <Empty
+        icon={<TerminalSquare size={22} />}
+        title={tl("Belum ada terminal")}
+        action={
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
+            <button className="btn btn-primary" onClick={() => void openShell()}>{tl("Buka terminal")}</button>
+            {collabConnected && collabTerminals.map((ct) => (
+              <button key={ct.terminalId} type="button" className="btn" onClick={() => void T.openRemoteSharedTerminal(ct)}>
+                <Radio size={12} aria-hidden /> {ct.title} ({ct.readOnly ? "RO" : "RW"})
+              </button>
+            ))}
+          </div>
+        }
+      >
         {tl("Terminal sungguhan ({shell}) di folder project.", { shell: shellName() })} <kbd className="kbd">{prettyKeys("Ctrl+`")}</kbd>
       </Empty>
     );
@@ -166,19 +183,24 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
       onKeyDownCapture={(e) => {
         const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
         if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+          if (activeShared?.mode === "remote" && activeShared.readOnly) return;
           e.preventDefault();
           e.stopPropagation();
-          setAiOpen((v) => !v);
+          if (aiOpen) closeAiBar();
+          else setAiOpen(true);
         }
       }}
     >
       {showTabs && (
         <div className="term-tabs" role="tablist" aria-label={tl("Sesi terminal")}>
           <div className="term-tabs-scroll">
-            {terminals.map((t) => (
+            {terminals.map((t) => {
+              const info = T.getSharedTerminalInfo(t.key);
+              return (
               <div key={t.key} role="tab" aria-selected={t.key === sess?.key} tabIndex={0} className={`term-tab ${t.key === sess?.key || t.key === right?.key ? "is-active" : ""} st-${t.status}`} onClick={() => setState({ activeTerminal: t.key })} onKeyDown={(e) => e.key === "Enter" && setState({ activeTerminal: t.key })}>
                 {t.kind === "run" ? <Play size={11} aria-hidden /> : t.kind === "claude" ? <ActiveAgentIcon size={13} /> : <TerminalSquare size={11} aria-hidden />}
                 <span className="term-title">{t.title}</span>
+                {info && <span className="ci-badge" style={{ fontSize: 10 }}>{info.readOnly ? "RO" : "RW"}</span>}
                 {t.status === "exited" && t.kind !== "shell" && <span className={`term-code ${t.exitCode === 0 ? "ok" : "bad"}`}>{t.exitCode ?? "?"}</span>}
                 <button
                   className="term-x"
@@ -191,7 +213,8 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
                   <X size={11} />
                 </button>
               </div>
-            ))}
+              );
+            })}
             <IconButton label={tl("Terminal baru")} keys="Ctrl+Shift+`" onClick={() => void openShell()}>
               <Plus size={13} />
             </IconButton>
@@ -201,15 +224,37 @@ export default function TerminalPanel({ showTabs = true }: { showTabs?: boolean 
           </div>
           {sess && (
             <div className="term-tabs-actions">
-              <IconButton label={tl("Buat perintah shell dengan AI")} keys="Mod+K" active={aiOpen} onClick={() => setAiOpen((v) => !v)}>
-                <Sparkles size={13} />
-              </IconButton>
-              {sess.kind === "run" && (
+              {activeShared?.mode === "remote" && activeShared.readOnly && (
+                <span className="ci-badge" style={{ fontSize: 10 }}>
+                  <Lock size={10} aria-hidden /> {lang === "en" ? "Read-only" : "Hanya-baca"}
+                </span>
+              )}
+              {collabConnected && (!activeShared || activeShared.mode === "host") && (
+                <IconButton
+                  label={
+                    activeShared
+                      ? activeShared.readOnly
+                        ? lang === "en" ? "Shared (RO) — click for R/W" : "Dibagikan (RO) — klik untuk R/W"
+                        : lang === "en" ? "Shared (R/W) — click for RO" : "Dibagikan (R/W) — klik untuk RO"
+                      : lang === "en" ? "Share terminal via Live Share" : "Bagikan terminal via Live Share"
+                  }
+                  active={!!activeShared}
+                  onClick={() => T.shareLiveShareTerminal(sess.key, activeShared ? !activeShared.readOnly : true)}
+                >
+                  <Radio size={13} />
+                </IconButton>
+              )}
+              {!(activeShared?.mode === "remote" && activeShared.readOnly) && (
+                <IconButton label={tl("Buat perintah shell dengan AI")} keys="Mod+K" active={aiOpen} onClick={() => (aiOpen ? closeAiBar() : setAiOpen(true))}>
+                  <Sparkles size={13} />
+                </IconButton>
+              )}
+              {activeShared?.mode !== "remote" && sess.kind === "run" && (
                 <IconButton label={sess.status === "running" ? tl("Jalankan ulang") : tl("Jalankan lagi")} onClick={() => void T.rerun(sess.key)}>
                   <RotateCw size={13} />
                 </IconButton>
               )}
-              {sess.status === "running" && (
+              {activeShared?.mode !== "remote" && sess.status === "running" && (
                 <IconButton label={tl("Hentikan")} tone="danger" onClick={() => void T.stopTerminal(sess.key)}>
                   <Square size={12} />
                 </IconButton>

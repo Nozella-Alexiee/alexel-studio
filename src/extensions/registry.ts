@@ -182,9 +182,10 @@ function installBuiltin(name: string): Promise<boolean> {
       try {
         toast(`Memasang grammar pendukung: ${name}`, "info");
         warnIfUnverified(await call<InstalledExt>("ext_install", { namespace: "vscode", name }));
-        useExtensions.setState({ list: await call<InstalledExt[]>("ext_list", { lang }) });
+        await loadExtensions();
         return true;
       } catch (e) {
+        pendingBuiltin.delete(name);
         console.warn("Grammar pendukung gagal dipasang", name, e);
         return false;
       }

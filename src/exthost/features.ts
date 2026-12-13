@@ -10,6 +10,7 @@ import * as docs from "../editor/documents";
 import { fileUri, uriToPath } from "../editor/lsp";
 import { convertSnippetBody } from "../extensions/registry";
 import { globMatch } from "../lib/glob";
+import { openExternal } from "../lib/ipc";
 import { renderRemoteMarkdown } from "../lib/markdown";
 import { hostCall } from "./client";
 import { hostEditorExtras } from "./editorExtras";
@@ -48,7 +49,7 @@ export function hostProviders(kind: string, path: string): HostProvider[] {
 
 const offsetOf = (state: EditorState, p: JPos) => {
   const line = state.doc.line(Math.min(Math.max(p.l + 1, 1), state.doc.lines));
-  return Math.min(line.from + p.c, line.to);
+  return Math.min(line.from + Math.max(0, p.c), line.to);
 };
 const posOf = (state: EditorState, offset: number): JPos => {
   const line = state.doc.lineAt(offset);
@@ -59,6 +60,19 @@ const posOf = (state: EditorState, offset: number): JPos => {
 
 const KIND_TYPE: Record<number, string> = { 0: "text", 1: "method", 2: "function", 3: "class", 4: "property", 5: "variable", 6: "class", 7: "interface", 8: "namespace", 9: "property", 10: "constant", 11: "constant", 12: "enum", 13: "keyword", 14: "text", 15: "constant", 16: "text", 17: "text", 18: "text", 19: "enum", 20: "constant", 21: "class", 22: "variable", 23: "keyword", 24: "type" };
 
+function interceptTooltipLinks(dom: HTMLElement) {
+  dom.addEventListener("click", (e) => {
+    const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a) return;
+    const href = a.getAttribute("href") ?? "";
+    if (/^https?:\/\//i.test(href)) {
+      e.preventDefault();
+      e.stopPropagation();
+      void openExternal(href);
+    }
+  });
+}
+
 function toCompletion(it: Any): Completion {
   return {
     label: it.label,
@@ -68,6 +82,7 @@ function toCompletion(it: Any): Completion {
       const el = document.createElement("div");
       el.className = "md-preview cm-ext-doc";
       el.innerHTML = renderRemoteMarkdown(it.doc);
+      interceptTooltipLinks(el);
       return el;
     } : undefined,
     boost: it.preselect ? 10 : 0,
@@ -125,6 +140,7 @@ function hoverSource(path: string) {
           const dom = document.createElement("div");
           dom.className = "cm-ext-hover md-preview";
           dom.innerHTML = r.contents.map((c) => renderRemoteMarkdown(c)).join("<hr/>");
+          interceptTooltipLinks(dom);
           return { dom };
         },
       };
@@ -230,22 +246,26 @@ const cssOf = (o: Any): string => {
   return Object.entries(map).map(([k, css]) => (o[k] ? `${css}:${k === "color" || k === "backgroundColor" || k === "border" || k === "outline" ? colorOf(o[k], k === "backgroundColor") : o[k]}` : "")).filter(Boolean).join(";");
 };
 
-function buildDecorations(state: EditorState, path: string): DecorationSet {
+export function buildDecorations(state: EditorState, path: string): DecorationSet {
   const m = decByPath.get(path);
   if (!m) return Decoration.none;
   const ranges: { from: number; to: number; deco: Decoration }[] = [];
-  const dark = document.documentElement.dataset.scheme !== "light";
+  const dark = typeof document !== "undefined" ? document.documentElement.dataset.scheme !== "light" : true;
   for (const [type, items] of m) {
     const opt = decTypes.get(type) ?? {};
     const themed = { ...opt, ...(dark ? opt.dark : opt.light) };
     const base = cssOf(themed);
     for (const it of items) {
       const from = offsetOf(state, it.range.s);
-      const to = offsetOf(state, it.range.e);
+      const to = Math.max(from, offsetOf(state, it.range.e));
       const r = it.render ? { ...themed, ...(dark ? it.render.dark : it.render.light), ...it.render } : themed;
       if (base && (themed.isWholeLine || from !== to)) {
-        if (themed.isWholeLine) ranges.push({ from: state.doc.lineAt(from).from, to: state.doc.lineAt(from).from, deco: Decoration.line({ attributes: { style: base } }) });
-        else ranges.push({ from, to, deco: Decoration.mark({ attributes: { style: base, ...(it.hover ? { title: it.hover.replace(/[`*_]/g, "") } : {}) } }) });
+        if (themed.isWholeLine) {
+          const lineFrom = state.doc.lineAt(from).from;
+          ranges.push({ from: lineFrom, to: lineFrom, deco: Decoration.line({ attributes: { style: base } }) });
+        } else {
+          ranges.push({ from, to, deco: Decoration.mark({ attributes: { style: base, ...(it.hover ? { title: it.hover.replace(/[`*_]/g, "") } : {}) } }) });
+        }
       }
       for (const [side, which] of [["before", -1], ["after", 1]] as const) {
         const w = r[side] ?? themed[side];
@@ -253,7 +273,7 @@ function buildDecorations(state: EditorState, path: string): DecorationSet {
       }
     }
   }
-  ranges.sort((a, b) => a.from - b.from || (a.deco.spec.side ?? 0) - (b.deco.spec.side ?? 0));
+  ranges.sort((a, b) => a.from - b.from || a.deco.startSide - b.deco.startSide || a.to - b.to);
   const b = new RangeSetBuilder<Decoration>();
   for (const r of ranges) b.add(r.from, r.to, r.deco);
   return b.finish();

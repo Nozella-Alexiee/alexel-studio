@@ -60,6 +60,17 @@ export function MiniEditor({ initial, language, onRun, onRunNext, onChange, onFo
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const lastInitial = useRef(initial);
+  useEffect(() => {
+    if (initial === lastInitial.current) return;
+    lastInitial.current = initial;
+    const v = view.current;
+    if (!v) return;
+    const cur = v.state.doc.toString();
+    if (cur !== initial) {
+      v.dispatch({ changes: { from: 0, to: cur.length, insert: initial } });
+    }
+  }, [initial]);
   useEffect(() => {
     view.current?.dispatch({ effects: lang.current.reconfigure(language) });
   }, [language]);

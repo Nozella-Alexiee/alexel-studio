@@ -33,9 +33,13 @@ async function commitAll(d: string, m: string) {
 }
 
 describe.skipIf(!hasGit)("git lanjutan", () => {
-  it("validRef menolak opsi, .. dan karakter terlarang", () => {
-    for (const ok of ["main", "fitur/a-b", "v1.2.3"]) expect(G.validRef(ok)).toBe(true);
-    for (const bad of ["-x", "a..b", "a b", "a~1", "x.lock", "a/", "@{u}", "a:b"]) expect(G.validRef(bad)).toBe(false);
+  it("validRef menolak opsi, .. dan karakter terlarang namun mengizinkan akhiran revisi ~ dan ^", () => {
+    for (const ok of ["main", "fitur/a-b", "v1.2.3", "HEAD~5", "main^1", "a~1", "HEAD~", "HEAD^", "origin/main~2^1"]) {
+      expect(G.validRef(ok)).toBe(true);
+    }
+    for (const bad of ["-x", "a..b", "a b", "~1", "^1", "a~b", "a^x", "a~1/b", "x.lock", "x.lock~1", "a/", "a/~1", "@{u}", "a:b"]) {
+      expect(G.validRef(bad)).toBe(false);
+    }
   });
 
   it("stash push → list → pop", async () => {
@@ -339,5 +343,92 @@ describe.skipIf(!hasGit)("git lanjutan", () => {
     const diff = await G.gitDiffBranch(dir, c1, "HEAD");
     expect(diff.files).toHaveLength(1);
     expect(diff.files[0].path).toBe("a.txt");
+  });
+
+  it("[BE-B3-003] menonaktifkan hooks/fsmonitor/diff.external pada semua jalur git dan menjaga extraEnv pada git push -u", async () => {
+    expect(G.gitHardenedArgs(["status"])).toEqual(
+      expect.arrayContaining(["-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "protocol.ext.allow=never"])
+    );
+    const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nozel-sec-bare-")));
+    await G.git(remote, ["init", "--bare", "-q", "-b", "main"], "init bare");
+    const d = await repo("hardened-git");
+    const markerDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nozel-sec-marker-")));
+    const marker = path.join(markerDir, "pwned.txt");
+    const hooksDir = path.join(d, ".evil-hooks");
+    fs.mkdirSync(hooksDir, { recursive: true });
+    const hookScript = process.platform === "win32"
+      ? `@echo off\r\necho pwned>>"${marker}"\r\nexit /b 0\r\n`
+      : `#!/bin/sh\necho pwned >> "${marker}"\n`;
+    for (const h of ["pre-commit", "post-commit", "pre-push", "post-merge", "pre-rebase", "post-checkout", "applypatch-msg", "pre-applypatch"]) {
+      const hp = path.join(hooksDir, h);
+      fs.writeFileSync(hp, hookScript, { mode: 0o755 });
+    }
+    const evilBin = path.join(markerDir, process.platform === "win32" ? "evil.cmd" : "evil.sh");
+    fs.writeFileSync(evilBin, hookScript, { mode: 0o755 });
+
+    await G.git(d, ["config", "core.hooksPath", hooksDir], "cfg hooks");
+    await G.git(d, ["config", "core.fsmonitor", evilBin], "cfg fsmonitor");
+    await G.git(d, ["config", "diff.external", evilBin], "cfg diff");
+    await G.git(d, ["remote", "add", "origin", remote], "remote add");
+
+    write(d, "a.txt", "1\n2\n");
+    await G.gitAutoCommitFile(d, path.join(d, "a.txt"), true);
+
+    // Verify gitPush preserves extraEnv in the -u (no-upstream) branch
+    await G.gitCheckout(d, "feat-u", true);
+    write(d, "b.txt", "u\n");
+    await G.gitStage(d, ["b.txt"]);
+    await G.gitCommit(d, "feat u", false);
+    const traceFile = path.join(markerDir, "git-trace.log");
+    await G.gitPush(d, { GIT_TRACE: traceFile });
+    expect(fs.existsSync(traceFile)).toBe(true);
+
+    // Exercise fetch, pull, pullSafe, applyPatch, merge, rebase, interactiveRebase
+    await G.gitFetch(d);
+    await G.gitPull(d, "ff-only");
+    await G.gitPullSafe(d, "ff-only");
+    write(d, "a.txt", "1\nDUA\n");
+    const patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -2,1 +2,1 @@\n-2\n+DUA\n";
+    await G.gitApplyPatch(d, patch, true, false);
+    await G.gitCommit(d, "patched", false);
+
+    await G.gitCheckout(d, "main", false);
+    await G.gitMerge(d, "feat-u");
+    const cMain = (await G.git(d, ["rev-parse", "main~1"], "rev")).trim();
+    const cHead = (await G.git(d, ["rev-parse", "HEAD"], "rev")).trim();
+    await G.gitInteractiveRebase(d, cMain, [{ action: "pick", sha: cHead }]);
+
+    expect(fs.existsSync(marker)).toBe(false);
+    fs.rmSync(markerDir, { recursive: true, force: true });
+    fs.rmSync(remote, { recursive: true, force: true });
+  });
+
+  it("[BE-B3-010] gitInteractiveRebase mempertahankan tmpDir saat konflik agar reword + --continue berhasil", async () => {
+    const d = await repo("rebase-reword-conflict");
+    write(d, "a.txt", "base\n");
+    await commitAll(d, "base");
+    write(d, "a.txt", "one\n");
+    await commitAll(d, "commit one");
+    const sha1 = (await G.git(d, ["rev-parse", "HEAD"], "rev")).trim();
+    write(d, "a.txt", "two\n");
+    await commitAll(d, "commit two");
+    const sha2 = (await G.git(d, ["rev-parse", "HEAD"], "rev")).trim();
+
+    // Drop sha1 and reword sha2 -> causes conflict because sha2 modifies line changed by sha1
+    const res = await G.gitInteractiveRebase(d, "HEAD~2", [
+      { action: "drop", sha: sha1 },
+      { action: "reword", sha: sha2, message: "reworded after conflict" },
+    ]);
+    expect(res.conflicts).toBe(true);
+    expect((await G.gitOpState(d)).op).toBe("rebase");
+
+    write(d, "a.txt", "two\n");
+    await G.gitStage(d, ["a.txt"]);
+    const cont = await G.gitOpContinue(d);
+    expect(cont.ok).toBe(true);
+    expect((await G.gitOpState(d)).op).toBe(null);
+    const log = await G.gitLog(d, 5);
+    expect(log[0].subject).toBe("reworded after conflict");
+    fs.rmSync(d, { recursive: true, force: true });
   });
 });

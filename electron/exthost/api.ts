@@ -32,7 +32,7 @@ function commandsApi(hc: HostCtx, ext: LoadedExt | null) {
     registerCommand: (id: string, fn: (...a: unknown[]) => unknown, thisArg?: unknown) => set(id, fn, thisArg),
     registerTextEditorCommand: (id: string, fn: (...a: unknown[]) => unknown, thisArg?: unknown) => set(id, fn, thisArg, true),
     async executeCommand<R = unknown>(id: string, ...args: unknown[]): Promise<R> {
-      return runCommand(hc, id, args) as Promise<R>;
+      return runCommand(hc, id, args, ext) as Promise<R>;
     },
     async getCommands(filterInternal?: boolean) {
       const own = [...hc.commands.keys()];
@@ -42,7 +42,25 @@ function commandsApi(hc: HostCtx, ext: LoadedExt | null) {
 }
 
 /** Jalankan perintah: milik ekstensi (aktifkan dulu bila perlu) atau bawaan editor (diteruskan ke UI). */
-export async function runCommand(hc: HostCtx, id: string, args: unknown[]): Promise<unknown> {
+export async function runCommand(hc: HostCtx, id: string, args: unknown[], callerExt: LoadedExt | null = null): Promise<unknown> {
+  if (id === "vscode.open" || id === "vscode.openWith") {
+    const first = args[0];
+    const rawTarget =
+      first instanceof Uri
+        ? first.toString()
+        : first && typeof first === "object" && "$uri" in (first as Record<string, unknown>)
+          ? String((first as { $uri: unknown }).$uri ?? "")
+          : typeof first === "string"
+            ? first
+            : "";
+    if (/^(https?:|mailto:)/i.test(rawTarget)) {
+      requireCapability(hc, callerExt, "network");
+    } else if (rawTarget && !/^untitled:/i.test(rawTarget)) {
+      requireCapability(hc, callerExt, "filesystem");
+    }
+  } else if (id === "vscode.openFolder") {
+    requireCapability(hc, callerExt, "filesystem");
+  }
   if (!hc.commands.has(id)) await hc.activateByEvent(`onCommand:${id}`);
   const c = hc.commands.get(id);
   if (c) {
@@ -240,9 +258,14 @@ function lenient<O extends object>(hc: HostCtx, ext: LoadedExt | null, name: str
   });
 }
 
-const apis = new Map<string, Record<string, unknown>>();
+const apisByHost = new WeakMap<HostCtx, Map<string, Record<string, unknown>>>();
 
 export function buildApi(hc: HostCtx, ext: LoadedExt | null): Record<string, unknown> {
+  let apis = apisByHost.get(hc);
+  if (!apis) {
+    apis = new Map();
+    apisByHost.set(hc, apis);
+  }
   const key = ext?.id ?? "<host>";
   const cached = apis.get(key);
   if (cached) return cached;

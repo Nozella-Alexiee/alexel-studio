@@ -225,7 +225,12 @@ export function fromMirror(ctx: Ctx, local: string): { target: string; remote: s
   const rel = path.relative(mirrorRoot(ctx), path.resolve(local));
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
   const [t, ...rest] = rel.split(path.sep);
-  const target = decodeURIComponent(t);
+  let target: string;
+  try {
+    target = decodeURIComponent(t);
+  } catch {
+    return null;
+  }
   return validTarget(target) && rest.length ? { target, remote: "/" + rest.join("/") } : null;
 }
 

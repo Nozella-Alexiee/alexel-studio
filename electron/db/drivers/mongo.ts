@@ -99,7 +99,7 @@ const isEmptyFilter = (arg: string | undefined) => {
   return !clean || /^\{\s*\}$/.test(clean);
 };
 
-const DANGER_RUN_CMD = /^(drop|dropDatabase|dropIndexes|dropUser|dropAllUsersFromDatabase|dropRole|delete|shutdown|fsyncUnlock|collMod)$/i;
+const DANGER_RUN_CMD = /^(drop|dropDatabase|dropIndexes|dropUser|dropAllUsersFromDatabase|dropRole|delete|shutdown|fsyncUnlock|collMod|renameCollection|findAndModify|update|createUser|grantRolesToUser)$/i;
 
 export function mongoRisk(text: string): string | null {
   try {
@@ -107,7 +107,10 @@ export function mongoRisk(text: string): string | null {
     if (/^drop/.test(c.method)) return "drop menghapus koleksi/database secara permanen.";
     if (c.method === "bulkWrite") return "bulkWrite menjalankan banyak operasi tulis sekaligus.";
     if (c.method === "findOneAndReplace") return "findOneAndReplace menimpa seluruh dokumen.";
-    if (/^(deleteMany|updateMany|findOneAndDelete|findOneAndUpdate|replaceOne)$/.test(c.method) && isEmptyFilter(c.args[0])) {
+    if (c.method === "renameCollection") return "renameCollection mengganti nama koleksi secara permanen.";
+    if (c.method === "findAndModify") return "findAndModify mengubah atau menghapus dokumen secara langsung.";
+    if (c.method === "createUser" || c.method === "grantRolesToUser") return `Perintah ${c.method} mengubah pengguna atau hak akses MongoDB.`;
+    if (/^(deleteMany|updateMany|update|findOneAndDelete|findOneAndUpdate|replaceOne)$/.test(c.method) && isEmptyFilter(c.args[0])) {
       return "Filter kosong mengenai semua/sembarang dokumen di koleksi.";
     }
     if (c.method === "runCommand" || c.method === "adminCommand") {
@@ -117,7 +120,7 @@ export function mongoRisk(text: string): string | null {
         const badKey = Object.keys(obj).find((k) => DANGER_RUN_CMD.test(k));
         if (badKey) return `Perintah runCommand "${badKey}" dapat menghapus atau mengubah data secara permanen.`;
       } catch {
-        if (/["']?(?:drop|dropDatabase|dropIndexes|delete|shutdown)\b["']?\s*:/i.test(raw)) {
+        if (/["']?(?:drop|dropDatabase|dropIndexes|dropUser|dropAllUsersFromDatabase|dropRole|delete|shutdown|fsyncUnlock|collMod|renameCollection|findAndModify|update|createUser|grantRolesToUser)\b["']?\s*:/i.test(raw)) {
           return "Perintah runCommand berisiko mengubah atau menghapus data secara permanen.";
         }
       }

@@ -9,6 +9,7 @@ import { IconButton, Spinner } from "../components/ui";
 import { useFocusTrap } from "../components/Overlays";
 import { api, errMsg } from "../lib/ipc";
 import { unifiedRows } from "../lib/diff";
+import { toast } from "../state/store";
 import { tl } from "../i18n";
 
 export const useCommitView = create<{ sha: string; subject: string } | null>(() => null);
@@ -20,6 +21,37 @@ interface FilePatch {
   patch: string;
 }
 
+function unquoteGitPath(p: string): string {
+  if (p.length >= 2 && p.startsWith('"') && p.endsWith('"')) {
+    return p.slice(1, -1).replace(/\\(["\\tnr])/g, (_, ch: string) => (ch === "t" ? "\t" : ch === "n" ? "\n" : ch === "r" ? "\r" : ch));
+  }
+  return p;
+}
+
+function parseDiffPath(chunk: string): string {
+  const plus = /^\+\+\+ (?:b\/(.+)|"b\/((?:\\.|[^"\\])+)")$/m.exec(chunk);
+  if (plus) return plus[2] ? unquoteGitPath(`"${plus[2]}"`) : plus[1];
+  const minus = /^--- (?:a\/(.+)|"a\/((?:\\.|[^"\\])+)")$/m.exec(chunk);
+  if (minus) return minus[2] ? unquoteGitPath(`"${minus[2]}"`) : minus[1];
+  const renamed = /^(?:rename|copy) to (?:"((?:\\.|[^"\\])+)"|(.+))$/m.exec(chunk);
+  if (renamed) return renamed[1] ? unquoteGitPath(`"${renamed[1]}"`) : renamed[2];
+  const firstLine = chunk.split(/\r?\n/, 1)[0] ?? "";
+  const quoted = /^diff --git "(?:a\/)?(?:\\.|[^"\\])*" "(?:b\/)?((?:\\.|[^"\\])*)"$/.exec(firstLine);
+  if (quoted) return unquoteGitPath(`"${quoted[1]}"`);
+  if (firstLine.startsWith("diff --git ")) {
+    const rest = firstLine.slice("diff --git ".length);
+    const mid = (rest.length - 1) / 2;
+    if (Number.isInteger(mid) && rest[mid] === " " && rest.startsWith("a/") && rest.slice(mid + 1).startsWith("b/")) {
+      const left = rest.slice(2, mid);
+      const right = rest.slice(mid + 3);
+      if (left === right) return right;
+    }
+    const lastB = rest.lastIndexOf(" b/");
+    if (lastB >= 0) return rest.slice(lastB + 3);
+  }
+  return "?";
+}
+
 /** Pisah keluaran `git show` jadi kepala commit + patch per berkas. */
 export function splitShow(text: string): { header: string; files: FilePatch[] } {
   const i = text.indexOf("\ndiff --git ");
@@ -27,8 +59,7 @@ export function splitShow(text: string): { header: string; files: FilePatch[] } 
   const files: FilePatch[] = [];
   if (i >= 0) {
     for (const chunk of text.slice(i + 1).split(/\n(?=diff --git )/)) {
-      const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(chunk);
-      files.push({ path: m ? m[2] : "?", patch: chunk });
+      files.push({ path: parseDiffPath(chunk), patch: chunk });
     }
   }
   return { header: header.trimEnd(), files };
@@ -109,7 +140,15 @@ export function CommitViewHost() {
           <button className="btn btn-ghost" onClick={act(() => G.createTag(req.sha))}>
             <Tag size={13} /> {tl("Tag")}
           </button>
-          <button className="btn btn-ghost" onClick={() => void navigator.clipboard.writeText(req.sha)}>
+          <button
+            className="btn btn-ghost"
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(req.sha)
+                .then(() => toast(tl("Disalin"), "success"))
+                .catch(() => toast(tl("Tidak bisa menyalin ke clipboard."), "error"))
+            }
+          >
             <Copy size={13} /> {tl("Salin sha")}
           </button>
         </div>
@@ -119,8 +158,8 @@ export function CommitViewHost() {
           {data && (
             <>
               <pre className="commit-view-header">{data.header}</pre>
-              {data.files.map((f) => (
-                <FileDiff key={f.path} f={f} />
+              {data.files.map((f, idx) => (
+                <FileDiff key={`${f.path}-${idx}`} f={f} />
               ))}
               {data.truncated && <div className="hint">{tl("Diff dipotong karena terlalu besar.")}</div>}
             </>

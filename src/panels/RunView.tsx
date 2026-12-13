@@ -32,6 +32,15 @@ function Section({ title, children, actions, defaultOpen = true }: { title: stri
 function VarRow({ v, depth }: { v: Var; depth: number }) {
   const children = useDebug((s) => (v.ref ? s.vars[v.ref] : undefined));
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!v.ref) {
+      if (open) setOpen(false);
+      return;
+    }
+    if (open && children === undefined) {
+      void loadVars(v.ref);
+    }
+  }, [open, v.ref, children]);
   return (
     <>
       <button
@@ -71,10 +80,24 @@ export default function RunView() {
   const [newWatch, setNewWatch] = useState("");
 
   useEffect(() => {
-    void launchJsonConfigs().then(setConfigs);
+    let alive = true;
+    void launchJsonConfigs()
+      .then((list) => {
+        if (alive) setConfigs(list);
+      })
+      .catch(() => {
+        if (alive) setConfigs([]);
+      });
+    return () => {
+      alive = false;
+    };
   }, [root]);
   const auto = autoConfig();
   const choices = [...configs, ...(auto ? [{ ...auto, name: `${auto.name} (otomatis)` }] : [])];
+  const safeSel = choices.length ? Math.min(sel, choices.length - 1) : 0;
+  useEffect(() => {
+    if (sel !== safeSel) setSel(safeSel);
+  }, [sel, safeSel]);
   const active = status === "running" || status === "paused" || status === "starting";
   const bpList = Object.entries(bps).flatMap(([p, l]) => l.map((b) => ({ path: p, ...b })));
 
@@ -89,10 +112,10 @@ export default function RunView() {
             {choices.length ? (
               <>
                 <div className="dbg-start-row">
-                  <button className="btn btn-primary btn-sm" onClick={() => void startDebug(choices[sel])}>
+                  <button className="btn btn-primary btn-sm" onClick={() => choices[safeSel] && void startDebug(choices[safeSel])}>
                     <Play size={12} /> Mulai debug
                   </button>
-                  <select className="input select" value={sel} onChange={(e) => setSel(Number(e.target.value))} aria-label={tl("Konfigurasi debug")}>
+                  <select className="input select" value={safeSel} onChange={(e) => setSel(Number(e.target.value))} aria-label={tl("Konfigurasi debug")}>
                     {choices.map((c, i) => (
                       <option key={i} value={i}>
                         {c.name}

@@ -2,16 +2,18 @@
 // Memuat ekstensi VS Code yang dipercaya pemakai, menyediakan modul `vscode` (subset), dan
 // menjembatani fitur bahasa/UI ke editor lewat RPC. Lihat SECURITY.md soal model kepercayaan.
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import Module from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import * as nodeUtil from "node:util";
 import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, runCommand } from "./api";
-import { wrapNodeModuleForExtension } from "./sandbox";
+import { isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
-import { newEvents, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt } from "./context";
+import { newEvents, requireCapability, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt } from "./context";
 import * as C from "./convert";
 import { HostDocument } from "./document";
 import { globMatch } from "./glob";
@@ -33,9 +35,12 @@ const parentPort = (process as NodeJS.Process & {
   };
 }).parentPort;
 
+const origParentPost = parentPort ? parentPort.postMessage.bind(parentPort) : null;
+const origProcessSend = typeof process.send === "function" ? process.send.bind(process) : null;
+
 const send = (m: Msg) => {
-  if (parentPort) parentPort.postMessage(m);
-  else if (process.send) process.send(m);
+  if (origParentPost) origParentPost(m);
+  else if (origProcessSend) origProcessSend(m);
 };
 const rpc = new Rpc(send);
 
@@ -65,45 +70,466 @@ const hc: HostCtx = {
   positionOf: (p) => new T.Position(p.l, p.c),
 };
 
-// ---- modul `vscode` ----------------------------------------------------------------------
+// ---- modul `vscode` & sandbox Node --------------------------------------------------------
 
-const M = Module as unknown as { _load: (request: string, parent: { filename?: string } | null, isMain: boolean) => unknown };
+const IS_WIN = process.platform === "win32";
+const normCase = (p: string) => (IS_WIN ? p.toLowerCase() : p);
+
+const UNATTRIBUTED_EXT: LoadedExt = {
+  id: "<unattributed>",
+  dir: "",
+  manifest: { name: "<unattributed>", version: "0.0.0" },
+  active: false,
+  activating: null,
+  exports: undefined,
+  context: undefined,
+  subscriptions: [],
+};
+
+const selfFilePath = __filename;
+const selfFileUrl = pathToFileURL(selfFilePath).href;
+
+const M = Module as unknown as {
+  _load: (request: string, parent: { filename?: string } | null, isMain: boolean) => unknown;
+  createRequire: (filename: string | URL) => NodeRequire;
+  register?: (...args: unknown[]) => unknown;
+  registerHooks?: (h: unknown) => unknown;
+  isBuiltin?: (id: string) => boolean;
+  builtinModules?: string[];
+};
 const origLoad = M._load;
+const origCreateRequire = M.createRequire;
+const origRegister = typeof M.register === "function" ? M.register.bind(M) : null;
+const origRegisterHooks = typeof M.registerHooks === "function" ? M.registerHooks.bind(M) : null;
+
+const toFsPath = (raw: string): string => {
+  const clean = raw.split(/[?#]/)[0];
+  if (clean.startsWith("file://")) {
+    try {
+      return fileURLToPath(clean);
+    } catch {
+      return clean;
+    }
+  }
+  return clean;
+};
+
 const extByFile = (file: string | undefined): LoadedExt | null => {
-  if (!file) return null;
+  if (!file || !hc.extensions.size) return null;
+  const fsPath = toFsPath(file);
+  const candidates = [normCase(fsPath)];
+  try {
+    const real = fs.realpathSync(fsPath);
+    const normReal = normCase(real);
+    if (normReal !== candidates[0]) candidates.push(normReal);
+  } catch {
+    /* file may not exist on disk (e.g. virtual/eval) */
+  }
   let best: LoadedExt | null = null;
-  for (const e of hc.extensions.values()) if (file.startsWith(e.dir + path.sep) && (!best || e.dir.length > best.dir.length)) best = e;
+  for (const e of hc.extensions.values()) {
+    if (!e.dir) continue;
+    const normDir = normCase(e.dir);
+    const prefix = normDir.endsWith(path.sep) ? normDir : normDir + path.sep;
+    if (candidates.some((c) => c === normDir || c.startsWith(prefix))) {
+      if (!best || e.dir.length > best.dir.length) best = e;
+    }
+  }
   return best;
 };
-M._load = function (request, parent, isMain) {
-  const callerExt = extByFile(parent?.filename);
-  if (request === "vscode") return buildApi(hc, callerExt);
-  const loaded = origLoad.call(this, request, parent, isMain);
-  return wrapNodeModuleForExtension(hc, callerExt, request, loaded);
+
+const SANDBOX_WRAPPER_FNS = new Set<string>();
+const registerWrapperName = (name: string) => {
+  if (name) SANDBOX_WRAPPER_FNS.add(name);
 };
 
-// Ekstensi berformat ESM (`import ... from "vscode"`): hook resolusi/pemuatan sinkron di thread yang sama.
-const registerHooks = (Module as unknown as { registerHooks?: (h: unknown) => void }).registerHooks;
-(globalThis as Record<string, unknown>).__alexelVscode = (id: string) => buildApi(hc, hc.extensions.get(id) ?? null);
-if (typeof registerHooks === "function") {
-  registerHooks({
-    resolve(spec: string, ctx: { parentURL?: string }, next: (s: string, c: unknown) => unknown) {
-      if (spec !== "vscode") return next(spec, ctx);
-      let parent: string | undefined;
-      try {
-        parent = ctx.parentURL ? fileURLToPath(ctx.parentURL) : undefined;
-      } catch {
-        parent = undefined;
+function getStackScripts(): { fn: string; script: string }[] {
+  const getCallSites = (nodeUtil as { getCallSites?: (frameCount?: number) => { functionName?: string; scriptName?: string }[] }).getCallSites;
+  if (typeof getCallSites === "function") {
+    try {
+      return getCallSites(32).map((c) => ({ fn: c.functionName || "", script: c.scriptName || "" }));
+    } catch {
+      /* fallback below */
+    }
+  }
+  const origPrep = Error.prepareStackTrace;
+  try {
+    Error.prepareStackTrace = (_err, sites) => sites;
+    const err = new Error();
+    const sites = err.stack as unknown as { getFunctionName?: () => string | null; getFileName?: () => string | null }[];
+    if (Array.isArray(sites)) {
+      return sites.map((s) => ({ fn: s.getFunctionName?.() || "", script: s.getFileName?.() || "" }));
+    }
+  } catch {
+    /* ignore */
+  } finally {
+    Error.prepareStackTrace = origPrep;
+  }
+  return [];
+}
+
+function resolveCallerExt(
+  parentFile?: string,
+  trustParentWithoutStack = false
+): { ext: LoadedExt | null; hasHostFrame: boolean; stackExt: LoadedExt | null } {
+  const frames = getStackScripts();
+  const normSelf = normCase(selfFilePath);
+  // Skip frames 0..2: getStackScripts -> resolveCallerExt -> immediate sandbox wrapper hook (immune to bundler renaming).
+  for (let i = 3; i < frames.length; i++) {
+    const frame = frames[i];
+    if (SANDBOX_WRAPPER_FNS.has(frame.fn)) continue;
+    const raw = frame.script;
+    if (!raw || raw.startsWith("node:")) continue;
+    const clean = raw.split(/[?#]/)[0];
+    if (clean.startsWith("data:") || clean.startsWith("blob:")) continue;
+    const fsPath = toFsPath(raw);
+    const matched = extByFile(fsPath);
+    if (matched) return { ext: matched, hasHostFrame: false, stackExt: matched };
+    if (normCase(fsPath) === normSelf) return { ext: null, hasHostFrame: true, stackExt: null };
+  }
+
+  if (trustParentWithoutStack) {
+    const direct = extByFile(parentFile);
+    if (direct) return { ext: direct, hasHostFrame: false, stackExt: null };
+  }
+  return { ext: null, hasHostFrame: false, stackExt: null };
+}
+
+function lockProp(obj: object, prop: string, value: unknown): void {
+  try {
+    Object.defineProperty(obj, prop, { value, writable: false, configurable: false, enumerable: true });
+  } catch {
+    (obj as Record<string, unknown>)[prop] = value;
+  }
+}
+
+interface EsmBridgeEntry {
+  kind: "vscode" | "builtin";
+  ext: LoadedExt | null;
+  mod?: string;
+}
+const esmBridges = new Map<string, EsmBridgeEntry>();
+
+function hardenedLoad(this: unknown, request: string, parent: { filename?: string } | null, isMain: boolean): unknown {
+  if (typeof request === "string" && request.startsWith("alexel-internal-bridge:")) {
+    const nonce = request.slice("alexel-internal-bridge:".length);
+    const entry = esmBridges.get(nonce);
+    const parentExt = extByFile(parent?.filename);
+    if (!entry || parentExt) {
+      throw new Error("Permission denied: invalid internal bridge request.");
+    }
+    esmBridges.delete(nonce);
+    if (entry.kind === "vscode") return buildApi(hc, entry.ext);
+    const rawMod = origLoad.call(M, entry.mod!, null, false);
+    return wrapNodeModuleForExtension(hc, entry.ext, entry.mod!, rawMod);
+  }
+
+  const { ext: directOrStackExt, hasHostFrame, stackExt } = resolveCallerExt(parent?.filename, false);
+  const parentExt = extByFile(parent?.filename);
+  if (stackExt && parentExt && stackExt !== parentExt) {
+    throw new Error(`Permission denied: extension '${stackExt.id}' cannot invoke require on behalf of '${parentExt.id}'.`);
+  }
+  const callerExt = directOrStackExt ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+
+  if (request === "vscode") {
+    if ((!callerExt || callerExt === UNATTRIBUTED_EXT) && hc.extensions.size > 0 && !hasHostFrame) {
+      throw new Error("Permission denied: unattributed 'vscode' module access.");
+    }
+    return buildApi(hc, callerExt);
+  }
+  if (callerExt && isBlockedBuiltin(request)) {
+    throw new Error(`Permission denied: extension '${callerExt.id}' cannot load restricted module '${request}'.`);
+  }
+  const loaded = origLoad.call(this, request, parent, isMain);
+  return wrapNodeModuleForExtension(hc, callerExt, request, loaded);
+}
+registerWrapperName(hardenedLoad.name);
+lockProp(M, "_load", hardenedLoad);
+
+function hardenedCreateRequire(filename: string | URL): NodeRequire {
+  const { ext: callerExt, hasHostFrame } = resolveCallerExt();
+  const effExt = callerExt ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+  if (effExt) {
+    if (!effExt.dir || !isWithinOwnExtensionDirs(hc, effExt, filename)) {
+      throw new Error(`Permission denied: extension '${effExt.id}' cannot call 'Module.createRequire' outside its extension directory.`);
+    }
+    const rawReq = origCreateRequire.call(M, filename);
+    const wrappedReq = ((id: string) => {
+      if (id === "vscode") return buildApi(hc, effExt);
+      if (isBlockedBuiltin(id)) {
+        throw new Error(`Permission denied: extension '${effExt.id}' cannot load restricted module '${id}'.`);
       }
-      return { url: `alexel-vscode:${encodeURIComponent(extByFile(parent)?.id ?? "")}`, format: "module", shortCircuit: true };
+      return wrapNodeModuleForExtension(hc, effExt, id, rawReq(id));
+    }) as NodeRequire;
+    Object.assign(wrappedReq, rawReq);
+    wrappedReq.resolve = rawReq.resolve;
+    return wrappedReq;
+  }
+  return origCreateRequire.call(M, filename);
+}
+registerWrapperName(hardenedCreateRequire.name);
+lockProp(M, "createRequire", hardenedCreateRequire);
+
+if (origRegister) {
+  const hardenedRegister = (...args: unknown[]) => {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'Module.register'.`);
+    }
+    return origRegister(...args);
+  };
+  lockProp(M, "register", hardenedRegister);
+}
+
+if (origRegisterHooks) {
+  const hardenedRegisterHooks = (h: unknown) => {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'Module.registerHooks'.`);
+    }
+    return origRegisterHooks(h);
+  };
+  origRegisterHooks({
+    resolve: function esmResolveHook(spec: string, ctx: { parentURL?: string; conditions?: string[] }, next: (s: string, c: unknown) => unknown) {
+      if (spec.startsWith("alexel-bridge-mod:")) {
+        const nonce = spec.slice("alexel-bridge-mod:".length);
+        const entry = esmBridges.get(nonce);
+        const expectedPrefix = entry?.kind === "vscode" ? `${selfFileUrl}?alexel_bridge=${nonce}` : `${selfFileUrl}?alexel_builtin=${nonce}`;
+        if (!entry || ctx.parentURL !== expectedPrefix) {
+          throw new Error("Permission denied: internal ESM bridge specifier.");
+        }
+        return { url: "node:module", format: "builtin", shortCircuit: true };
+      }
+      if (
+        spec.startsWith("alexel-vscode:") ||
+        spec.startsWith("alexel-internal-bridge:") ||
+        spec.includes("?alexel_bridge=") ||
+        spec.includes("?alexel_builtin=")
+      ) {
+        throw new Error("Permission denied: internal specifier.");
+      }
+
+      if (ctx.parentURL && (ctx.parentURL.startsWith("data:") || ctx.parentURL.startsWith("blob:")) && hc.extensions.size > 0) {
+        throw new Error("Permission denied: module imports from data:/blob: URLs are blocked.");
+      }
+
+      // CJS `require()` is handled by `hardenedLoad` (`Module._load`); only rewrite ESM `import` / `import()` here.
+      if (ctx.conditions?.includes("require")) {
+        return next(spec, ctx);
+      }
+
+      let parentPath: string | undefined;
+      if (ctx.parentURL?.startsWith("file://")) {
+        try {
+          parentPath = fileURLToPath(ctx.parentURL.split(/[?#]/)[0]);
+        } catch {
+          parentPath = undefined;
+        }
+      }
+      const { ext: callerExt, hasHostFrame } = resolveCallerExt(parentPath, true);
+      const effExt = callerExt ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+
+      if ((spec.startsWith("data:") || spec.startsWith("blob:")) && effExt) {
+        throw new Error(`Permission denied: extension '${effExt.id}' cannot import data:/blob: URLs.`);
+      }
+
+      if (spec === "vscode") {
+        if ((!effExt || effExt === UNATTRIBUTED_EXT) && hc.extensions.size > 0 && !hasHostFrame) {
+          throw new Error("Permission denied: unattributed import of 'vscode'.");
+        }
+        const nonce = randomBytes(16).toString("hex");
+        esmBridges.set(nonce, { kind: "vscode", ext: effExt });
+        return { url: `${selfFileUrl}?alexel_bridge=${nonce}`, format: "module", shortCircuit: true };
+      }
+
+      if (effExt) {
+        const isNodeBuiltin =
+          spec.startsWith("node:") ||
+          (typeof M.isBuiltin === "function" ? M.isBuiltin(spec) : (M.builtinModules ?? []).includes(normalizeBuiltin(spec)));
+        if (isNodeBuiltin) {
+          const norm = normalizeBuiltin(spec);
+          if (isBlockedBuiltin(norm)) {
+            throw new Error(`Permission denied: extension '${effExt.id}' cannot import restricted module '${spec}'.`);
+          }
+          if (isGatedBuiltin(norm)) {
+            const nonce = randomBytes(16).toString("hex");
+            esmBridges.set(nonce, { kind: "builtin", mod: norm, ext: effExt });
+            return { url: `${selfFileUrl}?alexel_builtin=${nonce}`, format: "module", shortCircuit: true };
+          }
+        }
+      }
+
+      return next(spec, ctx);
     },
-    load(url: string, ctx: unknown, next: (u: string, c: unknown) => unknown) {
-      if (!url.startsWith("alexel-vscode:")) return next(url, ctx);
-      const id = decodeURIComponent(url.slice("alexel-vscode:".length));
-      const names = Object.keys(buildApi(hc, hc.extensions.get(id) ?? null)).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default");
-      return { format: "module", shortCircuit: true, source: `const api = globalThis.__alexelVscode(${JSON.stringify(id)});\nexport default api;\nexport const { ${names.join(", ")} } = api;\n` };
+    load: function esmLoadHook(url: string, ctx: unknown, next: (u: string, c: unknown) => unknown) {
+      const bridgePrefix = `${selfFileUrl}?alexel_bridge=`;
+      if (url.startsWith(bridgePrefix)) {
+        const nonce = url.slice(bridgePrefix.length);
+        const entry = esmBridges.get(nonce);
+        if (!entry || entry.kind !== "vscode") throw new Error("Permission denied: invalid vscode bridge.");
+        const names = Object.keys(buildApi(hc, entry.ext)).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default");
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `import { createRequire } from "alexel-bridge-mod:${nonce}";\nconst req = createRequire(import.meta.url);\nconst api = req("alexel-internal-bridge:${nonce}");\nexport default api;\nexport const { ${names.join(", ")} } = api;\n`,
+        };
+      }
+
+      const builtinPrefix = `${selfFileUrl}?alexel_builtin=`;
+      if (url.startsWith(builtinPrefix)) {
+        const nonce = url.slice(builtinPrefix.length);
+        const entry = esmBridges.get(nonce);
+        if (!entry || entry.kind !== "builtin" || !entry.mod) throw new Error("Permission denied: invalid builtin bridge.");
+        const rawMod = origLoad.call(M, entry.mod, null, false) as object;
+        const names = Object.keys(rawMod).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== "default" && k !== "__esModule");
+        const namedExportLine = names.length ? `export const { ${names.join(", ")} } = mod;\n` : "";
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `import { createRequire } from "alexel-bridge-mod:${nonce}";\nconst req = createRequire(import.meta.url);\nconst mod = req("alexel-internal-bridge:${nonce}");\nexport default mod;\n${namedExportLine}`,
+        };
+      }
+
+      return next(url, ctx);
     },
   });
+  lockProp(M, "registerHooks", hardenedRegisterHooks);
+}
+
+const proc = process as NodeJS.Process & {
+  getBuiltinModule?: (id: string) => unknown;
+  binding?: (name: string) => unknown;
+  dlopen?: (mod: unknown, filename: string, flags?: number) => unknown;
+  _linkedBinding?: (name: string) => unknown;
+};
+
+if (typeof proc.getBuiltinModule === "function") {
+  const origGetBuiltinModule = proc.getBuiltinModule.bind(proc);
+  function hardenedGetBuiltinModule(id: string): unknown {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+    if (effExt) {
+      if (isBlockedBuiltin(id)) {
+        throw new Error(`Permission denied: extension '${effExt.id}' cannot load restricted module '${id}'.`);
+      }
+      const mod = origGetBuiltinModule(id);
+      return wrapNodeModuleForExtension(hc, effExt, id, mod);
+    }
+    return origGetBuiltinModule(id);
+  }
+  registerWrapperName(hardenedGetBuiltinModule.name);
+  lockProp(proc, "getBuiltinModule", hardenedGetBuiltinModule);
+}
+
+if (typeof proc.binding === "function") {
+  const origBinding = proc.binding.bind(proc);
+  function hardenedBinding(name: string): unknown {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.binding'.`);
+    }
+    return origBinding(name);
+  }
+  registerWrapperName(hardenedBinding.name);
+  lockProp(proc, "binding", hardenedBinding);
+}
+
+if (typeof proc._linkedBinding === "function") {
+  const origLinkedBinding = proc._linkedBinding.bind(proc);
+  function hardenedLinkedBinding(name: string): unknown {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process._linkedBinding'.`);
+    }
+    return origLinkedBinding(name);
+  }
+  registerWrapperName(hardenedLinkedBinding.name);
+  lockProp(proc, "_linkedBinding", hardenedLinkedBinding);
+}
+
+if (typeof proc.dlopen === "function") {
+  const origDlopen = proc.dlopen.bind(proc);
+  function hardenedDlopen(mod: unknown, filename: string, flags?: number): unknown {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+    if (effExt) {
+      const ptyDir = process.env.NOZEL_NODE_PTY;
+      const allowedPty =
+        !!ptyDir &&
+        isPathInsideDir(ptyDir, filename) &&
+        (!hc.capabilities || !!hc.capabilities.get(effExt.id.toLowerCase())?.has("terminal"));
+      if (!allowedPty) {
+        throw new Error(`Permission denied: extension '${effExt.id}' cannot call 'process.dlopen'.`);
+      }
+    }
+    return origDlopen(mod, filename, flags);
+  }
+  registerWrapperName(hardenedDlopen.name);
+  lockProp(proc, "dlopen", hardenedDlopen);
+}
+
+if (origProcessSend) {
+  function hardenedProcessSend(this: unknown, message: unknown, ...rest: unknown[]): boolean {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot access host IPC.`);
+    }
+    return (origProcessSend as (...a: unknown[]) => boolean)(message, ...rest);
+  }
+  registerWrapperName(hardenedProcessSend.name);
+  lockProp(proc, "send", hardenedProcessSend);
+}
+
+if (parentPort && origParentPost) {
+  function hardenedParentPost(message: unknown): void {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot access host IPC.`);
+    }
+    origParentPost!(message);
+  }
+  registerWrapperName(hardenedParentPost.name);
+  lockProp(parentPort, "postMessage", hardenedParentPost);
+}
+
+const origFetch = typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null;
+if (origFetch) {
+  function hardenedFetch(...args: Parameters<typeof fetch>): ReturnType<typeof fetch> {
+    const { ext, hasHostFrame } = resolveCallerExt();
+    const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+    if (effExt) {
+      try {
+        requireCapability(hc, effExt, "network");
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }
+    return origFetch!(...args);
+  }
+  registerWrapperName(hardenedFetch.name);
+  lockProp(globalThis, "fetch", hardenedFetch);
+}
+
+const OrigWebSocket = (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
+if (typeof OrigWebSocket === "function") {
+  const HardenedWebSocket = new Proxy(OrigWebSocket, {
+    construct(target, argArray, newTarget) {
+      const { ext, hasHostFrame } = resolveCallerExt();
+      const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+      if (effExt) {
+        requireCapability(hc, effExt, "network");
+      }
+      return Reflect.construct(target, argArray, newTarget);
+    },
+    apply(target, thisArg, argArray) {
+      const { ext, hasHostFrame } = resolveCallerExt();
+      const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
+      if (effExt) {
+        requireCapability(hc, effExt, "network");
+      }
+      return Reflect.apply(target as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
+    },
+  });
+  lockProp(globalThis, "WebSocket", HardenedWebSocket);
 }
 
 // Galat tak tertangkap dari kode ekstensi tidak boleh menjatuhkan host.
@@ -140,6 +566,15 @@ const hasEvent = (e: LoadedExt, event: string): boolean => {
   return false;
 };
 
+function resolveExtMainFile(ext: LoadedExt): string {
+  if (!ext.manifest.main) throw new Error(`Extension '${ext.id}' has no main entry`);
+  const mainFile = path.resolve(ext.dir, ext.manifest.main);
+  if (!isPathInsideDir(ext.dir, mainFile)) {
+    throw new Error(`Permission denied: extension '${ext.id}' main entry '${ext.manifest.main}' escapes extension directory.`);
+  }
+  return mainFile;
+}
+
 async function activate(id: string, reason = "manual", chain: string[] = []): Promise<void> {
   const ext = [...hc.extensions.values()].find((e) => e.id.toLowerCase() === id.toLowerCase());
   if (!ext || ext.active || ext.failed) return;
@@ -154,8 +589,8 @@ async function activate(id: string, reason = "manual", chain: string[] = []): Pr
         ext.active = true;
         return;
       }
-      const mainFile = path.resolve(ext.dir, ext.manifest.main);
-      const req = Module.createRequire(path.join(ext.dir, "package.json"));
+      const mainFile = resolveExtMainFile(ext);
+      const req = origCreateRequire.call(M, path.join(ext.dir, "package.json"));
       const mod = req(mainFile) as { activate?: (ctx: unknown) => unknown } | undefined;
       ext.context = buildContext(hc, ext);
       ext.exports = typeof mod?.activate === "function" ? await mod.activate(ext.context) : mod;
@@ -239,6 +674,30 @@ interface WireChange {
 }
 
 rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]> }) => {
+  // Bersihkan registrasi lama bila host di-init ulang.
+  for (const prev of hc.extensions.values()) {
+    for (const s of prev.subscriptions.splice(0).reverse()) {
+      try {
+        s?.dispose?.();
+      } catch {
+        /* abaikan */
+      }
+    }
+    prev.mementos?.forEach((m) => m.flush());
+  }
+  hc.extensions.clear();
+  hc.commands.clear();
+  hc.providers.clear();
+  hc.diagnostics.clear();
+  hc.decorationTypes.clear();
+  hc.treeProviders.clear();
+  hc.webviews.clear();
+  hc.webviewViews.clear();
+  hc.customEditors.clear();
+  hc.fileDecorationProviders?.clear();
+  resolvedViews.clear();
+  elementsByKey.clear();
+
   hc.root = p.root;
   hc.extraFolders = (p.folders ?? []).filter((f) => f && f !== p.root);
   hc.userData = p.userData;
@@ -247,7 +706,6 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   if (p.capabilities) {
     hc.capabilities = new Map(Object.entries(p.capabilities).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
   }
-  hc.extensions.clear();
   hc.defaults = new Map(Object.entries(BUILTIN_DEFAULTS));
   for (const e of p.extensions) {
     let real = e.dir;
@@ -497,17 +955,20 @@ rpc.requests.set("provide", async (p: { kind: string; uri: string; pos?: C.JPos;
       return { files: [] };
     }
     case "prepareRename": {
+      let hasPlainProvider = false;
       for (const pr of providersFor("rename", doc)) {
-        if (!pr.provider.prepareRename) return { range: null };
+        if (!pr.provider.prepareRename) {
+          hasPlainProvider = true;
+          continue;
+        }
         try {
           const r = (await withTimeout(pr.provider.prepareRename(doc, pos, token))) as T.Range | { range: T.Range; placeholder: string } | undefined;
-          if (!r) return null;
-          return r instanceof T.Range ? { range: C.range(r) } : { range: C.range(r.range), placeholder: r.placeholder };
+          if (r) return r instanceof T.Range ? { range: C.range(r) } : { range: C.range(r.range), placeholder: r.placeholder };
         } catch (e) {
           return { error: e instanceof Error ? e.message : String(e) };
         }
       }
-      return null;
+      return hasPlainProvider ? { range: null } : null;
     }
     case "signatureHelp": {
       const r = await collect<{ signatures: { label: string; documentation?: unknown; parameters?: { label: string | [number, number]; documentation?: unknown }[] }[]; activeSignature?: number; activeParameter?: number }>("signatureHelp", doc, (pr) => pr.provideSignatureHelp?.(doc, pos, token, { triggerKind: 1, isRetrigger: false, triggerCharacter: o.character }));
@@ -606,7 +1067,9 @@ rpc.requests.set("shutdown", async () => {
     try {
       const mod = (() => {
         try {
-          return e.manifest.main ? (Module.createRequire(path.join(e.dir, "package.json"))(path.resolve(e.dir, e.manifest.main)) as { deactivate?: () => unknown }) : undefined;
+          if (!e.manifest.main) return undefined;
+          const mainFile = resolveExtMainFile(e);
+          return origCreateRequire.call(M, path.join(e.dir, "package.json"))(mainFile) as { deactivate?: () => unknown };
         } catch {
           return undefined;
         }

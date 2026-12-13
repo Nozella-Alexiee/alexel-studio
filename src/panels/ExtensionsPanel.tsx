@@ -41,6 +41,7 @@ function ResultItem({ r, installed, onInstall, busy }: { r: Result; installed: b
   const isAgent = false;
   const compat = useCompat(isAgent ? { namespace: r.namespace, name: r.name, manifestUrl: null } : r);
   const unsupported = !isAgent && compat?.level === "none";
+  const compatPending = !isAgent && isNative && compat === undefined;
   return (
     <div className="ext-item">
       {r.icon ? <img className="ext-icon" src={r.icon} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <div className="ext-icon ph"><Puzzle size={16} /></div>}
@@ -67,7 +68,7 @@ function ResultItem({ r, installed, onInstall, busy }: { r: Result; installed: b
           {installed ? (
             <span className="hint">{tl("Terpasang")}</span>
           ) : (
-            <button className="btn btn-sm btn-primary" onClick={() => onInstall(r)} disabled={!!busy || unsupported} aria-label={tl("Pasang {name}", { name: r.displayName })}>
+            <button className="btn btn-sm btn-primary" onClick={() => onInstall(r)} disabled={!!busy || unsupported || compatPending} aria-label={tl("Pasang {name}", { name: r.displayName })}>
               {busy === r.id ? <Spinner size={11} /> : tl("Pasang")}
             </button>
           )}
@@ -232,7 +233,7 @@ function Home({ install, busy, installedIds, go }: { install: (r: Result) => voi
           <div className="git-section-head">
             <span>{tl("Direkomendasikan untuk project ini")}</span>
           </div>
-          {rec.filter((x) => !installedIds.has(x.r.id)).map(({ r, why }) => (
+          {rec.filter((x) => !installedIds.has(x.r.id.toLowerCase())).map(({ r, why }) => (
             <div key={r.id}>
               {why && <div className="hint pad-x ext-why">{tl("Karena project memakai {x}", { x: why })}</div>}
               <ResultItem r={r} installed={false} onInstall={install} busy={busy} />
@@ -253,7 +254,7 @@ function Home({ install, busy, installedIds, go }: { install: (r: Result) => voi
               <Spinner />
             </div>
           ) : (
-            data[h.chip].map((r) => <ResultItem key={r.id} r={r} installed={installedIds.has(r.id)} onInstall={install} busy={busy} />)
+            data[h.chip].map((r) => <ResultItem key={r.id} r={r} installed={installedIds.has(r.id.toLowerCase())} onInstall={install} busy={busy} />)
           )}
         </section>
       ))}
@@ -276,8 +277,10 @@ export default function ExtensionsPanel() {
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
+  const [updatingAll, setUpdatingAll] = useState(false);
   const [updates, setUpdates] = useState<Update[]>(lastUpdates);
   const seq = useRef(0);
+  const rawOffset = useRef(0);
 
   const chip: Chip = CHIPS.find((c) => c.id === chipId) ?? CHIPS[0];
   const home = view === "browse" && chipId === "all" && !q.trim();
@@ -285,13 +288,16 @@ export default function ExtensionsPanel() {
   const query = [chip.query, q.trim()].filter(Boolean).join(" ");
 
   useEffect(() => {
-    if (!isNative || home || view !== "browse") return;
+    if (home || view !== "browse") return;
     const id = ++seq.current;
+    setMore(false);
+    rawOffset.current = 0;
     const t = setTimeout(async () => {
       setBusy(true);
       try {
         const p = await searchExtensions({ query, category: chip.category, sortBy });
         if (id !== seq.current) return;
+        rawOffset.current = p.items.length;
         setRes(p.items);
         setTotal(p.total);
       } catch (e) {
@@ -324,41 +330,68 @@ export default function ExtensionsPanel() {
     }, 2000);
   }, [view]);
 
-  if (!isNative) return <Empty icon={<Puzzle size={24} />} title={tl("Ekstensi")}>{tl("Pasang tema & snippet dari Open VSX di aplikasi desktop Alexel Studio.")}</Empty>;
-
   const loadMore = async () => {
-    if (!res) return;
+    if (!res || more) return;
+    const id = seq.current;
     setMore(true);
     try {
-      const p = await searchExtensions({ query, category: chip.category, sortBy, offset: res.length });
-      setRes((cur) => [...(cur ?? []), ...p.items.filter((i) => !(cur ?? []).some((c) => c.id === i.id))]);
+      const p = await searchExtensions({ query, category: chip.category, sortBy, offset: rawOffset.current });
+      if (id !== seq.current) return;
+      rawOffset.current += p.items.length;
+      setRes((cur) => {
+        const seen = new Set((cur ?? []).map((c) => c.id.toLowerCase()));
+        return [...(cur ?? []), ...p.items.filter((i) => !seen.has(i.id.toLowerCase()))];
+      });
       setTotal(p.total);
     } catch (e) {
-      toast(tl("Gagal menghubungi Open VSX: {error}", { error: errMsg(e) }), "error");
+      if (id === seq.current) {
+        toast(tl("Gagal menghubungi Open VSX: {error}", { error: errMsg(e) }), "error");
+      }
     } finally {
-      setMore(false);
+      if (id === seq.current) setMore(false);
     }
   };
 
   const install = async (r: Result) => {
+    if (!isNative) {
+      toast(tl("Pasang tema & snippet dari Open VSX di aplikasi desktop Alexel Studio."), "info");
+      return;
+    }
     setInstalling(r.id);
     const m = await installExtension(r.namespace, r.name);
     setInstalling(null);
     if (m) {
-      lastUpdates = lastUpdates.filter((u) => u.id !== m.id);
+      const mLower = m.id.toLowerCase();
+      lastUpdates = lastUpdates.filter((u) => u.id.toLowerCase() !== mLower);
       setUpdates(lastUpdates);
     }
   };
 
-  const installedIds = new Set(installed.map((i) => i.id));
-  const byUpdate = new Map(updates.map((u) => [u.id, u]));
+  const installedIds = new Set(installed.map((i) => i.id.toLowerCase()));
+  const byUpdate = new Map(updates.map((u) => [u.id.toLowerCase(), u]));
   const sorted = [...installed].sort((a, b) => Number(a.id.startsWith("vscode.")) - Number(b.id.startsWith("vscode.")));
-  const pending = installed.filter((e) => byUpdate.has(e.id) && cmpVersion(byUpdate.get(e.id)!.latest, e.version) > 0);
+  const pending = installed.filter((e) => {
+    const upd = byUpdate.get(e.id.toLowerCase());
+    return !!upd && cmpVersion(upd.latest, e.version) > 0;
+  });
 
   const updateAll = async () => {
-    for (const e of pending) if (e.namespace && e.name) await installExtension(e.namespace, e.name, { quiet: true });
-    lastUpdates = [];
-    setUpdates([]);
+    if (updatingAll || installing || !pending.length) return;
+    setUpdatingAll(true);
+    const succeeded = new Set<string>();
+    try {
+      for (const e of pending) {
+        if (!e.namespace || !e.name) continue;
+        const m = await installExtension(e.namespace, e.name, { quiet: true });
+        if (m) succeeded.add(e.id.toLowerCase());
+      }
+      if (succeeded.size > 0) {
+        lastUpdates = lastUpdates.filter((u) => !succeeded.has(u.id.toLowerCase()));
+        setUpdates(lastUpdates);
+      }
+    } finally {
+      setUpdatingAll(false);
+    }
   };
 
   return (
@@ -398,7 +431,11 @@ export default function ExtensionsPanel() {
                 ))}
               </select>
             )}
-            <p className="hint ext-note">{tl("Tema, ikon, snippet, grammar, dan konfigurasi bahasa langsung dipakai. Ekstensi yang berisi kode baru dijalankan setelah kamu mempercayainya (eksperimental, API ekstensi terbatas).")}</p>
+            <p className="hint ext-note">
+              {isNative
+                ? tl("Tema, ikon, snippet, grammar, dan konfigurasi bahasa langsung dipakai. Ekstensi yang berisi kode baru dijalankan setelah kamu mempercayainya (eksperimental, API ekstensi terbatas).")
+                : tl("Pasang tema & snippet dari Open VSX di aplikasi desktop Alexel Studio.")}
+            </p>
           </>
         )}
       </div>
@@ -409,17 +446,21 @@ export default function ExtensionsPanel() {
             {pending.length > 0 && (
               <div className="ext-updates">
                 <span>{tl("{n} pembaruan tersedia", { n: pending.length })}</span>
-                <button className="btn btn-sm btn-primary" onClick={() => void updateAll()}>
-                  {tl("Perbarui semua")}
+                <button className="btn btn-sm btn-primary" disabled={updatingAll || !!installing} onClick={() => void updateAll()}>
+                  {updatingAll ? <Spinner size={11} /> : tl("Perbarui semua")}
                 </button>
               </div>
             )}
-            {!loaded ? (
+            {!isNative ? (
+              <Empty icon={<Puzzle size={24} />} title={tl("Ekstensi")}>
+                {tl("Pasang tema & snippet dari Open VSX di aplikasi desktop Alexel Studio.")}
+              </Empty>
+            ) : !loaded ? (
               <Spinner />
             ) : sorted.length === 0 ? (
               <div className="hint pad-x">{tl("Belum ada ekstensi terpasang.")}</div>
             ) : (
-              sorted.map((e) => <InstalledItem key={e.id} ext={e} update={byUpdate.get(e.id)} />)
+              sorted.map((e) => <InstalledItem key={e.id} ext={e} update={byUpdate.get(e.id.toLowerCase())} />)
             )}
           </section>
         )}
@@ -441,9 +482,9 @@ export default function ExtensionsPanel() {
               ) : (
                 <>
                   {res.map((r) => (
-                    <ResultItem key={r.id} r={r} installed={installedIds.has(r.id)} onInstall={(x) => void install(x)} busy={installing} />
+                    <ResultItem key={r.id} r={r} installed={installedIds.has(r.id.toLowerCase())} onInstall={(x) => void install(x)} busy={installing} />
                   ))}
-                  {res.length < total && (
+                  {rawOffset.current < total && (
                     <div className="pad">
                       <button className="btn btn-sm" disabled={more} onClick={() => void loadMore()}>
                         {more ? <Spinner size={11} /> : tl("Muat lebih banyak")}

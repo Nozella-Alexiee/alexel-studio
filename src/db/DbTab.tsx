@@ -8,7 +8,7 @@ import type { DbSchema, QueryResult } from "../../electron/db/types";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import { api, errMsg, pickSavePath } from "../lib/ipc";
 import { confirmDialog, toast, toastOnError } from "../state/store";
-import { tl } from "../i18n";
+import { lang as appLang, tl } from "../i18n";
 import { askData, cancelAi, explainQuery, extractCode, optimizeQuery } from "./ai";
 import { ER, erLayout } from "./er";
 import { MiniEditor, type MiniEditorApi } from "./MiniEditor";
@@ -38,6 +38,14 @@ function TableView({ r }: { r: DbTabRef }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<Record<string, string> | null>(null);
+  const loadSeq = useRef(0);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   const table = useMemo(() => schemas?.find((s) => r.schema === null || s.name === r.schema)?.tables.find((t) => t.name === r.table), [schemas, r]);
   const sql = conn ? isSql(conn.kind) : false;
   const pk = table?.columns.filter((c) => c.pk).map((c) => c.name) ?? [];
@@ -49,14 +57,18 @@ function TableView({ r }: { r: DbTabRef }) {
     void loadSchema(r.conn);
   }, [r.conn]);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setBusy(true);
     setError(null);
     try {
-      setData(await api.dbBrowse(r.conn, { schema: r.schema, table: r.table!, offset: page * PAGE, limit: PAGE, orderBy: sort?.col ?? pkFirst ?? null, desc: sort?.desc, filters }));
+      const next = await api.dbBrowse(r.conn, { schema: r.schema, table: r.table!, offset: page * PAGE, limit: PAGE, orderBy: sort?.col ?? pkFirst ?? null, desc: sort?.desc, filters });
+      if (!aliveRef.current || loadSeq.current !== seq) return;
+      setData(next);
     } catch (e) {
+      if (!aliveRef.current || loadSeq.current !== seq) return;
       setError(tl(errMsg(e)));
     } finally {
-      setBusy(false);
+      if (aliveRef.current && loadSeq.current === seq) setBusy(false);
     }
   }, [r, page, sort, filters, pkFirst]);
   useEffect(() => {
@@ -90,7 +102,13 @@ function TableView({ r }: { r: DbTabRef }) {
     }
   };
   const insert = async () => {
-    const values = Object.fromEntries(Object.entries(adding ?? {}).filter(([, v]) => v !== ""));
+    const colByName = new Map((table?.columns ?? []).map((c) => [c.name, c]));
+    const values: Record<string, string> = {};
+    for (const [k, v] of Object.entries(adding ?? {})) {
+      const col = colByName.get(k);
+      if (v !== "") values[k] = v;
+      else if (col && !col.nullable && !col.default) values[k] = "";
+    }
     try {
       await api.dbEdit(r.conn, { schema: r.schema, table: r.table!, key: {}, values, op: "insert" });
       setAdding(null);
@@ -177,18 +195,33 @@ function TableView({ r }: { r: DbTabRef }) {
       {error ? (
         <pre className="db-error-box">{error}</pre>
       ) : data ? (
-        <ResultGrid
-          columns={data.columns}
-          rows={data.rows}
-          pk={pk}
-          offset={from}
-          sort={sort}
-          onSort={sql ? (col) => setSort((s) => (s?.col === col ? (s.desc ? null : { col, desc: true }) : { col, desc: false })) : undefined}
-          filters={filters}
-          onFilter={sql ? (col, v) => (setPage(0), setFilters((f) => ({ ...f, [col]: v }))) : undefined}
-          onEdit={editable ? (ri, ci, v) => void edit(ri, ci, v) : undefined}
-          onDelete={editable ? (ri) => void del(ri) : undefined}
-        />
+        data.rows.length === 0 && !Object.values(filters).some((v) => v.trim()) ? (
+          <Empty
+            title={appLang === "en" ? "No rows yet" : "Belum ada baris"}
+            action={
+              editable ? (
+                <button className="btn btn-sm btn-primary" onClick={() => setAdding({})}>
+                  <Plus size={12} /> {tl("Tambah baris")}
+                </button>
+              ) : undefined
+            }
+          >
+            {appLang === "en" ? "This table is currently empty." : "Tabel ini masih kosong."}
+          </Empty>
+        ) : (
+          <ResultGrid
+            columns={data.columns}
+            rows={data.rows}
+            pk={pk}
+            offset={from}
+            sort={sort}
+            onSort={sql ? (col) => setSort((s) => (s?.col === col ? (s.desc ? null : { col, desc: true }) : { col, desc: false })) : undefined}
+            filters={filters}
+            onFilter={sql ? (col, v) => (setPage(0), setFilters((f) => ({ ...f, [col]: v }))) : undefined}
+            onEdit={editable ? (ri, ci, v) => void edit(ri, ci, v) : undefined}
+            onDelete={editable ? (ri) => void del(ri) : undefined}
+          />
+        )
       ) : (
         <div className="pad">
           <Spinner />
@@ -344,8 +377,8 @@ function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
       {hist && (
         <div className="db-history">
           {hist.length ? (
-            hist.slice(0, 50).map((h) => (
-              <button key={h.at} className={`db-history-item ${h.ok ? "" : "is-err"}`} onClick={() => (replace(h.text), setHist(null))} title={h.text}>
+            hist.slice(0, 50).map((h, idx) => (
+              <button key={`${h.at}-${idx}`} className={`db-history-item ${h.ok ? "" : "is-err"}`} onClick={() => (replace(h.text), setHist(null))} title={h.text}>
                 <span className="hint">{new Date(h.at).toLocaleString()}</span> {h.text.replace(/\s+/g, " ").slice(0, 120)}
               </button>
             ))

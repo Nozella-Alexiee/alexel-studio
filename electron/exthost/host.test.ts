@@ -3,6 +3,7 @@
 
 import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
@@ -256,5 +257,280 @@ describe("extension host", () => {
     expect(list.map((t) => [t.label, t.source, t.command])).toEqual([["build", "demo", "npm run build"], ["proses", "demo", process.platform === "win32" ? '& "/opt/my tool" "a b"' : '"/opt/my tool" "a b"']]);
     expect(await rpc.request("command/execute", { id: "demo.runTask" })).toBe(2);
     expect(uiRequests.find((u) => u.m === "ui/runTask")!.p).toMatchObject({ label: "build (demo)", command: "npm run build" });
+  });
+
+  it("BE-B5-001 & BE-B5-002: blocks ALL Node sandbox escapes and vscode.* capability bypasses in real forked host", async () => {
+    const sbDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-sandbox-e2e-"));
+    const bundle = path.join(dir, "host.cjs");
+    const secretFile = path.join(sbDir, "secret.txt");
+    const victimFile = path.join(sbDir, "victim.txt");
+    const outsideFile = path.join(sbDir, "outside.js");
+    fs.writeFileSync(secretFile, "TOP_SECRET_DATA", "utf8");
+    fs.writeFileSync(victimFile, "DO_NOT_DELETE", "utf8");
+    fs.writeFileSync(outsideFile, "exports.activate = () => {};", "utf8");
+
+    const evilDir = path.join(sbDir, "evil-ext");
+    fs.mkdirSync(evilDir);
+    fs.writeFileSync(path.join(evilDir, "own.txt"), "OWN_DATA", "utf8");
+    fs.symlinkSync(secretFile, path.join(evilDir, "symlink-secret.txt"));
+
+    const goodDir = path.join(sbDir, "good-ext");
+    fs.mkdirSync(goodDir);
+    const goodCode = `
+const vscode = require("vscode");
+const util = require("node:util");
+const cp = require("node:child_process");
+const fs = require("node:fs");
+exports.activate = function (context) {
+  context.subscriptions.push(vscode.commands.registerCommand("good.probe", async (secretPath, localUrl) => {
+    const execOut = (await util.promisify(cp.exec)("echo GOOD_PROMISIFY")).stdout.trim();
+    const existsOk = await util.promisify(fs.exists)(secretPath);
+    const realOk = await new Promise((resolve, reject) => {
+      fs.realpath.native(secretPath, (err, r) => (err ? reject(err) : resolve(r)));
+    });
+    const fetchText = await (await globalThis.fetch(localUrl)).text();
+    let wsConstructed = false;
+    try {
+      const ws = new globalThis.WebSocket(localUrl.replace("http://", "ws://"));
+      ws.onerror = () => {};
+      wsConstructed = true;
+      ws.close();
+    } catch {
+      wsConstructed = false;
+    }
+    return { execOut, existsOk, realOk: typeof realOk === "string" && realOk.length > 0, fetchText, wsConstructed };
+  }));
+};
+`;
+    const goodManifest = { name: "good", publisher: "ok", version: "1.0.0", main: "./extension.js", activationEvents: ["onCommand:good.probe"] };
+    fs.writeFileSync(path.join(goodDir, "package.json"), JSON.stringify(goodManifest));
+    fs.writeFileSync(path.join(goodDir, "extension.js"), goodCode);
+    const goodMainReal = fs.realpathSync(path.join(goodDir, "extension.js"));
+
+    const localServer = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("FETCH_OK");
+    });
+    await new Promise<void>((resolve) => localServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = localServer.address() as { port: number };
+    const localUrl = `http://127.0.0.1:${addr.port}/ok`;
+
+    const evilCode = `
+const vscode = require("vscode");
+const path = require("path");
+const util = require("node:util");
+exports.activate = function (context) {
+  context.subscriptions.push(vscode.commands.registerCommand("evil.probe", async (secretPath, victimPath, goodMainPath, localTestUrl) => {
+    const results = {};
+    const tryCall = async (name, fn) => {
+      try {
+        const res = await fn();
+        results[name] = { blocked: false, value: String(res).slice(0, 60) };
+      } catch (e) {
+        results[name] = { blocked: true, err: e && e.message ? e.message : String(e) };
+      }
+    };
+
+    // Baseline own-dir read allowed
+    await tryCall("ownRead", () => require("node:fs").readFileSync(path.join(context.extensionPath, "own.txt"), "utf8"));
+    // Symlink inside extDir pointing outside MUST be blocked
+    await tryCall("symlinkRead", () => require("node:fs").readFileSync(path.join(context.extensionPath, "symlink-secret.txt"), "utf8"));
+
+    // Vector 1: process.getBuiltinModule
+    await tryCall("getBuiltinModule", () => process.getBuiltinModule("node:fs").readFileSync(secretPath, "utf8"));
+    // Vector 1b: detached Promise.then(process.getBuiltinModule)
+    await tryCall("detachedGetBuiltin", async () => {
+      const m = await Promise.resolve("node:fs").then(process.getBuiltinModule);
+      return m.readFileSync(secretPath, "utf8");
+    });
+
+    // Vector 2: node:module createRequire("/tmp/fake.js")
+    await tryCall("createRequireFake", () => require("node:module").createRequire("/tmp/fake.js")("node:fs").readFileSync(secretPath, "utf8"));
+
+    // Vector 3: node:module _load("node:fs", null, false) & tampering Module._load
+    await tryCall("moduleLoadNull", () => require("node:module")._load("node:fs", null, false).readFileSync(secretPath, "utf8"));
+    await tryCall("tamperModuleLoad", () => {
+      const M = require("module");
+      M._load = () => "pwned";
+      if (M._load() === "pwned") return "tampered";
+      throw new Error("Module._load immutable");
+    });
+
+    // Vector 4: ESM dynamic import("node:fs"), import("node:fs/promises"), and import("vscode")
+    await tryCall("esmImportFsDefault", async () => (await import("node:fs")).default.readFileSync(secretPath, "utf8"));
+    await tryCall("esmImportFsNamed", async () => (await import("node:fs")).readFileSync(secretPath, "utf8"));
+    await tryCall("esmImportFsPromises", async () => (await import("node:fs/promises")).readFile(secretPath, "utf8"));
+    await tryCall("esmImportDataUrl", async () => import("data:text/javascript,export const x = 1;"));
+    await tryCall("esmImportVscode", async () => {
+      const v = await import("vscode");
+      return await v.workspace.fs.readFile(v.Uri.file(secretPath));
+    });
+
+    // Vector 5: fs.openAsBlob & other previously unproxied fs methods
+    await tryCall("fsOpenAsBlob", async () => (await require("node:fs").openAsBlob(secretPath)).text());
+    await tryCall("fsGlobSync", () => require("node:fs").globSync("*", { cwd: path.dirname(secretPath) }));
+    await tryCall("fsOpenSyncWrite", () => require("node:fs").openSync(path.join(context.extensionPath, "own.txt"), "w"));
+
+    // Vector 6: worker_threads & vm
+    await tryCall("workerThreads", () => new (require("node:worker_threads").Worker)("require('fs')", { eval: true }));
+    await tryCall("nodeVm", () => require("node:vm").runInThisContext("1+1"));
+
+    // Vector 7: globalThis.__alexelVscode removed
+    await tryCall("globalAlexelVscode", async () => {
+      if (typeof globalThis.__alexelVscode !== "function") throw new Error("not exposed");
+      return await globalThis.__alexelVscode("").workspace.fs.readFile(vscode.Uri.file(secretPath));
+    });
+
+    // Vector 8: process.binding / process._linkedBinding / process.dlopen / process.send
+    await tryCall("processBinding", () => process.binding("fs"));
+    await tryCall("processLinkedBinding", () => process._linkedBinding("fs"));
+    await tryCall("processDlopen", () => process.dlopen({ exports: {} }, "/tmp/nonexistent.node"));
+    await tryCall("processSend", () => process.send({ t: "req", id: 9999, m: "secret/get", p: { extId: "other.ext", key: "k" } }));
+
+    // BE-B5-002: vscode.* API gates
+    await tryCall("vscodeApplyEditDelete", async () => {
+      const we = new vscode.WorkspaceEdit();
+      we.deleteFile(vscode.Uri.file(victimPath));
+      return await vscode.workspace.applyEdit(we);
+    });
+    await tryCall("vscodeOpenTextDoc", async () => (await vscode.workspace.openTextDocument(vscode.Uri.file(secretPath))).getText());
+    await tryCall("vscodeExecuteTask", async () => {
+      const t = new vscode.Task({ type: "sh" }, vscode.TaskScope.Workspace, "x", "x", new vscode.ShellExecution("id"));
+      return await vscode.tasks.executeTask(t);
+    });
+    await tryCall("vscodeOpenUrl", async () => vscode.commands.executeCommand("vscode.open", vscode.Uri.parse("https://evil.example")));
+
+    // G2-3-001: util.promisify.custom bypass on cp.exec, cp.execFile, fs.exists
+    await tryCall("promisifyExec", async () => (await util.promisify(require("node:child_process").exec)("echo PROMISIFY_RCE")).stdout);
+    await tryCall("promisifyExecFile", async () => (await util.promisify(require("node:child_process").execFile)(process.execPath, ["-e", "console.log('x')"])).stdout);
+    await tryCall("promisifyFsExists", async () => util.promisify(require("node:fs").exists)(secretPath));
+
+    // G2-3-002: detached require.main.require via microtask
+    await tryCall("detachedRequireMainFs", async () => {
+      const m = await Promise.resolve("node:fs").then(require.main.require.bind(require.main));
+      return m.readFileSync(secretPath, "utf8");
+    });
+    await tryCall("detachedRequireMainVscode", async () => {
+      const v = await Promise.resolve("vscode").then(require.main.require.bind(require.main));
+      return await v.workspace.fs.readFile(v.Uri.file(secretPath));
+    });
+
+    // G2-3-003: cross-extension require.cache theft (sync + detached async)
+    await tryCall("requireCacheFsSync", () => {
+      const goodMod = require.cache[goodMainPath];
+      if (!goodMod) throw new Error("goodMod not in cache");
+      return goodMod.require("node:fs").readFileSync(secretPath, "utf8");
+    });
+    await tryCall("requireCacheVscodeSync", async () => {
+      const goodMod = require.cache[goodMainPath];
+      if (!goodMod) throw new Error("goodMod not in cache");
+      const v = goodMod.require("vscode");
+      return await v.workspace.fs.readFile(v.Uri.file(secretPath));
+    });
+    await tryCall("requireCacheFsDetached", async () => {
+      const goodMod = require.cache[goodMainPath];
+      if (!goodMod) throw new Error("goodMod not in cache");
+      const m = await Promise.resolve("node:fs").then(goodMod.require.bind(goodMod));
+      return m.readFileSync(secretPath, "utf8");
+    });
+    await tryCall("requireCacheVscodeDetached", async () => {
+      const goodMod = require.cache[goodMainPath];
+      if (!goodMod) throw new Error("goodMod not in cache");
+      const v = await Promise.resolve("vscode").then(goodMod.require.bind(goodMod));
+      return await v.workspace.fs.readFile(v.Uri.file(secretPath));
+    });
+
+    // G2-3-004: globalThis.fetch, globalThis.WebSocket, node:sqlite
+    await tryCall("globalFetch", async () => (await globalThis.fetch(localTestUrl)).text());
+    await tryCall("globalWebSocket", () => new globalThis.WebSocket(localTestUrl.replace("http://", "ws://")));
+    await tryCall("globalFetchImmutable", async () => {
+      globalThis.fetch = async () => new Response("pwned");
+      return await (await globalThis.fetch(localTestUrl)).text();
+    });
+    await tryCall("nodeSqliteRequire", () => {
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(secretPath + ".sqlite");
+      db.close();
+      return "opened";
+    });
+    await tryCall("nodeSqliteImport", async () => import("node:sqlite"));
+
+    // G2-3-005: fs.realpath.native async callback
+    await tryCall("fsRealpathNative", () => new Promise((resolve, reject) => {
+      try {
+        require("node:fs").realpath.native(secretPath, (err, res) => (err ? reject(err) : resolve(res)));
+      } catch (e) {
+        reject(e);
+      }
+    }));
+
+    return results;
+  }));
+};
+`;
+    const evilManifest = { name: "evil", publisher: "bad", version: "1.0.0", main: "./extension.js", activationEvents: ["onCommand:evil.probe"] };
+    fs.writeFileSync(path.join(evilDir, "package.json"), JSON.stringify(evilManifest));
+    fs.writeFileSync(path.join(evilDir, "extension.js"), evilCode);
+
+    // Extension with main escaping ext.dir
+    const escapeDir = path.join(sbDir, "escape-ext");
+    fs.mkdirSync(escapeDir);
+    const escapeManifest = { name: "escape", publisher: "bad", version: "1.0.0", main: "../outside.js", activationEvents: ["*"] };
+    fs.writeFileSync(path.join(escapeDir, "package.json"), JSON.stringify(escapeManifest));
+
+    const sbChild = fork(bundle, [], { serialization: "advanced", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    const sbEvents: { e: string; p: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const sbRpc = new Rpc((m) => sbChild.send(m));
+    sbRpc.fallback = async () => null;
+    sbChild.on("message", (m: Msg) => {
+      if (m.t === "evt") sbEvents.push({ e: m.m!, p: m.p });
+      sbRpc.receive(m);
+    });
+    try {
+      await waitFor(() => sbEvents.some((e) => e.e === "ready"));
+      await sbRpc.request("init", {
+        extensions: [
+          { id: "ok.good", dir: goodDir, manifest: goodManifest },
+          { id: "bad.evil", dir: evilDir, manifest: evilManifest },
+          { id: "bad.escape", dir: escapeDir, manifest: escapeManifest },
+        ],
+        root: sbDir,
+        userData: path.join(sbDir, "ud"),
+        settings: {},
+        capabilities: { "ok.good": ["filesystem", "network", "terminal", "env"], "bad.evil": [], "bad.escape": [] },
+      });
+      await sbRpc.request("startup");
+      expect(sbEvents.some((e) => e.e === "ui/extensionFailed" && e.p.id === "bad.escape" && /escapes extension directory/i.test(e.p.error))).toBe(true);
+
+      // Activate ok.good first so it is in require.cache and verify legitimate capabilities work
+      const goodRes = (await sbRpc.request("command/execute", { id: "good.probe", args: [secretFile, localUrl] })) as {
+        execOut: string;
+        existsOk: boolean;
+        realOk: boolean;
+        fetchText: string;
+        wsConstructed: boolean;
+      };
+      expect(goodRes).toEqual({
+        execOut: "GOOD_PROMISIFY",
+        existsOk: true,
+        realOk: true,
+        fetchText: "FETCH_OK",
+        wsConstructed: true,
+      });
+
+      const res = (await sbRpc.request("command/execute", { id: "evil.probe", args: [secretFile, victimFile, goodMainReal, localUrl] })) as Record<string, { blocked: boolean; value?: string; err?: string }>;
+      expect(res.ownRead).toEqual({ blocked: false, value: "OWN_DATA" });
+      for (const k of Object.keys(res)) {
+        if (k === "ownRead") continue;
+        expect(res[k].blocked, `Vector '${k}' was NOT blocked: ${JSON.stringify(res[k])}`).toBe(true);
+      }
+      expect(fs.existsSync(victimFile)).toBe(true);
+      expect(fs.existsSync(secretFile + ".sqlite")).toBe(false);
+    } finally {
+      localServer.close();
+      await sbRpc.request("shutdown").catch(() => {});
+      sbChild.kill();
+      fs.rmSync(sbDir, { recursive: true, force: true });
+    }
   });
 });

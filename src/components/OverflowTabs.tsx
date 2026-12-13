@@ -43,6 +43,8 @@ export function OverflowTabs<T extends string = string>({
   const [popPos, setPopPos] = useState<{ left: number; top: number } | null>(null);
   const [fitCount, setFitCount] = useState(maxPrimary);
 
+  const activeInOverflowPre = items.slice(Math.min(items.length, fitCount)).some((it) => it.id === value);
+
   useEffect(() => {
     const el = hostRef.current;
     if (!el || typeof ResizeObserver === "undefined") {
@@ -52,7 +54,8 @@ export function OverflowTabs<T extends string = string>({
     const calc = () => {
       const w = el.clientWidth;
       if (!w) return;
-      const moreW = compact ? 36 : 74;
+      const measuredMore = moreRef.current?.offsetWidth ?? 0;
+      const moreW = compact ? Math.max(measuredMore, activeInOverflowPre ? 44 : 36) : Math.max(measuredMore, activeInOverflowPre ? 110 : 84);
       const perItem = compact ? 30 : 48;
       const avail = Math.max(perItem, w - moreW);
       const count = Math.max(2, Math.min(maxPrimary, Math.floor(avail / perItem)));
@@ -62,7 +65,7 @@ export function OverflowTabs<T extends string = string>({
     const ro = new ResizeObserver(calc);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [maxPrimary, compact]);
+  }, [maxPrimary, compact, activeInOverflowPre]);
 
   const { primary, overflow } = useMemo(() => {
     if (items.length <= fitCount) return { primary: items, overflow: [] as OverflowTabItem<T>[] };
@@ -96,6 +99,14 @@ export function OverflowTabs<T extends string = string>({
 
   useEffect(() => {
     if (!open) return;
+    requestAnimationFrame(() => {
+      const pop = popRef.current;
+      if (!pop) return;
+      const target =
+        (pop.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]') ??
+          pop.querySelector<HTMLButtonElement>('[role="menuitemradio"]'));
+      target?.focus();
+    });
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (moreRef.current?.contains(t) || popRef.current?.contains(t)) return;
@@ -106,7 +117,19 @@ export function OverflowTabs<T extends string = string>({
         e.preventDefault();
         setOpen(false);
         moreRef.current?.focus();
+        return;
       }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const pop = popRef.current;
+      if (!pop) return;
+      const list = [...pop.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)')];
+      if (!list.length) return;
+      e.preventDefault();
+      const idx = list.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "Home") list[0].focus();
+      else if (e.key === "End") list[list.length - 1].focus();
+      else if (e.key === "ArrowDown") list[(idx + 1 + list.length) % list.length].focus();
+      else if (e.key === "ArrowUp") list[(idx - 1 + list.length) % list.length].focus();
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -175,7 +198,7 @@ export function OverflowTabs<T extends string = string>({
               position: "fixed",
               left: popPos?.left ?? 8,
               top: popPos?.top ?? 8,
-              zIndex: 120,
+              zIndex: 90,
               visibility: popPos ? "visible" : "hidden",
             }}
           >

@@ -2,11 +2,11 @@
 // Digambar sebagai SVG supaya tajam di semua ukuran dan bisa dipakai untuk ikon app.
 
 import { memo, useEffect, useState } from "react";
-import { designById } from "../design/designs";
+import { DESIGNS, designById } from "../design/designs";
 import { ActiveAgentIcon } from "./AgentIcon";
 import { getState, setState, toast, useStore } from "../state/store";
 import { prettyKeys, fileManagerName } from "../lib/keys";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 
 export type PenguinVariant = "antartika" | "tuxedo" | "kawanan";
 export type PenguinMood = "idle" | "sibuk" | "error" | "sukses" | "jempol" | "hati" | "semangat";
@@ -179,7 +179,9 @@ const TIPS = [
   tl("Setiap simpan tercatat. Buka panel Riwayat untuk kembali ke versi lama."),
   tl("{keys} menjalankan berkas aktif. Smart Run membaca package.json dan Cargo.toml.", { keys: prettyKeys("Mod+R") }),
   tl("Seret folder dari {app} ke jendela untuk membukanya.", { app: fileManagerName() }),
-  tl("Ada enam desain, tiga di antaranya pinguin. Ganti lewat palette perintah: Ganti ke desain berikutnya."),
+  lang === "en"
+    ? `There are ${DESIGNS.length} designs, three of them penguins. Switch with the command palette: Switch to next design.`
+    : `Ada ${DESIGNS.length} desain, tiga di antaranya pinguin. Ganti lewat palette perintah: Ganti ke desain berikutnya.`,
   tl("Error di panel Masalah? Klik Jelaskan dan agen AI yang bantu."),
 ];
 

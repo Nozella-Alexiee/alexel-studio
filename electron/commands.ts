@@ -40,7 +40,7 @@ import * as SYNC from "./sync";
 import * as store from "./store";
 import { discoverProjects } from "./projects";
 import * as sys from "./system";
-import { gitEnv, runCapture, type Ctx } from "./util";
+import { getExtCapabilities, gitEnv, isTrustedWorkspace, runCapture, type Ctx } from "./util";
 import * as TR from "./testRunner";
 import * as watcher from "./watcher";
 
@@ -59,6 +59,12 @@ export interface CommandHooks {
 export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<string, Handler> {
   const ctxOf = (win: BrowserWindow | null): Ctx => hooks.ctxFor?.(win) ?? defaultCtx;
   const winIdOf = (win: BrowserWindow | null): number => ctxOf(win).windowId ?? 0;
+  const requireTrusted = (win: BrowserWindow | null, dir: unknown, action: string): string => {
+    if (typeof dir !== "string" || !dir.trim() || !isTrustedWorkspace(ctxOf(win), dir)) {
+      throw new Error(`Workspace belum dipercaya: ${action} diblokir di mode terbatas.`);
+    }
+    return dir;
+  };
 
   agents.registerBrowserBridge({
     capture: async (opts) => {
@@ -135,57 +141,63 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_status: (a) => G.gitStatus(a.projectDir),
     git_has_head: (a) => G.gitHasHead(a.projectDir),
     git_clone: (a) => G.gitClone(String(a.url ?? ""), String(a.parent ?? "")),
-    git_stage: (a) => G.gitStage(a.projectDir, a.paths),
-    git_unstage: (a) => G.gitUnstage(a.projectDir, a.paths),
-    git_discard: (a, w) => G.gitDiscard(ctxOf(w), a.projectDir, a.paths, a.untracked),
-    git_commit: (a) => G.gitCommit(a.projectDir, a.message, !!a.amend),
-    git_push: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPush(a.projectDir, env)),
-    git_pull: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPull(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined, env)),
-    git_pull_safe: (a) => G.gitPullSafe(a.projectDir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
+    git_stage: (a, w) => G.gitStage(requireTrusted(w, a.projectDir, "git stage"), a.paths),
+    git_unstage: (a, w) => G.gitUnstage(requireTrusted(w, a.projectDir, "git unstage"), a.paths),
+    git_discard: (a, w) => G.gitDiscard(ctxOf(w), requireTrusted(w, a.projectDir, "git discard"), a.paths, a.untracked),
+    git_commit: (a, w) => G.gitCommit(requireTrusted(w, a.projectDir, "git commit"), a.message, !!a.amend),
+    git_push: (a, w) => {
+      const dir = requireTrusted(w, a.projectDir, "git push");
+      return GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPush(dir, env));
+    },
+    git_pull: (a, w) => {
+      const dir = requireTrusted(w, a.projectDir, "git pull");
+      return GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPull(dir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined, env));
+    },
+    git_pull_safe: (a, w) => G.gitPullSafe(requireTrusted(w, a.projectDir, "git pull"), typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
     git_log: (a) => G.gitLog(a.projectDir, a.limit ?? 50, !!a.all),
     git_stash_list: (a) => G.gitStashList(a.projectDir),
-    git_stash_push: (a) => G.gitStashPush(a.projectDir, String(a.message ?? ""), !!a.untracked),
-    git_stash_apply: (a) => G.gitStashApply(a.projectDir, String(a.ref ?? ""), !!a.pop),
-    git_stash_drop: (a) => G.gitStashDrop(a.projectDir, String(a.ref ?? "")),
-    git_fetch: (a) => G.gitFetch(a.projectDir),
-    git_branch_delete: (a) => G.gitBranchDelete(a.projectDir, String(a.name ?? ""), !!a.force),
-    git_branch_rename: (a) => G.gitBranchRename(a.projectDir, String(a.from ?? ""), String(a.to ?? "")),
+    git_stash_push: (a, w) => G.gitStashPush(requireTrusted(w, a.projectDir, "git stash"), String(a.message ?? ""), !!a.untracked),
+    git_stash_apply: (a, w) => G.gitStashApply(requireTrusted(w, a.projectDir, "git stash apply/pop"), String(a.ref ?? ""), !!a.pop),
+    git_stash_drop: (a, w) => G.gitStashDrop(requireTrusted(w, a.projectDir, "git stash drop"), String(a.ref ?? "")),
+    git_fetch: (a, w) => G.gitFetch(requireTrusted(w, a.projectDir, "git fetch")),
+    git_branch_delete: (a, w) => G.gitBranchDelete(requireTrusted(w, a.projectDir, "hapus branch"), String(a.name ?? ""), !!a.force),
+    git_branch_rename: (a, w) => G.gitBranchRename(requireTrusted(w, a.projectDir, "ubah nama branch"), String(a.from ?? ""), String(a.to ?? "")),
     git_remote_branches: (a) => G.gitRemoteBranches(a.projectDir),
     git_tags: (a) => G.gitTags(a.projectDir),
-    git_tag_create: (a) => G.gitTagCreate(a.projectDir, String(a.name ?? ""), a.target ? String(a.target) : null, String(a.message ?? "")),
-    git_tag_delete: (a) => G.gitTagDelete(a.projectDir, String(a.name ?? "")),
+    git_tag_create: (a, w) => G.gitTagCreate(requireTrusted(w, a.projectDir, "buat tag"), String(a.name ?? ""), a.target ? String(a.target) : null, String(a.message ?? "")),
+    git_tag_delete: (a, w) => G.gitTagDelete(requireTrusted(w, a.projectDir, "hapus tag"), String(a.name ?? "")),
     git_op_state: (a) => G.gitOpState(a.projectDir),
-    git_merge: (a) => G.gitMerge(a.projectDir, String(a.branch ?? "")),
-    git_rebase: (a) => G.gitRebase(a.projectDir, String(a.onto ?? "")),
-    git_cherry_pick: (a) => G.gitCherryPick(a.projectDir, String(a.sha ?? "")),
-    git_revert_commit: (a) => G.gitRevertCommit(a.projectDir, String(a.sha ?? "")),
-    git_op_continue: (a) => G.gitOpContinue(a.projectDir),
-    git_op_abort: (a) => G.gitOpAbort(a.projectDir),
-    git_apply_patch: (a) => G.gitApplyPatch(a.projectDir, String(a.patch ?? ""), !!a.cached, !!a.reverse),
+    git_merge: (a, w) => G.gitMerge(requireTrusted(w, a.projectDir, "git merge"), String(a.branch ?? "")),
+    git_rebase: (a, w) => G.gitRebase(requireTrusted(w, a.projectDir, "git rebase"), String(a.onto ?? "")),
+    git_cherry_pick: (a, w) => G.gitCherryPick(requireTrusted(w, a.projectDir, "git cherry-pick"), String(a.sha ?? "")),
+    git_revert_commit: (a, w) => G.gitRevertCommit(requireTrusted(w, a.projectDir, "git revert"), String(a.sha ?? "")),
+    git_op_continue: (a, w) => G.gitOpContinue(requireTrusted(w, a.projectDir, "lanjutkan operasi git")),
+    git_op_abort: (a, w) => G.gitOpAbort(requireTrusted(w, a.projectDir, "batalkan operasi git")),
+    git_apply_patch: (a, w) => G.gitApplyPatch(requireTrusted(w, a.projectDir, "terapkan patch"), String(a.patch ?? ""), !!a.cached, !!a.reverse),
     git_blame: (a) => G.gitBlame(String(a.path ?? "")),
     git_show_commit: (a) => G.gitShowCommit(a.projectDir, String(a.sha ?? "")),
     git_diff_branch: (a) => G.gitDiffBranch(String(a.projectDir ?? ""), String(a.baseRef ?? "main"), typeof a.headRef === "string" ? a.headRef : "HEAD"),
     git_log_filtered: (a) => G.gitLogFiltered(String(a.projectDir ?? ""), a.opts ?? {}),
     git_rebase_plan: (a) => G.gitRebasePlan(String(a.projectDir ?? ""), String(a.onto ?? "HEAD~5")),
-    git_interactive_rebase: (a) => G.gitInteractiveRebase(String(a.projectDir ?? ""), String(a.onto ?? "HEAD~5"), a.entries ?? []),
+    git_interactive_rebase: (a, w) => G.gitInteractiveRebase(requireTrusted(w, a.projectDir, "interactive rebase"), String(a.onto ?? "HEAD~5"), a.entries ?? []),
     git_branches: (a) => G.gitBranches(a.projectDir),
-    git_checkout: (a) => G.gitCheckout(a.projectDir, a.branch, !!a.create, a.start ? String(a.start) : null),
-    git_init: (a) => G.gitInit(a.projectDir),
-    git_head_content: (a) => G.gitHeadContent(a.path),
+    git_checkout: (a, w) => G.gitCheckout(requireTrusted(w, a.projectDir, "git checkout"), a.branch, !!a.create, a.start ? String(a.start) : null),
+    git_init: (a, w) => G.gitInit(requireTrusted(w, a.projectDir, "git init")),
+    git_head_content: (a) => G.gitHeadContent(a.path, typeof a.projectDir === "string" ? a.projectDir : undefined),
     git_show_index: (a) => G.gitShowIndex(String(a.projectDir ?? ""), String(a.path ?? "")),
     git_diff_file: (a) => G.gitDiffFile(a.projectDir, a.path, !!a.staged),
-    git_auto_commit_file: (a) => G.gitAutoCommitFile(a.projectDir, a.path, !!a.push),
+    git_auto_commit_file: (a, w) => G.gitAutoCommitFile(requireTrusted(w, a.projectDir, "auto-commit git"), a.path, !!a.push),
 
     // Terminal & run
     pty_spawn: (a, w) =>
       a.target
         ? pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env, a.target)
         : pty.ptySpawn(ctxOf(w), a.cwd, a.cols, a.rows, a.command, a.env),
-    pty_write: (a) => pty.ptyWrite(a.id, a.data),
-    pty_resize: (a) => pty.ptyResize(a.id, a.cols, a.rows),
-    pty_kill: (a) => pty.ptyKill(a.id),
+    pty_write: (a, w) => pty.ptyWrite(a.id, a.data, winIdOf(w)),
+    pty_resize: (a, w) => pty.ptyResize(a.id, a.cols, a.rows, winIdOf(w)),
+    pty_kill: (a, w) => pty.ptyKill(a.id, winIdOf(w)),
     command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
-    detect_run_targets: (a) => runner.detectTargets(a.projectDir),
+    detect_run_targets: (a, w) => runner.detectTargets(a.projectDir, process.platform, ctxOf(w)),
     test_detect: (a) => TR.detectTestFrameworks(String(a.root ?? "")),
     test_run: (a, w) => TR.runBuiltInTests(ctxOf(w), String(a.root ?? ""), a.opts ?? undefined),
     test_cancel: (a) => TR.cancelBuiltInTests(String(a.root ?? "")),
@@ -215,8 +227,8 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     devcontainer_stop: (a) => CT.stopDevcontainer(String(a.containerId ?? "")),
 
     // Agen AI (Claude, Codex, Antigravity, ACP, BYOK)
-    claude_detect: () => claude.claudeDetect(),
-    claude_inline: (a) => claude.claudeOnce(String(a.runId), String(a.projectDir ?? ""), String(a.prompt ?? ""), a.model === "default" ? "default" : "fast"),
+    claude_detect: (_a, w) => claude.claudeDetect(ctxOf(w)),
+    claude_inline: (a, w) => claude.claudeOnce(String(a.runId), String(a.projectDir ?? ""), String(a.prompt ?? ""), a.model === "default" ? "default" : "fast", ctxOf(w)),
     agent_status: (a, w) => agents.agentStatus(ctxOf(w), a.agent, a.cfg ?? undefined),
     agent_login: (a, w) => agents.agentLogin(ctxOf(w), a.agent, a.cfg ?? undefined),
     agent_logout: (a, w) => agents.agentLogout(ctxOf(w), a.agent, a.cfg ?? undefined),
@@ -258,7 +270,13 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     agent_queue_update: (a, w) => agents.queueUpdate(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? ""), a.patch as never),
     agent_queue_remove: (a, w) => agents.queueRemove(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? "")),
     agent_queue_pause: (a, w) => agents.queueSetPaused(ctxOf(w), String(a.workspace ?? ""), !!a.paused),
-    agent_queue_clear: (a, w) => agents.queueClearCompleted(ctxOf(w), String(a.workspace ?? "")),
+    agent_queue_clear: (a, w) =>
+      a.includeActive
+        ? agents.queueClearAll(ctxOf(w), String(a.workspace ?? ""), typeof a.tabKey === "string" ? a.tabKey : undefined)
+        : agents.queueClearCompleted(ctxOf(w), String(a.workspace ?? ""), {
+            includeActive: !!a.includeActive,
+            tabKey: typeof a.tabKey === "string" ? a.tabKey : undefined,
+          }),
     agent_queue_notify: (a) => agents.queueNotify(String(a.title ?? ""), String(a.body ?? "")),
     skill_pack_preview: (a) => agents.previewSkillPack(String(a.source ?? "")),
     skill_pack_install: (a, w) => agents.installSkillPack(ctxOf(w), String(a.source ?? ""), a.opts as never),
@@ -275,7 +293,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     agent_close: (a, w) => {
       const key = String(a.key ?? "");
       hooks.trackAgent?.(w, a.agent, key, false);
-      return agents.agentClose(a.agent, key);
+      return agents.agentClose(a.agent, key, winIdOf(w));
     },
     agent_sessions: (a, w) => agents.agentSessions(ctxOf(w), a.agent, String(a.cwd ?? "")),
     agent_once: (a, w) => agents.agentOnce(ctxOf(w), a.agent, String(a.runId ?? ""), String(a.cwd ?? ""), String(a.prompt ?? ""), a.cfg && typeof a.cfg === "object" ? a.cfg : undefined),
@@ -332,7 +350,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     mcp_list: (a, w) => agents.loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
     mcp_save_global: (a, w) => agents.saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
     mcp_save_project: (a, w) => agents.saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
-    mcp_probe: (a) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null),
+    mcp_probe: (a, w) => agents.probeMcpServer(a.server ?? {}, typeof a.cwd === "string" ? a.cwd : null, ctxOf(w)),
     mcp_tools: (a, w) =>
       a.includeBuiltin !== undefined
         ? agents.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: !!a.includeBuiltin })
@@ -359,20 +377,32 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       ),
     mcp_builtin_status: () => agents.getBuiltinMcpStatus(),
     rules_list: (a) => agents.listProjectRules(typeof a.root === "string" ? a.root : null),
-    rules_save: (a) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? "")),
-    rules_context: (a) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null),
+    rules_save: (a, w) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? ""), ctxOf(w)),
+    rules_context: (a, w) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null, ctxOf(w)),
 
     // Git Worktree untuk sesi agen paralel
-    worktree_create: (a, w) => agents.createAgentWorktree(ctxOf(w), String(a.repoDir ?? a.root ?? ""), typeof a.label === "string" ? a.label : undefined),
+    worktree_create: (a, w) => {
+      const dir = requireTrusted(w, a.repoDir ?? a.root, "membuat worktree");
+      return agents.createAgentWorktree(ctxOf(w), dir, typeof a.label === "string" ? a.label : undefined);
+    },
     worktree_list: (a) => agents.listAgentWorktrees(String(a.repoDir ?? a.root ?? "")),
     worktree_diff: (a) => agents.diffAgentWorktree(String(a.worktreePath ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined),
-    worktree_merge: (a) => agents.mergeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), String(a.branch ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined),
-    worktree_remove: (a) => agents.removeAgentWorktree(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, !!a.force),
-    worktree_cleanup_tab: (a) =>
-      agents.cleanupWorktreeOnTabClose(String(a.repoDir ?? a.root ?? ""), String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, {
+    worktree_merge: (a, w) => {
+      const dir = requireTrusted(w, a.repoDir ?? a.root, "merge worktree");
+      return agents.mergeAgentWorktree(dir, String(a.worktreePath ?? ""), String(a.branch ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined, ctxOf(w));
+    },
+    worktree_remove: (a, w) => {
+      const dir = requireTrusted(w, a.repoDir ?? a.root, "menghapus worktree");
+      return agents.removeAgentWorktree(dir, String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, !!a.force, ctxOf(w));
+    },
+    worktree_cleanup_tab: (a, w) => {
+      const dir = requireTrusted(w, a.repoDir ?? a.root, "membersihkan worktree");
+      return agents.cleanupWorktreeOnTabClose(dir, String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, {
         force: !!a.force,
         baseBranch: typeof a.baseBranch === "string" ? a.baseBranch : undefined,
-      }),
+        ctx: ctxOf(w),
+      });
+    },
 
     // Debug (DAP)
     dap_status: (a, w) => dap.adapterStatus(ctxOf(w), a.kind),
@@ -381,7 +411,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     dap_start_child: (a, w) => dap.dapStartChild(ctxOf(w), String(a.parent ?? ""), String(a.id ?? "")),
     dap_send: (a, w) => dap.dapSend(String(a.id ?? ""), a.message, winIdOf(w)),
     dap_stop: (a, w) => dap.dapStop(String(a.id ?? ""), winIdOf(w)),
-    dap_build: (a) => dap.buildForDebug(String(a.file ?? "")),
+    dap_build: (a, w) => dap.buildForDebug(String(a.file ?? ""), ctxOf(w)),
 
     // Ekstensi (Open VSX, data saja)
     ext_search: (a) => X.extSearch({ query: String(a.query ?? ""), category: a.category ?? null, sortBy: a.sortBy, offset: Number(a.offset) || 0, size: Number(a.size) || undefined }),
@@ -404,8 +434,8 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       return null;
     },
     lsp_start: (a, w) => lsp.lspStart(ctxOf(w), a.serverId, a.root),
-    lsp_send: (a) => lsp.lspSend(a.key, a.message),
-    lsp_stop: (a) => lsp.lspStop(a.key),
+    lsp_send: (a, w) => lsp.lspSend(a.key, a.message, winIdOf(w)),
+    lsp_stop: (a, w) => lsp.lspStop(a.key, winIdOf(w)),
 
     // Sistem
     discover_projects: (a) => discoverProjects(Array.isArray(a.parents) ? (a.parents as string[]) : []),
@@ -499,12 +529,12 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     liveshare_host_stop: () => LS.stopLiveShareHost(),
 
     // Notebook (Jupyter Server lokal)
-    jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root), a.jupyter ?? null, ctxOf(w)),
-    jupyter_start: (a, w) => JP.startKernel(ctxOf(w), String(a.root), a.name ?? null, a.jupyter ?? null),
-    jupyter_execute: (a) => JP.execute(String(a.id), String(a.cell), String(a.code ?? "")),
-    jupyter_interrupt: (a) => JP.interrupt(String(a.id)),
-    jupyter_restart: (a) => JP.restart(String(a.id)),
-    jupyter_shutdown: (a) => JP.shutdownKernel(String(a.id)),
+    jupyter_specs: (a, w) => JP.kernelSpecs(String(a.root ?? ""), a.jupyter ?? null, ctxOf(w)),
+    jupyter_start: (a, w) => JP.startKernel(ctxOf(w), String(a.root ?? ""), a.name ?? null, a.jupyter ?? null),
+    jupyter_execute: (a, w) => JP.execute(String(a.id), String(a.cell), String(a.code ?? ""), ctxOf(w)),
+    jupyter_interrupt: (a, w) => JP.interrupt(String(a.id), ctxOf(w)),
+    jupyter_restart: (a, w) => JP.restart(String(a.id), ctxOf(w)),
+    jupyter_shutdown: (a, w) => JP.shutdownKernel(String(a.id), ctxOf(w)),
 
     // Tab browser (WebContentsView)
     browser_create: (a, win) => {
@@ -519,10 +549,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     browser_destroy: (a, w) => BR.destroyBrowser(Number(a.id), winIdOf(w)),
     browser_clear_data: () => BR.clearBrowserData(),
     browser_telemetry: (a, w) => BR.browserTelemetry(a.id, winIdOf(w)),
-    browser_capture: (a) => BR.browserCapture(a.id),
-    browser_inspect_mode: (a) => BR.browserInspectMode(a.id, !!a.enabled),
-    browser_clear_telemetry: (a) => {
-      BR.browserClearTelemetry(a.id);
+    browser_capture: (a, w) => BR.browserCapture(a.id, winIdOf(w)),
+    browser_inspect_mode: (a, w) => BR.browserInspectMode(a.id, !!a.enabled, winIdOf(w)),
+    browser_clear_telemetry: (a, w) => {
+      BR.browserClearTelemetry(a.id, winIdOf(w));
       return null;
     },
 
@@ -540,7 +570,16 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     },
 
     // HTTP / API client
-    http_send: (a, w) => HTTP.sendHttp(ctxOf(w), String(a.id), a.req),
+    http_send: (a, w) => {
+      const ctx = ctxOf(w);
+      const req = (a.req && typeof a.req === "object" ? a.req : {}) as HTTP.HttpRequest;
+      const root = typeof req.root === "string" && req.root.trim() ? req.root : null;
+      return HTTP.sendHttp(ctx, String(a.id), {
+        ...req,
+        root,
+        trusted: root ? isTrustedWorkspace(ctx, root) : false,
+      });
+    },
     http_cancel: (a) => HTTP.cancelHttp(String(a.id)),
     http_secrets: (_a, w) => HTTP.listHttpSecrets(ctxOf(w)),
     http_secret_set: (a, w) => HTTP.setHttpSecret(ctxOf(w), String(a.name ?? ""), typeof a.value === "string" ? a.value : null),
@@ -631,7 +670,12 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       const ctx = ctxOf(w);
       const mgr = hostManager(ctx);
       if (mgr.running) {
-        await mgr.call("capabilities/update", { capabilities: a.capabilities ?? {} }).catch(() => {});
+        // Authoritative capability recomputation from disk settings (never trust renderer payload directly).
+        const diskCaps: Record<string, string[]> = {};
+        for (const ext of X.extList(ctx, "en")) {
+          if (ext.hasCode) diskCaps[ext.id.toLowerCase()] = getExtCapabilities(ctx, ext.id);
+        }
+        await mgr.call("capabilities/update", { capabilities: diskCaps }).catch(() => {});
       }
       if (a.extId) {
         recordSecurityAudit(ctx, {

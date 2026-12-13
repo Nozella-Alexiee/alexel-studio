@@ -155,19 +155,53 @@ function truncateText(text: string, maxChars = 6000): string {
   return text.length > maxChars ? text.slice(0, maxChars) : text;
 }
 
+/** Redact query strings, API keys, and bearer tokens from embedding provider error messages. */
+export function sanitizeEmbeddingError(raw: string, apiKey?: string | null): string {
+  let msg = raw;
+  const key = apiKey?.trim();
+  if (key) {
+    msg = msg.split(key).join("[REDACTED]");
+    const encoded = encodeURIComponent(key);
+    if (encoded !== key) msg = msg.split(encoded).join("[REDACTED]");
+  }
+  // Redact any query-string credentials (e.g. ?key=..., &api_key=..., ?token=...)
+  msg = msg.replace(/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s'"#)]+/gi, "$1[REDACTED]");
+  // Redact Bearer tokens
+  msg = msg.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]");
+  return msg;
+}
+
 async function fetchJson(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
-  timeoutMs: number
+  timeoutMs: number,
+  apiKey?: string | null
 ): Promise<Record<string, unknown>> {
-  const res = await fetchImpl(url, {
-    ...init,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      ...init,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    // Intentionally omit raw cause to avoid retaining unsanitized API keys/URLs in error.cause.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(sanitizeEmbeddingError(rawMsg, apiKey));
+  }
+  if (res.status >= 300 && res.status < 400) {
+    try {
+      await res.body?.cancel();
+    } catch {
+      /* ignore */
+    }
+    throw new Error(`HTTP redirect (${res.status}) is not permitted for embedding endpoints.`);
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status}: ${body.slice(0, 200) || res.statusText}`);
+    throw new Error(sanitizeEmbeddingError(`HTTP ${res.status}: ${body.slice(0, 200) || res.statusText}`, apiKey));
   }
   return (await res.json()) as Record<string, unknown>;
 }
@@ -235,7 +269,8 @@ async function embedOpenAiCompatible(
       },
       body: JSON.stringify({ model, input: texts }),
     },
-    timeoutMs
+    timeoutMs,
+    apiKey
   );
   const items = Array.isArray(data.data) ? (data.data as { index?: number; embedding?: number[] }[]) : [];
   if (items.length !== texts.length) throw new Error(`Unexpected embedding response count (${items.length} != ${texts.length}).`);
@@ -260,13 +295,17 @@ async function embedGemini(
   if (texts.length === 1) {
     const data = await fetchJson(
       fetchImpl,
-      `${base}/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(apiKey)}`,
+      `${base}/models/${encodeURIComponent(model)}:embedContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
         body: JSON.stringify({ content: { parts: [{ text: texts[0] }] } }),
       },
-      timeoutMs
+      timeoutMs,
+      apiKey
     );
     const values = (data.embedding as { values?: number[] } | undefined)?.values;
     if (!Array.isArray(values) || !values.length) throw new Error("Gemini returned an empty embedding vector.");
@@ -275,10 +314,13 @@ async function embedGemini(
 
   const data = await fetchJson(
     fetchImpl,
-    `${base}/models/${encodeURIComponent(model)}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`,
+    `${base}/models/${encodeURIComponent(model)}:batchEmbedContents`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
       body: JSON.stringify({
         requests: texts.map((text) => ({
           model: `models/${model}`,
@@ -286,7 +328,8 @@ async function embedGemini(
         })),
       }),
     },
-    timeoutMs
+    timeoutMs,
+    apiKey
   );
   const embeddings = Array.isArray(data.embeddings) ? (data.embeddings as { values?: number[] }[]) : [];
   if (embeddings.length !== texts.length) throw new Error(`Unexpected Gemini embedding count (${embeddings.length} != ${texts.length}).`);
@@ -376,7 +419,7 @@ export async function testEmbeddingConfig(
       provider: norm.provider,
       model: norm.model,
       latencyMs: Date.now() - t0,
-      error: e instanceof Error ? e.message : String(e),
+      error: sanitizeEmbeddingError(e instanceof Error ? e.message : String(e), norm.apiKey),
     };
   }
 }

@@ -358,11 +358,21 @@ button.status-item:hover {
 .zen-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   height: 28px;
   padding: 0 4px 0 8px;
   border-radius: var(--radius);
   color: var(--fg-muted);
+}
+.zen-item-btn {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: inherit;
   cursor: pointer;
 }
 .zen-item:hover {
@@ -390,6 +400,8 @@ button.status-item:hover {
   opacity: 0;
 }
 .zen-item:hover .zen-x,
+.zen-item.is-on .zen-x,
+.zen-item:focus-within .zen-x,
 .zen-item.is-dirty .zen-x {
   opacity: 1;
 }
@@ -439,10 +451,10 @@ button.status-item:hover {
   margin: 0 auto;
 }
 .zen-main.has-omnibar .zen-column {
-  padding-bottom: 8px;
+  padding-bottom: 24px;
 }
 .zen-main.has-omnibar .settings {
-  padding-bottom: 76px;
+  padding-bottom: 96px;
 }
 .shell-zen .editor-group.is-focused::after {
   box-shadow: inset 0 -2px 0 var(--accent);
@@ -972,7 +984,7 @@ button.status-item:hover {
   padding: 0 8px;
 }
 .shell-studio.is-debugging .statusbar {
-  background: #cc6633;
+  background: #b84d18;
   color: #fff;
 }
 .shell-studio .claude-head {
@@ -1005,10 +1017,8 @@ button.status-item:hover {
   background: var(--surface-hover);
 }
 .mb-menu {
-  position: absolute;
-  top: calc(100% - 2px);
-  left: 0;
-  z-index: 60;
+  position: fixed;
+  z-index: 140;
   min-width: 240px;
   max-height: min(70vh, 420px);
   overflow-y: auto;
@@ -1019,6 +1029,9 @@ button.status-item:hover {
   box-shadow: var(--shadow-pop);
   -webkit-app-region: no-drag;
   app-region: no-drag;
+}
+.mb-menu-sub {
+  z-index: 141;
 }
 .mb-item {
   display: flex;
@@ -1032,7 +1045,8 @@ button.status-item:hover {
   text-align: left;
   color: var(--fg);
 }
-.mb-item:hover:not(:disabled) {
+.mb-item:hover:not(:disabled),
+.mb-item.is-sub-open:not(:disabled) {
   background: var(--accent);
   color: var(--accent-fg);
 }
@@ -1062,10 +1076,6 @@ button.status-item:hover {
 }
 .mb-subwrap {
   position: relative;
-}
-.mb-submenu .mb-menu {
-  top: -5px;
-  left: 100%;
 }
 
 /* Platform: Windows/Linux tanpa lampu lalu lintas; sisakan ruang untuk tombol jendela OS. */
@@ -1150,5 +1160,66 @@ button.status-item:hover {
   .statusbar .sb-secondary,
   .statusbar .sb-mem {
     display: none;
+  }
+}
+@media (max-width: 700px) {
+  .statusbar .sb-fim,
+  .statusbar .nozi-status,
+  .statusbar .demo-ribbon {
+    display: none;
+  }
+  .statusbar .status-item {
+    padding: 0 4px;
+    gap: 3px;
+  }
+}
+
+/* Control Room & compact titlebar responsiveness (<640px) */
+@media (max-width: 640px) {
+  .shell-control .ctl-branch,
+  .shell-control .ctl-search kbd,
+  .shell-control .run-select span {
+    display: none;
+  }
+  .shell-control .ctl-project {
+    padding: 0 6px;
+    max-width: 150px;
+    text-overflow: ellipsis;
+  }
+  .shell-control .ctl-search {
+    width: auto;
+    padding: 0 8px;
+  }
+  .shell-zen .titlebar {
+    gap: 4px;
+    padding-right: 6px;
+  }
+  .shell-zen .titlebar-actions {
+    gap: 1px;
+  }
+  .shell-zen .titlebar .icon-btn {
+    width: 26px;
+    height: 26px;
+  }
+  .shell-zen .tbtn {
+    padding: 0 6px;
+    height: 26px;
+  }
+  .shell-zen .tbtn span,
+  .shell-zen .nozi-brand span {
+    display: none;
+  }
+  .shell-zen .zen-crumb {
+    font-size: 12px;
+    gap: 3px;
+  }
+}
+@media (max-width: 480px) {
+  .shell-control .ctl-search span,
+  .shell-control .run-select {
+    display: none;
+  }
+  .shell-control .ctl-project {
+    max-width: 130px;
   }
 }

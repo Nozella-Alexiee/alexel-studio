@@ -872,3 +872,242 @@ describe("BYOK Pro Engine (GetDiagnostics, TodoWrite, Task, Browser bridge, Prun
     }
   });
 });
+
+describe("BYOK security regression tests ([BE-B2a-001] & [BE-B2a-002])", () => {
+  it("[BE-B2a-001] blocks quoted/escaped dangerous commands and auto/always policy bypasses", () => {
+    const { root } = makeEnv();
+
+    // Quoted & escaped destructive commands must be flagged as dangerous
+    for (const cmd of [
+      'rm -rf "/"',
+      'rm -rf "~"',
+      "rm -rf '~/'",
+      'rm -rf "$HOME"',
+      'rm -rf "${HOME}"',
+      "rm -rf '..'",
+      "rm -rf \".\"",
+      "r\\m -rf \\/",
+      '"rm" -rf "/"',
+      "sudo rm -rf /tmp/x",
+    ]) {
+      expect(isDangerousCommand(cmd), `expected dangerous: ${cmd}`).toBe(true);
+    }
+    expect(isDangerousCommand("rm -rf dist")).toBe(false);
+
+    // Safe workspace commands remain auto-allowed
+    expect(computeAlwaysKey("Bash", root, null, "npm test")).toBe("Bash:npm test");
+    expect(computeAlwaysKey("Bash", root, null, "git status")).toBe("Bash:git status");
+    expect(checkPermissionPolicy("auto", "Bash", root, null, "npm test")).toBe("allow");
+
+    // Bypasses must all be rejected (null alwaysKey, "ask" in auto mode)
+    const bypasses = [
+      'cat "/etc/passwd"',
+      "cat '/etc/passwd'",
+      'echo "hello"',
+      "cat ./../../etc/passwd",
+      "cat ../outside.txt",
+      "cat $HOME/.ssh/id_rsa",
+      "cat ${HOME}/.env",
+      "echo $(id)",
+      "echo `id`",
+      "(cat /etc/passwd)",
+      "ls > /tmp/out.txt",
+      "npm test; id",
+      "cat --file=/etc/passwd",
+      "git -C /etc status",
+      "git --git-dir=/tmp/repo status",
+      "cat \\/etc\\/passwd",
+      "FOO=bar ls",
+      "command sh ./evil.sh",
+      "nohup cat a.txt",
+      "nice cat a.txt",
+      "time ls",
+      "timeout 5 ls",
+      "env ls",
+      "exec ls",
+      "eval ls",
+      "xargs cat",
+      "sudo ls",
+      "su root",
+      "bun evil.js",
+      "deno run evil.ts",
+      "npx -y evil-pkg",
+      "tsx evil.ts",
+      "ts-node evil.ts",
+      "uvx evil",
+      "pipx run evil",
+      "node -e 1",
+      "python evil.py",
+      "python3 evil.py",
+      "ruby evil.rb",
+      "perl evil.pl",
+      "php evil.php",
+      "sh evil.sh",
+      "bash evil.sh",
+      "zsh evil.sh",
+      "dash evil.sh",
+      "pwsh evil.ps1",
+      "powershell evil.ps1",
+      "cmd /c dir",
+      "cat .env",
+    ];
+    for (const cmd of bypasses) {
+      expect(computeAlwaysKey("Bash", root, null, cmd), `expected null alwaysKey: ${cmd}`).toBeNull();
+      expect(checkPermissionPolicy("auto", "Bash", root, null, cmd), `expected ask in auto: ${cmd}`).toBe("ask");
+    }
+  });
+
+  it("[BE-B2a-002] enforces sensitive file guard, broken-symlink detection, and symlink realpath prompt disclosure", async () => {
+    const { ctx, root, events } = makeEnv();
+    const outsideDir = tmp("outside-sym");
+    const outsideExisting = path.join(outsideDir, "host_secret.txt");
+    fs.writeFileSync(outsideExisting, "HOST_SECRET=1\n");
+
+    const envFile = path.join(root, ".env");
+    const envExample = path.join(root, ".env.example");
+    const secretsJson = path.join(root, "secrets.json");
+    const pemFile = path.join(root, "cert.pem");
+    const keyFile = path.join(root, "priv.key");
+    const rsaFile = path.join(root, "id_rsa");
+    const npmrcFile = path.join(root, ".npmrc");
+    fs.writeFileSync(envFile, "SECRET_TOKEN=supersecret\n");
+    fs.writeFileSync(envExample, "SECRET_TOKEN=\n");
+    fs.writeFileSync(secretsJson, '{"api":"key"}\n');
+    fs.writeFileSync(pemFile, "PEM\n");
+    fs.writeFileSync(keyFile, "KEY\n");
+    fs.writeFileSync(rsaFile, "RSA\n");
+    fs.writeFileSync(npmrcFile, "//registry/:_authToken=123\n");
+    fs.writeFileSync(path.join(root, "visible.ts"), "export const SECRET_REF = 1;\n");
+
+    // Sensitive files never auto-allowed in default/acceptEdits/auto, denied in plan
+    for (const sf of [envFile, secretsJson, pemFile, keyFile, rsaFile, npmrcFile]) {
+      expect(computeAlwaysKey("Read", root, sf)).toBeNull();
+      expect(computeAlwaysKey("Write", root, sf)).toBeNull();
+      expect(checkPermissionPolicy("default", "Read", root, sf)).toBe("ask");
+      expect(checkPermissionPolicy("acceptEdits", "Write", root, sf)).toBe("ask");
+      expect(checkPermissionPolicy("auto", "Read", root, sf)).toBe("ask");
+      expect(checkPermissionPolicy("plan", "Read", root, sf)).toBe("deny");
+    }
+    expect(checkPermissionPolicy("default", "Read", root, envExample)).toBe("allow");
+
+    // Symlink to sensitive file inside workspace
+    const symToEnv = path.join(root, "notes.txt");
+    fs.symlinkSync(envFile, symToEnv);
+    expect(computeAlwaysKey("Read", root, symToEnv)).toBeNull();
+    expect(checkPermissionPolicy("default", "Read", root, symToEnv)).toBe("ask");
+    expect(checkPermissionPolicy("auto", "Read", root, symToEnv)).toBe("ask");
+    expect(checkPermissionPolicy("plan", "Read", root, symToEnv)).toBe("deny");
+
+    // Broken/dangling symlink pointing outside workspace must NOT be treated as inside workspace
+    const brokenLink = path.join(root, "dangling_leak.txt");
+    fs.symlinkSync(path.join(outsideDir, "does_not_exist_yet.txt"), brokenLink);
+    expect(computeAlwaysKey("Write", root, brokenLink)).toBeNull();
+    expect(checkPermissionPolicy("acceptEdits", "Write", root, brokenLink)).toBe("ask");
+    expect(checkPermissionPolicy("auto", "Write", root, brokenLink)).toBe("ask");
+    expect(checkPermissionPolicy("plan", "Read", root, brokenLink)).toBe("deny");
+
+    // Symlink pointing to existing external file
+    const symOutside = path.join(root, "outside_link.txt");
+    fs.symlinkSync(outsideExisting, symOutside);
+    expect(computeAlwaysKey("Read", root, symOutside)).toBeNull();
+    expect(checkPermissionPolicy("default", "Read", root, symOutside)).toBe("ask");
+
+    // End-to-end: Glob & Grep filter out sensitive files, Read(.env) asks in default, symlink Read discloses realpath, Task denies .env
+    let step = 0;
+    const srv = http.createServer((req, res) => {
+      if (req.method === "GET") {
+        res.setHeader("Content-Type", "application/json");
+        return res.end(JSON.stringify({ data: [] }));
+      }
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        res.setHeader("Content-Type", "application/json");
+        const sysText = String(body.messages?.[0]?.content ?? "");
+        if (sysText.includes("read-only research sub-agent")) {
+          const hasTool = body.messages.some((m: { role: string }) => m.role === "tool");
+          if (!hasTool) {
+            return res.end(
+              JSON.stringify({
+                choices: [{ message: { content: null, tool_calls: [{ id: "sub-env", function: { name: "Read", arguments: JSON.stringify({ file_path: ".env" }) } }] } }],
+              })
+            );
+          }
+          const subToolOut = body.messages.find((m: { role: string }) => m.role === "tool").content;
+          expect(subToolOut).not.toContain("supersecret");
+          return res.end(JSON.stringify({ choices: [{ message: { content: `Sub-agent blocked: ${subToolOut}` } }] }));
+        }
+
+        step++;
+        if (step === 1) {
+          return res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: null,
+                    tool_calls: [
+                      { id: "g1", function: { name: "Glob", arguments: JSON.stringify({ pattern: "**/*" }) } },
+                      { id: "gr1", function: { name: "Grep", arguments: JSON.stringify({ pattern: "SECRET" }) } },
+                      { id: "r-env", function: { name: "Read", arguments: JSON.stringify({ file_path: ".env" }) } },
+                      { id: "r-sym", function: { name: "Read", arguments: JSON.stringify({ file_path: "outside_link.txt" }) } },
+                      { id: "tk-env", function: { name: "Task", arguments: JSON.stringify({ description: "Check env", prompt: "Read .env" }) } },
+                    ],
+                  },
+                },
+              ],
+            })
+          );
+        }
+        const toolMsgs = body.messages.filter((m: { role: string }) => m.role === "tool");
+        const globOut = toolMsgs.find((m: { tool_call_id: string }) => m.tool_call_id === "g1").content;
+        const grepOut = toolMsgs.find((m: { tool_call_id: string }) => m.tool_call_id === "gr1").content;
+        expect(globOut).toContain("visible.ts");
+        expect(globOut).not.toContain(".env\n");
+        expect(globOut).not.toContain("secrets.json");
+        expect(globOut).not.toContain(".npmrc");
+        expect(grepOut).toContain("visible.ts");
+        expect(grepOut).not.toContain("supersecret");
+        expect(toolMsgs.find((m: { tool_call_id: string }) => m.tool_call_id === "r-env").content).toContain("Ditolak");
+        expect(toolMsgs.find((m: { tool_call_id: string }) => m.tool_call_id === "r-sym").content).toContain("Ditolak");
+        expect(toolMsgs.find((m: { tool_call_id: string }) => m.tool_call_id === "tk-env").content).toContain("Sub-agent blocked");
+        res.end(JSON.stringify({ choices: [{ message: { content: "Selesai aman." } }] }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+
+    try {
+      await saveByokConfig(ctx, {
+        activeProfileId: "local",
+        profiles: [{ id: "local", name: "Local", provider: "openai", baseUrl: `http://127.0.0.1:${port}/v1`, model: "m", requiresKey: false }],
+      });
+      await byokSend(ctx, "chat-sec", { cwd: root, mode: "default" }, "audit secrets");
+
+      // Expect control_request for .env and for outside_link.txt (with resolved realpath exposed)
+      const seenReqs = new Map<string, Record<string, unknown>>();
+      for (let i = 0; i < 150; i++) {
+        const crs = parseLines(events, "chat-sec").filter((l) => l.type === "control_request");
+        for (const cr of crs) {
+          if (!seenReqs.has(cr.request_id)) {
+            seenReqs.set(cr.request_id, cr.request);
+            byokControl(ctx, "chat-sec", { type: "control_response", response: { request_id: cr.request_id, response: { behavior: "deny", message: "No" } } });
+          }
+        }
+        if (parseLines(events, "chat-sec").some((l) => l.type === "result")) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const { res } = await waitForResult(events, "chat-sec");
+      expect(res.is_error).toBe(false);
+      expect(seenReqs.size).toBe(2);
+      const symCard = [...seenReqs.values()].find((r) => (r.input as Record<string, unknown>).symlink_path === symOutside);
+      expect(symCard).toBeDefined();
+      expect((symCard!.input as Record<string, unknown>).file_path).toBe(fs.realpathSync(outsideExisting));
+      expect((symCard!.input as Record<string, unknown>).resolved_path).toBe(fs.realpathSync(outsideExisting));
+    } finally {
+      srv.close();
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+});
