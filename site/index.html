@@ -93,53 +93,42 @@ h1{font-size:clamp(40px,6.2vw,76px);line-height:.98;letter-spacing:-.035em;font-
 .lead{font-size:clamp(16.5px,1.55vw,19.5px);color:var(--ink2);max-width:34em;margin:0 0 26px}
 .cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .cta-note{font-size:14px;color:var(--mute);margin-top:14px}
-.stage{display:flex;flex-direction:column;align-items:center;gap:14px}
-.stage-top{position:relative;width:100%;height:316px}
-.nozi-wrap{position:absolute;left:50%;top:0;width:262px;transform:translateX(-50%);cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;z-index:2}
-.nozi-wrap svg{width:100%;height:auto;overflow:visible}
-#nozi .body-g{transform-origin:60px 132px;transform-box:view-box}
-#nozi.jump .body-g{animation:jump .7s cubic-bezier(.3,1.6,.5,1)}
-@keyframes jump{25%{transform:translateY(4px) scale(1.06,.92)}55%{transform:translateY(-24px) scale(.96,1.05)}80%{transform:translateY(2px) scale(1.04,.96)}}
-#nozi .wing-l{transform-origin:30px 66px;transform-box:view-box;transition:transform .3s}
-#nozi .wing-r{transform-origin:90px 66px;transform-box:view-box;transition:transform .3s}
-#nozi.wave .wing-r{animation:wave .8s ease-in-out 2}
-@keyframes wave{50%{transform:rotate(-60deg)}}
-#nozi.happy .wing-l{transform:rotate(24deg)}#nozi.happy .wing-r{transform:rotate(-24deg)}
-#nozi .eyes-open{transform-origin:60px 56px;transform-box:view-box}
-#nozi.blink .eyes-open{transform:scaleY(.1)}
-#nozi .eyes-happy,#nozi .eyes-sad{display:none}
-#nozi.happy .eyes-open,#nozi.sad .eyes-open{display:none}
-#nozi.happy .eyes-happy,#nozi.sad .eyes-sad{display:inline}
-#nozi .hat{transition:fill .4s}
-#eyeL,#eyeR{transition:transform .08s linear}
-.floe{position:absolute;left:50%;top:258px;width:410px;max-width:100%;transform:translateX(-50%);animation:bob 5s ease-in-out infinite}
-@keyframes bob{50%{transform:translate(-50%,5px) rotate(.6deg)}}
-.bubble{position:absolute;left:calc(50% + 96px);top:20px;max-width:230px;background:var(--paper);border:2px solid var(--ink);border-radius:16px 16px 16px 4px;padding:10px 14px;font-weight:600;font-size:15px;line-height:1.35;box-shadow:var(--shadow-sm);transform-origin:0 100%;transition:transform .25s cubic-bezier(.3,1.5,.5,1),opacity .2s;z-index:3}
-.bubble.hide{transform:scale(.6);opacity:0}
-.agents{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;z-index:3;max-width:540px}
-.agents button{border:2px solid var(--ink);background:var(--paper);border-radius:999px;padding:4px 11px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:var(--shadow-sm);display:flex;align-items:center;gap:6px}
-.agents button i{width:9px;height:9px;border-radius:50%}
-.agents button[aria-pressed=true]{background:var(--ink);color:var(--snow)}
-.diff{width:100%;max-width:520px;overflow:hidden;transform:rotate(-.5deg)}
-.diff-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:2px solid var(--ink);background:var(--night);color:#d6e2f5;font-size:14px}
-.diff-head b{color:#fff}
-.agent-dot{width:10px;height:10px;border-radius:50%;background:var(--hat,#d97757);flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--hat,#d97757) 30%,transparent)}
-.diff-file{margin-left:auto;font-family:var(--mono);font-size:12px;color:#8aa0c4}
-.diff pre{margin:0;padding:12px 0;font:13px/1.65 var(--mono);background:#0f1a2e;color:#c9d6ee;overflow-x:auto;-webkit-overflow-scrolling:touch}
-.diff .ln{display:block;padding:0 14px;white-space:pre}
-.diff .add{background:rgba(31,157,107,.2);color:#b7f0d6}
-.diff .add::before{content:"+ ";color:#4fd59b}
-.diff .del{background:rgba(217,76,76,.18);color:#f5b9b9}
-.diff .del::before{content:"- ";color:#f07a7a}
-.diff .ctx::before{content:"  "}
-.diff.applied .del,.diff.rejected .add{display:none}
-.diff.applied .add,.diff.rejected .del{background:transparent;color:#c9d6ee}
-.diff.applied .add::before,.diff.rejected .del::before{content:"  "}
-.diff-foot{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:2px solid var(--ink);flex-wrap:wrap}
-.diff-foot .msg{font-size:14px;font-weight:600;margin-right:auto;display:flex;align-items:center;gap:8px}
-.allow{background:var(--ok);color:#fff}
+.stage{display:flex;flex-direction:column;align-items:center;gap:10px}
+/* All-in-One Dev Studio floating vector motion */
+.hm-wrap{width:100%;max-width:560px}
+.hm-svg{width:100%;height:auto;display:block;overflow:visible}
+.hm-mono{font-family:var(--mono)}
+@keyframes hmFloatL{0%,100%{transform:translateY(0)}50%{transform:translateY(-3.5px)}}
+@keyframes hmFloatR{0%,100%{transform:translateY(0)}50%{transform:translateY(3.5px)}}
+.hm-fl{animation:hmFloatL 5.5s ease-in-out infinite}
+.hm-fr{animation:hmFloatR 6.1s ease-in-out infinite}
+@keyframes hmOrbit{to{transform:rotate(360deg)}}
+.hm-orbit{transform-origin:164px 166px;animation:hmOrbit 48s linear infinite}
+@keyframes hmTwinkle{0%,100%{transform:scale(.85);opacity:.5}50%{transform:scale(1.15);opacity:1}}
+.hm-sparkle{transform-origin:42px 216px;animation:hmTwinkle 3.2s ease-in-out infinite}
+.hm-cln{opacity:0;transform:translateX(-5px);transition:opacity .32s ease,transform .38s cubic-bezier(.22,1,.36,1)}
+.hm-cln.on{opacity:1;transform:translateX(0)}
+.hm-key-top{transform:translateY(0);transition:transform .16s cubic-bezier(.22,1,.36,1)}
+.hm-keycap.hover .hm-key-top{transform:translateY(-2px)}
+.hm-keycap.press .hm-key-top{transform:translateY(6.5px)}
+.hm-key-ring{transform-origin:272px 212px;opacity:0;transform:scale(.55)}
+.hm-key-ring.pop{animation:hmRingPop .6s cubic-bezier(.16,1,.3,1) forwards}
+@keyframes hmRingPop{0%{opacity:.75;transform:scale(.65)}100%{opacity:0;transform:scale(1.7)}}
+@keyframes hmHalo{0%,100%{r:10;opacity:.28}50%{r:13.5;opacity:.1}}
+.hm-halo{animation:hmHalo 1.3s ease-in-out infinite}
+.hm-rview{opacity:0;transform:translateY(6px);transition:opacity .36s ease,transform .42s cubic-bezier(.22,1,.36,1)}
+.hm-rview.on{opacity:1;transform:translateY(0)}
+.hm-sbox{transition:fill .32s ease,stroke .32s ease}
+.hm-check{stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .4s cubic-bezier(.22,1,.36,1)}
+.hm-check.on{stroke-dashoffset:0}
+.hm-fbtn,.hm-ftxt{transition:fill .32s ease}
+.hm-pv{opacity:.35;transition:opacity .35s ease}
+.hm-pv.lit{opacity:1}
+.hm-ind{display:flex;align-items:center;justify-content:center;gap:7px}
+.hm-dot{width:7px;height:7px;padding:0;border:0;border-radius:999px;background:#bfd0e4;cursor:pointer;transition:width .28s cubic-bezier(.22,1,.36,1),background .2s}
+.hm-dot[aria-current=true]{width:22px;background:var(--ink)}
 @media (max-width:960px){.hero{padding:26px 0 24px}.hero .grid{grid-template-columns:1fr;gap:24px}}
-@media (max-width:560px){.hero{padding:18px 0 20px}h1{margin:12px 0 12px}.lead{margin:0 0 18px}.bubble{left:auto;right:0;top:-4px;max-width:165px;font-size:13.5px}.nozi-wrap{width:190px}.floe{width:300px;top:186px}.stage-top{height:232px}.diff{transform:none}.diff pre{font-size:11.5px;line-height:1.55}}
+@media (max-width:560px){.hero{padding:18px 0 20px}h1{margin:12px 0 12px}.lead{margin:0 0 18px}}
 
 /* stats strip */
 .stats-wrap{padding:10px 0 54px}
@@ -411,7 +400,7 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
     <div>
       <span class="sticker"><i></i><span data-en="v3.1.0 · Feature, Security &amp; Stability Update" data-id="v3.1.0 · Pembaruan Fitur, Keamanan &amp; Stabilitas">v3.1.0 · Feature, Security &amp; Stability Update</span></span>
       <h1 id="h1">The code editor that works with you.</h1>
-      <p class="lead" data-en="Your AI agent of choice, worker-isolated AST search, Remote Server v4, CRDT Live Share, database &amp; API clients, Docker, notebooks, and a browser — in one lightweight editor where every agent change waits for your approval." data-id="Agen AI pilihan Anda, pencarian AST terisolasi, Remote Server v4, CRDT Live Share, klien database &amp; API, Docker, notebook, dan browser — dalam satu editor ringan di mana setiap perubahan agen menunggu persetujuan Anda.">Your AI agent of choice, worker-isolated AST search, Remote Server v4, CRDT Live Share, database &amp; API clients, Docker, notebooks, and a browser — in one lightweight editor where every agent change waits for your approval.</p>
+      <p class="lead" data-en="A fast, lightweight, local-first code editor with a real terminal, language servers, debugger, Git, and built-in dev tools — all in one clean window, with zero telemetry." data-id="Editor kode yang cepat, ringan, dan local-first — lengkap dengan terminal asli, language server (LSP), debugger, Git, dan alat developer bawaan dalam satu jendela bersih, tanpa telemetri.">A fast, lightweight, local-first code editor with a real terminal, language servers, debugger, Git, and built-in dev tools — all in one clean window, with zero telemetry.</p>
       <div class="cta-row">
         <a class="btn btn-main" id="ctaMain" href="#download"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span id="ctaLabel">Download</span></a>
         <a class="btn" href="#whatsnew" data-en="What's new in v3.1.0" data-id="Apa yang baru di v3.1.0">What's new in v3.1.0</a>
@@ -420,40 +409,154 @@ footer small{display:block;color:var(--mute);margin-top:18px;max-width:62em}
     </div>
 
     <div class="stage">
-      <div class="stage-top">
-      <svg class="floe" viewBox="0 0 440 70" aria-hidden="true"><path d="M30 34c20-18 90-22 150-20s140-4 200 8c30 6 40 18 18 26-40 14-140 18-220 16S20 60 14 50c-4-6 4-10 16-16Z" fill="#fff" stroke="#13213d" stroke-width="2.5"/><path d="M60 46c40 6 120 8 180 5" stroke="#c9d9ea" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
-      <div class="nozi-wrap" id="noziWrap" role="button" tabindex="0" aria-label="Nozi">
-        <svg id="nozi" viewBox="0 0 120 140" aria-hidden="true">
-          <g class="body-g">
-            <ellipse cx="45" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/><ellipse cx="75" cy="128" rx="10" ry="5" fill="#ff9a3c" stroke="#13213d" stroke-width="2"/>
-            <g class="wing-l"><ellipse cx="22" cy="86" rx="9" ry="24" fill="#22345c" stroke="#13213d" stroke-width="2" transform="rotate(22 22 86)"/></g>
-            <g class="wing-r"><ellipse cx="98" cy="86" rx="9" ry="24" fill="#22345c" stroke="#13213d" stroke-width="2" transform="rotate(-22 98 86)"/></g>
-            <ellipse cx="60" cy="78" rx="40" ry="52" fill="#2a4170" stroke="#13213d" stroke-width="2.4"/>
-            <ellipse cx="60" cy="90" rx="27" ry="37" fill="#f4f8ff"/>
-            <path d="M60 40C40 40 33 54 36 66c4 10 16 8 24 4 8 4 20 6 24-4 3-12-4-26-24-26Z" fill="#f4f8ff"/>
-            <path class="hat" id="hat" d="M26 44c2-26 66-26 68 0-14-8-54-8-68 0Z" fill="#d97757" stroke="#13213d" stroke-width="2.2"/>
-            <rect x="24" y="40" width="72" height="9" rx="4.5" fill="#e9f6ff" stroke="#13213d" stroke-width="2"/><circle cx="60" cy="17" r="7" fill="#e9f6ff" stroke="#13213d" stroke-width="2.2"/>
-            <circle cx="42" cy="66" r="4.5" fill="#ff8fa3" opacity=".65"/><circle cx="78" cy="66" r="4.5" fill="#ff8fa3" opacity=".65"/>
-            <g class="eyes-open"><g id="eyeL"><circle cx="49" cy="56" r="5" fill="#0d1526"/><circle cx="50.8" cy="54.2" r="1.7" fill="#fff"/></g><g id="eyeR"><circle cx="71" cy="56" r="5" fill="#0d1526"/><circle cx="72.8" cy="54.2" r="1.7" fill="#fff"/></g></g>
-            <g class="eyes-happy"><path d="M44 57q5-6 10 0M66 57q5-6 10 0" stroke="#0d1526" stroke-width="2.6" fill="none" stroke-linecap="round"/></g>
-            <g class="eyes-sad"><path d="M44 55q5 4 10 0M66 55q5 4 10 0" stroke="#0d1526" stroke-width="2.6" fill="none" stroke-linecap="round"/></g>
-            <path d="M51 64q9 12 18 0-9-5-18 0Z" fill="#ff9a3c" stroke="#13213d" stroke-width="1.6"/>
-            <path d="M53 66q7 4 14 0" stroke="#c96a1c" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+      <div class="hm-wrap" id="heroMotion">
+        <svg class="hm-svg" viewBox="0 0 560 322" role="img" aria-label="Alexel Studio minimalist code editor animation">
+          <defs>
+            <filter id="hmCardShadow" x="-8%" y="-8%" width="124%" height="126%">
+              <feDropShadow dx="3.5" dy="3.5" stdDeviation="0" flood-color="#13213d" flood-opacity="1"/>
+            </filter>
+            <filter id="hmSmShadow" x="-10%" y="-10%" width="130%" height="130%">
+              <feDropShadow dx="2.5" dy="2.5" stdDeviation="0" flood-color="#13213d" flood-opacity="1"/>
+            </filter>
+          </defs>
+
+          <!-- Quiet concentric dashed background rings -->
+          <g class="hm-orbit" opacity="0.58">
+            <circle cx="164" cy="166" r="118" fill="none" stroke="#c0d3e8" stroke-width="1.3" stroke-dasharray="4 6"/>
+          </g>
+          <circle cx="164" cy="166" r="88" fill="none" stroke="#d5e4f3" stroke-width="1.2"/>
+
+          <!-- Soft elliptical ground shadows -->
+          <ellipse cx="162" cy="284" rx="92" ry="8" fill="#cbdbe9" opacity="0.72"/>
+          <ellipse cx="428" cy="282" rx="68" ry="7.5" fill="#cbdbe9" opacity="0.72"/>
+
+          <!-- Quiet sparkle accent -->
+          <path class="hm-sparkle" d="M 42 208 L 44 214 L 50 216 L 44 218 L 42 224 L 40 218 L 34 216 L 40 214 Z" fill="#1f9d6b"/>
+
+          <!-- Curved dashed connector arc (Code Editor -> Terminal / Diagnostics) -->
+          <path id="hmArc" d="M 264 150 C 298 112, 326 114, 352 140" fill="none" stroke="#7c98ba" stroke-width="1.8" stroke-dasharray="4.5 5" stroke-linecap="round"/>
+
+          <!-- Traveling halo + signal dot -->
+          <g id="hmSignal" opacity="0" transform="translate(264,150)">
+            <circle id="hmHalo" class="hm-halo" cx="0" cy="0" r="11" fill="#1f9d6b" opacity="0.24"/>
+            <circle id="hmCore" cx="0" cy="0" r="4.5" fill="#1f9d6b" stroke="#ffffff" stroke-width="1.5"/>
+          </g>
+
+          <!-- LEFT OBJECT: Pure Minimalist Code Editor Window (sidebar + tabs + syntax code + caret) -->
+          <g class="hm-fl">
+            <g filter="url(#hmCardShadow)">
+              <rect x="46" y="58" width="218" height="204" rx="14" fill="#ffffff" stroke="#13213d" stroke-width="2.2"/>
+            </g>
+            <!-- Editor title & tab bar -->
+            <path d="M 46 72 C 46 64.3 52.3 58 60 58 H 250 C 257.7 58 264 64.3 264 72 V 90 H 46 Z" fill="#13213d"/>
+            <!-- Window traffic dots -->
+            <circle cx="60" cy="74" r="2.8" fill="#ff7b72"/>
+            <circle cx="70" cy="74" r="2.8" fill="#ffc27a"/>
+            <circle cx="80" cy="74" r="2.8" fill="#34d399"/>
+            <!-- Active file tab + inactive tab -->
+            <rect x="92" y="66" width="84" height="17" rx="5" fill="#1e3156"/>
+            <text id="hmEdFile" x="100" y="77.5" font-size="9.2" font-weight="700" fill="#eef6ff" class="hm-mono">main.ts</text>
+            <text id="hmEdTab2" x="184" y="77.5" font-size="8.6" font-weight="500" fill="#7d95bc" class="hm-mono">utils.ts</text>
+
+            <!-- Minimal Explorer mini-sidebar -->
+            <rect x="47.2" y="90" width="38" height="145" fill="#f4f8fd"/>
+            <line x1="85" y1="90" x2="85" y2="235" stroke="#e2ecf6" stroke-width="1.2"/>
+            <rect x="55" y="102" width="22" height="4" rx="2" fill="#94a3b8"/>
+            <rect x="55" y="114" width="24" height="4.5" rx="2.2" fill="#13213d"/>
+            <rect x="55" y="126" width="18" height="4" rx="2" fill="#cbd5e1"/>
+            <rect x="55" y="138" width="21" height="4" rx="2" fill="#cbd5e1"/>
+            <rect x="55" y="150" width="16" height="4" rx="2" fill="#cbd5e1"/>
+
+            <!-- Line numbers gutter -->
+            <line x1="104" y1="90" x2="104" y2="235" stroke="#edf3fa" stroke-width="1"/>
+            <text x="95" y="113" text-anchor="middle" font-size="8" fill="#94a3b8" class="hm-mono">1</text>
+            <text x="95" y="132" text-anchor="middle" font-size="8" fill="#94a3b8" class="hm-mono">2</text>
+            <text x="95" y="151" text-anchor="middle" font-size="8" fill="#94a3b8" class="hm-mono">3</text>
+            <text x="95" y="170" text-anchor="middle" font-size="8" fill="#94a3b8" class="hm-mono">4</text>
+            <text x="95" y="189" text-anchor="middle" font-size="8" fill="#94a3b8" class="hm-mono">5</text>
+            <text x="95" y="208" text-anchor="middle" font-size="8" fill="#94a3b8" class="hm-mono">6</text>
+
+            <!-- Active line highlight bar -->
+            <rect id="hmActiveLn" x="104.5" y="140" width="158" height="16" fill="#eef6ff" opacity="0.9"/>
+
+            <!-- Dynamic syntax-highlighted code lines -->
+            <g id="hmLines"></g>
+
+            <!-- Blinking editor caret -->
+            <rect id="hmCaret" x="112" y="104" width="1.8" height="12" rx="1" fill="#13213d"/>
+
+            <!-- Clean IDE status bar at bottom of editor -->
+            <line x1="46" y1="235" x2="264" y2="235" stroke="#e2ecf6" stroke-width="1.2"/>
+            <circle cx="59" cy="248" r="3" fill="#1f9d6b"/>
+            <text id="hmEdStatus" x="67" y="251.5" font-size="8.6" font-weight="600" fill="#64748b" class="hm-mono">TypeScript · LSP</text>
+            <text id="hmEdPos" x="252" y="251.5" text-anchor="end" font-size="8.4" font-weight="600" fill="#94a3b8" class="hm-mono">Ln 4, Col 18</text>
+          </g>
+
+          <!-- CENTER FLOATING OBJECT: 3D Minimalist Mechanical Keycap (⌘↵ / ⌘S) -->
+          <circle id="hmKeyRing" class="hm-key-ring" cx="272" cy="212" r="22" fill="none" stroke="#ff9a3c" stroke-width="2"/>
+          <g id="hmKeycap" class="hm-keycap">
+            <g filter="url(#hmSmShadow)">
+              <rect x="242" y="188" width="60" height="44" rx="11" fill="#13213d"/>
+            </g>
+            <g class="hm-key-top">
+              <rect x="245" y="180" width="54" height="38" rx="9" fill="#ff9a3c" stroke="#13213d" stroke-width="2.1"/>
+              <rect x="250" y="184" width="44" height="27" rx="6" fill="#fffaf3" stroke="#13213d" stroke-width="1.3"/>
+              <text id="hmKeyLbl" x="272" y="202" text-anchor="middle" font-size="13.5" font-weight="800" fill="#13213d" class="hm-mono">⌘↵</text>
+            </g>
+          </g>
+
+          <!-- RIGHT OBJECT: Minimalist IDE Terminal / Diagnostics Output Window -->
+          <g class="hm-fr">
+            <g filter="url(#hmCardShadow)">
+              <rect x="352" y="54" width="156" height="208" rx="14" fill="#ffffff" stroke="#13213d" stroke-width="2.2"/>
+            </g>
+            <!-- Clean IDE panel header -->
+            <path d="M 352 68 C 352 60.3 358.3 54 366 54 H 494 C 501.7 54 508 60.3 508 68 V 84 H 352 Z" fill="#f1f6fc"/>
+            <line x1="352" y1="84" x2="508" y2="84" stroke="#dde7f3" stroke-width="1.2"/>
+            <text id="hmRTitle" x="366" y="73" font-size="9.5" font-weight="800" fill="#13213d" class="hm-mono">TERMINAL</text>
+            <text id="hmRMeta" x="495" y="73" text-anchor="end" font-size="8.4" font-weight="600" fill="#2f86c9" class="hm-mono">zsh</text>
+
+            <!-- Output content views (Run / LSP Diagnostics / Git Commit) -->
+            <g id="hmViewRun" class="hm-rview">
+              <rect x="364" y="96" width="132" height="58" rx="8" fill="#0d1729"/>
+              <text x="373" y="113" font-size="8.3" fill="#7cc7ff" class="hm-mono">$ bun main.ts</text>
+              <text x="373" y="128" font-size="8.2" fill="#d6e2f5" class="hm-mono">Server :3000</text>
+              <text x="373" y="143" font-size="8.2" font-weight="700" fill="#4fd59b" class="hm-mono">✓ Ready in 14 ms</text>
+            </g>
+
+            <g id="hmViewLsp" class="hm-rview">
+              <rect x="364" y="96" width="132" height="58" rx="8" fill="#f7fafd" stroke="#dde7f3" stroke-width="1.2"/>
+              <text x="374" y="113" font-size="8.3" font-weight="700" fill="#13213d" class="hm-mono">rust-analyzer</text>
+              <text x="374" y="128" font-size="8.1" fill="#15803d" class="hm-mono">✓ 0 errors</text>
+              <text x="374" y="142" font-size="8.1" fill="#64748b" class="hm-mono">✓ 0 warnings</text>
+            </g>
+
+            <g id="hmViewGit" class="hm-rview">
+              <rect x="364" y="96" width="132" height="58" rx="8" fill="#f7fafd" stroke="#dde7f3" stroke-width="1.2"/>
+              <text x="374" y="113" font-size="8.3" font-weight="700" fill="#13213d" class="hm-mono">main · 32c7c66</text>
+              <text x="374" y="128" font-size="8.1" fill="#15803d" class="hm-mono">+4  -1  index.tsx</text>
+              <text x="374" y="142" font-size="8.1" fill="#64748b" class="hm-mono">clean working tree</text>
+            </g>
+
+            <!-- Slightly tilted emerald status card (signature craft detail!) -->
+            <g transform="rotate(-2 430 186)">
+              <rect id="hmSBox" class="hm-sbox" x="366" y="165" width="128" height="42" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.6"/>
+              <circle id="hmSDot" cx="383" cy="182" r="7.2" fill="#cbd5e1"/>
+              <path id="hmSCheck" class="hm-check" d="M 379.8 182 L 382.2 184.5 L 386.6 179.6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <text id="hmSHead" x="396" y="185" font-size="10.2" font-weight="800" fill="#64748b" class="hm-mono">READY</text>
+              <text id="hmSSub" x="376" y="199" font-size="8.1" font-weight="500" fill="#64748b">Press ⌘↵ to run</text>
+            </g>
+
+            <!-- Bottom crisp indicator pill -->
+            <rect id="hmFBtn" class="hm-fbtn" x="366" y="220" width="128" height="28" rx="8" fill="#ffffff" stroke="#13213d" stroke-width="1.8"/>
+            <text id="hmFTxt" class="hm-ftxt" x="430" y="238" text-anchor="middle" font-size="9.5" font-weight="700" fill="#13213d">Local-First IDE</text>
           </g>
         </svg>
       </div>
-      <div class="bubble hide" id="bubble" aria-live="polite"></div>
-      </div>
-      <div class="agents" id="agents" role="group" aria-label="Agent"></div>
-      <div class="card diff" id="diff">
-        <div class="diff-head"><span class="agent-dot"></span><span id="diffWho"></span><span class="diff-file" id="diffFile"></span></div>
-        <pre id="diffCode"></pre>
-        <div class="diff-foot">
-          <span class="msg" id="diffMsg"></span>
-          <button class="btn btn-sm" id="btnReject" type="button" data-en="Reject" data-id="Tolak">Reject</button>
-          <button class="btn btn-sm allow" id="btnAllow" type="button" data-en="Allow" data-id="Izinkan">Allow</button>
-          <button class="btn btn-sm" id="btnNext" type="button" hidden data-en="Next example" data-id="Contoh berikutnya">Next example</button>
-        </div>
+      <div class="hm-ind" role="tablist" aria-label="Editor workflow">
+        <button type="button" class="hm-dot" id="hmDot0" role="tab" aria-current="true" aria-label="Edit &amp; Run"></button>
+        <button type="button" class="hm-dot" id="hmDot1" role="tab" aria-current="false" aria-label="LSP Diagnostics"></button>
+        <button type="button" class="hm-dot" id="hmDot2" role="tab" aria-current="false" aria-label="Built-in Git"></button>
       </div>
     </div>
   </div>
@@ -691,7 +794,6 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
     for (const el of $$("[data-en]")) el.textContent = el.dataset[lang] ?? el.dataset.en;
     $("#h1").innerHTML = T(`The code editor that works <span class="squig">with${SQUIG}</span> you.`, `Editor kode yang bekerja <span class="squig">bersama${SQUIG}</span> Anda.`);
     for (const b of $$(".lang button")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
-    $("#noziWrap").setAttribute("aria-label", T("Nozi, the Alexel mascot — press to say hello", "Nozi, maskot Alexel — tekan untuk menyapa"));
     rerender.forEach((f) => f());
   }
   $$(".lang button").forEach((b) => b.addEventListener("click", () => { lang = b.dataset.lang; try { localStorage.setItem("alexel.lang", lang); } catch {} applyLang(); }));
@@ -744,74 +846,200 @@ plt.<span class="f">bar</span>(sales.keys(), sales.values())</pre>
   document.addEventListener("visibilitychange", () => { const was = running; running = !reduce && !document.hidden; if (running && !was) snow(); });
   if (running) snow();
 
-  /* Nozi */
-  const nozi = $("#nozi"), wrap = $("#noziWrap"), bubble = $("#bubble"), eyes = [$("#eyeL"), $("#eyeR")];
-  let moodT = 0, bubbleT = 0;
-  function say(en, id, ms = 3400) { bubble.textContent = T(en, id); bubble.classList.remove("hide"); clearTimeout(bubbleT); bubbleT = setTimeout(() => bubble.classList.add("hide"), ms); }
-  function setMood(m, ms = 1800) { nozi.classList.remove("happy", "sad"); if (m) nozi.classList.add(m); clearTimeout(moodT); moodT = setTimeout(() => nozi.classList.remove("happy", "sad"), ms); }
-  function jump() { if (reduce) return; nozi.classList.remove("jump"); void nozi.getBoundingClientRect(); nozi.classList.add("jump"); }
-  addEventListener("pointermove", (e) => {
-    if (reduce) return;
-    const r = wrap.getBoundingClientRect(), ex = r.left + r.width / 2, ey = r.top + r.height * 0.4;
-    const a = Math.atan2(e.clientY - ey, e.clientX - ex), d = Math.min(1, Math.hypot(e.clientX - ex, e.clientY - ey) / 280);
-    const t = `translate(${(Math.cos(a) * 1.8 * d).toFixed(2)}px,${(Math.sin(a) * 1.6 * d).toFixed(2)}px)`;
-    eyes.forEach((g) => (g.style.transform = t));
-  }, { passive: true });
-  if (!reduce) (function blink() { setTimeout(() => { nozi.classList.add("blink"); setTimeout(() => nozi.classList.remove("blink"), 130); blink(); }, 2400 + Math.random() * 3000); })();
-  const LINES = [
-    ["Welcome to v3.1.0! 207+ audit fixes and feature refinements are live.", "Selamat datang di v3.1.0! 207+ perbaikan bug dan penyesuaian fitur sudah hadir."],
-    ["Every change is reviewed before it touches your files.", "Setiap perubahan ditinjau sebelum menyentuh berkas Anda."],
-    ["Try Orchestrator v2, Remote Server v4 & CRDT Live Share in v3.1.0!", "Coba Orchestrator v2, Remote Server v4 & CRDT Live Share di v3.1.0!"],
-    ["Database passwords stay encrypted in your OS keychain.", "Password database tetap terenkripsi di keychain OS Anda."],
-    ["Pick an AI agent above to change my beanie.", "Pilih agen AI di atas untuk mengganti kupluk saya."],
-  ];
-  let li = 0;
-  const poke = () => { jump(); setMood("happy", 1200); say(...LINES[li++ % LINES.length]); };
-  wrap.addEventListener("click", poke);
-  wrap.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); poke(); } });
-  setTimeout(() => { nozi.classList.add("wave"); say("Hello, I'm Nozi! Welcome to v3.1.0 — pick an AI agent and review its diff.", "Halo, saya Nozi! Selamat datang di v3.1.0 — pilih agen AI dan tinjau diff-nya.", 5200); }, 700);
+  /* Pure Minimalist Code Editor Floating Vector Motion Engine */
+  const hmArc = $("#hmArc"), hmArcLen = hmArc.getTotalLength();
+  const hmSignal = $("#hmSignal"), hmHalo = $("#hmHalo"), hmCore = $("#hmCore");
+  const hmEdFile = $("#hmEdFile"), hmEdTab2 = $("#hmEdTab2"), hmEdStatus = $("#hmEdStatus"), hmEdPos = $("#hmEdPos"), hmLines = $("#hmLines"), hmCaret = $("#hmCaret"), hmActiveLn = $("#hmActiveLn");
+  const hmKeycap = $("#hmKeycap"), hmKeyLbl = $("#hmKeyLbl"), hmKeyRing = $("#hmKeyRing");
+  const hmRTitle = $("#hmRTitle"), hmRMeta = $("#hmRMeta");
+  const hmSBox = $("#hmSBox"), hmSDot = $("#hmSDot"), hmSCheck = $("#hmSCheck"), hmSHead = $("#hmSHead"), hmSSub = $("#hmSSub");
+  const hmFBtn = $("#hmFBtn"), hmFTxt = $("#hmFTxt");
+  const hmDots = [$("#hmDot0"), $("#hmDot1"), $("#hmDot2")];
+  const hmViews = { run: $("#hmViewRun"), lsp: $("#hmViewLsp"), git: $("#hmViewGit") };
 
-  /* agen & diff */
-  const AGENTS = [["Claude Code", "#d97757"], ["Codex", "#10a37f"], ["Antigravity", "#3b82f6"], ["BYOK / Ollama", "#8b5cf6"], ["ACP Custom", "#4285f4"], ["Cline", "#6cc4ff"]];
-  let agent = 0;
-  const hat = $("#hat"), agentsEl = $("#agents"), diff = $("#diff");
-  AGENTS.forEach(([name, color], i) => {
-    const b = document.createElement("button"); b.type = "button"; b.innerHTML = `<i style="background:${color}"></i>${name}`; b.setAttribute("aria-pressed", String(i === 0));
-    b.addEventListener("click", () => {
-      agent = i; $$("button", agentsEl).forEach((x, j) => x.setAttribute("aria-pressed", String(j === i)));
-      hat.setAttribute("fill", color); diff.style.setProperty("--hat", color); jump(); renderDiff();
-      say(`Now using ${name}.`, `Sekarang menggunakan ${name}.`, 2200);
-    });
-    agentsEl.append(b);
-  });
-  const SCEN = [
-    { file: "src/cart.js", en: "Fix: discount was applied after tax", id: "Perbaikan: diskon diterapkan setelah pajak", ok: ["Applied. All 14 tests pass.", "Diterapkan. Seluruh 14 test berhasil."],
-      lines: [["c", "export function total(items, { member }) {"], ["c", "  const sub = subtotal(items);"], ["d", "  const tax = Math.round(sub * TAX_RATE);"], ["d", "  return sub + tax - discount(sub, member);"], ["a", "  const taxable = sub - discount(sub, member);"], ["a", "  return taxable + Math.round(taxable * TAX_RATE);"], ["c", "}"]] },
-    { file: "tests/cart.test.js", en: "Add a test for member discounts", id: "Menambahkan test untuk diskon member", ok: ["Applied. The new test passes.", "Diterapkan. Test baru berhasil."],
-      lines: [["c", 'describe("total", () => {'], ["a", '  it("gives members 10% off", () => {'], ["a", "    expect(total([kopi], { member: true }).sub).toBe(25200);"], ["a", "  });"], ["c", "});"]] },
-    { file: "src/menu.js", en: "Rename a helper for clarity", id: "Mengganti nama fungsi agar lebih jelas", ok: ["Applied in 2 places.", "Diterapkan di 2 lokasi."],
-      lines: [["d", "export const fp = (n) => format(n);"], ["a", "export const formatPrice = (n) => format(n);"], ["c", ""], ["d", "menu.map((m) => fp(m.price));"], ["a", "menu.map((m) => formatPrice(m.price));"]] },
+  const HM_MODES = [
+    {
+      file: "main.ts", tab2: "utils.ts", key: "⌘↵", view: "run", color: "#1f9d6b",
+      edStatus: ["TypeScript · LSP", "TypeScript · LSP"], pos: "Ln 4, Col 22",
+      rTitle: ["TERMINAL", "TERMINAL"], rMeta: "zsh",
+      badge: ["0 ERRORS", "0 ERROR"],
+      subIdle: ["Press ⌘↵ to run file", "Tekan ⌘↵ untuk jalankan"],
+      subDone: ["Built & running · 14 ms", "Berjalan mulus · 14 ms"],
+      footIdle: ["Local-First IDE", "IDE Local-First"],
+      footDone: ["Zero Telemetry", "Tanpa Telemetri"],
+      lines: [
+        [["#2f86c9", "import"], ["#13213d", " { serve } from './io'"]],
+        [["#2f86c9", "const"], ["#13213d", " app = createApp();"]],
+        [["#13213d", "app.get("], ["#1f9d6b", "'/health'"], ["#13213d", ", ok);"]],
+        [["#2f86c9", "serve"], ["#13213d", "(app, { port: "], ["#e0721a", "3000"], ["#13213d", " });"]],
+        [["#64748b", "// ready in 14 ms"]],
+      ],
+    },
+    {
+      file: "parser.rs", tab2: "ast.rs", key: "⌘S", view: "lsp", color: "#2f86c9",
+      edStatus: ["Rust · rust-analyzer", "Rust · rust-analyzer"], pos: "Ln 3, Col 19",
+      rTitle: ["PROBLEMS", "DIAGNOSTIK"], rMeta: "LSP",
+      badge: ["CLEAN", "BERSIH"],
+      subIdle: ["Press ⌘S to check", "Tekan ⌘S untuk periksa"],
+      subDone: ["0 errors · 0 warnings", "0 error · 0 peringatan"],
+      footIdle: ["Local-First IDE", "IDE Local-First"],
+      footDone: ["Instant AST Symbols", "Simbol AST Instan"],
+      lines: [
+        [["#2f86c9", "pub fn"], ["#13213d", " parse(src: &str) {"]],
+        [["#2f86c9", "  let"], ["#13213d", " ast = Tree::new(src);"]],
+        [["#2f86c9", "  if"], ["#13213d", " ast.is_valid() {"]],
+        [["#13213d", "    emit("], ["#1f9d6b", "\"ok\""], ["#13213d", ");"]],
+        [["#13213d", "  } }"]],
+      ],
+    },
+    {
+      file: "index.tsx", tab2: "theme.css", key: "⌘↵", view: "git", color: "#1f9d6b",
+      edStatus: ["Git · main", "Git · main"], pos: "Ln 4, Col 16",
+      rTitle: ["SOURCE CONTROL", "GIT COMMIT"], rMeta: "main",
+      badge: ["COMMITTED", "TERSIMPAN"],
+      subIdle: ["Press ⌘↵ to commit", "Tekan ⌘↵ untuk commit"],
+      subDone: ["1 file · working tree clean", "1 berkas · repo bersih"],
+      footIdle: ["Local-First IDE", "IDE Local-First"],
+      footDone: ["Built-in Diff & Git", "Diff & Git Bawaan"],
+      lines: [
+        [["#2f86c9", "export function"], ["#13213d", " App() {"]],
+        [["#2f86c9", "  const"], ["#13213d", " theme = useTheme();"]],
+        [["#2f86c9", "  return"], ["#13213d", " <Shell mode={theme}>"]],
+        [["#1f9d6b", "    <Editor autofocus />"]],
+        [["#13213d", "  </Shell>; }"]],
+      ],
+    },
   ];
-  let scen = 0, decided = null;
-  function renderDiff() {
-    const s = SCEN[scen];
-    diff.classList.toggle("applied", decided === "applied"); diff.classList.toggle("rejected", decided === "rejected");
-    $("#diffWho").innerHTML = T(`<b>${AGENTS[agent][0]}</b> proposes a change`, `<b>${AGENTS[agent][0]}</b> mengusulkan perubahan`);
-    $("#diffFile").textContent = s.file;
-    $("#diffCode").innerHTML = s.lines.map(([k, t]) => `<span class="ln ${k === "a" ? "add" : k === "d" ? "del" : "ctx"}">${esc(t) || " "}</span>`).join("");
-    $("#diffMsg").innerHTML = decided === "applied" ? `<svg width="16" height="16" style="color:var(--ok)" aria-hidden="true"><use href="#i-check"/></svg>${T(...s.ok)}` : decided === "rejected" ? T("Rejected. No files were changed.", "Ditolak. Tidak ada berkas yang diubah.") : T(s.en, s.id);
-    $("#btnAllow").hidden = $("#btnReject").hidden = !!decided; $("#btnNext").hidden = !decided;
+
+  const HM_DUR = 6800;
+  let hmElapsed = 0, hmLast = 0, hmMode = 0, hmPressed = false, hmArrived = false;
+
+  function renderHmTexts() {
+    const m = HM_MODES[hmMode];
+    hmEdStatus.textContent = T(...m.edStatus);
+    hmRTitle.textContent = T(...m.rTitle);
+    if (hmArrived || reduce) {
+      hmSHead.textContent = T(...m.badge);
+      hmSSub.textContent = T(...m.subDone);
+      hmFTxt.textContent = T(...m.footDone);
+    } else {
+      hmSHead.textContent = T("READY", "SIAGA");
+      hmSSub.textContent = T(...m.subIdle);
+      hmFTxt.textContent = T(...m.footIdle);
+    }
   }
-  $("#btnAllow").addEventListener("click", () => { decided = "applied"; renderDiff(); jump(); setMood("happy", 2400); say("Applied. A checkpoint was saved, so you can undo at any time.", "Perubahan diterapkan. Checkpoint tersimpan sehingga dapat dibatalkan kapan saja."); burst(); $("#btnNext").focus(); });
-  $("#btnReject").addEventListener("click", () => { decided = "rejected"; renderDiff(); setMood("sad", 2000); say("Understood. The decision is always yours.", "Baik. Keputusan sepenuhnya ada di tangan Anda."); $("#btnNext").focus(); });
-  $("#btnNext").addEventListener("click", () => { decided = null; scen = (scen + 1) % SCEN.length; renderDiff(); $("#btnAllow").focus(); });
-  rerender.push(renderDiff);
-  function burst() {
-    if (!running) return;
-    const r = diff.getBoundingClientRect();
-    const cols = ["#ff9a3c", "#6cc4ff", "#1f9d6b", "#ff8fa3"];
-    for (let i = 0; i < 26; i++) flakes.push({ x: (r.left + r.width * Math.random()) / innerWidth, y: r.top / innerHeight, r: 2 + Math.random() * 3, s: -2.4 - Math.random() * 3, w: Math.random() * 6, tmp: 1, c: cols[i % 4] });
+  rerender.push(renderHmTexts);
+
+  function setHmArrived(m) {
+    hmArrived = true;
+    hmViews[m.view].classList.add("on");
+    hmSBox.setAttribute("fill", "#ecfdf5");
+    hmSBox.setAttribute("stroke", "#1f9d6b");
+    hmSDot.setAttribute("fill", "#1f9d6b");
+    hmSCheck.classList.add("on");
+    hmSHead.setAttribute("fill", "#15803d");
+    hmFBtn.setAttribute("fill", "#13213d");
+    hmFTxt.setAttribute("fill", "#ffffff");
+    renderHmTexts();
   }
+
+  function resetHmCycle() {
+    const m = HM_MODES[hmMode];
+    hmDots.forEach((d, i) => d.setAttribute("aria-current", String(i === hmMode)));
+    hmEdFile.textContent = m.file;
+    hmEdTab2.textContent = m.tab2;
+    hmEdPos.textContent = m.pos;
+    hmKeyLbl.textContent = m.key;
+    hmRMeta.textContent = m.rMeta;
+    hmHalo.setAttribute("fill", m.color);
+    hmCore.setAttribute("fill", m.color);
+    hmLines.innerHTML = m.lines.map((parts, idx) => {
+      const y = 113 + idx * 19;
+      const tspans = parts.map(([fill, text]) => `<tspan fill="${fill}">${esc(text)}</tspan>`).join("");
+      return `<text class="hm-cln hm-mono" x="112" y="${y}" font-size="8.9" font-weight="600">${tspans}</text>`;
+    }).join("");
+    hmCaret.setAttribute("x", "112");
+    hmCaret.setAttribute("y", "103");
+    hmActiveLn.setAttribute("y", "101");
+    Object.values(hmViews).forEach((v) => v.classList.remove("on"));
+    hmSBox.setAttribute("fill", "#f1f5f9");
+    hmSBox.setAttribute("stroke", "#cbd5e1");
+    hmSDot.setAttribute("fill", "#cbd5e1");
+    hmSCheck.classList.remove("on");
+    hmSHead.setAttribute("fill", "#64748b");
+    hmFBtn.setAttribute("fill", "#ffffff");
+    hmFTxt.setAttribute("fill", "#13213d");
+    hmKeycap.setAttribute("class", "hm-keycap");
+    hmKeyRing.classList.remove("pop");
+    hmSignal.setAttribute("opacity", "0");
+    hmPressed = false;
+    hmArrived = false;
+    renderHmTexts();
+    if (reduce) {
+      $$("#hmLines .hm-cln").forEach((el) => el.classList.add("on"));
+      setHmArrived(m);
+    }
+  }
+
+  hmDots.forEach((d, i) => d.addEventListener("click", () => {
+    hmMode = i;
+    hmElapsed = 0;
+    resetHmCycle();
+  }));
+
+  function tickHm(ts) {
+    if (!hmLast) hmLast = ts;
+    const dt = Math.min(80, ts - hmLast);
+    hmLast = ts;
+    if (!document.hidden && !reduce) {
+      hmElapsed += dt;
+      if (hmElapsed >= HM_DUR) {
+        hmElapsed %= HM_DUR;
+        hmMode = (hmMode + 1) % HM_MODES.length;
+        resetHmCycle();
+      }
+      const m = HM_MODES[hmMode];
+      const lineEls = $$("#hmLines .hm-cln");
+      let activeIdx = 0;
+      lineEls.forEach((el, i) => {
+        if (hmElapsed >= 180 + i * 240) {
+          el.classList.add("on");
+          activeIdx = i;
+        }
+      });
+      hmActiveLn.setAttribute("y", String(101 + activeIdx * 19));
+      hmCaret.setAttribute("y", String(103 + activeIdx * 19));
+      const curLineText = m.lines[activeIdx]?.map((p) => p[1]).join("") || "";
+      hmCaret.setAttribute("x", String(Math.min(254, 114 + curLineText.length * 5.2)));
+      hmCaret.setAttribute("opacity", Math.floor(hmElapsed / 420) % 2 === 0 ? "1" : "0.15");
+
+      if (hmElapsed < 1750) {
+        hmKeycap.setAttribute("class", hmElapsed > 1250 ? "hm-keycap hover" : "hm-keycap");
+      } else if (hmElapsed < 2450) {
+        hmKeycap.setAttribute("class", hmElapsed < 2180 ? "hm-keycap press" : "hm-keycap");
+        if (!hmPressed && hmElapsed >= 1840) {
+          hmPressed = true;
+          hmKeyRing.classList.remove("pop");
+          void hmKeyRing.getBoundingClientRect();
+          hmKeyRing.classList.add("pop");
+        }
+      } else if (hmElapsed < 3750) {
+        hmKeycap.setAttribute("class", "hm-keycap");
+        const p = Math.min(1, Math.max(0, (hmElapsed - 2450) / 1150));
+        const ease = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        const pt = hmArc.getPointAtLength(ease * hmArcLen);
+        hmSignal.setAttribute("transform", `translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`);
+        hmSignal.setAttribute("opacity", p > .96 ? "0" : "1");
+      } else {
+        hmSignal.setAttribute("opacity", "0");
+        if (!hmArrived) setHmArrived(m);
+      }
+    }
+    requestAnimationFrame(tickHm);
+  }
+
+  resetHmCycle();
+  if (!reduce) requestAnimationFrame(tickHm);
 
   /* Apa yang baru di v3.1.0 */
   const WHATS_NEW = [
