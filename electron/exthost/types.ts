@@ -949,3 +949,106 @@ export class TestMessage {
 export class TestRunRequest {
   constructor(public include?: unknown[], public exclude?: unknown[], public profile?: unknown, public continuous?: boolean, public preserveFocus?: boolean) {}
 }
+
+// ---- v5.0.0 Parity Types: QuickInput, TabGroups, LM, MCP, Chat, Notebooks ---------------
+
+export enum InputBoxValidationSeverity {
+  Info = 1,
+  Warning = 2,
+  Error = 3,
+}
+
+export enum NotebookControllerAffinity {
+  Default = 1,
+  Preferred = 2,
+}
+
+export class TabInputText {
+  constructor(public readonly uri: Uri) {}
+}
+export class TabInputCustom {
+  constructor(public readonly uri: Uri, public readonly viewType: string) {}
+}
+export class TabInputWebview {
+  constructor(public readonly viewType: string) {}
+}
+export class TabInputNotebook {
+  constructor(public readonly uri: Uri, public readonly notebookType: string) {}
+}
+
+export enum LanguageModelChatMessageRole {
+  User = 1,
+  Assistant = 2,
+}
+
+export class LanguageModelTextPart {
+  constructor(public value: string) {}
+}
+
+export class LanguageModelToolCallPart {
+  constructor(public callId: string, public name: string, public input: Record<string, unknown>) {}
+}
+
+export class LanguageModelToolResultPart {
+  constructor(public callId: string, public content: unknown[]) {}
+}
+
+export class LanguageModelToolResult {
+  constructor(public content: unknown[]) {}
+}
+
+export class LanguageModelChatMessage {
+  content: (LanguageModelTextPart | LanguageModelToolCallPart | LanguageModelToolResultPart | unknown)[];
+  constructor(public role: LanguageModelChatMessageRole, content: string | unknown[], public name?: string) {
+    this.content = typeof content === "string" ? [new LanguageModelTextPart(content)] : [...content];
+  }
+  static User(content: string | unknown[], name?: string) {
+    return new LanguageModelChatMessage(LanguageModelChatMessageRole.User, content, name);
+  }
+  static Assistant(content: string | unknown[], name?: string) {
+    return new LanguageModelChatMessage(LanguageModelChatMessageRole.Assistant, content, name);
+  }
+}
+
+export class McpStdioServerDefinition {
+  cwd?: Uri;
+  constructor(
+    public label: string,
+    public command: string,
+    public args: string[] = [],
+    public env: Record<string, string | number | null> = {},
+    public version?: string
+  ) {}
+}
+
+export class McpHttpServerDefinition {
+  constructor(
+    public label: string,
+    public uri: Uri,
+    public headers: Record<string, string> = {},
+    public version?: string
+  ) {}
+}
+
+export class ChatResponseMarkdownPart {
+  value: MarkdownString;
+  constructor(value: string | MarkdownString) {
+    this.value = typeof value === "string" ? new MarkdownString(value) : value;
+  }
+}
+
+export class ChatResponseAnchorPart {
+  constructor(public value: Uri | Location, public title?: string) {}
+}
+
+export class ChatResponseButtonPart {
+  constructor(public value: { command: string; title: string; arguments?: unknown[] }) {}
+}
+
+export class ChatResponseProgressPart {
+  constructor(public value: string) {}
+}
+
+export class ChatResponseReferencePart {
+  constructor(public value: Uri | Location | { variableName: string; value?: Uri | Location }, public iconPath?: unknown) {}
+}

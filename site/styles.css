@@ -158,7 +158,7 @@ h2{font-size:clamp(30px,4.2vw,52px);line-height:1.03;letter-spacing:-.03em;font-
 .tone-violet{background:#f3e8ff}
 .tone-ice{background:#e8f2ff}
 
-/* v4.0.0 what's new */
+/* v5.0.0 what's new */
 .wn-sec{padding:28px 0 56px}
 .wn-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:24px}
 .wn-head .sub{margin:0}

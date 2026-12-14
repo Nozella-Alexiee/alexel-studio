@@ -29,6 +29,106 @@ export interface HostCommand {
   owner?: string;
 }
 
+export interface QuickInputButtonWire {
+  idx: number;
+  tooltip?: string;
+  icon?: string;
+  isBack?: boolean;
+}
+
+export interface InputBoxSessionState {
+  id: number;
+  owner?: string;
+  title?: string;
+  step?: number;
+  totalSteps?: number;
+  enabled: boolean;
+  busy: boolean;
+  ignoreFocusOut: boolean;
+  buttons: QuickInputButtonWire[];
+  value: string;
+  valueSelection?: [number, number];
+  placeHolder?: string;
+  password: boolean;
+  prompt?: string;
+  validationMessage?: string;
+  validationSeverity?: number;
+  visible: boolean;
+}
+
+export interface QuickPickSessionItem {
+  label: string;
+  description?: string;
+  detail?: string;
+  picked?: boolean;
+  separator?: boolean;
+  alwaysShow?: boolean;
+}
+
+export interface QuickPickSessionState {
+  id: number;
+  owner?: string;
+  title?: string;
+  step?: number;
+  totalSteps?: number;
+  enabled: boolean;
+  busy: boolean;
+  ignoreFocusOut: boolean;
+  buttons: QuickInputButtonWire[];
+  value: string;
+  placeHolder?: string;
+  canSelectMany: boolean;
+  matchOnDescription: boolean;
+  matchOnDetail: boolean;
+  keepScrollPosition?: boolean;
+  items: QuickPickSessionItem[];
+  activeIndices: number[];
+  selectedIndices: number[];
+  visible: boolean;
+}
+
+export interface HostLmTool {
+  name: string;
+  owner?: string;
+  displayName?: string;
+  description?: string;
+  inputSchema?: unknown;
+  tags?: string[];
+}
+
+export interface HostExtMcpDef {
+  providerId: string;
+  owner?: string;
+  label: string;
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  version?: string;
+}
+
+export interface HostChatParticipant {
+  id: string;
+  owner?: string;
+  name?: string;
+  fullName?: string;
+  description?: string;
+  commands?: { name: string; description?: string }[];
+}
+
+export interface HostNotebookController {
+  id: string;
+  notebookType: string;
+  label: string;
+  description?: string;
+  detail?: string;
+  supportedLanguages?: string[];
+  owner?: string;
+}
+
 export interface ExtHostState {
   running: boolean;
   starting: boolean;
@@ -51,6 +151,12 @@ export interface ExtHostState {
   commentThreads: Record<string, { id: string; uri?: string; range?: unknown; comments?: unknown[]; label?: string; canReply?: boolean; owner?: string }>;
   debugProviders: Record<number, { id: number; kind: string; debugType: string; owner?: string }>;
   envCollections: Record<string, { persistent: boolean; description?: string; entries: { variable: string; type: 1 | 2 | 3; value: string }[] }>;
+  inputBoxSession: InputBoxSessionState | null;
+  quickPickSession: QuickPickSessionState | null;
+  lmTools: Record<string, HostLmTool>;
+  extMcpDefinitions: Record<string, HostExtMcpDef[]>;
+  chatParticipants: Record<string, HostChatParticipant>;
+  notebookControllers: Record<string, HostNotebookController>;
 }
 
 const initial: ExtHostState = {
@@ -73,6 +179,12 @@ const initial: ExtHostState = {
   commentThreads: {},
   debugProviders: {},
   envCollections: {},
+  inputBoxSession: null,
+  quickPickSession: null,
+  lmTools: {},
+  extMcpDefinitions: {},
+  chatParticipants: {},
+  notebookControllers: {},
 };
 
 export const useExtHost = create<ExtHostState>(() => initial);

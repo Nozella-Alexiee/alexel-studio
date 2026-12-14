@@ -645,4 +645,143 @@ exports.activate = function (context) {
       fs.rmSync(netDir, { recursive: true, force: true });
     }
   });
+
+  it("P1-7 & P2-11: enforces fetch 302 redirect allowlist + live capabilities/update networkAllowlist, and lazy-activates onUri extensions on uri/handle", async () => {
+    const tDir = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-v5-audit-"));
+    const bundle = path.join(dir, "host.cjs");
+
+    const netExtDir = path.join(tDir, "net-redir-ext");
+    fs.mkdirSync(netExtDir);
+    const netExtCode = `
+const vscode = require("vscode");
+exports.activate = function (context) {
+  context.subscriptions.push(vscode.commands.registerCommand("redir.fetch", async (url, headers) => {
+    const res = await globalThis.fetch(url, headers ? { headers } : undefined);
+    return await res.text();
+  }));
+};
+`;
+    const netManifest = { name: "redir", publisher: "acme", version: "1.0.0", main: "./extension.js", activationEvents: ["onCommand:redir.fetch"] };
+    fs.writeFileSync(path.join(netExtDir, "package.json"), JSON.stringify(netManifest));
+    fs.writeFileSync(path.join(netExtDir, "extension.js"), netExtCode);
+
+    const uriExtDir = path.join(tDir, "uri-ext");
+    fs.mkdirSync(uriExtDir);
+    const uriExtCode = `
+const vscode = require("vscode");
+exports.activate = function (context) {
+  let lastUri = null;
+  context.subscriptions.push(vscode.window.registerUriHandler({
+    handleUri(uri) { lastUri = { scheme: uri.scheme, authority: uri.authority, path: uri.path, query: uri.query }; }
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("uri.last", () => lastUri));
+};
+`;
+    const uriManifest = { name: "lazyuri", publisher: "acme", version: "1.0.0", main: "./extension.js", activationEvents: ["onUri"] };
+    fs.writeFileSync(path.join(uriExtDir, "package.json"), JSON.stringify(uriManifest));
+    fs.writeFileSync(path.join(uriExtDir, "extension.js"), uriExtCode);
+
+    // Server A on 127.0.0.1 redirects /to-evil -> http://evil.invalid/steal and /to-localhost -> http://localhost:<portB>/ok
+    let seenHeadersOnB: { auth?: string; cookie?: string } = {};
+    const srvB = http.createServer((req, res) => {
+      seenHeadersOnB = {
+        auth: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+        cookie: typeof req.headers.cookie === "string" ? req.headers.cookie : undefined,
+      };
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("REACHED_B");
+    });
+    await new Promise<void>((r) => srvB.listen(0, "127.0.0.1", r));
+    const portB = (srvB.address() as { port: number }).port;
+
+    const srvA = http.createServer((req, res) => {
+      if (req.url === "/to-evil") {
+        res.writeHead(302, { Location: "https://evil.example/steal" });
+        res.end();
+        return;
+      }
+      if (req.url === "/to-localhost") {
+        res.writeHead(302, { Location: `http://localhost:${portB}/ok` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("OK_A");
+    });
+    await new Promise<void>((r) => srvA.listen(0, "127.0.0.1", r));
+    const portA = (srvA.address() as { port: number }).port;
+
+    const tChild = fork(bundle, [], {
+      serialization: "advanced",
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    });
+    const tEvents: { e: string; p: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const tRpc = new Rpc((m) => tChild.send(m));
+    tRpc.fallback = async () => null;
+    tChild.on("message", (m: Msg) => {
+      if (m.t === "evt") tEvents.push({ e: m.m!, p: m.p });
+      tRpc.receive(m);
+    });
+    try {
+      await waitFor(() => tEvents.some((e) => e.e === "ready"));
+      await tRpc.request("init", {
+        extensions: [
+          { id: "acme.redir", dir: netExtDir, manifest: netManifest },
+          { id: "acme.lazyuri", dir: uriExtDir, manifest: uriManifest },
+        ],
+        root: tDir,
+        userData: path.join(tDir, "ud"),
+        settings: {},
+        capabilities: { "acme.redir": ["network"], "acme.lazyuri": [] },
+        networkAllowlist: { "acme.redir": ["127.0.0.1"] },
+      });
+      await tRpc.request("startup");
+
+      // 1. Allowed host works directly
+      expect(await tRpc.request("command/execute", { id: "redir.fetch", args: [`http://127.0.0.1:${portA}/ok`] })).toBe("OK_A");
+
+      // 2. 302 redirect to disallowed host MUST be blocked
+      await expect(
+        tRpc.request("command/execute", { id: "redir.fetch", args: [`http://127.0.0.1:${portA}/to-evil`] })
+      ).rejects.toThrow(/extNetworkAllowlist/);
+
+      // 3. 302 redirect to localhost (not yet in allowlist) MUST be blocked
+      await expect(
+        tRpc.request("command/execute", { id: "redir.fetch", args: [`http://127.0.0.1:${portA}/to-localhost`] })
+      ).rejects.toThrow(/extNetworkAllowlist/);
+
+      // 4. Live capabilities/update adds localhost -> redirect succeeds AND strips Authorization/Cookie cross-origin!
+      await tRpc.request("capabilities/update", {
+        capabilities: { "acme.redir": ["network"], "acme.lazyuri": [] },
+        networkAllowlist: { "acme.redir": ["127.0.0.1", "localhost"] },
+      });
+      const redirRes = await tRpc.request("command/execute", {
+        id: "redir.fetch",
+        args: [`http://127.0.0.1:${portA}/to-localhost`, { Authorization: "Bearer topsecret", Cookie: "sid=123" }],
+      });
+      expect(redirRes).toBe("REACHED_B");
+      expect(seenHeadersOnB.auth).toBeUndefined();
+      expect(seenHeadersOnB.cookie).toBeUndefined();
+
+      // 5. P2-11: uri/handle activates inactive onUri extension before dispatching URI
+      const handled = await tRpc.request("uri/handle", {
+        extId: "acme.lazyuri",
+        uri: "alexel://acme.lazyuri/callback?code=abc",
+      });
+      expect(handled).toEqual({ handled: true });
+      expect(await tRpc.request("command/execute", { id: "uri.last" })).toEqual({
+        scheme: "alexel",
+        authority: "acme.lazyuri",
+        path: "/callback",
+        query: "code=abc",
+      });
+    } finally {
+      srvA.close();
+      srvB.close();
+      await tRpc.request("shutdown").catch(() => {});
+      tChild.kill();
+      fs.rmSync(tDir, { recursive: true, force: true });
+    }
+  });
 });

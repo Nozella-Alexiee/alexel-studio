@@ -2,8 +2,10 @@
 // permintaan & peristiwa UI dari host (lihat handlers.ts).
 
 import * as A from "../app/actions";
+import { fileUri } from "../editor/lsp";
 import { call, isNative, on } from "../lib/ipc";
-import { getState, useStore } from "../state/store";
+import type { HostNbCell } from "../notebook/model";
+import { getState, isFileTab, useStore } from "../state/store";
 import { clearHostUi, handleEvent, handleRequest } from "./handlers";
 import { resetExtHost, useExtHost } from "./state";
 import { startSync, stopSync } from "./sync";
@@ -37,6 +39,78 @@ export async function hostCall<T = unknown>(m: string, p?: unknown): Promise<T> 
 
 export function hostNotify(e: string, p?: unknown) {
   void call("exthost_notify", { e, p }).catch(() => {});
+}
+
+let lastTabsSig = "";
+
+function buildTabsPayload() {
+  const s = getState();
+  const groups = s.groups.map((g, idx) => ({
+    viewColumn: idx + 1,
+    isActive: idx === s.focusedGroup,
+    tabs: g.tabs
+      .map((id) => s.tabs[id])
+      .filter((t): t is NonNullable<typeof t> => Boolean(t))
+      .map((t) => ({
+        id: t.id,
+        label: t.name,
+        uri: isFileTab(t.kind) ? fileUri(t.id) : undefined,
+        kind: t.kind === "text" && /\.ipynb$/i.test(t.id) ? "notebook" : t.kind,
+        isActive: g.active === t.id,
+        isDirty: !!t.dirty,
+        isPinned: !!t.pinned,
+      })),
+  }));
+  const visibleEditors: { uri: string; viewColumn: number }[] = [];
+  s.groups.forEach((g, idx) => {
+    const active = g.active ? s.tabs[g.active] : undefined;
+    if (active && active.kind === "text" && !/\.ipynb$/i.test(active.id)) {
+      visibleEditors.push({ uri: fileUri(active.id), viewColumn: idx + 1 });
+    }
+  });
+  return { groups, visibleEditors };
+}
+
+export function syncTabsToHost(force = false) {
+  if (!hostRunning()) return;
+  const payload = buildTabsPayload();
+  const sig = JSON.stringify(payload);
+  if (!force && sig === lastTabsSig) return;
+  lastTabsSig = sig;
+  hostNotify("host/tabsChanged", payload);
+}
+
+export function notifyNotebookOpen(path: string, cells: HostNbCell[], metadata: Record<string, unknown>, version = 1) {
+  if (!hostRunning()) return;
+  hostNotify("notebook/open", { uri: fileUri(path), notebookType: "jupyter-notebook", cells, metadata, version });
+}
+
+export function notifyNotebookChange(path: string, cells: HostNbCell[], metadata: Record<string, unknown>, dirty = true) {
+  if (!hostRunning()) return;
+  hostNotify("notebook/change", { uri: fileUri(path), cells, metadata, dirty });
+}
+
+export function notifyNotebookClose(path: string) {
+  if (!hostRunning()) return;
+  hostNotify("notebook/close", { uri: fileUri(path) });
+}
+
+export function notifyNotebookActive(path: string | null, selection?: { start: number; end: number }) {
+  if (!hostRunning()) return;
+  const s = getState();
+  const visibleUris = s.groups
+    .map((g) => (g.active && /\.ipynb$/i.test(g.active) ? fileUri(g.active) : null))
+    .filter((u): u is string => Boolean(u));
+  hostNotify("notebook/active", {
+    uri: path ? fileUri(path) : null,
+    visibleUris,
+    selection,
+  });
+}
+
+export async function executeNotebookCellsWithController(controllerId: string, path: string, cellIndices: number[]) {
+  if (!hostRunning()) return null;
+  return hostCall("notebook/executeCells", { controllerId, uri: fileUri(path), cellIndices });
 }
 
 function wire() {
@@ -79,6 +153,7 @@ export async function startHost(): Promise<void> {
     if (r.count > 0) {
       useExtHost.setState({ running: true, count: r.count });
       startSync();
+      syncTabsToHost(true);
       // Task dari ekstensi baru tersedia setelah ekstensinya aktif.
       setTimeout(() => {
         if (gen === hostGen) void A.refreshRunTargets();
@@ -158,5 +233,10 @@ export function watchHostInputs() {
     if (next === cfg) return;
     cfg = next;
     if (hostRunning()) hostNotify("config/set", { settings: s.settings.extSettings, core: coreSettings() });
+  });
+  // Sinkronisasi tab & split pane ke `window.tabGroups` dan `window.visibleTextEditors`.
+  useStore.subscribe((s, prev) => {
+    if (s.groups === prev.groups && s.focusedGroup === prev.focusedGroup && s.tabs === prev.tabs) return;
+    syncTabsToHost();
   });
 }

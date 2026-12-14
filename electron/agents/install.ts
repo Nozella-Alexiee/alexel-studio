@@ -8,9 +8,8 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
 import zlib from "node:zlib";
+import { assertAllowedRegistryUrl, fetchWithSafeRedirects, isExtOfflineMode, registryHeaders, resolveRegistries } from "../extRegistry";
 import { isRealPathWithin, isTrustedExtension, isWithin, type Ctx } from "../util";
-
-const API = "https://open-vsx.org/api";
 
 export interface AgentPackage {
   namespace: string;
@@ -211,9 +210,10 @@ export function pickEntries(entries: { name: string }[], picks: string[]): strin
 
 const busy = new Set<string>();
 
-export async function installAgentPackage(ctx: Ctx, agent: string): Promise<InstalledAgent> {
+export async function installAgentPackage(ctx: Ctx, agent: string, opts?: { registryId?: string | null }): Promise<InstalledAgent> {
   const pkg = PACKAGES[agent];
-  if (!pkg) throw new Error("Agen ini tidak dipasang dari Open VSX.");
+  if (!pkg) throw new Error("Agen ini tidak dipasang dari registry ekstensi.");
+  if (isExtOfflineMode(ctx)) throw new Error("Mode offline ekstensi aktif.");
   if (busy.has(agent)) throw new Error("Pemasangan sedang berjalan.");
   busy.add(agent);
   const progress = (phase: string, pct?: number) => ctx.emit("agent-install-progress", { agent, phase, pct: pct ?? null });
@@ -221,21 +221,48 @@ export async function installAgentPackage(ctx: Ctx, agent: string): Promise<Inst
   const tmp = path.join(root, `download-${Date.now()}.vsix`);
   try {
     const target = openVsxTarget();
+    const regs = resolveRegistries(ctx, opts?.registryId);
+    if (!regs.length) throw new Error("Tidak ada registry ekstensi yang aktif.");
     progress("Mencari paket…");
-    const metaRes = await fetch(`${API}/${pkg.namespace}/${pkg.name}/${target}/latest`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-    if (metaRes.status === 404) throw new Error(`Paket untuk ${target} tidak tersedia di Open VSX.`);
-    if (!metaRes.ok) throw new Error(`Open VSX menjawab ${metaRes.status}.`);
-    const meta = (await metaRes.json()) as { version: string; files: { download: string; sha256?: string } };
-    if (!/^https:\/\/open-vsx\.org\//.test(meta.files.download)) throw new Error("Alamat unduhan tidak dikenal.");
+    let meta: { version: string; files: { download: string; sha256?: string } } | null = null;
+    let usedReg = regs[0];
+    for (let idx = 0; idx < regs.length; idx++) {
+      const reg = regs[idx];
+      const metaRes = await fetch(`${reg.apiBaseUrl}/${pkg.namespace}/${pkg.name}/${target}/latest`, {
+        headers: registryHeaders(ctx, reg),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (metaRes.status === 404) {
+        if (reg.federateUpstream !== false && idx < regs.length - 1) continue;
+        throw new Error(`Paket untuk ${target} tidak tersedia di ${reg.name}.`);
+      }
+      if (!metaRes.ok) throw new Error(`${reg.name} menjawab ${metaRes.status}.`);
+      meta = (await metaRes.json()) as { version: string; files: { download: string; sha256?: string } };
+      usedReg = reg;
+      break;
+    }
+    if (!meta?.files?.download) throw new Error("Alamat unduhan tidak dikenal.");
+    const regOrigin = new URL(usedReg.apiBaseUrl).origin;
+    const dlUrl = assertAllowedRegistryUrl(meta.files.download);
+    if (dlUrl.origin !== regOrigin) throw new Error("Alamat unduhan tidak dikenal.");
     let expected: string | null = null;
     if (meta.files.sha256) {
-      const h = await fetch(meta.files.sha256, { signal: AbortSignal.timeout(20_000) });
+      const shaUrl = assertAllowedRegistryUrl(meta.files.sha256);
+      if (shaUrl.origin !== regOrigin) throw new Error("Alamat checksum tidak dikenal.");
+      const h = await fetch(shaUrl.toString(), {
+        headers: registryHeaders(ctx, usedReg, { Accept: "text/plain" }),
+        signal: AbortSignal.timeout(20_000),
+      });
       if (h.ok) expected = (await h.text()).trim().split(/\s+/)[0].toLowerCase();
     }
     if (!expected || !/^[0-9a-f]{64}$/.test(expected)) throw new Error("Checksum paket tidak tersedia; pemasangan dibatalkan.");
 
     fs.mkdirSync(root, { recursive: true });
-    const res = await fetch(meta.files.download, { signal: AbortSignal.timeout(15 * 60_000) });
+    const res = await fetchWithSafeRedirects(dlUrl.toString(), {
+      headers: registryHeaders(ctx, usedReg, { Accept: "*/*" }),
+      signal: AbortSignal.timeout(15 * 60_000),
+      allowPrivateLan: usedReg.kind === "openvsx-selfhosted",
+    });
     if (!res.ok || !res.body) throw new Error(`Unduhan gagal (${res.status}).`);
     const total = Number(res.headers.get("content-length")) || 0;
     const hash = createHash("sha256");

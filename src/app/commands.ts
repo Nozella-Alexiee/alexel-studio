@@ -14,12 +14,14 @@ import { fixAtCursor } from "../editor/fixWithAi";
 import { openInline } from "../editor/inlineClaude";
 import { isDebugging } from "../debug/state";
 import { openAgentInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
 
 export interface Command {
   id: string;
   label: string;
   group: string;
+  /** Kata kunci alias opsional untuk pencarian lintas bahasa. */
+  keywords?: string[];
   /** Kombinasi tombol, format "Mod+Shift+P". Mod = ⌘. */
   keys?: string;
   /** Boleh mengembalikan promise; galatnya ditangkap runCommandSafely. */
@@ -165,6 +167,43 @@ export const COMMANDS: Command[] = [
   { id: "reopenTab", label: tl("Buka lagi tab yang ditutup"), group: tl("Berkas"), keys: "Mod+Shift+T", run: () => void A.reopenClosedTab() },
   { id: "inlineClaude", label: tl("AI: ubah seleksi di tempat"), group: tl("Agen AI"), run: () => void openInlineClaude(), when: () => !!activeTab() && activeTab()!.kind === "text" },
   { id: "mcp.open", label: tl("MCP Servers"), group: "MCP", run: openMcpManager },
+  {
+    id: "mcp.liveRegistry",
+    label: tl("MCP: Jelajahi Registry Live"),
+    group: "MCP",
+    run: () => {
+      setState({ ecosystemTab: "mcp", ecosystemAction: "mcp-live-registry" });
+      setLayout({ sidebar: true, sideView: "ext" });
+    },
+  },
+  {
+    id: "ecosystem.hub",
+    label: lang === "en" ? `${tl("Ekosistem: Buka Hub")} (Ekosistem)` : tl("Ekosistem: Buka Hub"),
+    group: tl("Ekosistem"),
+    keywords: ["ekosistem", "ecosystem"],
+    run: () => {
+      setState({ ecosystemTab: "extensions" });
+      setLayout({ sidebar: true, sideView: "ext" });
+    },
+  },
+  {
+    id: "ext.installVsix",
+    label: tl("Ekstensi: Pasang dari .vsix…"),
+    group: tl("Ekstensi"),
+    run: () => {
+      setState({ ecosystemTab: "extensions", ecosystemAction: "install-vsix" });
+      setLayout({ sidebar: true, sideView: "ext" });
+    },
+  },
+  {
+    id: "ext.manageRegistries",
+    label: tl("Ekstensi: Kelola Registry…"),
+    group: tl("Ekstensi"),
+    run: () => {
+      setState({ ecosystemTab: "extensions", ecosystemAction: "manage-registries" });
+      setLayout({ sidebar: true, sideView: "ext" });
+    },
+  },
   { id: "orchestrator.open", label: tl("Orchestrator v2: tugas agen paralel & test-gate"), group: tl("Agen AI"), run: () => import("../panels/AgentArena").then((m) => m.openOrchestratorView()) },
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },

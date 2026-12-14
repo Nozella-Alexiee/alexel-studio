@@ -39,6 +39,13 @@ interface Runtime {
   env?: Record<string, string>;
   /** Target eksekusi (WSL / devcontainer) agar dipertahankan saat rerun. */
   target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string };
+  /** Virtual pseudoterminal (tanpa shell OS, dipakai `tasks.CustomExecution` / `ExtensionTerminalOptions`). */
+  virtual?: {
+    onInput: (data: string) => void;
+    onResize: (cols: number, rows: number) => void;
+    onClose: () => void;
+    closed: boolean;
+  };
 }
 
 const runtimes = new Map<string, Runtime>();
@@ -286,9 +293,17 @@ function createRuntime(key: string): Runtime {
       sendSharedTerminalInput(remote.terminalId, d);
       return;
     }
+    if (rt.virtual) {
+      if (!rt.virtual.closed) rt.virtual.onInput(d);
+      return;
+    }
     if (rt.ptyId !== null) void api.ptyWrite(rt.ptyId, d).catch(() => {});
   });
   term.onResize(({ cols, rows }) => {
+    if (rt.virtual) {
+      if (!rt.virtual.closed) rt.virtual.onResize(cols, rows);
+      return;
+    }
     if (rt.ptyId !== null) void api.ptyResize(rt.ptyId, cols, rows).catch(() => {});
   });
   runtimes.set(key, rt);
@@ -377,7 +392,7 @@ export async function rerun(key: string) {
   if (remoteTerminals.has(key)) return;
   const sess = getState().terminals.find((t) => t.key === key);
   const rt = runtimes.get(key);
-  if (!sess || !rt) return;
+  if (!sess || !rt || rt.virtual) return;
   if (rt.ptyId !== null) {
     // Lepas pemetaan proses lama dulu: event exit-nya yang datang belakangan tidak boleh
     // menandai proses baru sebagai selesai.
@@ -397,6 +412,12 @@ export async function rerun(key: string) {
 
 export async function stopTerminal(key: string) {
   const rt = runtimes.get(key);
+  if (rt?.virtual && !rt.virtual.closed) {
+    rt.virtual.closed = true;
+    rt.virtual.onClose();
+    patch(key, { status: "exited", exitCode: 130 });
+    return;
+  }
   if (rt?.ptyId != null) {
     userStopped.add(key);
     await api.ptyKill(rt.ptyId).catch(() => {});
@@ -416,6 +437,10 @@ export async function closeTerminal(key: string) {
   }
   const rt = runtimes.get(key);
   if (rt) {
+    if (rt.virtual && !rt.virtual.closed) {
+      rt.virtual.closed = true;
+      rt.virtual.onClose();
+    }
     if (rt.ptyId !== null) {
       byPty.delete(rt.ptyId);
       pending.delete(rt.ptyId);
@@ -497,7 +522,78 @@ export function writeToKey(key: string, text: string) {
     return;
   }
   const rt = runtimes.get(key);
+  if (rt?.virtual) {
+    if (!rt.virtual.closed) rt.virtual.onInput(text);
+    return;
+  }
   if (rt?.ptyId != null) void api.ptyWrite(rt.ptyId, text).catch(() => {});
+}
+
+/**
+ * Create a virtual terminal backed by an extension `Pseudoterminal` (e.g. `tasks.CustomExecution`).
+ * Renders output live in xterm.js without spawning an OS shell process.
+ */
+export async function createVirtualTerminal(opts: {
+  title: string;
+  focus?: boolean;
+  onInput: (data: string) => void;
+  onResize: (cols: number, rows: number) => void;
+  onClose: () => void;
+}): Promise<{ key: string; columns: number; rows: number }> {
+  init();
+  const s = getState();
+  const key = `vpty${++counter}`;
+  const sess: TermSession = {
+    key,
+    ptyId: null,
+    title: opts.title || "Custom Task",
+    kind: "run",
+    cwd: s.root ?? "",
+    status: "running",
+    startedAt: Date.now(),
+  };
+  setState((st) => ({ terminals: [...st.terminals, sess], activeTerminal: key }));
+  const rt = createRuntime(key);
+  rt.virtual = {
+    onInput: opts.onInput,
+    onResize: opts.onResize,
+    onClose: opts.onClose,
+    closed: false,
+  };
+  const l = getState().layouts[getState().settings.design];
+  if (!l.panel || l.panelTab !== "terminal") A.togglePanel("terminal");
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  safeFit(rt);
+  if (opts.focus) rt.term.focus();
+  return { key, columns: rt.term.cols || 100, rows: rt.term.rows || 24 };
+}
+
+export function writeVirtualTerminal(key: string, data: string): void {
+  const rt = runtimes.get(key);
+  if (rt) feed(rt, data);
+}
+
+export function renameVirtualTerminal(key: string, title: string): void {
+  patch(key, { title });
+}
+
+export function showVirtualTerminal(key: string, preserveFocus = false): void {
+  if (!runtimes.has(key)) return;
+  const l = getState().layouts[getState().settings.design];
+  if (!l.panel || l.panelTab !== "terminal") A.togglePanel("terminal");
+  setState({ activeTerminal: key });
+  if (!preserveFocus) focusTerminal(key);
+}
+
+export function closeVirtualTerminal(key: string, exitCode?: number): void {
+  const rt = runtimes.get(key);
+  if (!rt) return;
+  if (rt.virtual) rt.virtual.closed = true;
+  rt.matcher.flush();
+  const code = exitCode ?? 0;
+  const label = code === 0 ? tl("Selesai") : tl("Berhenti");
+  rt.term.write(`\r\n\x1b[2m── ${label} · ${tl("kode {code}", { code })} ──\x1b[0m\r\n`);
+  patch(key, { status: "exited", exitCode: code });
 }
 
 export function shareLiveShareTerminal(key: string, readOnly = true): string | null {

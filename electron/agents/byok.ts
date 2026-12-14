@@ -15,6 +15,7 @@ import { getSecret, hasSecret, secretsPersistent, setSecret } from "../secrets";
 import { childEnv, isSensitiveFilePath, isWithin, killTree, posixShell, spawnable, type Ctx } from "../util";
 import type { AgentStatus } from "./index";
 import { callMcpTool, listAllMcpTools, readProjectRulesContext, type DiscoveredMcpTool } from "./mcp";
+import { formatSkillsMetadataPrompt, readSkillDocument } from "./skills";
 import {
   byokFetch,
   callProviderTurn,
@@ -551,6 +552,22 @@ const READ_ONLY_TOOLS: ToolSchema[] = [
       required: ["prompt"],
     },
   },
+  {
+    name: "ReadSkill",
+    description:
+      "Load full instructions (SKILL.md) or read-only reference/asset files for an available Agent Skill on demand. Cannot read or execute scripts/.",
+    parameters: {
+      type: "object",
+      properties: {
+        skill_id: { type: "string", description: "Skill ID (e.g. 'global:skill:my-skill') or skill name." },
+        rel_path: {
+          type: "string",
+          description: "Optional relative path inside references/ or assets/ (e.g. 'references/guide.md'). Omit to load SKILL.md.",
+        },
+      },
+      required: ["skill_id"],
+    },
+  },
 ];
 
 const BROWSER_TOOLS: ToolSchema[] = [
@@ -878,9 +895,14 @@ const MCP_MUTATING_RE = /(?:^|[_.\-\s])(write|create|delete|remove|rm|drop|updat
 const MCP_READONLY_RE = /^(?:get|list|read|search|find|query|describe|inspect|show|fetch|check|status|diff|log|logs|count|stat|view|lookup|resolve|health|ping)(?:$|[._-])/i;
 
 export function isMcpToolReadOnly(mcpTarget: DiscoveredMcpTool): boolean {
-  const ann = (mcpTarget.tool as { annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }).annotations;
+  const ann = mcpTarget.tool.annotations;
   if (ann?.destructiveHint === true) return false;
+  if (ann?.openWorldHint === true) return false;
   if (ann?.readOnlyHint === false) return false;
+  const isRemote = mcpTarget.transport === "http" || mcpTarget.transport === "sse";
+  if (isRemote) {
+    return ann?.readOnlyHint === true;
+  }
   if (ann?.readOnlyHint === true) return true;
   const name = mcpTarget.tool.name ?? "";
   if (MCP_MUTATING_RE.test(name)) return false;
@@ -1255,7 +1277,53 @@ function isInsideWorkspace(cwd: string, targetPath: string): boolean {
   }
 }
 
-const ALWAYS_READ_ONLY_BUILTINS = new Set(["GetDiagnostics", "TodoWrite", "Task", "BrowserScreenshot", "BrowserLogs"]);
+const ALWAYS_READ_ONLY_BUILTINS = new Set(["GetDiagnostics", "TodoWrite", "Task", "ReadSkill", "BrowserScreenshot", "BrowserLogs"]);
+
+/** Format Tier 2/3 `ReadSkill` tool response (bounded 128 KiB, read-only, never executes scripts/). */
+export function executeReadSkillTool(ctx: Ctx, cwd: string, input: Record<string, unknown>): string {
+  const skillId = String(input.skill_id ?? input.id ?? "").trim();
+  const relPath = typeof input.rel_path === "string" && input.rel_path.trim() ? input.rel_path.trim() : undefined;
+  const doc = readSkillDocument(ctx, cwd, skillId, relPath);
+  const metaParts: string[] = [`# Skill: ${doc.name} (${doc.skillId}) — ${doc.relPath}`];
+  if (doc.license) metaParts.push(`License: ${doc.license}`);
+  if (doc.compatibility) metaParts.push(`Compatibility: ${doc.compatibility}`);
+  if (doc.allowedTools?.length) metaParts.push(`Allowed Tools: ${doc.allowedTools.join(", ")}`);
+  const sections: string[] = [metaParts.join("\n"), doc.content];
+  if (doc.truncated) {
+    sections.push("[Note: document truncated at 128 KiB limit]");
+  }
+  if (doc.relPath === "SKILL.md") {
+    if (doc.references.length) {
+      sections.push(`Available references/ (load with ReadSkill rel_path):\n- ${doc.references.join("\n- ")}`);
+    }
+    if (doc.assets.length) {
+      sections.push(`Available assets/ (load with ReadSkill rel_path):\n- ${doc.assets.join("\n- ")}`);
+    }
+    if (doc.scripts.length) {
+      const scriptLines = doc.scripts.map((sc) => `- scripts/${sc.name} (sha256:${sc.sha256.slice(0, 12)})`);
+      sections.push(
+        `Bundled scripts/ (NOT executed automatically; running any script requires normal Bash tool confirmation and workspace trust):\n${scriptLines.join("\n")}`
+      );
+    }
+  }
+  return sections.join("\n\n");
+}
+
+/** Build BYOK system prompt with Tier 1 progressive disclosure (compact skill metadata only, no full SKILL.md bodies). */
+export function buildByokSystemPrompt(ctx: Ctx, cwd: string, mode: string, rulesCtx?: string): string {
+  const rules = rulesCtx ?? readProjectRulesContext(cwd, ctx);
+  const skillsMeta = formatSkillsMetadataPrompt(ctx, cwd);
+  return [
+    `You are an AI coding agent working inside Alexel Studio.`,
+    `Current workspace directory: ${cwd}`,
+    `Use tools directly when inspecting or modifying files. Keep edits minimal and verify when appropriate.`,
+    mode === "plan" ? `PLAN MODE IS ACTIVE: Only read files and propose a clear plan. Do NOT attempt edits or shell commands.` : "",
+    rules,
+    skillsMeta,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 export function checkPermissionPolicy(
   mode: string,
@@ -1596,6 +1664,8 @@ async function executeToolCall(
       const subPrompt = String(execInput.prompt ?? "").trim();
       if (!subPrompt) throw new Error("Prompt sub-agen Task tidak boleh kosong.");
       content = await runReadOnlySubAgent(s, apiKey, subPrompt, Number(execInput.max_turns) || 8);
+    } else if (tc.name === "ReadSkill") {
+      content = executeReadSkillTool(ctx, s.cwd, execInput);
     } else if (tc.name === "BrowserScreenshot") {
       if (!browserBridge) throw new Error("Browser bridge belum terhubung.");
       const cap = await browserBridge.capture({
@@ -1960,15 +2030,7 @@ export async function byokSend(ctx: Ctx, key: string, raw: Record<string, unknow
         sess.mode === "plan"
           ? [...READ_ONLY_TOOLS, ...browserTools]
           : [...READ_ONLY_TOOLS, ...browserTools, ...WRITE_TOOLS, ...mcpSchemas];
-      const systemPrompt = [
-        `You are an AI coding agent working inside Alexel Studio.`,
-        `Current workspace directory: ${sess.cwd}`,
-        `Use tools directly when inspecting or modifying files. Keep edits minimal and verify when appropriate.`,
-        sess.mode === "plan" ? `PLAN MODE IS ACTIVE: Only read files and propose a clear plan. Do NOT attempt edits or shell commands.` : "",
-        rulesCtx,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
+      const systemPrompt = buildByokSystemPrompt(ctx, sess.cwd, sess.mode, rulesCtx);
 
       while (steps < MAX_TOOL_TURNS) {
         if (sess.abort?.signal.aborted) throw new Error("interrupted");

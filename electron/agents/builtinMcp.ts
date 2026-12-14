@@ -21,7 +21,11 @@ import type {
   McpToolCallResult,
   McpToolDef,
 } from "./mcp";
-import { readProjectRulesContext } from "./mcp";
+import {
+  MCP_LATEST_PROTOCOL_VERSION,
+  MCP_SUPPORTED_PROTOCOL_VERSIONS,
+  readProjectRulesContext,
+} from "./mcp";
 import { isTrustedWorkspaceOrWorktree, trustedWorktreeParent } from "./worktree";
 
 export const BUILTIN_MCP_SERVER_ID = "alexel-builtin";
@@ -37,6 +41,7 @@ export const BUILTIN_MCP_TOOLS: McpToolDef[] = [
         file: { type: "string", description: "Optional relative or absolute file path filter." },
       },
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "ide_symbol_search",
@@ -49,6 +54,7 @@ export const BUILTIN_MCP_TOOLS: McpToolDef[] = [
       },
       required: ["query"],
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "ide_call_hierarchy",
@@ -62,6 +68,7 @@ export const BUILTIN_MCP_TOOLS: McpToolDef[] = [
       },
       required: ["symbol"],
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "ide_codebase_search",
@@ -74,11 +81,13 @@ export const BUILTIN_MCP_TOOLS: McpToolDef[] = [
       },
       required: ["query"],
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "ide_test_results",
     description: "Return detected test frameworks and the most recent built-in test runner failures for the workspace.",
     inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "ide_run_tests",
@@ -91,6 +100,7 @@ export const BUILTIN_MCP_TOOLS: McpToolDef[] = [
         testName: { type: "string", description: "Optional test name filter." },
       },
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
 ];
 
@@ -321,9 +331,25 @@ export interface BuiltinMcpEndpoint {
 
 let activeServer: { endpoint: BuiltinMcpEndpoint; getCtx: () => Ctx; getRoot: () => string | null } | null = null;
 
+interface BuiltinMcpSession {
+  id: string;
+  protocolVersion: string;
+  createdAt: number;
+  sseStreams: Set<http.ServerResponse>;
+}
+
+const SUPPORTED_PROTOCOL_SET = new Set<string>(MCP_SUPPORTED_PROTOCOL_VERSIONS);
+const MAX_BUILTIN_SESSIONS = 64;
+
+function singleHeader(val: string | string[] | undefined): string {
+  return (Array.isArray(val) ? val[0] : val ?? "").trim();
+}
+
 /**
  * Start a loopback-only (127.0.0.1) Streamable HTTP MCP JSON-RPC server secured by a per-session
  * bearer token so external MCP-capable agents can query Alexel Studio's live IDE state.
+ * Supports MCP-Protocol-Version negotiation, Mcp-Session-Id lifecycle, POST/GET(SSE)/DELETE `/mcp`,
+ * and strict Origin header rejection.
  */
 export async function startBuiltinMcpHttpServer(
   getCtx: () => Ctx,
@@ -337,20 +363,115 @@ export async function startBuiltinMcpHttpServer(
 
   const token = randomBytes(24).toString("hex");
   const expectedAuth = Buffer.from(`Bearer ${token}`, "utf8");
+  const sessions = new Map<string, BuiltinMcpSession>();
+
+  const closeSessionStreams = (sess: BuiltinMcpSession) => {
+    for (const stream of sess.sseStreams) {
+      try {
+        stream.end();
+      } catch {
+        /* ignore */
+      }
+    }
+    sess.sseStreams.clear();
+  };
+
   const server = http.createServer(async (req, res) => {
-    if (req.headers.origin) {
+    // Reject any non-empty Origin header to prevent browser-based DNS rebinding / CSRF
+    const originHeader = singleHeader(req.headers.origin);
+    if (originHeader.length > 0) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Forbidden" }));
       return;
     }
-    const givenAuth = Buffer.from(typeof req.headers.authorization === "string" ? req.headers.authorization : "", "utf8");
+
+    const givenAuth = Buffer.from(singleHeader(req.headers.authorization), "utf8");
     if (givenAuth.length !== expectedAuth.length || !timingSafeEqual(givenAuth, expectedAuth)) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Unauthorized" }));
       return;
     }
+
+    const reqUrl = new URL(req.url || "/mcp", "http://127.0.0.1");
+    const pathname = reqUrl.pathname.replace(/\/+$/, "") || "/";
+    if (pathname !== "/mcp") {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Not Found" }));
+      return;
+    }
+
+    const reqProtoHeader = singleHeader(req.headers["mcp-protocol-version"]);
+    if (reqProtoHeader && !SUPPORTED_PROTOCOL_SET.has(reqProtoHeader)) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: `Unsupported MCP-Protocol-Version: ${reqProtoHeader}` }));
+      return;
+    }
+
+    // DELETE /mcp: terminate an active MCP session
+    if (req.method === "DELETE") {
+      const sid = singleHeader(req.headers["mcp-session-id"]);
+      if (!sid) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Missing Mcp-Session-Id" }));
+        return;
+      }
+      const sess = sessions.get(sid);
+      if (!sess) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Session not found" }));
+        return;
+      }
+      closeSessionStreams(sess);
+      sessions.delete(sid);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // GET /mcp: Streamable HTTP SSE stream for server notifications
+    if (req.method === "GET") {
+      const sid = singleHeader(req.headers["mcp-session-id"]);
+      if (!sid) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Missing Mcp-Session-Id" }));
+        return;
+      }
+      const sess = sessions.get(sid);
+      if (!sess) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Session not found" }));
+        return;
+      }
+      const accept = singleHeader(req.headers.accept).toLowerCase();
+      if (accept && !accept.includes("text/event-stream") && !accept.includes("*/*")) {
+        res.writeHead(406, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Not Acceptable: Accept must include text/event-stream" }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Mcp-Session-Id": sess.id,
+        "MCP-Protocol-Version": sess.protocolVersion,
+      });
+      res.write(": connected\n\n");
+      sess.sseStreams.add(res);
+      const keepalive = setInterval(() => {
+        if (!res.writableEnded) res.write(": keepalive\n\n");
+      }, 25_000);
+      keepalive.unref?.();
+      const cleanupStream = () => {
+        clearInterval(keepalive);
+        sess.sseStreams.delete(res);
+      };
+      req.on("close", cleanupStream);
+      res.on("close", cleanupStream);
+      return;
+    }
+
     if (req.method !== "POST") {
-      res.writeHead(405, { "Content-Type": "application/json" });
+      res.writeHead(405, { "Content-Type": "application/json", Allow: "POST, GET, DELETE" });
       res.end(JSON.stringify({ error: "Method Not Allowed" }));
       return;
     }
@@ -378,27 +499,81 @@ export async function startBuiltinMcpHttpServer(
       return;
     }
 
+    const params = msg.params ?? {};
+
+    // Initialize creates a new session and negotiates MCP-Protocol-Version
+    if (msg.method === "initialize") {
+      const requested = typeof params.protocolVersion === "string" ? params.protocolVersion.trim() : "";
+      const negotiated = SUPPORTED_PROTOCOL_SET.has(requested) ? requested : MCP_LATEST_PROTOCOL_VERSION;
+      const sid = randomBytes(16).toString("hex");
+      if (sessions.size >= MAX_BUILTIN_SESSIONS) {
+        const oldestKey = sessions.keys().next().value;
+        if (oldestKey) {
+          const old = sessions.get(oldestKey);
+          if (old) closeSessionStreams(old);
+          sessions.delete(oldestKey);
+        }
+      }
+      sessions.set(sid, { id: sid, protocolVersion: negotiated, createdAt: Date.now(), sseStreams: new Set() });
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Mcp-Session-Id": sid,
+        "MCP-Protocol-Version": negotiated,
+      });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: msg.id ?? null,
+          result: {
+            protocolVersion: negotiated,
+            capabilities: { tools: {}, resources: {}, prompts: {} },
+            serverInfo: { name: BUILTIN_MCP_SERVER_ID, version: "5.0.0" },
+          },
+        })
+      );
+      return;
+    }
+
+    const sid = singleHeader(req.headers["mcp-session-id"]);
+    if (!sid) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Missing Mcp-Session-Id" }));
+      return;
+    }
+    const sess = sessions.get(sid);
+    if (!sess) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Session not found" }));
+      return;
+    }
+
+    const sessionHeaders = {
+      "Content-Type": "application/json",
+      "Mcp-Session-Id": sess.id,
+      "MCP-Protocol-Version": sess.protocolVersion,
+    };
+
+    // JSON-RPC notifications (no id) return 202 Accepted per MCP Streamable HTTP spec
+    if (msg.id === undefined) {
+      res.writeHead(202, { "Mcp-Session-Id": sess.id, "MCP-Protocol-Version": sess.protocolVersion });
+      res.end();
+      return;
+    }
+
     const sendOk = (result: unknown) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
+      res.writeHead(200, sessionHeaders);
       res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result }));
     };
     const sendErr = (code: number, message: string) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
+      res.writeHead(200, sessionHeaders);
       res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } }));
     };
 
     try {
       const ctx = activeServer!.getCtx();
       const root = activeServer!.getRoot();
-      const params = msg.params ?? {};
 
       switch (msg.method) {
-        case "initialize":
-          return sendOk({
-            protocolVersion: "2024-11-05",
-            capabilities: { tools: {}, resources: {}, prompts: {} },
-            serverInfo: { name: BUILTIN_MCP_SERVER_ID, version: "3.0.0" },
-          });
         case "notifications/initialized":
           return sendOk({});
         case "tools/list":
@@ -440,6 +615,8 @@ export async function startBuiltinMcpHttpServer(
     close: () =>
       new Promise<void>((resolve) => {
         activeServer = null;
+        for (const sess of sessions.values()) closeSessionStreams(sess);
+        sessions.clear();
         server.closeAllConnections?.();
         server.close(() => resolve());
       }),

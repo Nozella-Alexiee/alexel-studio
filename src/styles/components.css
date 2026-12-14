@@ -4693,3 +4693,244 @@ button.ext-link:not(:disabled):hover {
   background: color-mix(in srgb, var(--warning) 10%, var(--surface-1));
   font-size: var(--ui-small);
 }
+
+/* ---------- v5 Unified Ecosystem Hub, Live MCP Registry, OAuth & Composer Badges ---------- */
+.cz-suggest {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.cz-sug-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+.cz-sug-badge.is-cli {
+  color: var(--accent-text, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.cz-sug-badge.is-skill {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+}
+.cz-sug-badge.is-mcp,
+.cz-sug-badge.is-ext {
+  color: var(--fg-strong);
+  background: var(--surface-3);
+}
+
+.hub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.hub-tab {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 26px;
+  padding: 4px 3px;
+  border-radius: var(--radius-sm);
+  font-size: 10.5px;
+  line-height: 1.1;
+  color: var(--fg-muted);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.shell-zen .hub-tab svg {
+  display: none;
+}
+.hub-tab svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+.hub-tab:hover {
+  background: var(--surface-hover);
+  color: var(--fg-strong);
+}
+.hub-tab.is-active {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.hub-offline-toggle {
+  gap: 4px;
+  font-size: 11px;
+}
+.hub-ext-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.hub-reg-select {
+  flex: 1 1 110px;
+  min-width: 0;
+  max-width: 100%;
+}
+.hub-modal {
+  width: min(620px, 96vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.hub-pane {
+  padding: 8px 10px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hub-pane-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.hub-sha-box,
+.hub-deps-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.hub-comp-checks,
+.hub-plugin-previews {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hub-reg-form {
+  margin-top: 8px;
+}
+
+.mcp-subtabs {
+  padding: 6px 8px 0;
+}
+.mcp-subtabs .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+  overflow-x: visible;
+}
+.mcp-subtabs .segmented button {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ag-playground .ag-playground-head,
+.mcp-caps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.mcp-caps-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mcp-caps-btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 22px;
+  padding: 3px 7px;
+}
+.sidebar select,
+.ext-panel select,
+.hub-pane select,
+.ag-subpanel select,
+[class*="mcp-"] select,
+[class*="eco-"] select {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+.sidebar .ag-field,
+.ext-panel .ag-field,
+.hub-pane .ag-field,
+.ag-subpanel .ag-field,
+[class*="mcp-"] .ag-field,
+[class*="eco-"] .ag-field {
+  min-width: 0;
+}
+.sidebar .ag-field > select,
+.ext-panel .ag-field > select,
+.hub-pane .ag-field > select,
+.ag-subpanel .ag-field > select,
+[class*="mcp-"] .ag-field > select,
+[class*="eco-"] .ag-field > select {
+  width: 100%;
+}
+.mcp-reg-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mcp-reg-bar,
+.mcp-reg-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mcp-reg-select {
+  flex: 1;
+  min-width: 0;
+}
+.mcp-reg-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mcp-oauth-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sec-allow-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.sec-allow-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sec-allow-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -6,6 +6,7 @@ import type { PenguinMood } from "../components/PenguinMascot";
 import { create } from "zustand";
 import type { DesignId } from "../design/designs";
 import type { AgentId } from "../agents/registry";
+import type { ExtRegistryConfig } from "../extensions/market";
 import type { AgentStatus, ClaudeInfo, ClaudeModel, ClaudePermMode, FileEntry, GitStatus, PowerStatus, RunTarget, TodoItem } from "../lib/types";
 import { tl } from "../i18n";
 
@@ -21,6 +22,15 @@ export type PanelId = "terminal" | "problems" | "output" | "ports" | "todo" | "h
 export type SideView = "files" | "search" | "git" | "todo" | "ext" | "outline" | "run" | "exviews" | "tests" | "db" | "api" | "docker" | "remote" | `ext:${string}`;
 export type RightView = "claude" | "git" | "extviews";
 export type PreviewMode = "code" | "split" | "preview";
+export type EcosystemTabId = "extensions" | "mcp" | "skills" | "plugins";
+export type EcosystemAction = "install-vsix" | "manage-registries" | "mcp-live-registry" | null;
+
+export interface McpRegistrySetting {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+}
 
 export interface Settings {
   design: DesignId;
@@ -66,6 +76,16 @@ export interface Settings {
   acpCommand: string;
   /** Peta izin kapabilitas per ekstensi (filesystem, network, terminal, env). */
   extCapabilities?: Record<string, ("filesystem" | "network" | "terminal" | "env")[]>;
+  /** Daftar registry ekstensi (Open VSX publik + self-hosted). */
+  extRegistries?: ExtRegistryConfig[];
+  /** Daftar domain jaringan yang diizinkan per ekstensi (kunci = extId lowercase). */
+  extNetworkAllowlist?: Record<string, string[]>;
+  /** Mode offline: cegah permintaan jaringan otomatis pada katalog ekstensi & MCP. */
+  extOfflineMode?: boolean;
+  /** Periksa pembaruan ekstensi secara otomatis (bawaan: false — manual on-demand). */
+  extAutoCheckUpdates?: boolean;
+  /** Daftar MCP Registry (Official MCP Registry + self-hosted). */
+  mcpRegistries?: McpRegistrySetting[];
   /** Toggle auto-inject Project Memory per workspace root (bawaan: aktif bila workspace dipercaya). */
   memoryAutoInject?: Record<string, boolean>;
   /** Shortcut buatan pengguna: id perintah → kombinasi ("" = dilepas). */
@@ -126,7 +146,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dbRowLimit: 1000,
   httpTimeout: 60,
   claudeConsent: false,
-  claudeIncludeFile: true,
+  claudeIncludeFile: false,
   agentReview: true,
   claudeMode: "default",
   claudeModel: "default",
@@ -140,6 +160,9 @@ export const DEFAULT_SETTINGS: Settings = {
   acpCommand: "",
   memoryAutoInject: {},
   extCapabilities: {},
+  extNetworkAllowlist: {},
+  extOfflineMode: false,
+  extAutoCheckUpdates: false,
   keybindings: {},
   showResources: false,
   updateCheck: true,
@@ -417,6 +440,8 @@ interface State {
   snapshotOpen: boolean;
   securityCenterOpen: boolean;
   liveShareOpen: boolean;
+  ecosystemTab: EcosystemTabId;
+  ecosystemAction: EcosystemAction;
   historyFor: string | null;
   compare: CompareRequest | null;
   penguinFlash: { mood: PenguinMood; until: number } | null;
@@ -480,6 +505,8 @@ export const useStore = create<State>(() => ({
   snapshotOpen: false,
   securityCenterOpen: false,
   liveShareOpen: false,
+  ecosystemTab: "extensions",
+  ecosystemAction: null,
   historyFor: null,
   compare: null,
   penguinFlash: null,

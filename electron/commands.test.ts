@@ -132,6 +132,59 @@ const mocks = vi.hoisted(() => ({
     mergeAgentWorktree: vi.fn(),
     removeAgentWorktree: vi.fn(),
     cleanupWorktreeOnTabClose: vi.fn(),
+    readSkillDocument: vi.fn(),
+    previewAgentPlugin: vi.fn(),
+    installAgentPlugin: vi.fn(),
+    listInstalledPlugins: vi.fn(),
+    removeInstalledPlugin: vi.fn(),
+    sanitizeMcpServer: vi.fn((raw: Record<string, unknown>, scope = "global") => ({ ...raw, scope })),
+    assertSafeRemoteMcpUrl: vi.fn().mockResolvedValue(undefined),
+    loadGlobalMcpServers: vi.fn().mockReturnValue([]),
+    loadProjectMcpServers: vi.fn().mockReturnValue([]),
+    closeMcpServerClient: vi.fn(),
+  },
+  extensions: {
+    extSearch: vi.fn(),
+    extLookup: vi.fn(),
+    extInspect: vi.fn(),
+    extDetails: vi.fn(),
+    extUpdates: vi.fn(),
+    extInstall: vi.fn(),
+    extList: vi.fn().mockReturnValue([]),
+    extRemove: vi.fn(),
+    extReadFile: vi.fn(),
+    extInspectVsix: vi.fn(),
+    extInstallFromVsix: vi.fn(),
+    resolveExtensionGraph: vi.fn(),
+  },
+  extRegistry: {
+    listExtRegistries: vi.fn(),
+    saveExtRegistries: vi.fn(),
+  },
+  exthostMgr: {
+    start: vi.fn(),
+    stop: vi.fn(),
+    call: vi.fn().mockResolvedValue({ ok: true }),
+    notify: vi.fn(),
+    reply: vi.fn(),
+    running: false,
+    listExtLmTools: vi.fn().mockReturnValue([]),
+    getExtMcpDefinitions: vi.fn().mockReturnValue([]),
+    refreshExtMcpDefinitions: vi.fn().mockResolvedValue([]),
+    invokeChatParticipant: vi.fn().mockResolvedValue({ ok: true }),
+  },
+  readExtNetworkAllowlist: vi.fn((_ctx?: unknown) => ({}) as Record<string, string[]>),
+  mcpRegistry: {
+    defaultMcpRegistry: vi.fn(() => ({ id: "official-mcp", name: "Official MCP Registry", baseUrl: "https://registry.modelcontextprotocol.io", enabled: true })),
+    getMcpRegistries: vi.fn(),
+    sanitizeMcpRegistryConfig: vi.fn((r: Record<string, unknown>) => (r?.id && r?.baseUrl ? { id: String(r.id), name: String(r.name ?? r.id), baseUrl: String(r.baseUrl), enabled: r.enabled !== false } : null)),
+    searchMcpRegistry: vi.fn(),
+    getMcpRegistryServer: vi.fn(),
+  },
+  mcpOAuth: {
+    startMcpOAuthFlow: vi.fn().mockResolvedValue({ enabled: true, authorizationServer: "https://auth.example.com" }),
+    revokeMcpOAuthToken: vi.fn().mockResolvedValue(undefined),
+    getMcpOAuthStatus: vi.fn().mockReturnValue({ connected: true, expired: false, hasRefreshToken: true, resourceMatches: true }),
   },
 }));
 
@@ -153,6 +206,14 @@ vi.mock("./watcher", () => mocks.watcher);
 vi.mock("./ide", () => ({ ideServer: vi.fn(), stopIde: mocks.stopIde }));
 vi.mock("./agents", () => mocks.agents);
 vi.mock("./agents/mcp", () => mocks.agents);
+vi.mock("./agents/mcpRegistry", () => mocks.mcpRegistry);
+vi.mock("./agents/mcpOAuth", () => mocks.mcpOAuth);
+vi.mock("./extensions", () => mocks.extensions);
+vi.mock("./extRegistry", () => mocks.extRegistry);
+vi.mock("./exthost/manager", () => ({
+  hostManager: vi.fn(() => mocks.exthostMgr),
+  readExtNetworkAllowlist: (ctx: unknown) => mocks.readExtNetworkAllowlist(ctx),
+}));
 vi.mock("./git", () => mocks.git);
 vi.mock("./github", () => mocks.github);
 vi.mock("./http", () => mocks.http);
@@ -386,5 +447,136 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     expect(mocks.jupyter.interrupt).toHaveBeenCalledWith("k1", ctx1);
     expect(mocks.jupyter.restart).toHaveBeenCalledWith("k1", ctx1);
     expect(mocks.jupyter.shutdownKernel).toHaveBeenCalledWith("k1", ctx1);
+  });
+
+  it("wires all v5 Phase 1-4 IPC commands (extensions, exthost, MCP registry/OAuth, plugins, ReadSkill) & store v4->v5 migration", async () => {
+    const cmds = buildCommands(ctx0, hooks);
+
+    // Phase 1: Extensions multi-registry, VSIX, dependency graph
+    cmds.ext_search({ query: "python", registryId: "corp" }, win1);
+    expect(mocks.extensions.extSearch).toHaveBeenCalledWith(ctx1, expect.objectContaining({ query: "python", registryId: "corp" }));
+    cmds.ext_lookup({ ids: ["a.b"], registryId: "corp" }, win1);
+    expect(mocks.extensions.extLookup).toHaveBeenCalledWith(ctx1, ["a.b"], "corp");
+    cmds.ext_inspect({ namespace: "a", name: "b", manifestUrl: "https://r/m", registryId: "corp" }, win1);
+    expect(mocks.extensions.extInspect).toHaveBeenCalledWith("a", "b", "https://r/m", ctx1, "corp");
+    cmds.ext_details({ namespace: "a", name: "b", registryId: "corp" }, win1);
+    expect(mocks.extensions.extDetails).toHaveBeenCalledWith(ctx1, "a", "b", "corp");
+    cmds.ext_install({ namespace: "a", name: "b", version: "1.0.0", registryId: "corp", installDependencies: true }, win1);
+    expect(mocks.extensions.extInstall).toHaveBeenCalledWith(ctx1, "a", "b", "1.0.0", { registryId: "corp", installDependencies: true });
+    cmds.ext_registries_list({}, win1);
+    expect(mocks.extRegistry.listExtRegistries).toHaveBeenCalledWith(ctx1);
+    cmds.ext_registries_save({ registries: [{ id: "r1" }] }, win1);
+    expect(mocks.extRegistry.saveExtRegistries).toHaveBeenCalledWith(ctx1, [{ id: "r1" }]);
+    cmds.ext_inspect_vsix({ source: { kind: "file", path: "/a.vsix" } }, win1);
+    expect(mocks.extensions.extInspectVsix).toHaveBeenCalledWith(ctx1, { kind: "file", path: "/a.vsix" });
+    cmds.ext_install_vsix({ source: { kind: "file", path: "/a.vsix" }, opts: { confirmUnverified: true } }, win1);
+    expect(mocks.extensions.extInstallFromVsix).toHaveBeenCalledWith(ctx1, { kind: "file", path: "/a.vsix" }, { confirmUnverified: true });
+    cmds.ext_resolve_graph({ pkg: { publisher: "a", name: "b" }, registryId: "corp" }, win1);
+    expect(mocks.extensions.resolveExtensionGraph).toHaveBeenCalledWith(ctx1, { publisher: "a", name: "b" }, "corp");
+
+    // Phase 2: ExtHost lm tools, mcp defs, chat participant invoke
+    cmds.exthost_lm_tools({}, win1);
+    expect(mocks.exthostMgr.listExtLmTools).toHaveBeenCalled();
+    cmds.exthost_mcp_defs({}, win1);
+    expect(mocks.exthostMgr.getExtMcpDefinitions).toHaveBeenCalled();
+    await cmds.exthost_mcp_defs({ refresh: true }, win1);
+    expect(mocks.exthostMgr.refreshExtMcpDefinitions).toHaveBeenCalled();
+    await cmds.exthost_chat_invoke({ id: "ext.helper", prompt: "explain", command: "fix", history: [] }, win1);
+    expect(mocks.exthostMgr.invokeChatParticipant).toHaveBeenCalledWith("ext.helper", "explain", { command: "fix", history: [] });
+
+    // Phase 3: MCP Registry & OAuth
+    await cmds.mcp_registry_list({}, win1);
+    expect(mocks.mcpRegistry.getMcpRegistries).toHaveBeenCalledWith(ctx1);
+    const savedRegs = await cmds.mcp_registry_save(
+      { registries: [{ id: "custom", name: "Custom", baseUrl: "https://mcp.example.com", enabled: true }] },
+      win1
+    );
+    expect(savedRegs).toEqual([{ id: "custom", name: "Custom", baseUrl: "https://mcp.example.com", enabled: true }]);
+    await cmds.mcp_registry_search({ query: "github", limit: 10 }, win1);
+    expect(mocks.mcpRegistry.searchMcpRegistry).toHaveBeenCalledWith(ctx1, expect.objectContaining({ query: "github", limit: 10 }));
+    await cmds.mcp_registry_server({ serverName: "io.github/test", version: "1.0.0" }, win1);
+    expect(mocks.mcpRegistry.getMcpRegistryServer).toHaveBeenCalledWith(ctx1, "io.github/test", "1.0.0", undefined);
+
+    const connRes = await cmds.mcp_oauth_connect({ server: { id: "srv-r", name: "Remote", transport: "http", url: "https://mcp.example.com" } }, win1);
+    expect(connRes).toMatchObject({ ok: true, status: { connected: true } });
+    expect(mocks.mcpOAuth.startMcpOAuthFlow).toHaveBeenCalled();
+    // Untrusted project OAuth connect is blocked
+    await expect(cmds.mcp_oauth_connect({ server: { id: "p1", scope: "project", transport: "http", url: "https://mcp.example.com" }, root: "/untrusted" }, win1)).rejects.toThrow(/dipercaya/);
+    await cmds.mcp_oauth_disconnect({ serverId: "srv-r", scope: "global" }, win1);
+    expect(mocks.mcpOAuth.revokeMcpOAuthToken).toHaveBeenCalledWith(ctx1, "srv-r", "global");
+    await cmds.mcp_oauth_status({ server: { id: "srv-r" } }, win1);
+    expect(mocks.mcpOAuth.getMcpOAuthStatus).toHaveBeenCalledWith(ctx1, { id: "srv-r" });
+
+    // Phase 4: Plugins & ReadSkill
+    cmds.agent_skill_read({ root: "/ws", skillId: "global:skill:pdf", relPath: "references/a.md" }, win1);
+    expect(mocks.agents.readSkillDocument).toHaveBeenCalledWith(ctx1, "/ws", "global:skill:pdf", "references/a.md");
+    cmds.agent_plugin_preview({ source: "acme/plug", pluginId: "p1" }, win1);
+    expect(mocks.agents.previewAgentPlugin).toHaveBeenCalledWith("acme/plug", { pluginId: "p1" });
+    cmds.agent_plugin_install({ source: "acme/plug", opts: { scope: "global" } }, win1);
+    expect(mocks.agents.installAgentPlugin).toHaveBeenCalledWith(ctx1, "acme/plug", { scope: "global" });
+    cmds.agent_plugins_list({ root: "/ws" }, win1);
+    expect(mocks.agents.listInstalledPlugins).toHaveBeenCalledWith(ctx1, "/ws");
+    cmds.agent_plugin_remove({ root: "/ws", id: "p1", scope: "global" }, win1);
+    expect(mocks.agents.removeInstalledPlugin).toHaveBeenCalledWith(ctx1, "/ws", "p1", "global");
+
+    // Store v4 -> v5 settings migration preserves all user settings and sets extAutoCheckUpdates: false when unset
+    const { migrateSettingsV4ToV5 } = await import("./store");
+    const migCtx = makeCtx(99);
+    const settingsPath = path.join(migCtx.userData, "settings.json");
+    fs.writeFileSync(settingsPath, JSON.stringify({ theme: "midnight", fontSize: 15, trustedFolders: ["/ws"] }), "utf8");
+    expect(migrateSettingsV4ToV5(migCtx)).toBe(true);
+    const migrated = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    expect(migrated).toEqual({ theme: "midnight", fontSize: 15, trustedFolders: ["/ws"], extAutoCheckUpdates: false });
+    // Second run is idempotent and preserves explicit user opt-in
+    fs.writeFileSync(settingsPath, JSON.stringify({ theme: "midnight", extAutoCheckUpdates: true }), "utf8");
+    expect(migrateSettingsV4ToV5(migCtx)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(settingsPath, "utf8")).extAutoCheckUpdates).toBe(true);
+  });
+
+  it("v5.0.0 Beta Audit regressions: participantId, refPath, live networkAllowlist update, and mcp_oauth_disconnect hardening", async () => {
+    const cmds = buildCommands(ctx0, hooks);
+
+    // P0-1: exthost_chat_invoke accepts both `id` and `participantId`
+    await cmds.exthost_chat_invoke({ participantId: "ext.alt", prompt: "hello" }, win1);
+    expect(mocks.exthostMgr.invokeChatParticipant).toHaveBeenCalledWith("ext.alt", "hello", { command: undefined, history: undefined });
+
+    // P0-3: agent_skill_read accepts both `relPath` and `refPath`
+    cmds.agent_skill_read({ root: "/ws", skillId: "global:skill:pdf", refPath: "references/guide.md" }, win1);
+    expect(mocks.agents.readSkillDocument).toHaveBeenCalledWith(ctx1, "/ws", "global:skill:pdf", "references/guide.md");
+
+    // P1-7: exthost_update_capabilities forwards live `networkAllowlist` to running Extension Host
+    mocks.exthostMgr.running = true;
+    mocks.readExtNetworkAllowlist.mockReturnValueOnce({ "pub.ext": ["api.github.com"] });
+    await cmds.exthost_update_capabilities({ extId: "pub.ext", cap: "network", granted: true }, win1);
+    expect(mocks.exthostMgr.call).toHaveBeenCalledWith("capabilities/update", {
+      capabilities: {},
+      networkAllowlist: { "pub.ext": ["api.github.com"] },
+    });
+    mocks.exthostMgr.running = false;
+
+    // P2-9: mcp_oauth_disconnect enforces trust on project scope (even when root is missing), evicts pooled client, and disables oauth in mcp.json
+    await expect(cmds.mcp_oauth_disconnect({ serverId: "srv-p", scope: "project" }, win1)).rejects.toThrow(/dipercaya/);
+    await expect(cmds.mcp_oauth_disconnect({ serverId: "srv-p", scope: "project", root: "/untrusted" }, win1)).rejects.toThrow(/dipercaya/);
+
+    mocks.agents.loadProjectMcpServers.mockReturnValueOnce([
+      { id: "srv-p", name: "Proj MCP", transport: "http", enabled: true, scope: "project", url: "https://mcp.example.com", oauth: { enabled: true, clientId: "c1" } },
+    ]);
+    await cmds.mcp_oauth_disconnect({ serverId: "srv-p", scope: "project", root: "/ws" }, win1);
+    expect(mocks.mcpOAuth.revokeMcpOAuthToken).toHaveBeenCalledWith(ctx1, "srv-p", "project");
+    expect(mocks.agents.closeMcpServerClient).toHaveBeenCalledWith("srv-p", "project", "/ws");
+    expect(mocks.agents.saveProjectMcpServers).toHaveBeenCalledWith(
+      "/ws",
+      [expect.objectContaining({ id: "srv-p", oauth: { enabled: false, clientId: "c1" } })],
+      ctx1
+    );
+
+    mocks.agents.loadGlobalMcpServers.mockReturnValueOnce([
+      { id: "srv-g", name: "Glob MCP", transport: "http", enabled: true, scope: "global", url: "https://mcp.example.com", oauth: { enabled: true } },
+    ]);
+    await cmds.mcp_oauth_disconnect({ serverId: "srv-g", scope: "global" }, win1);
+    expect(mocks.agents.closeMcpServerClient).toHaveBeenCalledWith("srv-g", "global", null);
+    expect(mocks.agents.saveGlobalMcpServers).toHaveBeenCalledWith(ctx1, [
+      expect.objectContaining({ id: "srv-g", oauth: { enabled: false } }),
+    ]);
   });
 });

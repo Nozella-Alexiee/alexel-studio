@@ -6,10 +6,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "../util";
+import { childEnv, findExecutable, isRealPathWithin, isSensitiveFilePath, killTree, runCapture, spawnable, type Ctx } from "../util";
 import type { AgentStatus } from "./index";
 import { installedAgent } from "./install";
 import { LineRpc } from "./rpc";
+import { hasSymlinkComponent, parseSkillFrontmatter } from "./skills";
+import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
 export function findCodex(ctx: Ctx): { path: string; source: "extension" | "system" } | null {
   const inst = installedAgent(ctx, "codex");
@@ -195,14 +197,175 @@ function sanitize(raw: Record<string, unknown>): Cfg {
   };
 }
 
+export interface CodexCommand {
+  name: string;
+  description: string;
+  source: "cli" | "skill" | "prompt";
+}
+
+const CODEX_BUILTIN_CLI_COMMANDS: readonly CodexCommand[] = [
+  { name: "compact", description: "Summarize conversation to save context window.", source: "cli" },
+  { name: "review", description: "Review code changes in the current repository.", source: "cli" },
+  { name: "init", description: "Create or update AGENTS.md instructions for this project.", source: "cli" },
+  { name: "status", description: "Show current session, model, and workspace status.", source: "cli" },
+  { name: "diff", description: "Show current git diff summary.", source: "cli" },
+];
+
+function readCodexMd(boundary: string, filePath: string): string | null {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 128 * 1024) return null;
+    if (hasSymlinkComponent(boundary, filePath) || !isRealPathWithin(boundary, filePath)) return null;
+    if (isSensitiveFilePath(filePath)) return null;
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function scanCodexPromptsDir(promptsDir: string, boundary: string): CodexCommand[] {
+  const out: CodexCommand[] = [];
+  if (!fs.existsSync(promptsDir) || hasSymlinkComponent(boundary, promptsDir) || !isRealPathWithin(boundary, promptsDir, true)) {
+    return out;
+  }
+  try {
+    for (const entry of fs.readdirSync(promptsDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const mdPath = path.join(promptsDir, entry.name);
+      const raw = readCodexMd(promptsDir, mdPath);
+      if (raw == null) continue;
+      const parsed = parseSkillFrontmatter(raw);
+      const slug = entry.name.slice(0, -3).trim();
+      const name = (parsed.name || slug).trim().replace(/^\/+/, "");
+      if (!name || !/^[\w:.-]{1,64}$/.test(name)) continue;
+      const fallbackDesc = parsed.body.split(/\r?\n/).map((l) => l.trim().replace(/^#+\s*/, "")).find(Boolean) || "Codex prompt";
+      out.push({ name, description: (parsed.description || fallbackDesc).slice(0, 200), source: "prompt" });
+    }
+  } catch {
+    /* ignore */
+  }
+  return out;
+}
+
+function scanCodexSkillsDir(skillsDir: string, boundary: string): CodexCommand[] {
+  const out: CodexCommand[] = [];
+  if (!fs.existsSync(skillsDir) || hasSymlinkComponent(boundary, skillsDir) || !isRealPathWithin(boundary, skillsDir, true)) {
+    return out;
+  }
+  try {
+    for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      const dir = path.join(skillsDir, entry.name);
+      if (!isRealPathWithin(skillsDir, dir)) continue;
+      const mdPath = path.join(dir, "SKILL.md");
+      const raw = readCodexMd(dir, mdPath);
+      if (raw == null) continue;
+      const parsed = parseSkillFrontmatter(raw);
+      const name = (parsed.name || entry.name).trim().replace(/^\/+/, "");
+      if (!name || !/^[\w:.-]{1,64}$/.test(name)) continue;
+      const fallbackDesc = parsed.body.split(/\r?\n/).map((l) => l.trim().replace(/^#+\s*/, "")).find(Boolean) || "Codex skill";
+      out.push({ name, description: (parsed.description || fallbackDesc).slice(0, 200), source: "skill" });
+    }
+  } catch {
+    /* ignore */
+  }
+  return out;
+}
+
+function extractRpcCommands(raw: unknown, source: "skill" | "prompt"): CodexCommand[] {
+  const out: CodexCommand[] = [];
+  const collectItem = (item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return;
+    const o = item as Record<string, unknown>;
+    if (Array.isArray(o.skills)) {
+      for (const s of o.skills) collectItem(s);
+      return;
+    }
+    const rawName = typeof o.name === "string" ? o.name : typeof o.id === "string" ? o.id : "";
+    const name = rawName.trim().replace(/^\/+/, "");
+    if (!name || !/^[\w:.-]{1,64}$/.test(name)) return;
+    const desc =
+      (typeof o.description === "string" && o.description.trim()) ||
+      (typeof o.shortDescription === "string" && o.shortDescription.trim()) ||
+      (source === "skill" ? "Codex skill" : "Codex prompt");
+    out.push({ name, description: desc.slice(0, 200), source });
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) collectItem(item);
+  } else if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    for (const key of ["data", "skills", "prompts", "items"]) {
+      if (Array.isArray(o[key])) {
+        for (const item of o[key] as unknown[]) collectItem(item);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Discover Codex commands, prompts, and skills dynamically (zero hardcoded `commands: []`):
+ * - Live `codex app-server` RPC (`skills/list`, `prompts/list`) when available
+ * - Global `~/.codex/prompts/<name>.md` & `~/.codex/skills/<skill>/SKILL.md`
+ * - Project `<cwd>/.codex/{prompts,skills}` ONLY when `cwd` is trusted
+ * - Built-in Codex CLI commands (`source: "cli"`).
+ */
+export async function discoverCodexCommands(
+  ctx: Ctx,
+  cwd?: string | null,
+  rpc?: RpcLike | null,
+  opts?: { homeDir?: string }
+): Promise<CodexCommand[]> {
+  const home = opts?.homeDir ?? os.homedir();
+  const out: CodexCommand[] = [];
+  const seen = new Set<string>();
+  const add = (cmd: CodexCommand) => {
+    const key = cmd.name.trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(cmd);
+  };
+
+  // 1. Live RPC skills/prompts if app-server connection is available
+  if (rpc) {
+    const [rpcSkills, rpcPrompts] = await Promise.all([
+      rpc.request("skills/list", cwd ? { cwds: [cwd] } : {}, 10_000).catch(() => []),
+      rpc.request("prompts/list", {}, 10_000).catch(() => []),
+    ]);
+    for (const c of extractRpcCommands(rpcSkills, "skill")) add(c);
+    for (const c of extractRpcCommands(rpcPrompts, "prompt")) add(c);
+  }
+
+  // 2. Trusted project `<cwd>/.codex/{prompts,skills}`
+  if (cwd && fs.existsSync(cwd) && isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+    const projCodex = path.join(cwd, ".codex");
+    if (fs.existsSync(projCodex) && isRealPathWithin(cwd, projCodex)) {
+      for (const p of scanCodexPromptsDir(path.join(projCodex, "prompts"), cwd)) add(p);
+      for (const s of scanCodexSkillsDir(path.join(projCodex, "skills"), cwd)) add(s);
+    }
+  }
+
+  // 3. Global `~/.codex/{prompts,skills}`
+  const homeCodex = path.join(home, ".codex");
+  if (fs.existsSync(homeCodex)) {
+    for (const p of scanCodexPromptsDir(path.join(homeCodex, "prompts"), homeCodex)) add(p);
+    for (const s of scanCodexSkillsDir(path.join(homeCodex, "skills"), homeCodex)) add(s);
+  }
+
+  // 4. Built-in Codex CLI slash commands
+  for (const c of CODEX_BUILTIN_CLI_COMMANDS) add({ ...c });
+
+  return out;
+}
+
 const emitLine = (ctx: Ctx, key: string, obj: unknown) => ctx.emit("agent-event", { run_id: key, line: JSON.stringify(obj) });
-const emitCodexModels = (ctx: Ctx, key: string, models: CodexModel[]) =>
+const emitCodexModels = (ctx: Ctx, key: string, models: CodexModel[], commands: CodexCommand[]) =>
   emitLine(ctx, key, {
     type: "control_response",
     response: {
       subtype: "success",
       request_id: `init-${key}`,
-      response: { models, commands: [] },
+      response: { models, commands },
     },
   });
 
@@ -376,11 +539,11 @@ async function start(ctx: Ctx, key: string, cfg: Cfg): Promise<Session> {
   s.ready = (async () => {
     await s.rpc.request("initialize", { clientInfo: { name: "alexel_studio", title: "Alexel Studio", version: "1.2.0" }, capabilities: null }, 30_000);
     s.rpc.notify("initialized");
-    const models = await fetchModelList(s.rpc);
+    const [models, commands] = await Promise.all([fetchModelList(s.rpc), discoverCodexCommands(ctx, cwd, s.rpc)]);
     s.defaultModel = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? cachedDefaultModel ?? null;
     s.efforts.clear();
     for (const m of models) s.efforts.set(m.value, [...m.supportedEffortLevels]);
-    emitCodexModels(ctx, key, models);
+    emitCodexModels(ctx, key, models, commands);
     const pol = codexPolicy(cfg.mode);
     // Model dari config.toml pengguna bisa tidak didukung akunnya; pakai model bawaan katalog.
     const model = cfg.model ?? s.defaultModel ?? undefined;
@@ -451,18 +614,23 @@ export async function codexSend(ctx: Ctx, key: string, raw: Record<string, unkno
 export async function codexWarm(ctx: Ctx, key: string, cfg: Record<string, unknown> = {}): Promise<void> {
   if (!validId(key)) return;
   const force = cfg?.force === true;
+  const cwd = typeof cfg?.cwd === "string" && cfg.cwd.trim() ? cfg.cwd : undefined;
   if (!force && cachedModels.length > 0) {
-    emitCodexModels(ctx, key, cachedModels);
+    const existing = sessions.get(skOf(key, ctx.windowId));
+    const commands = await discoverCodexCommands(ctx, cwd, existing?.rpc ?? null).catch(() => []);
+    emitCodexModels(ctx, key, cachedModels, commands);
     return;
   }
 
   const sk = skOf(key, ctx.windowId);
+  let discoveredFromRpc: CodexCommand[] | null = null;
   const runFetch = async (): Promise<CodexModel[]> => {
     const existing = sessions.get(sk);
     if (existing) {
       await existing.ready.catch(() => {});
       if (sessions.get(sk) === existing) {
-        const models = await fetchModelList(existing.rpc);
+        const [models, cmds] = await Promise.all([fetchModelList(existing.rpc), discoverCodexCommands(ctx, cwd, existing.rpc)]);
+        discoveredFromRpc = cmds;
         if (models.length) {
           existing.defaultModel = models.find((m) => m.isDefault)?.value ?? models[0]?.value ?? existing.defaultModel;
           existing.efforts.clear();
@@ -471,7 +639,11 @@ export async function codexWarm(ctx: Ctx, key: string, cfg: Record<string, unkno
         }
       }
     }
-    return withServer(ctx, (rpc) => fetchModelList(rpc));
+    return withServer(ctx, async (rpc) => {
+      const [models, cmds] = await Promise.all([fetchModelList(rpc), discoverCodexCommands(ctx, cwd, rpc)]);
+      discoveredFromRpc = cmds;
+      return models;
+    });
   };
 
   if (!inflightWarm) {
@@ -482,7 +654,10 @@ export async function codexWarm(ctx: Ctx, key: string, cfg: Record<string, unkno
       });
   }
   const models = await inflightWarm;
-  if (models.length > 0) emitCodexModels(ctx, key, models);
+  const commands = discoveredFromRpc ?? (await discoverCodexCommands(ctx, cwd).catch(() => []));
+  if (models.length > 0 || commands.length > 0) {
+    emitCodexModels(ctx, key, models, commands);
+  }
 }
 
 export function codexControl(key: string, msg: unknown, winId?: number): boolean {

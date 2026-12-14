@@ -122,25 +122,101 @@ function extSecretKey(extId: string, key: string): string {
   return `ext:${h}`;
 }
 
-const AUTH_GRANTS_FILE = "exthost-auth-grants.json";
+function extAuthSecretKey(extId: string, providerId: string, key: string): string {
+  const h = createHash("sha256").update(`${extId.toLowerCase()}\0${providerId.toLowerCase()}\0${key}`).digest("hex").slice(0, 40);
+  return `extauth:${h}`;
+}
 
-function readAuthGrants(ctx: Ctx): Record<string, { github?: string[] }> {
+const AUTH_GRANTS_FILE = "exthost-auth-grants.json";
+const VALID_PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export interface ExtLmToolInfo {
+  name: string;
+  owner?: string;
+  displayName?: string;
+  description?: string;
+  inputSchema?: unknown;
+  tags?: string[];
+}
+
+export interface ExtMcpDefinitionInfo {
+  providerId: string;
+  owner?: string;
+  label: string;
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  version?: string;
+}
+
+/** Read per-extension network domain allowlist from `userData/settings.json` (`extNetworkAllowlist`). */
+export function readExtNetworkAllowlist(ctx: Ctx): Record<string, string[]> {
   try {
     if (!ctx.userData) return {};
-    const raw = fs.readFileSync(path.join(ctx.userData, AUTH_GRANTS_FILE), "utf8");
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, { github?: string[] }>) : {};
+    const raw = fs.readFileSync(path.join(ctx.userData, "settings.json"), "utf8");
+    const parsed = JSON.parse(raw) as { extNetworkAllowlist?: unknown };
+    const map = parsed?.extNetworkAllowlist;
+    if (!map || typeof map !== "object") return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
+      if (!Array.isArray(v)) continue;
+      const domains = v.map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+      if (domains.length) out[k.toLowerCase()] = [...new Set(domains)];
+    }
+    return out;
   } catch {
     return {};
   }
 }
 
-function writeAuthGrant(ctx: Ctx, extId: string, providerId: "github", scopes: string[]): void {
-  if (!ctx.userData) return;
+function sanitizeScopes(raw: unknown): string[] {
+  return Array.isArray(raw)
+    ? [...new Set(raw.map(String).filter((s) => /^[A-Za-z0-9:._/-]{1,128}$/.test(s)))].slice(0, 32)
+    : [];
+}
+
+function readAuthGrants(ctx: Ctx): Record<string, Record<string, string[]>> {
+  try {
+    if (!ctx.userData) return {};
+    const raw = fs.readFileSync(path.join(ctx.userData, AUTH_GRANTS_FILE), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, Record<string, string[]>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function hasAuthGrant(ctx: Ctx, extId: string, providerId: string, scopes: string[]): boolean {
+  const grants = readAuthGrants(ctx);
+  const grantedScopes = grants[extId.toLowerCase()]?.[providerId];
+  return Array.isArray(grantedScopes) && scopes.every((s) => grantedScopes.includes(s));
+}
+
+export function writeAuthGrant(ctx: Ctx, extId: string, providerId: string, scopes: string[]): void {
+  if (!ctx.userData || !VALID_PROVIDER_ID_RE.test(providerId)) return;
   const all = readAuthGrants(ctx);
   const key = extId.toLowerCase();
   const prev = Array.isArray(all[key]?.[providerId]) ? all[key][providerId]! : [];
   all[key] = { ...all[key], [providerId]: [...new Set([...prev, ...scopes])] };
+  fs.mkdirSync(ctx.userData, { recursive: true });
+  fs.writeFileSync(path.join(ctx.userData, AUTH_GRANTS_FILE), JSON.stringify(all, null, 2), "utf8");
+}
+
+export function revokeAuthGrant(ctx: Ctx, extId: string, providerId?: string): void {
+  if (!ctx.userData) return;
+  const all = readAuthGrants(ctx);
+  const key = extId.toLowerCase();
+  if (!all[key]) return;
+  if (providerId) {
+    delete all[key][providerId];
+    if (!Object.keys(all[key]).length) delete all[key];
+  } else {
+    delete all[key];
+  }
   fs.mkdirSync(ctx.userData, { recursive: true });
   fs.writeFileSync(path.join(ctx.userData, AUTH_GRANTS_FILE), JSON.stringify(all, null, 2), "utf8");
 }
@@ -261,6 +337,8 @@ export interface HostStart {
   core?: Record<string, unknown>;
   trusted: string[];
   disabled: string[];
+  /** Optional per-extension network domain allowlist (overridden by authoritative `settings.json` if present). */
+  networkAllowlist?: Record<string, string[]>;
 }
 
 /** Lokasi skrip host; di aplikasi terpaket harus di luar asar supaya bisa dijalankan Node. */
@@ -310,6 +388,17 @@ export const hostManager = (ctx: Ctx): ExtHostManager => {
   else m.setCtx(ctx);
   return m;
 };
+/** Ambil `ExtHostManager` yang sedang berjalan untuk `winId` tanpa membuat instance baru. */
+export const getRunningExtHostManager = (winId?: number): ExtHostManager | null => {
+  if (winId !== undefined) {
+    const m = managers.get(winId);
+    return m?.running ? m : null;
+  }
+  for (const m of managers.values()) {
+    if (m.running) return m;
+  }
+  return null;
+};
 export const stopExtHost = (winId?: number, forceImmediate = false) => {
   if (winId === undefined) {
     for (const m of managers.values()) void m.stop(forceImmediate);
@@ -332,6 +421,9 @@ export class ExtHostManager {
   private startChain: Promise<unknown> = Promise.resolve();
   private runningExtIds = new Set<string>();
   private runningCapabilities = new Map<string, Set<string>>();
+  private extLmTools = new Map<string, ExtLmToolInfo>();
+  private extMcpDefs = new Map<string, ExtMcpDefinitionInfo[]>();
+  private chatParticipants = new Map<string, Record<string, unknown>>();
 
   constructor(private ctx: Ctx, private script = hostScriptPath()) {}
 
@@ -405,6 +497,28 @@ export class ExtHostManager {
             else map.delete(p.extId);
           }
         }
+        if (m.m === "ui/lmToolRegistered") {
+          const p = (m.p ?? {}) as ExtLmToolInfo;
+          if (typeof p.name === "string" && p.name) this.extLmTools.set(p.name, p);
+        }
+        if (m.m === "ui/lmToolDisposed") {
+          const p = (m.p ?? {}) as { name?: string };
+          if (typeof p.name === "string") this.extLmTools.delete(p.name);
+        }
+        if (m.m === "ui/extMcpDefinitions") {
+          const p = (m.p ?? {}) as { id?: string; definitions?: ExtMcpDefinitionInfo[]; removed?: boolean };
+          if (typeof p.id === "string") {
+            if (p.removed || !Array.isArray(p.definitions) || !p.definitions.length) this.extMcpDefs.delete(p.id);
+            else this.extMcpDefs.set(p.id, p.definitions);
+          }
+        }
+        if (m.m === "ui/chatParticipantRegistered") {
+          const p = (m.p ?? {}) as { id?: string; removed?: boolean };
+          if (typeof p.id === "string") {
+            if (p.removed) this.chatParticipants.delete(p.id);
+            else this.chatParticipants.set(p.id, p as Record<string, unknown>);
+          }
+        }
         if (m.m === "security/capabilityDenied") {
           const p = (m.p ?? {}) as { extId?: string; capability?: string };
           recordSecurityAudit(this.ctx, {
@@ -413,6 +527,16 @@ export class ExtHostManager {
             target: String(p.extId ?? "unknown"),
             decision: "denied",
             detail: `Diblokir karena tidak memiliki izin '${String(p.capability ?? "")}'`,
+          });
+        }
+        if (m.m === "security/networkDenied") {
+          const p = (m.p ?? {}) as { extId?: string; host?: string; context?: string };
+          recordSecurityAudit(this.ctx, {
+            category: "extension",
+            action: "extension.network.denied",
+            target: String(p.extId ?? "unknown"),
+            decision: "denied",
+            detail: `Domain '${String(p.host ?? "<unknown>")}' diblokir oleh extNetworkAllowlist (${String(p.context ?? "network")})`,
           });
         }
         this.ctx.emit("exthost-event", { e: m.m, p: m.p });
@@ -444,6 +568,9 @@ export class ExtHostManager {
       this.rpc = null;
       this.runningExtIds.clear();
       this.runningCapabilities.clear();
+      this.extLmTools.clear();
+      this.extMcpDefs.clear();
+      this.chatParticipants.clear();
       if (!this.stopping) this.ctx.emit("exthost-exit", { code, stderr: errBuf });
     });
     try {
@@ -460,6 +587,7 @@ export class ExtHostManager {
       capabilities[e.id.toLowerCase()] = caps;
       this.runningCapabilities.set(e.id.toLowerCase(), new Set(caps));
     }
+    const networkAllowlist = hasDiskSettings ? readExtNetworkAllowlist(this.ctx) : o.networkAllowlist ?? {};
     await rpc.request("init", {
       extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest, webviewHost: ownerHost(e.id, this.winId) })),
       webviewHostFallback: ownerHost(undefined, this.winId),
@@ -469,6 +597,7 @@ export class ExtHostManager {
       settings: o.settings,
       core: o.core,
       capabilities,
+      networkAllowlist,
     });
     void rpc.request("startup").catch(() => {});
     return { count: exts.length };
@@ -482,6 +611,9 @@ export class ExtHostManager {
     this.rpc = null;
     this.runningExtIds.clear();
     this.runningCapabilities.clear();
+    this.extLmTools.clear();
+    this.extMcpDefs.clear();
+    this.chatParticipants.clear();
     if (!child) return;
     // Handler "exit" mengabaikan host yang sudah bukan host aktif, jadi bersihkan di sini.
     webviewClear(this.winId);
@@ -518,6 +650,92 @@ export class ExtHostManager {
 
   notify(e: string, p?: unknown) {
     this.rpc?.notify(e, p);
+  }
+
+  hasRunningExtension(extId: string): boolean {
+    return this.running && this.runningExtIds.has(extId.toLowerCase());
+  }
+
+  /** Route an external `alexel://<extId>/...` URI strictly to an active, trusted extension with a URI handler. */
+  async handleExternalUri(extId: string, rawUri: string): Promise<{ handled: boolean; reason?: string }> {
+    const norm = extId.trim().toLowerCase();
+    if (!this.running || !this.rpc) return { handled: false, reason: "host-not-running" };
+    if (!norm || !this.runningExtIds.has(norm)) {
+      recordSecurityAudit(this.ctx, {
+        category: "extension",
+        action: "extension.uri.denied",
+        target: norm || "unknown",
+        decision: "denied",
+        detail: "Deep-link alexel:// ditolak karena ekstensi tidak aktif di extension host",
+      });
+      return { handled: false, reason: "extension-not-running" };
+    }
+    const hasDiskSettings = !!this.ctx.userData && fs.existsSync(path.join(this.ctx.userData, "settings.json"));
+    if (hasDiskSettings && !isTrustedExtension(this.ctx, norm)) {
+      recordSecurityAudit(this.ctx, {
+        category: "extension",
+        action: "extension.uri.denied",
+        target: norm,
+        decision: "denied",
+        detail: "Deep-link alexel:// ditolak karena ekstensi tidak dipercaya",
+      });
+      return { handled: false, reason: "extension-untrusted" };
+    }
+    try {
+      const res = (await this.rpc.request<{ handled: boolean; reason?: string }>("uri/handle", { extId: norm, uri: rawUri }, 10_000)) ?? { handled: false };
+      if (!res.handled) {
+        recordSecurityAudit(this.ctx, {
+          category: "extension",
+          action: "extension.uri.denied",
+          target: norm,
+          decision: "denied",
+          detail: `Deep-link alexel:// ditolak (${res.reason ?? "unhandled"})`,
+        });
+      }
+      return res;
+    } catch (e) {
+      return { handled: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** Registered `vscode.lm` tools exposed to agent runtime (`byok.ts`) & Ecosystem Hub. */
+  listExtLmTools(): ExtLmToolInfo[] {
+    return [...this.extLmTools.values()];
+  }
+
+  /** Invoke a registered `vscode.lm` tool by name. */
+  async invokeExtLmTool(name: string, input: Record<string, unknown> = {}): Promise<{ ok: boolean; text: string; parts: unknown[] }> {
+    if (!this.rpc) throw new Error("Extension host tidak berjalan");
+    return (await this.rpc.request("lm/invokeTool", { name, input }, 30_000)) as { ok: boolean; text: string; parts: unknown[] };
+  }
+
+  /** Latest MCP server definitions provided by active extensions via `lm.registerMcpServerDefinitionProvider`. */
+  getExtMcpDefinitions(): ExtMcpDefinitionInfo[] {
+    return [...this.extMcpDefs.values()].flat();
+  }
+
+  /** Pull fresh MCP server definitions from extension providers over RPC. */
+  async refreshExtMcpDefinitions(): Promise<ExtMcpDefinitionInfo[]> {
+    if (!this.rpc) return [];
+    const list = (await this.rpc.request<ExtMcpDefinitionInfo[]>("lm/getMcpDefinitions", {}, 15_000)) ?? [];
+    this.extMcpDefs.clear();
+    for (const def of list) {
+      const prev = this.extMcpDefs.get(def.providerId) ?? [];
+      prev.push(def);
+      this.extMcpDefs.set(def.providerId, prev);
+    }
+    return list;
+  }
+
+  /** Registered `vscode.chat` participants exposed to Composer. */
+  listChatParticipants(): Record<string, unknown>[] {
+    return [...this.chatParticipants.values()];
+  }
+
+  /** Invoke a registered `vscode.chat` participant via RPC. */
+  async invokeChatParticipant(id: string, prompt: string, opts?: { command?: string; history?: unknown[] }): Promise<unknown> {
+    if (!this.rpc) throw new Error("Extension host tidak berjalan");
+    return this.rpc.request("chat/invokeParticipant", { id, prompt, command: opts?.command, history: opts?.history ?? [] }, 60_000);
   }
 
   /** Jawaban renderer untuk permintaan UI dari host. */
@@ -569,6 +787,59 @@ export class ExtHostManager {
           runningCapabilities: this.runningCapabilities,
           win,
         });
+      case "auth/checkGrant": {
+        const extId = String(a.extId ?? "").trim();
+        const providerId = String(a.providerId ?? "").trim();
+        if (!extId || !VALID_PROVIDER_ID_RE.test(providerId)) return false;
+        if (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase())) return false;
+        return hasAuthGrant(this.ctx, extId, providerId, sanitizeScopes(a.scopes));
+      }
+      case "auth/recordGrant": {
+        const extId = String(a.extId ?? "").trim();
+        const providerId = String(a.providerId ?? "").trim();
+        if (!extId || !VALID_PROVIDER_ID_RE.test(providerId)) return false;
+        if (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase())) return false;
+        const scopes = sanitizeScopes(a.scopes);
+        writeAuthGrant(this.ctx, extId, providerId, scopes);
+        recordSecurityAudit(this.ctx, {
+          category: "extension",
+          action: "extension.auth.granted",
+          target: extId,
+          decision: "allowed",
+          detail: `Pengguna mengizinkan akses provider '${providerId}' (${scopes.join(", ") || "default"})`,
+        });
+        return true;
+      }
+      case "auth/secretGet": {
+        const extId = String(a.extId ?? "").trim();
+        const providerId = String(a.providerId ?? "").trim();
+        if (!extId || !VALID_PROVIDER_ID_RE.test(providerId) || (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase()))) {
+          throw new Error("Permission denied: invalid identity for auth/secretGet.");
+        }
+        return getSecret(this.ctx, extAuthSecretKey(extId, providerId, String(a.key ?? "")));
+      }
+      case "auth/secretStore": {
+        const extId = String(a.extId ?? "").trim();
+        const providerId = String(a.providerId ?? "").trim();
+        if (!extId || !VALID_PROVIDER_ID_RE.test(providerId) || (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase()))) {
+          throw new Error("Permission denied: invalid identity for auth/secretStore.");
+        }
+        setSecret(this.ctx, extAuthSecretKey(extId, providerId, String(a.key ?? "")), String(a.value ?? ""));
+        return null;
+      }
+      case "auth/secretDelete": {
+        const extId = String(a.extId ?? "").trim();
+        const providerId = String(a.providerId ?? "").trim();
+        if (!extId || !VALID_PROVIDER_ID_RE.test(providerId) || (this.runningExtIds.size > 0 && !this.runningExtIds.has(extId.toLowerCase()))) {
+          throw new Error("Permission denied: invalid identity for auth/secretDelete.");
+        }
+        setSecret(this.ctx, extAuthSecretKey(extId, providerId, String(a.key ?? "")), null);
+        return null;
+      }
+      case "lm/listModels":
+        return [];
+      case "lm/sendRequest":
+        throw new Error("No bridged language model is currently authorized for extension requests.");
       case "ui/clipboardRead":
         return clipboard.readText();
       case "ui/clipboardWrite":

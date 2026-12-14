@@ -1,10 +1,28 @@
 // vscode.window: pesan, quick pick, input, output channel, status bar, progress, editor, dekorasi, terminal.
 
 import path from "node:path";
-import { requireCapability, type HostCtx, type LoadedExt } from "./context";
+import { buildNotebookEditor } from "./api-parity";
+import { requireCapability, type HostCtx, type LoadedExt, type TabGroupSnapshot, type TabSnapshot } from "./context";
 import { edits as jEdits, range as jRange, toRange } from "./convert";
 import type { HostDocument } from "./document";
-import { CancellationTokenSource, Disposable, EventEmitter, Position, Range, Selection, StatusBarAlignment, TextEdit, ThemeColor, ViewColumn } from "./types";
+import { launchVirtualPty, type PseudoterminalLike } from "./tasks";
+import {
+  CancellationTokenSource,
+  Disposable,
+  EventEmitter,
+  Position,
+  QuickInputButtons,
+  Range,
+  Selection,
+  StatusBarAlignment,
+  TabInputCustom,
+  TabInputNotebook,
+  TabInputText,
+  TabInputWebview,
+  TextEdit,
+  ThemeColor,
+  ViewColumn,
+} from "./types";
 import { Uri } from "./uri";
 
 let seq = 0;
@@ -15,9 +33,71 @@ const sharedEditors = new WeakMap<object, Map<string, unknown>>();
 type Thenable<T> = PromiseLike<T>;
 type MessageItem = string | { title: string; isCloseAffordance?: boolean; [k: string]: unknown };
 
+type QuickInputButtonLike = { iconPath?: unknown; tooltip?: string };
+
+function serializeQuickButtons(buttons: readonly QuickInputButtonLike[]) {
+  return buttons.map((b, idx) => {
+    const isBack = b === QuickInputButtons.Back;
+    const icon =
+      isBack
+        ? "arrow-left"
+        : b?.iconPath && typeof b.iconPath === "object" && "id" in (b.iconPath as Record<string, unknown>)
+          ? String((b.iconPath as { id: unknown }).id)
+          : undefined;
+    return { idx, tooltip: b?.tooltip ?? (isBack ? "Back" : ""), icon, isBack };
+  });
+}
+
+function serializeValidation(v: unknown): { message?: string; severity?: number } {
+  if (typeof v === "string") return v ? { message: v, severity: 3 } : {};
+  if (v && typeof v === "object" && "message" in (v as Record<string, unknown>)) {
+    const o = v as { message?: unknown; severity?: unknown };
+    const msg = String(o.message ?? "");
+    return msg ? { message: msg, severity: typeof o.severity === "number" ? o.severity : 3 } : {};
+  }
+  return {};
+}
+
+export function buildTabObject(tab: TabSnapshot, group: Record<string, unknown>) {
+  let input: unknown;
+  if (tab.uri) {
+    const u = Uri.parse(tab.uri);
+    if (tab.kind === "notebook" || /\.ipynb$/i.test(u.path)) input = new TabInputNotebook(u, "jupyter-notebook");
+    else if (tab.kind === "webview") input = new TabInputWebview(tab.viewType ?? "webview");
+    else if (tab.kind === "custom" && tab.viewType) input = new TabInputCustom(u, tab.viewType);
+    else input = new TabInputText(u);
+  } else if (tab.kind === "webview") {
+    input = new TabInputWebview(tab.viewType ?? "webview");
+  }
+  return {
+    id: tab.id,
+    label: tab.label,
+    group,
+    input,
+    isActive: tab.isActive,
+    isDirty: tab.isDirty,
+    isPinned: tab.isPinned,
+    isPreview: false,
+  };
+}
+
+export function buildTabGroups(snapshots: TabGroupSnapshot[] = []) {
+  return snapshots.map((g) => {
+    const groupObj: Record<string, unknown> = {
+      isActive: g.isActive,
+      viewColumn: g.viewColumn,
+      tabs: [] as unknown[],
+      activeTab: undefined as unknown,
+    };
+    const tabs = g.tabs.map((t) => buildTabObject(t, groupObj));
+    groupObj.tabs = tabs;
+    groupObj.activeTab = tabs.find((t) => t.isActive);
+    return groupObj as { isActive: boolean; viewColumn: number; tabs: ReturnType<typeof buildTabObject>[]; activeTab: ReturnType<typeof buildTabObject> | undefined };
+  });
+}
+
 export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
   const rpc = hc.rpc;
-  const prefix = ext ? `[${ext.id}] ` : "";
 
   const message = (level: "info" | "warn" | "error") => async (text: string, ...rest: unknown[]) => {
     const items = rest.filter((x) => typeof x === "string" || (x && typeof x === "object" && "title" in (x as object))) as MessageItem[];
@@ -179,6 +259,346 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
     }
   };
 
+  const createInputBox = () => {
+    hc.inputBoxSessions ??= new Map();
+    const id = nextId();
+    const onDidChangeValue = new EventEmitter<string>();
+    const onDidAccept = new EventEmitter<void>();
+    const onDidTriggerButton = new EventEmitter<QuickInputButtonLike>();
+    const onDidHide = new EventEmitter<void>();
+
+    let title: string | undefined;
+    let step: number | undefined;
+    let totalSteps: number | undefined;
+    let enabled = true;
+    let busy = false;
+    let ignoreFocusOut = false;
+    let buttons: readonly QuickInputButtonLike[] = [];
+    let value = "";
+    let valueSelection: readonly [number, number] | undefined;
+    let placeholder: string | undefined;
+    let password = false;
+    let prompt: string | undefined;
+    let validationMessage: string | { message: string; severity?: number } | undefined;
+    let visible = false;
+    let created = false;
+    let disposed = false;
+
+    const snapshot = () => {
+      const val = serializeValidation(validationMessage);
+      return {
+        title,
+        step,
+        totalSteps,
+        enabled,
+        busy,
+        ignoreFocusOut,
+        buttons: serializeQuickButtons(buttons),
+        value,
+        valueSelection: valueSelection ? [valueSelection[0], valueSelection[1]] : undefined,
+        placeHolder: placeholder,
+        password,
+        prompt,
+        validationMessage: val.message,
+        validationSeverity: val.severity,
+        visible,
+      };
+    };
+
+    const push = (op: "create" | "update" = "update") => {
+      if (disposed) return;
+      if (op === "update" && !created) return;
+      rpc.notify("ui/inputBoxSession", { op, id, owner: ext?.id, state: snapshot() });
+    };
+
+    hc.inputBoxSessions.set(id, {
+      handleEvent: (ev) => {
+        if (disposed) return;
+        const kind = String(ev.type ?? "");
+        if (kind === "value") {
+          const next = String(ev.value ?? "");
+          if (next !== value) {
+            value = next;
+            onDidChangeValue.fire(value);
+          }
+        } else if (kind === "accept") {
+          if (typeof ev.value === "string" && ev.value !== value) {
+            value = ev.value;
+            onDidChangeValue.fire(value);
+          }
+          onDidAccept.fire();
+        } else if (kind === "button") {
+          const idx = Number(ev.buttonIndex);
+          const btn = Number.isInteger(idx) ? buttons[idx] : undefined;
+          if (btn) onDidTriggerButton.fire(btn);
+        } else if (kind === "hide") {
+          if (visible) {
+            visible = false;
+            onDidHide.fire();
+          }
+        }
+      },
+    });
+
+    return {
+      get title() { return title; },
+      set title(v: string | undefined) { title = v; push(); },
+      get step() { return step; },
+      set step(v: number | undefined) { step = v; push(); },
+      get totalSteps() { return totalSteps; },
+      set totalSteps(v: number | undefined) { totalSteps = v; push(); },
+      get enabled() { return enabled; },
+      set enabled(v: boolean) { enabled = !!v; push(); },
+      get busy() { return busy; },
+      set busy(v: boolean) { busy = !!v; push(); },
+      get ignoreFocusOut() { return ignoreFocusOut; },
+      set ignoreFocusOut(v: boolean) { ignoreFocusOut = !!v; push(); },
+      get buttons() { return buttons; },
+      set buttons(v: readonly QuickInputButtonLike[]) { buttons = Array.isArray(v) ? [...v] : []; push(); },
+      get value() { return value; },
+      set value(v: string) { value = String(v ?? ""); push(); },
+      get valueSelection() { return valueSelection; },
+      set valueSelection(v: readonly [number, number] | undefined) { valueSelection = v; push(); },
+      get placeholder() { return placeholder; },
+      set placeholder(v: string | undefined) { placeholder = v; push(); },
+      get placeHolder() { return placeholder; },
+      set placeHolder(v: string | undefined) { placeholder = v; push(); },
+      get password() { return password; },
+      set password(v: boolean) { password = !!v; push(); },
+      get prompt() { return prompt; },
+      set prompt(v: string | undefined) { prompt = v; push(); },
+      get validationMessage() { return validationMessage; },
+      set validationMessage(v: string | { message: string; severity?: number } | undefined) { validationMessage = v; push(); },
+      onDidChangeValue: onDidChangeValue.event,
+      onDidAccept: onDidAccept.event,
+      onDidTriggerButton: onDidTriggerButton.event,
+      onDidHide: onDidHide.event,
+      show() {
+        if (disposed) return;
+        visible = true;
+        if (!created) {
+          created = true;
+          push("create");
+        } else {
+          push("update");
+        }
+      },
+      hide() {
+        if (disposed || !visible) return;
+        visible = false;
+        push("update");
+        onDidHide.fire();
+      },
+      dispose() {
+        if (disposed) return;
+        const wasVisible = visible;
+        visible = false;
+        disposed = true;
+        hc.inputBoxSessions?.delete(id);
+        rpc.notify("ui/inputBoxSession", { op: "dispose", id });
+        if (wasVisible) onDidHide.fire();
+        onDidChangeValue.dispose();
+        onDidAccept.dispose();
+        onDidTriggerButton.dispose();
+        onDidHide.dispose();
+      },
+    };
+  };
+
+  type QuickPickItemLike = { label: string; description?: string; detail?: string; picked?: boolean; kind?: number; alwaysShow?: boolean; buttons?: readonly QuickInputButtonLike[] };
+
+  const createQuickPick = <I extends QuickPickItemLike = QuickPickItemLike>() => {
+    hc.quickPickSessions ??= new Map();
+    const id = nextId();
+    const onDidChangeValue = new EventEmitter<string>();
+    const onDidAccept = new EventEmitter<void>();
+    const onDidTriggerButton = new EventEmitter<QuickInputButtonLike>();
+    const onDidTriggerItemButton = new EventEmitter<{ item: I; button: QuickInputButtonLike }>();
+    const onDidChangeActive = new EventEmitter<readonly I[]>();
+    const onDidChangeSelection = new EventEmitter<readonly I[]>();
+    const onDidHide = new EventEmitter<void>();
+
+    let title: string | undefined;
+    let step: number | undefined;
+    let totalSteps: number | undefined;
+    let enabled = true;
+    let busy = false;
+    let ignoreFocusOut = false;
+    let buttons: readonly QuickInputButtonLike[] = [];
+    let value = "";
+    let placeholder: string | undefined;
+    let items: readonly I[] = [];
+    let canSelectMany = false;
+    let matchOnDescription = false;
+    let matchOnDetail = false;
+    let keepScrollPosition = false;
+    let activeItems: readonly I[] = [];
+    let selectedItems: readonly I[] = [];
+    let visible = false;
+    let created = false;
+    let disposed = false;
+
+    const indicesOf = (subset: readonly I[]) =>
+      subset.map((it) => items.indexOf(it)).filter((idx) => idx >= 0);
+
+    const snapshot = () => ({
+      title,
+      step,
+      totalSteps,
+      enabled,
+      busy,
+      ignoreFocusOut,
+      buttons: serializeQuickButtons(buttons),
+      value,
+      placeHolder: placeholder,
+      canSelectMany,
+      matchOnDescription,
+      matchOnDetail,
+      keepScrollPosition,
+      items: items.map((it) => ({
+        label: String(it.label ?? ""),
+        description: it.description,
+        detail: it.detail,
+        picked: it.picked,
+        separator: it.kind === -1,
+        alwaysShow: !!it.alwaysShow,
+      })),
+      activeIndices: indicesOf(activeItems),
+      selectedIndices: indicesOf(selectedItems),
+      visible,
+    });
+
+    const push = (op: "create" | "update" = "update") => {
+      if (disposed) return;
+      if (op === "update" && !created) return;
+      rpc.notify("ui/quickPickSession", { op, id, owner: ext?.id, state: snapshot() });
+    };
+
+    hc.quickPickSessions.set(id, {
+      handleEvent: (ev) => {
+        if (disposed) return;
+        const kind = String(ev.type ?? "");
+        if (kind === "value") {
+          const next = String(ev.value ?? "");
+          if (next !== value) {
+            value = next;
+            onDidChangeValue.fire(value);
+          }
+        } else if (kind === "active") {
+          const idxs = Array.isArray(ev.indices) ? (ev.indices as number[]) : [];
+          activeItems = idxs.map((i) => items[i]).filter((x): x is I => Boolean(x));
+          onDidChangeActive.fire(activeItems);
+        } else if (kind === "selection") {
+          const idxs = Array.isArray(ev.indices) ? (ev.indices as number[]) : [];
+          selectedItems = idxs.map((i) => items[i]).filter((x): x is I => Boolean(x));
+          onDidChangeSelection.fire(selectedItems);
+        } else if (kind === "accept") {
+          if (Array.isArray(ev.indices)) {
+            const nextSel = (ev.indices as number[]).map((i) => items[i]).filter((x): x is I => Boolean(x));
+            const curIndices = indicesOf(selectedItems);
+            const nextIndices = indicesOf(nextSel);
+            const changed =
+              nextIndices.length !== curIndices.length ||
+              nextIndices.some((idx, pos) => idx !== curIndices[pos]);
+            selectedItems = nextSel;
+            if (changed) onDidChangeSelection.fire(selectedItems);
+          }
+          onDidAccept.fire();
+        } else if (kind === "button") {
+          const idx = Number(ev.buttonIndex);
+          const btn = Number.isInteger(idx) ? buttons[idx] : undefined;
+          if (btn) onDidTriggerButton.fire(btn);
+        } else if (kind === "hide") {
+          if (visible) {
+            visible = false;
+            onDidHide.fire();
+          }
+        }
+      },
+    });
+
+    return {
+      get title() { return title; },
+      set title(v: string | undefined) { title = v; push(); },
+      get step() { return step; },
+      set step(v: number | undefined) { step = v; push(); },
+      get totalSteps() { return totalSteps; },
+      set totalSteps(v: number | undefined) { totalSteps = v; push(); },
+      get enabled() { return enabled; },
+      set enabled(v: boolean) { enabled = !!v; push(); },
+      get busy() { return busy; },
+      set busy(v: boolean) { busy = !!v; push(); },
+      get ignoreFocusOut() { return ignoreFocusOut; },
+      set ignoreFocusOut(v: boolean) { ignoreFocusOut = !!v; push(); },
+      get buttons() { return buttons; },
+      set buttons(v: readonly QuickInputButtonLike[]) { buttons = Array.isArray(v) ? [...v] : []; push(); },
+      get value() { return value; },
+      set value(v: string) { value = String(v ?? ""); push(); },
+      get placeholder() { return placeholder; },
+      set placeholder(v: string | undefined) { placeholder = v; push(); },
+      get placeHolder() { return placeholder; },
+      set placeHolder(v: string | undefined) { placeholder = v; push(); },
+      get items() { return items; },
+      set items(v: readonly I[]) {
+        items = Array.isArray(v) ? [...v] : [];
+        activeItems = activeItems.filter((it) => items.includes(it));
+        selectedItems = selectedItems.filter((it) => items.includes(it));
+        push();
+      },
+      get canSelectMany() { return canSelectMany; },
+      set canSelectMany(v: boolean) { canSelectMany = !!v; push(); },
+      get matchOnDescription() { return matchOnDescription; },
+      set matchOnDescription(v: boolean) { matchOnDescription = !!v; push(); },
+      get matchOnDetail() { return matchOnDetail; },
+      set matchOnDetail(v: boolean) { matchOnDetail = !!v; push(); },
+      get keepScrollPosition() { return keepScrollPosition; },
+      set keepScrollPosition(v: boolean) { keepScrollPosition = !!v; push(); },
+      get activeItems() { return activeItems; },
+      set activeItems(v: readonly I[]) { activeItems = Array.isArray(v) ? [...v] : []; push(); },
+      get selectedItems() { return selectedItems; },
+      set selectedItems(v: readonly I[]) { selectedItems = Array.isArray(v) ? [...v] : []; push(); },
+      onDidChangeValue: onDidChangeValue.event,
+      onDidAccept: onDidAccept.event,
+      onDidTriggerButton: onDidTriggerButton.event,
+      onDidTriggerItemButton: onDidTriggerItemButton.event,
+      onDidChangeActive: onDidChangeActive.event,
+      onDidChangeSelection: onDidChangeSelection.event,
+      onDidHide: onDidHide.event,
+      show() {
+        if (disposed) return;
+        visible = true;
+        if (!created) {
+          created = true;
+          push("create");
+        } else {
+          push("update");
+        }
+      },
+      hide() {
+        if (disposed || !visible) return;
+        visible = false;
+        push("update");
+        onDidHide.fire();
+      },
+      dispose() {
+        if (disposed) return;
+        const wasVisible = visible;
+        visible = false;
+        disposed = true;
+        hc.quickPickSessions?.delete(id);
+        rpc.notify("ui/quickPickSession", { op: "dispose", id });
+        if (wasVisible) onDidHide.fire();
+        onDidChangeValue.dispose();
+        onDidAccept.dispose();
+        onDidTriggerButton.dispose();
+        onDidTriggerItemButton.dispose();
+        onDidChangeActive.dispose();
+        onDidChangeSelection.dispose();
+        onDidHide.dispose();
+      },
+    };
+  };
+
   const withProgress = async <T>(opts: { location: number | { viewId: string }; title?: string; cancellable?: boolean }, task: (progress: { report(v: { message?: string; increment?: number }): void }, token: unknown) => Thenable<T> | T): Promise<T> => {
     const id = nextId();
     const cts = new CancellationTokenSource();
@@ -296,8 +716,25 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
     };
 
   const terminals = new Map<number, { name: string }>();
-  const createTerminal = (a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null> }, shellPath?: string, shellArgs?: string[]) => {
-    const o = typeof a === "object" ? a : { name: a, shellPath, shellArgs };
+  const createTerminal = (a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[]) => {
+    const o = typeof a === "object" && a !== null ? a : { name: a, shellPath, shellArgs };
+    if ("pty" in o && o.pty) {
+      let closePty: (() => void) | null = null;
+      const launched = launchVirtualPty(hc, ext, o.name ?? "Terminal", o.pty).then((h) => {
+        closePty = h.close;
+        return h.id;
+      });
+      void launched.catch(() => {});
+      return {
+        name: o.name ?? "Terminal",
+        processId: Promise.resolve(undefined),
+        exitStatus: undefined,
+        sendText: (text: string, addNewLine = true) => o.pty!.handleInput?.(text + (addNewLine ? "\r" : "")),
+        show: () => void launched.then((vid) => rpc.notify("ui/ptyVirtualShow", { id: vid })),
+        hide: () => {},
+        dispose: () => closePty?.(),
+      };
+    }
     const id = nextId();
     terminals.set(id, { name: o.name ?? "Terminal" });
     const created = rpc.request("ui/terminalCreate", { id, name: o.name, shellPath: o.shellPath, shellArgs: o.shellArgs, cwd: o.cwd instanceof Uri ? o.cwd.fsPath : o.cwd, env: o.env });
@@ -311,11 +748,6 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       hide: () => {},
       dispose: () => rpc.notify("ui/terminalDispose", { id }),
     };
-  };
-
-  const unsupported = (what: string) => () => {
-    rpc.notify("ui/output", { channel: "Extension Host", text: `${prefix}${what} belum didukung di Alexel Studio.\n` });
-    throw new Error(`${what} is not supported in Alexel Studio`);
   };
 
   const registerTreeDataProvider = (viewId: string, provider: { getChildren(e?: unknown): unknown; getTreeItem(e: unknown): unknown; onDidChangeTreeData?: (l: (e: unknown) => void) => { dispose(): void } }) => {
@@ -360,10 +792,21 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       return a ? editorFor(a) : undefined;
     },
     get visibleTextEditors() {
+      if (hc.visibleEditorUris?.length) {
+        const list: TextEditorImpl[] = [];
+        for (const item of hc.visibleEditorUris) {
+          const doc = hc.docs.get(item.uri);
+          if (!doc || doc.isClosed) continue;
+          const ed = editorFor(doc);
+          ed.viewColumn = item.viewColumn;
+          list.push(ed);
+        }
+        return list;
+      }
       return hc.activeEditor ? [this.activeTextEditor].filter(Boolean) : [];
     },
     onDidChangeActiveTextEditor: hc.events.activeEditor.event,
-    onDidChangeVisibleTextEditors: new EventEmitter<unknown[]>().event,
+    onDidChangeVisibleTextEditors: hc.events.visibleEditors.event,
     onDidChangeTextEditorSelection: hc.events.selection.event,
     onDidChangeTextEditorVisibleRanges: new EventEmitter<unknown>().event,
     onDidChangeTextEditorOptions: new EventEmitter<unknown>().event,
@@ -442,11 +885,26 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
         rpc.notify("ui/fileDecorationsChanged", { id });
       });
     },
-    registerUriHandler: () => new Disposable(() => {}),
+    registerUriHandler: (handler: { handleUri(uri: Uri): unknown }) => {
+      if (!ext) throw new Error("window.registerUriHandler requires an extension context");
+      hc.uriHandlers ??= new Map();
+      const key = ext.id.toLowerCase();
+      if (hc.uriHandlers.has(key)) {
+        throw new Error(`URI handler already registered for extension '${ext.id}'`);
+      }
+      hc.uriHandlers.set(key, { handler, ext });
+      rpc.notify("ui/uriHandlerRegistered", { extId: ext.id });
+      return new Disposable(() => {
+        if (hc.uriHandlers?.get(key)?.handler === handler) {
+          hc.uriHandlers.delete(key);
+          rpc.notify("ui/uriHandlerRegistered", { extId: ext.id, removed: true });
+        }
+      });
+    },
     registerTerminalLinkProvider: () => new Disposable(() => {}),
     registerTerminalProfileProvider: () => new Disposable(() => {}),
-    createInputBox: unsupported("createInputBox"),
-    createQuickPick: unsupported("createQuickPick"),
+    createInputBox,
+    createQuickPick,
     state: { focused: true, active: true },
     onDidChangeWindowState: new EventEmitter<unknown>().event,
     // 1 = terang, 2 = gelap (ColorThemeKind); dikirim renderer sebagai pengaturan inti.
@@ -454,9 +912,43 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       return { kind: hc.core["workbench.colorThemeKind"] === 1 ? 1 : 2 };
     },
     onDidChangeActiveColorTheme: themeChanged(hc),
-    activeNotebookEditor: undefined,
-    visibleNotebookEditors: [],
-    tabGroups: { all: [], activeTabGroup: { tabs: [] }, onDidChangeTabs: new EventEmitter<unknown>().event, onDidChangeTabGroups: new EventEmitter<unknown>().event },
+    get activeNotebookEditor() {
+      return hc.activeNotebookUri ? buildNotebookEditor(hc, hc.activeNotebookUri) : undefined;
+    },
+    get visibleNotebookEditors() {
+      const uris = hc.visibleNotebookUris?.length ? hc.visibleNotebookUris : hc.activeNotebookUri ? [hc.activeNotebookUri] : [];
+      return uris.map((u) => buildNotebookEditor(hc, u)).filter(Boolean);
+    },
+    onDidChangeActiveNotebookEditor: hc.events.activeNotebookEditor.event,
+    onDidChangeVisibleNotebookEditors: hc.events.visibleNotebookEditors.event,
+    async showNotebookDocument(doc: { uri: Uri }, opts?: { viewColumn?: number; preserveFocus?: boolean }) {
+      const uriStr = doc.uri.toString();
+      await rpc.request("ui/showNotebookDocument", { uri: uriStr, viewColumn: opts?.viewColumn, preserveFocus: !!opts?.preserveFocus }).catch(() => {});
+      hc.activeNotebookUri = uriStr;
+      if (!hc.visibleNotebookUris?.includes(uriStr)) {
+        hc.visibleNotebookUris = [...(hc.visibleNotebookUris ?? []), uriStr];
+      }
+      const ed = buildNotebookEditor(hc, uriStr);
+      hc.events.activeNotebookEditor.fire(ed);
+      hc.events.visibleNotebookEditors.fire(this.visibleNotebookEditors);
+      return ed;
+    },
+    tabGroups: {
+      get all() {
+        return buildTabGroups(hc.tabGroups ?? []);
+      },
+      get activeTabGroup() {
+        const groups = buildTabGroups(hc.tabGroups ?? []);
+        return groups.find((g) => g.isActive) ?? groups[0] ?? { isActive: true, viewColumn: ViewColumn.One, tabs: [], activeTab: undefined };
+      },
+      onDidChangeTabs: hc.events.tabsChanged.event,
+      onDidChangeTabGroups: hc.events.tabGroupsChanged.event,
+      async close(tabOrGroup: { id?: string; tabs?: { id?: string }[] }) {
+        const ids = Array.isArray(tabOrGroup?.tabs) ? tabOrGroup.tabs.map((t) => t.id).filter(Boolean) : tabOrGroup?.id ? [tabOrGroup.id] : [];
+        if (!ids.length) return false;
+        return !!(await rpc.request("ui/closeTabs", { ids }).catch(() => false));
+      },
+    },
     __editorFor: editorFor,
   };
 }

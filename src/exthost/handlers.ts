@@ -12,7 +12,8 @@ import { openExternal } from "../lib/ipc";
 import { ask, getState, promptDialog, setLayout, setProblemsFrom, setState, stickyToast, toast, type Problem } from "../state/store";
 import { tl } from "../i18n";
 import { applyHostDecorations, clearHostDecorations, defineDecorationType, removeDecorationType, refreshHostDiagnostics } from "./features";
-import { useExtHost, type HostProvider, type StatusItem } from "./state";
+import { hostNotify } from "./client";
+import { useExtHost, type HostChatParticipant, type HostExtMcpDef, type HostLmTool, type HostNotebookController, type HostProvider, type InputBoxSessionState, type QuickPickSessionState, type StatusItem } from "./state";
 import * as wv from "./webview";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -215,11 +216,41 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
       const dbg = await import("../debug/debug");
       return dbg.debugCustomRequest(String(p.command ?? ""), p.args);
     }
+    case "ui/ptyVirtualCreate": {
+      const { createVirtualTerminal } = await import("../terminal/terminals");
+      const id = Number(p.id);
+      const res = await createVirtualTerminal({
+        title: String(p.name ?? "Custom Task"),
+        focus: false,
+        onInput: (data) => hostNotify("pty/virtualInput", { id, data }),
+        onResize: (columns, rows) => hostNotify("pty/virtualResize", { id, columns, rows }),
+        onClose: () => {
+          virtualTerminalKeys.delete(id);
+          hostNotify("pty/virtualClose", { id });
+        },
+      });
+      virtualTerminalKeys.set(id, res.key);
+      return { columns: res.columns, rows: res.rows };
+    }
+    case "ui/showNotebookDocument": {
+      await A.openFile(pathOf(String(p.uri ?? "")));
+      return true;
+    }
+    case "ui/closeTabs": {
+      const ids = Array.isArray(p.ids) ? (p.ids as string[]) : [];
+      const st = getState();
+      for (const id of ids) {
+        const gIdx = st.groups.findIndex((g) => g.tabs.includes(id));
+        if (gIdx >= 0) A.closeTab(id, gIdx);
+      }
+      return ids.length > 0;
+    }
   }
   throw new Error(`permintaan host tidak dikenal: ${m}`);
 }
 
 const terminalKeys = new Map<number, string>();
+const virtualTerminalKeys = new Map<number, string>();
 const channelOwners = new Map<string, string>();
 const progressToasts = new Map<number, () => void>();
 
@@ -418,6 +449,141 @@ export function handleEvent(e: string, p: Any) {
         return { envCollections: next };
       });
       break;
+    case "ui/inputBoxSession":
+      host.setState((s) => {
+        const id = Number(p.id);
+        if (p.op === "dispose") {
+          return s.inputBoxSession?.id === id ? { inputBoxSession: null } : {};
+        }
+        const st = (p.state ?? {}) as Omit<InputBoxSessionState, "id" | "owner">;
+        return {
+          inputBoxSession: {
+            id,
+            owner: p.owner,
+            ...st,
+          },
+        };
+      });
+      break;
+    case "ui/quickPickSession":
+      host.setState((s) => {
+        const id = Number(p.id);
+        if (p.op === "dispose") {
+          return s.quickPickSession?.id === id ? { quickPickSession: null } : {};
+        }
+        const st = (p.state ?? {}) as Omit<QuickPickSessionState, "id" | "owner">;
+        return {
+          quickPickSession: {
+            id,
+            owner: p.owner,
+            ...st,
+          },
+        };
+      });
+      break;
+    case "ui/ptyVirtualWrite": {
+      const key = virtualTerminalKeys.get(Number(p.id));
+      if (key) void import("../terminal/terminals").then((m) => m.writeVirtualTerminal(key, String(p.data ?? "")));
+      break;
+    }
+    case "ui/ptyVirtualName": {
+      const key = virtualTerminalKeys.get(Number(p.id));
+      if (key) void import("../terminal/terminals").then((m) => m.renameVirtualTerminal(key, String(p.name ?? "")));
+      break;
+    }
+    case "ui/ptyVirtualShow": {
+      const key = virtualTerminalKeys.get(Number(p.id));
+      if (key) void import("../terminal/terminals").then((m) => m.showVirtualTerminal(key, !!p.preserveFocus));
+      break;
+    }
+    case "ui/ptyVirtualClose": {
+      const id = Number(p.id);
+      const key = virtualTerminalKeys.get(id);
+      virtualTerminalKeys.delete(id);
+      if (key) void import("../terminal/terminals").then((m) => m.closeVirtualTerminal(key, typeof p.exitCode === "number" ? p.exitCode : undefined));
+      break;
+    }
+    case "ui/lmToolRegistered":
+      host.setState((s) => {
+        const name = String(p.name ?? "");
+        if (!name) return {};
+        return {
+          lmTools: {
+            ...s.lmTools,
+            [name]: {
+              name,
+              owner: p.owner,
+              displayName: p.displayName,
+              description: p.description,
+              inputSchema: p.inputSchema,
+              tags: Array.isArray(p.tags) ? p.tags : [],
+            } as HostLmTool,
+          },
+        };
+      });
+      break;
+    case "ui/lmToolDisposed":
+      host.setState((s) => {
+        const name = String(p.name ?? "");
+        if (!name || !(name in s.lmTools)) return {};
+        const next = { ...s.lmTools };
+        delete next[name];
+        return { lmTools: next };
+      });
+      break;
+    case "ui/extMcpDefinitions":
+      host.setState((s) => {
+        const id = String(p.id ?? "");
+        if (!id) return {};
+        const next = { ...s.extMcpDefinitions };
+        if (p.removed || !Array.isArray(p.definitions) || !p.definitions.length) delete next[id];
+        else next[id] = p.definitions as HostExtMcpDef[];
+        return { extMcpDefinitions: next };
+      });
+      break;
+    case "ui/chatParticipantRegistered":
+      host.setState((s) => {
+        const id = String(p.id ?? "");
+        if (!id) return {};
+        const next = { ...s.chatParticipants };
+        if (p.removed) delete next[id];
+        else next[id] = { id, owner: p.owner, name: p.name, fullName: p.fullName, description: p.description, commands: p.commands } as HostChatParticipant;
+        return { chatParticipants: next };
+      });
+      break;
+    case "ui/notebookControllerRegistered":
+      host.setState((s) => {
+        const id = String(p.id ?? "");
+        if (!id) return {};
+        const next = { ...s.notebookControllers };
+        if (p.removed) delete next[id];
+        else {
+          next[id] = {
+            id,
+            notebookType: String(p.notebookType ?? "jupyter-notebook"),
+            label: String(p.label ?? id),
+            description: p.description,
+            detail: p.detail,
+            supportedLanguages: Array.isArray(p.supportedLanguages) ? p.supportedLanguages : undefined,
+            owner: p.owner,
+          } as HostNotebookController;
+        }
+        return { notebookControllers: next };
+      });
+      break;
+    case "ui/notebookCellOutput":
+      void import("../notebook/kernel").then((k) =>
+        k.handleExtNotebookOutput({
+          uri: String(p.uri ?? ""),
+          path: pathOf(String(p.uri ?? "")),
+          cellIndex: Number(p.cellIndex),
+          cellId: typeof p.cellId === "string" ? p.cellId : undefined,
+          op: String(p.op ?? "replace") as "start" | "end" | "clear" | "replace" | "append",
+          outputs: Array.isArray(p.outputs) ? p.outputs : undefined,
+          executionOrder: typeof p.executionOrder === "number" ? p.executionOrder : undefined,
+        })
+      );
+      break;
   }
 }
 
@@ -438,7 +604,9 @@ export function clearHostUi() {
   for (const done of progressToasts.values()) done();
   progressToasts.clear();
   terminalKeys.clear();
+  virtualTerminalKeys.clear();
   channelOwners.clear();
+  useExtHost.setState({ inputBoxSession: null, quickPickSession: null });
   void import("./tests").then((t) => {
     if (gen === uiGeneration) t.resetTests();
   });

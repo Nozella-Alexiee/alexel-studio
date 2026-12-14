@@ -14,7 +14,7 @@ const CONTRIB: Record<string, () => string> = {
 export const contribList = (c: Compat) => c.data.map((k) => CONTRIB[k]?.() ?? k).join(", ");
 
 /** Kecocokan ekstensi dengan Alexel Studio (diambil lazy dari package.json-nya, sebelum diunduh). */
-export function useCompat(r: Pick<Result, "namespace" | "name" | "manifestUrl">): Compat | null | undefined {
+export function useCompat(r: Pick<Result, "namespace" | "name" | "manifestUrl" | "registryId">): Compat | null | undefined {
   const [c, setC] = useState<Compat | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
@@ -25,7 +25,7 @@ export function useCompat(r: Pick<Result, "namespace" | "name" | "manifestUrl">)
     return () => {
       alive = false;
     };
-  }, [r.namespace, r.name, r.manifestUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [r.namespace, r.name, r.manifestUrl, r.registryId]); // eslint-disable-line react-hooks/exhaustive-deps
   return c;
 }
 
@@ -46,6 +46,31 @@ export function CompatBadge({ compat }: { compat: Compat | null | undefined }) {
       </span>
     );
   }
+  if (compat.level === "host-supported") {
+    return (
+      <span
+        className="compat compat-full"
+        title={tl("Didukung Extension Host Alexel Studio setelah kamu mempercayainya. Kontribusi ekstensi ini telah dijembatani.")}
+      >
+        <CheckCircle2 size={11} aria-hidden /> {tl("Didukung Host")}
+      </span>
+    );
+  }
+  if (compat.level === "host-partial") {
+    const missing = compat.unsupported?.length ? compat.unsupported.join(", ") : "";
+    return (
+      <span
+        className="compat compat-partial"
+        title={
+          missing
+            ? tl("Didukung sebagian di Extension Host setelah dipercaya. Bagian belum dijembatani: {list}.", { list: missing })
+            : tl("Didukung sebagian di Extension Host setelah dipercaya. Sebagian fitur khusus mungkin tidak berjalan.")
+        }
+      >
+        <TriangleAlert size={11} aria-hidden /> {tl("Host (sebagian)")}
+      </span>
+    );
+  }
   if (compat.level === "host") {
     return (
       <span className="compat compat-partial" title={tl("Berisi kode ekstensi: dijalankan di extension host dengan API ekstensi terbatas (eksperimental) setelah kamu mempercayainya. Sebagian fitur mungkin tidak berjalan.")}>
@@ -57,6 +82,13 @@ export function CompatBadge({ compat }: { compat: Compat | null | undefined }) {
     return (
       <span className="compat compat-partial" title={tl("Yang dipakai: {list}. Fitur yang butuh kode ekstensi tidak berjalan.", { list: contribList(compat) })}>
         <TriangleAlert size={11} aria-hidden /> {tl("Sebagian")}
+      </span>
+    );
+  }
+  if (compat.proprietary) {
+    return (
+      <span className="compat compat-none" title={tl("Ekstensi proprietary Microsoft yang dibatasi oleh Visual Studio Marketplace Terms of Use.")}>
+        <CircleSlash size={11} aria-hidden /> {tl("Proprietary Microsoft")}
       </span>
     );
   }

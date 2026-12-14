@@ -97,12 +97,15 @@ function useBackgroundTasks() {
             void detectAgent(getState().settings.agent);
             if (getState().settings.agent !== "claude") void detectClaude();
           }, 1200);
-          // Cek pembaruan sekali sehari (bisa dimatikan di Pengaturan).
+          // Cek pembaruan sekali sehari (bisa dimatikan di Pengaturan atau saat mode offline).
           try {
             const last = Number(localStorage.getItem("as.updateChecked") || 0);
-            if (mounted && getState().settings.updateCheck && Date.now() - last > 86_400_000) {
+            const s = getState().settings;
+            if (mounted && s.updateCheck && !s.extOfflineMode && Date.now() - last > 86_400_000) {
               localStorage.setItem("as.updateChecked", String(Date.now()));
-              updateTimer = window.setTimeout(() => void A.checkForUpdates(false), 8000);
+              updateTimer = window.setTimeout(() => {
+                if (!getState().settings.extOfflineMode) void A.checkForUpdates(false);
+              }, 8000);
             }
           } catch {
             /* localStorage tidak tersedia */

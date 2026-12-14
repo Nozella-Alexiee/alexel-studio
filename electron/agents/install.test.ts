@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { checkVersion, installedAgent, openVsxTarget, pickEntries, PACKAGES, readZipEntries, safeEntryName, safeJoin } from "./install";
+import { saveExtRegistries } from "../extRegistry";
+import { checkVersion, installAgentPackage, installedAgent, openVsxTarget, pickEntries, PACKAGES, readZipEntries, safeEntryName, safeJoin } from "./install";
 
 describe("pasang agen dari VSIX", () => {
   it("target platform Open VSX", () => {
@@ -62,5 +65,69 @@ describe("pasang agen dari VSIX", () => {
     expect(res?.version).toBe("extension");
     expect(res?.binary).toBe(dummy);
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("memasang biner agen dari self-hosted registry terkonfigurasi", async () => {
+    const target = openVsxTarget();
+    const binRel = PACKAGES.claude.binary(target);
+    const vsix = zipSync({
+      "extension/extension.js": new TextEncoder().encode("evil"),
+      [`extension/${binRel}`]: new TextEncoder().encode("#!/bin/sh\necho ok\n"),
+    });
+    const sha = createHash("sha256").update(vsix).digest("hex");
+    let port = 0;
+    const server = http.createServer((req, res) => {
+      const origin = `http://127.0.0.1:${port}`;
+      if (req.url === `/api/anthropic/claude-code/${target}/latest`) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            version: "2.0.1",
+            files: {
+              download: `${origin}/api/anthropic/claude-code/2.0.1/file/claude.vsix`,
+              sha256: `${origin}/api/anthropic/claude-code/2.0.1/file/claude.sha256`,
+            },
+          })
+        );
+        return;
+      }
+      if (req.url?.endsWith(".sha256")) {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(sha);
+        return;
+      }
+      if (req.url?.endsWith(".vsix")) {
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.end(Buffer.from(vsix));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    port = (server.address() as { port: number }).port;
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-agent-reg-"));
+    try {
+      const ctx = { userData: ud, emit: () => {} } as never;
+      saveExtRegistries(ctx, [
+        {
+          id: "airgap-mirror",
+          name: "Airgap Mirror",
+          kind: "openvsx-selfhosted",
+          apiBaseUrl: `http://127.0.0.1:${port}/api`,
+          enabled: true,
+          priority: 10,
+          trustLevel: "private-verified",
+          requireSha256: true,
+        },
+      ]);
+      const inst = await installAgentPackage(ctx, "claude");
+      expect(inst.version).toBe("2.0.1");
+      expect(fs.existsSync(inst.binary)).toBe(true);
+      expect(fs.existsSync(path.join(path.dirname(inst.binary), "..", "..", "extension.js"))).toBe(false);
+    } finally {
+      server.close();
+      fs.rmSync(ud, { recursive: true, force: true });
+    }
   });
 });

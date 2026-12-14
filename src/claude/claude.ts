@@ -11,7 +11,7 @@ import { api, errMsg, on } from "../lib/ipc";
 import { basename, join, relative, uiPath } from "../lib/paths";
 import type { ClaudeContent, ClaudeModel, ClaudePermMode } from "../lib/types";
 import { activeTab, ask, confirmDialog, getState, newChatKey, setLayout, setState, toast, useStore, type ChatMessage, type ChatTool, type Problem } from "../state/store";
-import { byokCompact, byokGetConfig, worktreeCreate, worktreeDiff, worktreeRemove, type ActiveAgentId, type WorktreeInfo } from "./agentIpc";
+import { byokCompact, byokGetConfig, exthostChatInvoke, worktreeCreate, worktreeDiff, worktreeRemove, type ActiveAgentId, type WorktreeInfo } from "./agentIpc";
 import { claudeModesAvailable, effortLevelsFor, selectedModel } from "./options";
 import { agentMeta, BYOK_MODES, type AgentSessionTab, type ComposerImage, type QueuedPrompt } from "./types";
 
@@ -41,6 +41,10 @@ function cachedModelsFor(agent: ActiveAgentId): ClaudeModel[] {
 
 function cachedModesFor(agent: ActiveAgentId): { id: string; label: string; hint: string }[] {
   return sessionsReady ? (useAgentSessions.getState().modesByAgent[agent] ?? []) : [];
+}
+
+function cachedCommandsFor(agent: ActiveAgentId): { name: string; description: string; source?: string }[] {
+  return sessionsReady ? (useAgentSessions.getState().commandsByAgent[agent] ?? []) : [];
 }
 
 function agentInfoEfforts(agent: ActiveAgentId): string[] | undefined {
@@ -74,7 +78,7 @@ function makeTab(opts: { key?: string; title?: string; agent?: ActiveAgentId; wo
     claudeUltracodeAvailable: false,
     claudeFastInfo: null,
     claudeActiveModel: null,
-    claudeCommands: [],
+    claudeCommands: cachedCommandsFor(agent),
     agentModes: cachedModesFor(agent),
     pendingNote: null,
     unread: false,
@@ -92,6 +96,7 @@ interface AgentSessionsStore {
   byokBaseUrl: string | null;
   modelsByAgent: Partial<Record<ActiveAgentId, ClaudeModel[]>>;
   modesByAgent: Partial<Record<ActiveAgentId, { id: string; label: string; hint: string }[]>>;
+  commandsByAgent: Partial<Record<ActiveAgentId, { name: string; description: string; source?: string }[]>>;
   modelsRefreshing: boolean;
   queuePaused: boolean;
 }
@@ -106,6 +111,7 @@ export const useAgentSessions = create<AgentSessionsStore>(() => ({
   byokBaseUrl: null,
   modelsByAgent: {},
   modesByAgent: {},
+  commandsByAgent: {},
   modelsRefreshing: false,
   queuePaused: false,
 }));
@@ -223,17 +229,19 @@ useStore.subscribe((s) => {
     const nextAgent = s.settings.agent as ActiveAgentId;
     if (cur && cur.agent !== nextAgent) {
       const def = globalChoiceFor(nextAgent);
+      warmed.delete(cur.key);
       patchTab(cur.key, {
         agent: nextAgent,
         mode: def.mode,
         model: def.model,
         effort: def.effort,
         claudeModels: cachedModelsFor(nextAgent),
-        claudeCommands: [],
+        claudeCommands: cachedCommandsFor(nextAgent),
         claudeActiveModel: null,
         agentModes: cachedModesFor(nextAgent),
         chatSession: null,
       });
+      void warmClaude({ tabKey: cur.key });
     }
   }
 });
@@ -614,7 +622,15 @@ function onControlResponse(key: string, r: Wire) {
   if (r.request_id === `init-${key}`) {
     const res = r.response ?? {};
     const models: ClaudeModel[] = Array.isArray(res.models) ? res.models.filter((m: Wire) => typeof m?.value === "string" && typeof m?.displayName === "string") : [];
-    const commands = Array.isArray(res.commands) ? res.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
+    const commands = Array.isArray(res.commands)
+      ? res.commands
+          .filter((x: Wire) => typeof x?.name === "string")
+          .map((x: Wire) => ({
+            name: x.name,
+            description: String(x.description ?? ""),
+            ...(typeof x.source === "string" ? { source: x.source } : {}),
+          }))
+      : [];
     const modes = Array.isArray(res.modes) ? res.modes.filter((m: Wire) => typeof m?.id === "string").map((m: Wire) => ({ id: m.id, label: String(m.label ?? m.id), hint: String(m.hint ?? "") })) : [];
 
     clearRefreshTimer();
@@ -622,6 +638,7 @@ function onControlResponse(key: string, r: Wire) {
       modelsRefreshing: false,
       modelsByAgent: models.length ? { ...st.modelsByAgent, [tab.agent]: models } : st.modelsByAgent,
       modesByAgent: modes.length ? { ...st.modesByAgent, [tab.agent]: modes } : st.modesByAgent,
+      commandsByAgent: commands.length ? { ...st.commandsByAgent, [tab.agent]: commands } : st.commandsByAgent,
     }));
 
     const curChoice = agentChoice(tab.agent, key);
@@ -656,7 +673,7 @@ function onControlResponse(key: string, r: Wire) {
 
     patchTab(key, {
       claudeModels: models.length ? models : tab.claudeModels,
-      claudeCommands: commands,
+      claudeCommands: commands.length ? commands : tab.claudeCommands,
       agentModes: modes.length ? modes : tab.agentModes,
       ...(modelChanged ? { model: nextModel } : {}),
       ...(effortChanged ? { effort: nextEffort } : {}),
@@ -671,7 +688,18 @@ function onControlResponse(key: string, r: Wire) {
     return;
   }
   if (r.request_id === `cmds-${key}`) {
-    const commands = Array.isArray(r.response?.commands) ? r.response.commands.filter((x: Wire) => typeof x?.name === "string").map((x: Wire) => ({ name: x.name, description: String(x.description ?? "") })) : [];
+    const commands = Array.isArray(r.response?.commands)
+      ? r.response.commands
+          .filter((x: Wire) => typeof x?.name === "string")
+          .map((x: Wire) => ({
+            name: x.name,
+            description: String(x.description ?? ""),
+            ...(typeof x.source === "string" ? { source: x.source } : {}),
+          }))
+      : [];
+    useAgentSessions.setState((st) => ({
+      commandsByAgent: { ...st.commandsByAgent, [tab.agent]: commands },
+    }));
     patchTab(key, { claudeCommands: commands });
     return;
   }
@@ -1280,6 +1308,35 @@ export async function ensureConsent(): Promise<boolean> {
   return true;
 }
 
+export const NATIVE_SLASH_AGENTS = new Set<ActiveAgentId>(["antigravity", "codex", "claude", "acp"]);
+export const NATIVE_CLI_SLASH_CMDS = new Set([
+  "plan",
+  "compact",
+  "grill-me",
+  "teamwork",
+  "browser",
+  "review",
+  "goal",
+  "schedule",
+  "learn",
+  "boost",
+  "help",
+  "status",
+  "cost",
+  "init",
+  "doctor",
+  "config",
+  "memory",
+  "mcp",
+  "permissions",
+  "agents",
+  "hooks",
+  "skills",
+  "diff",
+  "undo",
+  "fork",
+]);
+
 export async function compactConversation(key?: string): Promise<boolean> {
   const tab = key ? findTab(key) : activeSessionTab();
   if (!tab) return false;
@@ -1304,10 +1361,10 @@ export async function compactConversation(key?: string): Promise<boolean> {
       return false;
     }
   }
-  if (tab.agent === "claude") {
+  if (NATIVE_SLASH_AGENTS.has(tab.agent)) {
     return await sendToClaude("/compact", { tabKey: tab.key, includeFile: false, includeSelection: false });
   }
-  toast(tl("Perintah /compact saat ini tersedia untuk agen BYOK dan Claude Code."), "info");
+  toast(tl("Perintah /compact tidak didukung untuk agen ini."), "info");
   return false;
 }
 
@@ -1316,9 +1373,29 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
   if (!tab) return false;
   const key = tab.key;
   const agent = tab.agent;
-  if (!prompt.trim() && !o.images?.length) return false;
-  if (/^\/compact\b/i.test(prompt.trim()) && agent === "byok") {
+  const trimmedPrompt = prompt.trim();
+  if (!trimmedPrompt && !o.images?.length) return false;
+  if (/^\/compact\b/i.test(trimmedPrompt) && agent === "byok") {
     return await compactConversation(key);
+  }
+  // ExtHost Chat Participant invocation: /ext:<participantId>[:<command>] <prompt>
+  const extChatMatch = /^\/ext:([A-Za-z0-9._-]+)(?::([A-Za-z0-9._-]+))?(?:\s+([\s\S]*))?$/.exec(trimmedPrompt);
+  if (extChatMatch) {
+    const [, participantId, cmdName, rest = ""] = extChatMatch;
+    if (!o.tabKey) setLayout({ right: true, rightView: "claude" });
+    pushTo(key, { role: "user", text: trimmedPrompt });
+    try {
+      const res = await exthostChatInvoke(participantId, rest.trim(), cmdName);
+      if (res.error) {
+        pushTo(key, { role: "error", text: res.error });
+        return false;
+      }
+      pushTo(key, { role: "assistant", text: res.markdown || res.text || tl("(tidak ada respons dari chat participant)") });
+      return true;
+    } catch (e) {
+      pushTo(key, { role: "error", text: errMsg(e) });
+      return false;
+    }
   }
   const meta = agentMeta(agent, useAgentSessions.getState().byokProfileName);
   if (tab.chatRunning) {
@@ -1339,8 +1416,13 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
     return false;
   }
   if (!(await ensureConsent())) return false;
-  const slashName = /^\/([A-Za-z][\w:-]*)(?:\s|$)/.exec(prompt.trim())?.[1];
-  const cliSlash = (agent === "claude" || agent === "acp") && !!slashName && (slashName === "compact" || tab.claudeCommands.some((c) => c.name === slashName));
+  const slashName = /^\/([A-Za-z][\w:.-]*)(?:\s|$)/.exec(trimmedPrompt)?.[1];
+  const slashLower = slashName?.toLowerCase() ?? "";
+  const cliSlash =
+    NATIVE_SLASH_AGENTS.has(agent) &&
+    !!slashLower &&
+    !slashLower.startsWith("ext:") &&
+    !slashLower.startsWith("mcp:");
   const cwd = effectiveCwd(key);
   if (!cliSlash) {
     const { resolveMentions } = await import("./mentions");
@@ -1354,14 +1436,14 @@ export async function sendToClaude(prompt: string, o: SendOptions = {}): Promise
       };
     }
     if (tab.pendingNote) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Catatan dari editor"), body: tab.pendingNote }] };
-    const autoMemEnabled = cwd && getState().settings.memoryAutoInject?.[cwd] !== false;
+    const autoMemEnabled = Boolean(cwd && getState().settings.memoryAutoInject?.[cwd] === true);
     const hasMemoryMention = /(^|\s)@memory(?=$|[\s.,;:!?)])/.test(prompt);
     if (autoMemEnabled && !hasMemoryMention) {
       const memCtx = await api.agentMemoryContext(cwd, { maxChars: 6000 }).catch(() => "");
       if (memCtx) o = { ...o, extraContexts: [...(o.extraContexts ?? []), { label: tl("Memori Proyek"), body: memCtx }] };
     }
   }
-  const { payload, summary } = cliSlash ? { payload: prompt.trim(), summary: "" } : buildPayload(prompt, o);
+  const { payload, summary } = cliSlash ? { payload: trimmedPrompt, summary: "" } : buildPayload(prompt, o);
   if (getState().settings.claudeConfirm) {
     const ok = await ask({
       kind: "confirm",

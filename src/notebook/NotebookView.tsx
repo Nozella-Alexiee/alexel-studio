@@ -15,10 +15,11 @@ import { api, openExternal } from "../lib/ipc";
 
 const isWin = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 import { dirname } from "../lib/paths";
+import { notifyNotebookActive, notifyNotebookChange, notifyNotebookClose, notifyNotebookOpen } from "../exthost/client";
 import { setState, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
-import { ensureKernel, interruptKernel, NOTEBOOK_CLOSED, restartKernel, runCell, switchKernel, useKernels } from "./kernel";
-import { appendOutput, newId, parseNotebook, serializeNotebook, stripAnsi, textOf, type NbCell, type NbOutput, type Notebook } from "./model";
+import { ensureKernel, interruptKernel, NOTEBOOK_CLOSED, onExtNotebookOutput, restartKernel, runCell, switchKernel, useKernels } from "./kernel";
+import { appendOutput, newId, parseNotebook, serializeNotebook, stripAnsi, textOf, toHostNotebookCells, type NbCell, type NbOutput, type Notebook } from "./model";
 
 const EXTERNAL_MEDIA_URL_RE = /^(?:https?:|\/\/|ftp:)/i;
 let purifyRestrictedMode = false;
@@ -253,6 +254,8 @@ export default function NotebookView({ path }: { path: string }) {
       nbRef.current = n;
       setNb(n);
       setError(null);
+      notifyNotebookOpen(path, toHostNotebookCells(n), n.metadata);
+      notifyNotebookActive(path, { start: 0, end: Math.min(1, n.cells.length) });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -264,20 +267,63 @@ export default function NotebookView({ path }: { path: string }) {
       flushPendingWrite();
       return docs.saveDocument(path, opts);
     });
+    const offExtOut = onExtNotebookOutput(path, (ev) => {
+      const cur = nbRef.current;
+      if (!cur) return;
+      const target =
+        (ev.cellId ? cur.cells.find((c) => c.id === ev.cellId) : undefined) ??
+        cur.cells[ev.cellIndex];
+      if (!target) return;
+      if (ev.op === "start") {
+        setRunning((r) => new Set(r).add(target.id));
+        return;
+      }
+      if (ev.op === "end") {
+        stopRunning(target.id);
+        if (ev.executionOrder !== undefined) {
+          patchCell(target.id, (c) => ({ ...c, execution_count: ev.executionOrder! }), false);
+        }
+        return;
+      }
+      if (ev.op === "clear") {
+        patchCell(target.id, (c) => ({ ...c, outputs: [] }), false);
+      } else if (ev.op === "replace") {
+        patchCell(target.id, (c) => ({ ...c, outputs: ev.nbOutputs, ...(ev.executionOrder !== undefined ? { execution_count: ev.executionOrder } : {}) }), false);
+      } else if (ev.op === "append") {
+        patchCell(
+          target.id,
+          (c) => ({
+            ...c,
+            outputs: ev.nbOutputs.reduce((acc, o) => appendOutput(acc, o), c.outputs ?? []),
+            ...(ev.executionOrder !== undefined ? { execution_count: ev.executionOrder } : {}),
+          }),
+          false
+        );
+      }
+    });
     const onBlur = () => flushPendingWrite();
     window.addEventListener("blur", onBlur);
     return () => {
       flushPendingWrite();
       window.removeEventListener("blur", onBlur);
+      offExtOut();
       offSaver();
       off();
+      notifyNotebookActive(null);
+      if (!useStore.getState().tabs[path]) notifyNotebookClose(path);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
+  useEffect(() => {
+    if (!nbRef.current) return;
+    notifyNotebookActive(path, { start: sel, end: Math.min(sel + 1, nbRef.current.cells.length) });
+  }, [path, sel]);
+
   const commit = (n: Notebook, immediate = false) => {
     nbRef.current = n;
     setNb(n);
+    notifyNotebookChange(path, toHostNotebookCells(n), n.metadata, true);
     clearTimeout(writeTimer.current);
     writeTimer.current = 0;
     const targetPath = path;

@@ -11,9 +11,11 @@ import * as nodeUtil from "node:util";
 import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, clearHostApis, runCommand } from "./api";
+import { buildNotebookDocument, buildNotebookEditor, lmApi, serializeMcpServerDef, serializeToolResult } from "./api-parity";
+import { buildTabGroups } from "./api-window";
 import { installProcessSandbox, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
-import { newEvents, requireCapability, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt } from "./context";
+import { newEvents, requireNetworkDomain, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt, type NotebookCellSnapshot, type NotebookDocState, type TabGroupSnapshot } from "./context";
 import * as C from "./convert";
 import { HostDocument } from "./document";
 import { globMatch } from "./glob";
@@ -511,20 +513,89 @@ if (parentPort && origParentPost) {
   lockProp(parentPort, "postMessage", hardenedParentPost);
 }
 
+const FETCH_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const FETCH_SENSITIVE_HEADERS = ["authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"];
+const MAX_FETCH_REDIRECT_HOPS = 5;
+
 const origFetch = typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null;
 if (origFetch) {
+  async function fetchWithAllowlistRedirects(
+    effExt: LoadedExt,
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1]
+  ): Promise<Response> {
+    const requestedRedirect = init?.redirect ?? (input instanceof Request ? input.redirect : undefined);
+    if (requestedRedirect === "manual" || requestedRedirect === "error") {
+      return origFetch!(input, { ...(init ?? {}), redirect: requestedRedirect });
+    }
+    let currentUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    let method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    if (init?.headers) {
+      new Headers(init.headers).forEach((v, k) => headers.set(k, v));
+    }
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    let reusableBody: NonNullable<Parameters<typeof fetch>[1]>["body"] | undefined =
+      init?.body !== undefined &&
+      init.body !== null &&
+      (typeof init.body === "string" || init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body))
+        ? init.body
+        : undefined;
+
+    for (let hops = 0; ; hops++) {
+      const res =
+        hops === 0
+          ? await origFetch!(input, { ...(init ?? {}), redirect: "manual" })
+          : await origFetch!(currentUrl, {
+              method,
+              headers,
+              ...(reusableBody !== undefined ? { body: reusableBody } : {}),
+              ...(signal ? { signal } : {}),
+              redirect: "manual",
+            });
+      const loc = FETCH_REDIRECT_STATUSES.has(res.status) ? res.headers.get("location") : null;
+      if (!loc) return res;
+      await res.body?.cancel().catch(() => {});
+      if (hops >= MAX_FETCH_REDIRECT_HOPS) {
+        throw new Error(`Fetch redirect limit exceeded (max ${MAX_FETCH_REDIRECT_HOPS} hops).`);
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(loc, currentUrl);
+      } catch {
+        throw new Error("Invalid redirect URL in fetch.");
+      }
+      requireNetworkDomain(hc, effExt, nextUrl, "fetch:redirect");
+      if (nextUrl.origin !== new URL(currentUrl).origin) {
+        for (const h of FETCH_SENSITIVE_HEADERS) headers.delete(h);
+      }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+        method = "GET";
+        reusableBody = undefined;
+        headers.delete("content-length");
+        headers.delete("content-type");
+      }
+      currentUrl = nextUrl.toString();
+    }
+  }
+
   function hardenedFetch(...args: Parameters<typeof fetch>): ReturnType<typeof fetch> {
     const { ext, hasHostFrame } = resolveCallerExt();
     const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
     if (effExt) {
       try {
-        requireCapability(hc, effExt, "network");
+        requireNetworkDomain(hc, effExt, args[0], "fetch");
       } catch (e) {
         return Promise.reject(e);
+      }
+      const patterns = hc.networkAllowlist?.get(effExt.id.toLowerCase());
+      if (patterns && patterns.length > 0) {
+        return fetchWithAllowlistRedirects(effExt, args[0], args[1]);
       }
     }
     return origFetch!(...args);
   }
+  registerWrapperName(fetchWithAllowlistRedirects.name);
   registerWrapperName(hardenedFetch.name);
   lockProp(globalThis, "fetch", hardenedFetch);
 }
@@ -536,7 +607,7 @@ if (typeof OrigWebSocket === "function") {
       const { ext, hasHostFrame } = resolveCallerExt();
       const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
       if (effExt) {
-        requireCapability(hc, effExt, "network");
+        requireNetworkDomain(hc, effExt, argArray[0], "WebSocket");
       }
       return Reflect.construct(target, argArray, newTarget);
     },
@@ -544,7 +615,7 @@ if (typeof OrigWebSocket === "function") {
       const { ext, hasHostFrame } = resolveCallerExt();
       const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
       if (effExt) {
-        requireCapability(hc, effExt, "network");
+        requireNetworkDomain(hc, effExt, argArray[0], "WebSocket");
       }
       return Reflect.apply(target as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
     },
@@ -634,6 +705,13 @@ async function activate(id: string, reason = "manual", chain: string[] = []): Pr
       for (const s of ext.subscriptions.splice(0).reverse()) try { s?.dispose?.(); } catch { /* abaikan */ }
       for (const [k, c] of [...hc.commands]) if (c.ext === ext) hc.commands.delete(k);
       for (const [k, pr] of [...hc.providers]) if (pr.ext === ext) hc.providers.delete(k);
+      if (hc.uriHandlers) for (const [k, u] of [...hc.uriHandlers]) if (u.ext === ext) hc.uriHandlers.delete(k);
+      if (hc.lmTools) for (const [k, t] of [...hc.lmTools]) if (t.ext === ext) hc.lmTools.delete(k);
+      if (hc.mcpDefProviders) for (const [k, m] of [...hc.mcpDefProviders]) if (m.ext === ext) hc.mcpDefProviders.delete(k);
+      if (hc.chatParticipants) for (const [k, p] of [...hc.chatParticipants]) if (p.ext === ext) hc.chatParticipants.delete(k);
+      if (hc.docContentProviders) for (const [k, d] of [...hc.docContentProviders]) if (d.ext === ext) hc.docContentProviders.delete(k);
+      if (hc.notebookControllers) for (const [k, n] of [...hc.notebookControllers]) if (n.ext === ext) hc.notebookControllers.delete(k);
+      if (hc.notebookSerializers) for (const [k, n] of [...hc.notebookSerializers]) if (n.ext === ext) hc.notebookSerializers.delete(k);
       rpc.notify("ui/extensionFailed", { id: ext.id, error: e instanceof Error ? e.message : inspect(e, { depth: 1 }).slice(0, 300) });
     } finally {
       ext.activating = null;
@@ -702,7 +780,7 @@ interface WireChange {
   text: string;
 }
 
-rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest; webviewHost?: string }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]>; webviewHostFallback?: string }) => {
+rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest; webviewHost?: string }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]>; networkAllowlist?: Record<string, string[]>; webviewHostFallback?: string }) => {
   // Bersihkan cache API & registrasi lama bila host di-init ulang agar tidak menahan closure basi.
   clearHostApis(hc);
   for (const prev of hc.extensions.values()) {
@@ -725,6 +803,21 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.webviewViews.clear();
   hc.customEditors.clear();
   hc.fileDecorationProviders?.clear();
+  hc.inputBoxSessions?.clear();
+  hc.quickPickSessions?.clear();
+  hc.virtualPtys?.clear();
+  hc.uriHandlers?.clear();
+  hc.docContentProviders?.clear();
+  hc.lmTools?.clear();
+  hc.mcpDefProviders?.clear();
+  hc.chatParticipants?.clear();
+  hc.notebooks?.clear();
+  hc.notebookControllers?.clear();
+  hc.notebookSerializers?.clear();
+  hc.tabGroups = [];
+  hc.visibleEditorUris = [];
+  hc.activeNotebookUri = null;
+  hc.visibleNotebookUris = [];
   resolvedViews.clear();
   elementsByKey.clear();
 
@@ -736,6 +829,16 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.webviewHostFallback = typeof p.webviewHostFallback === "string" ? p.webviewHostFallback : undefined;
   if (p.capabilities) {
     hc.capabilities = new Map(Object.entries(p.capabilities).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+  }
+  if (p.networkAllowlist && typeof p.networkAllowlist === "object") {
+    hc.networkAllowlist = new Map(
+      Object.entries(p.networkAllowlist).map(([k, v]) => [
+        k.toLowerCase(),
+        Array.isArray(v) ? v.map((s) => String(s).trim()).filter(Boolean) : [],
+      ])
+    );
+  } else {
+    hc.networkAllowlist = undefined;
   }
   hc.defaults = new Map(Object.entries(BUILTIN_DEFAULTS));
   for (const e of p.extensions) {
@@ -755,8 +858,18 @@ rpc.requests.set("startup", async () => {
   await activateStartup();
   return { ok: true };
 });
-rpc.requests.set("capabilities/update", (p: { capabilities: Record<string, string[]> }) => {
-  hc.capabilities = new Map(Object.entries(p.capabilities ?? {}).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+rpc.requests.set("capabilities/update", (p: { capabilities?: Record<string, string[]>; networkAllowlist?: Record<string, string[]> }) => {
+  if (p.capabilities) {
+    hc.capabilities = new Map(Object.entries(p.capabilities).map(([k, v]) => [k.toLowerCase(), new Set(v)]));
+  }
+  if (p.networkAllowlist && typeof p.networkAllowlist === "object") {
+    hc.networkAllowlist = new Map(
+      Object.entries(p.networkAllowlist).map(([k, v]) => [
+        k.toLowerCase(),
+        Array.isArray(v) ? v.map((s) => String(s).trim()).filter(Boolean) : [],
+      ])
+    );
+  }
   return { ok: true };
 });
 rpc.requests.set("decorations/provide", async (p: { uri: string }) => {
@@ -865,6 +978,268 @@ rpc.events.set("fs/changed", (p: { kind?: "create" | "change" | "delete"; path?:
 rpc.events.set("webview/message", (p: { id: number; message: unknown }) => hc.webviews.get(p.id)?.message(p.message));
 rpc.events.set("webview/dispose", (p: { id: number }) => hc.webviews.get(p.id)?.disposed());
 rpc.events.set("webview/state", (p: { id: number; active: boolean; visible: boolean }) => hc.webviews.get(p.id)?.state(p));
+
+// ---- Stateful QuickInput, Virtual PTY, TabGroups, Notebooks, URI, LM, Chat (v5.0.0) -------
+
+rpc.events.set("exthost/inputBoxEvent", (p: { id: number; type: string; value?: string; buttonIndex?: number }) => {
+  hc.inputBoxSessions?.get(p.id)?.handleEvent(p as unknown as Record<string, unknown>);
+});
+rpc.events.set("exthost/quickPickEvent", (p: { id: number; type: string; value?: string; buttonIndex?: number; indices?: number[] }) => {
+  hc.quickPickSessions?.get(p.id)?.handleEvent(p as unknown as Record<string, unknown>);
+});
+
+rpc.events.set("pty/virtualInput", (p: { id: number; data?: string }) => {
+  hc.virtualPtys?.get(p.id)?.handleInput?.(String(p.data ?? ""));
+});
+rpc.events.set("pty/virtualResize", (p: { id: number; columns?: number; rows?: number }) => {
+  hc.virtualPtys?.get(p.id)?.setDimensions?.({ columns: Number(p.columns) || 100, rows: Number(p.rows) || 24 });
+});
+rpc.events.set("pty/virtualClose", (p: { id: number }) => {
+  const v = hc.virtualPtys?.get(p.id);
+  hc.virtualPtys?.delete(p.id);
+  v?.close?.();
+});
+
+rpc.events.set("host/tabsChanged", (p: { groups?: TabGroupSnapshot[]; visibleEditors?: { uri: string; viewColumn: number }[] }) => {
+  const prevGroups = buildTabGroups(hc.tabGroups ?? []);
+  const prevByCol = new Map(prevGroups.map((g) => [g.viewColumn, g]));
+  const prevTabs = new Map<string, ReturnType<typeof buildTabGroups>[number]["tabs"][number]>();
+  for (const g of prevGroups) {
+    for (const t of g.tabs) prevTabs.set(`${g.viewColumn}:${t.id}`, t);
+  }
+  const prevVisibleKey = JSON.stringify(hc.visibleEditorUris ?? []);
+
+  const nextSnaps: TabGroupSnapshot[] = (p.groups ?? []).map((g) => ({
+    viewColumn: g.viewColumn,
+    isActive: !!g.isActive,
+    tabs: (g.tabs ?? []).map((t) => ({
+      ...t,
+      uri: t.uri ? canon(t.uri) : undefined,
+    })),
+  }));
+  hc.tabGroups = nextSnaps;
+
+  const nextVisible = (p.visibleEditors ?? []).map((v) => ({ uri: canon(v.uri), viewColumn: v.viewColumn }));
+  hc.visibleEditorUris = nextVisible;
+
+  const nextGroups = buildTabGroups(nextSnaps);
+  const nextByCol = new Map(nextGroups.map((g) => [g.viewColumn, g]));
+  const nextTabs = new Map<string, ReturnType<typeof buildTabGroups>[number]["tabs"][number]>();
+  for (const g of nextGroups) {
+    for (const t of g.tabs) nextTabs.set(`${g.viewColumn}:${t.id}`, t);
+  }
+
+  const openedGroups = nextGroups.filter((g) => !prevByCol.has(g.viewColumn));
+  const closedGroups = prevGroups.filter((g) => !nextByCol.has(g.viewColumn));
+  const changedGroups = nextGroups.filter((g) => {
+    const old = prevByCol.get(g.viewColumn);
+    return old && (old.isActive !== g.isActive || old.tabs.length !== g.tabs.length);
+  });
+  if (openedGroups.length || closedGroups.length || changedGroups.length) {
+    hc.events.tabGroupsChanged.fire({ opened: openedGroups, closed: closedGroups, changed: changedGroups });
+  }
+
+  const openedTabs: unknown[] = [];
+  const closedTabs: unknown[] = [];
+  const changedTabs: unknown[] = [];
+  for (const [k, t] of nextTabs) {
+    const old = prevTabs.get(k);
+    if (!old) openedTabs.push(t);
+    else if (old.isActive !== t.isActive || old.isDirty !== t.isDirty || old.isPinned !== t.isPinned || old.label !== t.label) {
+      changedTabs.push(t);
+    }
+  }
+  for (const [k, t] of prevTabs) {
+    if (!nextTabs.has(k)) closedTabs.push(t);
+  }
+  if (openedTabs.length || closedTabs.length || changedTabs.length) {
+    hc.events.tabsChanged.fire({ opened: openedTabs, closed: closedTabs, changed: changedTabs });
+  }
+
+  if (JSON.stringify(nextVisible) !== prevVisibleKey) {
+    const win = buildApi(hc, null).window as { visibleTextEditors: unknown[] };
+    hc.events.visibleEditors.fire(win.visibleTextEditors);
+  }
+});
+
+rpc.events.set("notebook/open", (p: { uri: string; notebookType?: string; cells?: NotebookCellSnapshot[]; metadata?: Record<string, unknown>; version?: number }) => {
+  hc.notebooks ??= new Map();
+  const key = canon(p.uri);
+  const existing = hc.notebooks.get(key);
+  if (existing && !existing.isClosed) {
+    existing.cells = p.cells ?? existing.cells;
+    existing.metadata = p.metadata ?? existing.metadata;
+    existing.version = p.version ?? existing.version + 1;
+    buildNotebookDocument(existing);
+    return;
+  }
+  const state: NotebookDocState = {
+    uri: Uri.parse(key),
+    notebookType: p.notebookType || "jupyter-notebook",
+    version: p.version ?? 1,
+    isDirty: false,
+    isUntitled: key.startsWith("untitled:"),
+    isClosed: false,
+    metadata: p.metadata ?? {},
+    cells: p.cells ?? [],
+    doc: {},
+  };
+  const doc = buildNotebookDocument(state);
+  hc.notebooks.set(key, state);
+  hc.events.openNotebook.fire(doc);
+});
+
+rpc.events.set("notebook/change", (p: { uri: string; cells?: NotebookCellSnapshot[]; metadata?: Record<string, unknown>; version?: number; dirty?: boolean }) => {
+  const key = canon(p.uri);
+  const state = hc.notebooks?.get(key);
+  if (!state || state.isClosed) return;
+  if (Array.isArray(p.cells)) state.cells = p.cells;
+  if (p.metadata) state.metadata = p.metadata;
+  if (typeof p.dirty === "boolean") state.isDirty = p.dirty;
+  state.version = p.version ?? state.version + 1;
+  buildNotebookDocument(state);
+  hc.events.changeNotebook.fire({
+    notebook: state.doc,
+    metadata: p.metadata,
+    contentChanges: [],
+    cellChanges: [],
+  });
+});
+
+rpc.events.set("notebook/close", (p: { uri: string }) => {
+  const key = canon(p.uri);
+  const state = hc.notebooks?.get(key);
+  if (!state) return;
+  state.isClosed = true;
+  hc.notebooks?.delete(key);
+  hc.events.closeNotebook.fire(state.doc);
+  if (hc.activeNotebookUri === key) {
+    hc.activeNotebookUri = null;
+    hc.events.activeNotebookEditor.fire(undefined);
+  }
+  if (hc.visibleNotebookUris?.includes(key)) {
+    hc.visibleNotebookUris = hc.visibleNotebookUris.filter((u) => u !== key);
+    hc.events.visibleNotebookEditors.fire(
+      hc.visibleNotebookUris.map((u) => buildNotebookEditor(hc, u)).filter(Boolean)
+    );
+  }
+});
+
+rpc.events.set("notebook/active", (p: { uri: string | null; visibleUris?: string[]; selection?: { start: number; end: number } }) => {
+  hc.activeNotebookUri = p.uri ? canon(p.uri) : null;
+  if (Array.isArray(p.visibleUris)) {
+    hc.visibleNotebookUris = p.visibleUris.map(canon);
+  } else if (hc.activeNotebookUri) {
+    hc.visibleNotebookUris = [hc.activeNotebookUri];
+  } else {
+    hc.visibleNotebookUris = [];
+  }
+  const activeEd = hc.activeNotebookUri ? buildNotebookEditor(hc, hc.activeNotebookUri, p.selection) : undefined;
+  hc.events.activeNotebookEditor.fire(activeEd);
+  hc.events.visibleNotebookEditors.fire(
+    (hc.visibleNotebookUris ?? []).map((u) => buildNotebookEditor(hc, u)).filter(Boolean)
+  );
+});
+
+rpc.requests.set("notebook/executeCells", async (p: { controllerId: string; uri: string; cellIndices: number[] }) => {
+  const ctrl = hc.notebookControllers?.get(String(p.controllerId ?? ""));
+  if (!ctrl) throw new Error(`Notebook controller '${p.controllerId}' not found`);
+  const state = hc.notebooks?.get(canon(p.uri));
+  if (!state || state.isClosed) throw new Error(`Notebook '${p.uri}' is not open`);
+  const nbDoc = state.doc as { cellAt: (i: number) => unknown };
+  const cells = (p.cellIndices ?? []).filter((i) => i >= 0 && i < state.cells.length).map((i) => nbDoc.cellAt(i));
+  await ctrl.controller.executeHandler?.(cells, nbDoc, ctrl.controller);
+  return { ok: true, count: cells.length };
+});
+
+rpc.requests.set("uri/handle", async (p: { extId: string; uri: string }) => {
+  const key = String(p?.extId ?? "").trim().toLowerCase();
+  const raw = String(p?.uri ?? "").trim();
+  if (!key || !raw) return { handled: false, reason: "invalid-params" };
+  const ext = [...hc.extensions.values()].find((e) => e.id.toLowerCase() === key);
+  if (!ext || ext.failed) return { handled: false, reason: "extension-inactive" };
+  if (!ext.active && hasEvent(ext, "onUri")) {
+    await activate(ext.id, "onUri");
+  }
+  if (!ext.active || ext.failed) return { handled: false, reason: "extension-inactive" };
+  const entry = hc.uriHandlers?.get(key);
+  if (!entry) return { handled: false, reason: "no-uri-handler" };
+  const parsed = Uri.parse(raw);
+  await entry.handler.handleUri(parsed);
+  return { handled: true };
+});
+
+rpc.requests.set("lm/listTools", () => {
+  return [...(hc.lmTools?.values() ?? [])].map((entry) => ({
+    name: entry.name,
+    owner: entry.ext?.id,
+    displayName: entry.metadata?.displayName ?? entry.name,
+    description: entry.metadata?.description ?? "",
+    inputSchema: entry.metadata?.inputSchema ?? { type: "object", properties: {} },
+    tags: entry.metadata?.tags ?? [],
+  }));
+});
+
+rpc.requests.set("lm/invokeTool", async (p: { name: string; input?: Record<string, unknown> }) => {
+  const res = await lmApi(hc, null).invokeTool(String(p?.name ?? ""), { input: p?.input ?? {} }, token);
+  return { ok: true, ...serializeToolResult(res) };
+});
+
+rpc.requests.set("lm/getMcpDefinitions", async (p?: { id?: string }) => {
+  const out = [];
+  for (const entry of hc.mcpDefProviders?.values() ?? []) {
+    if (p?.id && entry.id !== p.id) continue;
+    try {
+      const list = (await withTimeout(entry.provider.provideMcpServerDefinitions?.(token))) as unknown[] | undefined;
+      for (const item of list ?? []) {
+        const resolved = entry.provider.resolveMcpServerDefinition
+          ? await withTimeout(entry.provider.resolveMcpServerDefinition(item, token))
+          : item;
+        const wire = serializeMcpServerDef(resolved ?? item, entry.id, entry.ext?.id);
+        if (wire) out.push(wire);
+      }
+    } catch (e) {
+      hc.log(entry.ext, `getMcpDefinitions (${entry.id}) failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
+});
+
+rpc.requests.set("chat/invokeParticipant", async (p: { id: string; prompt: string; command?: string; history?: unknown[]; references?: unknown[] }) => {
+  const entry = hc.chatParticipants?.get(String(p?.id ?? ""));
+  if (!entry) throw new Error(`Chat participant '${p?.id}' is not registered.`);
+  const chunks: { type: string; value: unknown }[] = [];
+  const pushChunk = (type: string, value: unknown) => {
+    chunks.push({ type, value });
+    rpc.notify("ui/chatParticipantChunk", { id: entry.id, type, value });
+  };
+  const stream = {
+    markdown: (v: string | T.MarkdownString) => pushChunk("markdown", typeof v === "string" ? v : v.value),
+    anchor: (v: Uri | T.Location, title?: string) => pushChunk("anchor", { uri: v instanceof Uri ? v.toString() : v.uri.toString(), title }),
+    button: (cmd: { command: string; title: string; arguments?: unknown[] }) => pushChunk("button", cmd),
+    progress: (v: string) => pushChunk("progress", String(v)),
+    reference: (v: unknown) => pushChunk("reference", v instanceof Uri ? v.toString() : v),
+    filetree: (v: unknown, baseUri: Uri) => pushChunk("filetree", { value: v, baseUri: baseUri.toString() }),
+    push: (part: unknown) => {
+      if (part instanceof T.ChatResponseMarkdownPart) pushChunk("markdown", part.value.value);
+      else if (part instanceof T.ChatResponseProgressPart) pushChunk("progress", part.value);
+      else if (part instanceof T.ChatResponseButtonPart) pushChunk("button", part.value);
+      else pushChunk("part", part);
+    },
+  };
+  const request = {
+    prompt: String(p.prompt ?? ""),
+    command: p.command,
+    references: p.references ?? [],
+    toolReferences: [],
+    toolInvocationToken: undefined,
+    model: undefined,
+  };
+  const chatContext = { history: p.history ?? [] };
+  const result = await withTimeout(entry.handler(request, chatContext, stream, token), 60_000);
+  const markdown = chunks.filter((c) => c.type === "markdown").map((c) => String(c.value)).join("");
+  return { id: entry.id, chunks, markdown, result: result ?? {} };
+});
 
 /** Tampilan webview di sidebar dibuka pemakai: buat webview-nya lalu serahkan ke provider ekstensi. */
 const resolvedViews = new Map<string, number>();

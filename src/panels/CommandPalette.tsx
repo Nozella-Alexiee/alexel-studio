@@ -1,12 +1,13 @@
 // Satu kotak untuk semuanya. Awalan: (kosong) berkas · ">" perintah · ":" baris ·
 // "@" simbol · "!" Smart Run · "?" tanya Claude.
 
-import { CornerDownLeft, GitBranch, Hash, Play, SquareFunction, Terminal } from "lucide-react";
+import { CornerDownLeft, GitBranch, Hash, Play, Sparkles, SquareFunction, Terminal } from "lucide-react";
 import { ActiveAgentIcon } from "../components/AgentIcon";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { keysOf, openCallHierarchyAtCursor, prettyKeys, runCommandSafely, visibleCommands } from "../app/commands";
 import * as A from "../app/actions";
 import { sendToClaude } from "../claude/claude";
+import { useExtHost } from "../exthost/state";
 import { runTarget } from "../app/run";
 import { FileIcon } from "../components/FileIcon";
 import { Highlighted } from "../components/ui";
@@ -90,7 +91,9 @@ export function CommandPalette() {
   const [value, setValue] = useState("");
   const [files, setFiles] = useState<string[]>([]);
   const extraRoots = useStore((s) => s.extraRoots);
+  const extChatParticipants = useExtHost((s) => s.chatParticipants);
   const [extraFiles, setExtraFiles] = useState<{ label: string; abs: string }[]>([]);
+  const [paletteSkills, setPaletteSkills] = useState<{ id: string; name: string; description: string; body: string }[]>([]);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -105,6 +108,10 @@ export function CommandPalette() {
     if (root) void projectFiles(root).then(setFiles);
     if (extraRoots.length) void workspaceExtraFiles(extraRoots).then(setExtraFiles);
     else setExtraFiles([]);
+    void api
+      .agentSkillsList(root)
+      .then((res) => setPaletteSkills((res.items ?? []).map((x) => ({ id: x.id, name: x.name, description: x.description, body: x.body }))))
+      .catch(() => setPaletteSkills([]));
   }, [palette.open, palette.initial, root, extraRoots]);
 
   const prefix = PREFIXES.has(value[0]) ? value[0] : "";
@@ -155,13 +162,34 @@ export function CommandPalette() {
         const l = c.label.toLowerCase();
         return l.startsWith(`${g}:`) || l.startsWith(`${g} `) ? c.label : `${c.group}: ${c.label}`;
       };
-      return fuzzyFilter(query, visibleCommands(), fmt, 80).map(({ item: c, positions }) => ({
+      type PaletteCmd = { id: string; group: string; label: string; detail?: string; keys?: string; kind: "cmd" | "skill" | "extchat"; run: () => unknown };
+      const allCmds: PaletteCmd[] = [
+        ...visibleCommands().map((c) => ({ id: c.id, group: c.group, label: c.label, keys: keysOf(c), kind: "cmd" as const, run: () => runCommandSafely(c) })),
+        ...paletteSkills.map((sk) => ({
+          id: `skill:${sk.id}`,
+          group: "Skill",
+          label: `/${sk.name}`,
+          detail: sk.description,
+          kind: "skill" as const,
+          run: () => void sendToClaude(sk.body, { includeFile: false }),
+        })),
+        ...Object.values(extChatParticipants).map((p) => ({
+          id: `extchat:${p.id}`,
+          group: "Ext",
+          label: `/ext:${p.id}`,
+          detail: p.description || p.fullName || p.owner,
+          kind: "extchat" as const,
+          run: () => void sendToClaude(`/ext:${p.id}`, { includeFile: false }),
+        })),
+      ];
+      return fuzzyFilter(query, allCmds, fmt, 80).map(({ item: c, positions }) => ({
         key: c.id,
-        icon: <Terminal size={14} aria-hidden />,
+        icon: c.kind === "skill" ? <Sparkles size={14} aria-hidden /> : <Terminal size={14} aria-hidden />,
         label: fmt(c),
         positions,
-        keys: keysOf(c),
-        run: () => runCommandSafely(c),
+        detail: c.detail,
+        keys: c.keys,
+        run: () => c.run(),
       }));
     }
     if (prefix === ":") {
@@ -223,7 +251,15 @@ export function CommandPalette() {
     }
     if (prefix === "?") {
       if (!query) return [];
-      return [{ key: "ask", icon: <ActiveAgentIcon size={15} />, label: `${tl("Tanya agen AI")}: ${query}`, detail: tl("dengan berkas aktif sebagai konteks"), run: () => void sendToClaude(query, { includeFile: s.settings.claudeIncludeFile }) }];
+      return [
+        {
+          key: "ask",
+          icon: <ActiveAgentIcon size={15} />,
+          label: `${tl("Tanya agen AI")}: ${query}`,
+          detail: s.settings.claudeIncludeFile ? tl("dengan berkas aktif sebagai konteks") : tl("kirim langsung ke agen AI"),
+          run: () => void sendToClaude(query, { includeFile: s.settings.claudeIncludeFile }),
+        },
+      ];
     }
     // Berkas: tab terbuka dulu (urutan terbaru, tanpa tab virtual nozel:*), lalu seluruh project.
     const openIds = s.groups
@@ -274,7 +310,7 @@ export function CommandPalette() {
         run: (side?: boolean) => void A.openFile(absOf.get(rel) ?? join(rootDir, rel), { group: side ? 1 : undefined, line: lineMatch ? Number(lineMatch[2]) : undefined }),
       };
     });
-  }, [palette.open, prefix, query, files, extraFiles, root, extraRoots, wsSyms]);
+  }, [palette.open, prefix, query, files, extraFiles, root, extraRoots, wsSyms, paletteSkills, extChatParticipants]);
 
   useEffect(() => setSel(0), [prefix, query]);
   useEffect(() => {

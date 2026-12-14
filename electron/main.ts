@@ -4,7 +4,7 @@
 
 import { stopIde } from "./ide";
 import { resolveWebview } from "./exthost/webviews";
-import { setExtHostWindowLookup, stopExtHost } from "./exthost/manager";
+import { getRunningExtHostManager, setExtHostWindowLookup, stopExtHost } from "./exthost/manager";
 import { runScheduledUpdate } from "./updater";
 import { cleanTempBins } from "./runner";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell, type MenuItemConstructorOptions } from "electron";
@@ -18,6 +18,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { agentClose, cancelWindowOnceRuns, closeWindowMcp, killAllAgents, stopAllArenaRuns, stopAllOrchestratorRuns } from "./agents";
 import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
+import { handleMcpOAuthUriCallback } from "./agents/mcpOAuth";
 import { killAllDap, killWindowDap } from "./dap";
 import { killAllLsp, killWindowLsp } from "./lsp";
 import { buildCommands, stopAllLazySubsystems, stopWindowLazySubsystems } from "./commands";
@@ -82,6 +83,7 @@ interface WindowCtx {
   ctx: Ctx;
   allowClose: boolean;
   pendingOpen: string[];
+  pendingUris: string[];
   menuSpec: MenuSpec[] | null;
   activeAgents: Map<string, { agent: unknown; key: string }>;
 }
@@ -92,6 +94,157 @@ let nextWinId = 0;
 let lastFocusedWinId: number | null = null;
 let quitting = false;
 const earlyOpen: string[] = [];
+const earlyUris: string[] = [];
+
+export type AlexelOAuthCallbackHandler = (url: URL, rawUrl: string) => boolean | void | Promise<boolean | void>;
+
+const oauthCallbackHandlers = new Set<AlexelOAuthCallbackHandler>();
+
+/**
+ * Register a callback for `alexel://oauth/...` deep-links (e.g. `alexel://oauth/mcp-callback?code=...&state=...`).
+ * Handlers may return `true` when they claimed the `state` (correlating `state -> { winId, serverId, scope }`),
+ * or `false` to let another registered handler inspect it.
+ */
+export function registerOAuthCallbackHandler(fn: AlexelOAuthCallbackHandler): () => void {
+  oauthCallbackHandlers.add(fn);
+  return () => {
+    oauthCallbackHandlers.delete(fn);
+  };
+}
+
+export const onAlexelOAuthCallback = registerOAuthCallbackHandler;
+
+export interface RouteAlexelUriResult {
+  handled: boolean;
+  target: "liveshare" | "oauth" | "extension" | "rejected";
+  extId?: string;
+  reason?: string;
+}
+
+export interface RouteAlexelUriDeps {
+  emitLiveShare?: (rawUrl: string) => boolean;
+  handleExtensionUri?: (extId: string, rawUrl: string) => Promise<{ handled: boolean; reason?: string }>;
+  focusWindow?: () => void;
+}
+
+const VALID_EXT_URI_ID_RE = /^[a-z0-9][a-z0-9_-]*\.[a-z0-9][a-z0-9._-]{0,120}$/i;
+
+/**
+ * Centralized `alexel://` OS deep-link router (macOS `open-url` & Win/Linux `second-instance`).
+ * Reserves `liveshare` and `oauth` prefixes before routing `alexel://<extId>/<path>?<query>#<fragment>`
+ * strictly to an active & trusted extension with a registered URI handler.
+ */
+export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps): Promise<RouteAlexelUriResult> {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    return { handled: false, target: "rejected", reason: "empty-uri" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { handled: false, target: "rejected", reason: "invalid-uri" };
+  }
+  if (parsed.protocol.toLowerCase() !== "alexel:") {
+    return { handled: false, target: "rejected", reason: "unsupported-scheme" };
+  }
+  const authority = (parsed.host || "").trim().toLowerCase();
+  if (!authority) {
+    return { handled: false, target: "rejected", reason: "missing-authority" };
+  }
+
+  // 1. Reserved prefix: Live Share (`alexel://liveshare/...`)
+  if (authority === "liveshare") {
+    if (deps?.emitLiveShare) {
+      deps.focusWindow?.();
+      const ok = deps.emitLiveShare(parsed.toString());
+      return ok ? { handled: true, target: "liveshare" } : { handled: false, target: "rejected", reason: "no-window" };
+    }
+    const target = targetWindow();
+    if (!target) {
+      earlyUris.push(parsed.toString());
+      return { handled: false, target: "liveshare", reason: "queued-until-window" };
+    }
+    if (target.win.isMinimized()) target.win.restore();
+    target.win.focus();
+    if (!target.win.webContents.isLoading()) {
+      target.ctx.emit("liveshare-open-uri", { uri: parsed.toString() });
+    } else {
+      target.pendingUris.push(parsed.toString());
+    }
+    return { handled: true, target: "liveshare" };
+  }
+
+  // 2. Reserved prefix: OAuth (`alexel://oauth/mcp-callback?...`)
+  if (authority === "oauth") {
+    let anyHandled = false;
+    for (const handler of [...oauthCallbackHandlers]) {
+      try {
+        const res = await handler(parsed, parsed.toString());
+        if (res === true) {
+          anyHandled = true;
+          break;
+        }
+      } catch {
+        /* continue to other handlers */
+      }
+    }
+    if (anyHandled) {
+      if (deps?.focusWindow) deps.focusWindow();
+      else {
+        const target = targetWindow();
+        if (target && !target.win.isDestroyed()) {
+          if (target.win.isMinimized()) target.win.restore();
+          target.win.focus();
+        }
+      }
+    }
+    return anyHandled
+      ? { handled: true, target: "oauth" }
+      : { handled: false, target: "oauth", reason: "no-matching-oauth-handler" };
+  }
+
+  // 3. Extension URI handler (`alexel://<extId>/<path>?<query>#<fragment>`)
+  if (!VALID_EXT_URI_ID_RE.test(authority)) {
+    return { handled: false, target: "rejected", reason: "invalid-extension-id" };
+  }
+
+  if (deps?.handleExtensionUri) {
+    const res = await deps.handleExtensionUri(authority, parsed.toString());
+    if (res.handled) {
+      deps.focusWindow?.();
+      return { handled: true, target: "extension", extId: authority };
+    }
+    return { handled: false, target: "rejected", extId: authority, reason: res.reason ?? "extension-rejected" };
+  }
+
+  const target = targetWindow();
+  if (!target) {
+    return { handled: false, target: "rejected", extId: authority, reason: "no-window" };
+  }
+  const manager = getRunningExtHostManager(target.id);
+  if (!manager) {
+    return { handled: false, target: "rejected", extId: authority, reason: "host-not-running" };
+  }
+  const res = await manager.handleExternalUri(authority, parsed.toString());
+  if (res.handled) {
+    if (target.win.isMinimized()) target.win.restore();
+    target.win.focus();
+    return { handled: true, target: "extension", extId: authority };
+  }
+  return { handled: false, target: "rejected", extId: authority, reason: res.reason ?? "extension-rejected" };
+}
+
+function registerAlexelProtocolClient(): void {
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient("alexel", process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient("alexel");
+    }
+  } catch {
+    /* ignore in restricted dev/test environments */
+  }
+}
 
 /**
  * Windows: semua path yang dikirim ke renderer memakai satu bentuk ("C:/Users/x/a.ts") supaya
@@ -470,6 +623,7 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     win: w,
     allowClose: false,
     pendingOpen: opts.initialPath ? [opts.initialPath] : [],
+    pendingUris: [],
     menuSpec: null,
     activeAgents: new Map(),
     ctx: {
@@ -568,6 +722,7 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
   void pruneUndo(wCtx.ctx);
   wc.once("did-finish-load", () => {
     for (const p of wCtx.pendingOpen.splice(0)) wCtx.ctx.emit("open-path", { path: p });
+    for (const u of wCtx.pendingUris.splice(0)) void routeAlexelUri(u);
   });
 
   if (DEV_URL) void w.loadURL(DEV_URL);
@@ -614,10 +769,33 @@ app.on("open-file", (e, p) => {
   }
 });
 
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  if (/^alexel:\/\/oauth\b/i.test(url)) {
+    if (app.isReady()) {
+      void routeAlexelUri(url);
+    } else {
+      earlyUris.push(url);
+    }
+    return;
+  }
+  if (app.isReady() && targetWindow()) {
+    void routeAlexelUri(url);
+  } else {
+    earlyUris.push(url);
+  }
+});
+
 app.on("second-instance", (_e, argv, workingDirectory) => {
+  // Deep-link `alexel://...` pada Windows/Linux tiba lewat argumen proses kedua.
+  const uriArg = argv.slice(1).find((a) => /^alexel:\/\//i.test(a));
+  if (uriArg) {
+    void routeAlexelUri(uriArg);
+    return;
+  }
   // Path relatif (mis. `alexel .`) dihitung dari folder terminal pemanggil, bukan folder instance pertama.
   const newWin = argv.includes("--new-window") || argv.includes("-n");
-  const p = argv.slice(1).filter((a) => !a.startsWith("-")).map((a) => path.resolve(workingDirectory || process.cwd(), a)).find((a) => fs.existsSync(a));
+  const p = argv.slice(1).filter((a) => !a.startsWith("-") && !/^alexel:\/\//i.test(a)).map((a) => path.resolve(workingDirectory || process.cwd(), a)).find((a) => fs.existsSync(a));
   const target = newWin ? null : targetWindow();
   if (target) {
     if (target.win.isMinimized()) target.win.restore();
@@ -703,13 +881,18 @@ if (gotSingleInstanceLock) {
       permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || origin || "")
     );
     serveApp();
+    registerAlexelProtocolClient();
+    registerOAuthCallbackHandler((_url, rawUrl) => handleMcpOAuthUriCallback(rawUrl));
     buildMenu();
-    const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && fs.existsSync(a));
+    const cliUri = process.argv.slice(DEV_URL ? 2 : 1).find((a) => /^alexel:\/\//i.test(a));
+    if (cliUri) earlyUris.push(cliUri);
+    const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && !/^alexel:\/\//i.test(a) && fs.existsSync(a));
     const initialPath = cliPath ? path.resolve(cliPath) : earlyOpen.shift();
     const initialDirOrWs = !!initialPath && fs.existsSync(initialPath) && (fs.statSync(initialPath).isDirectory() || /\.code-workspace$/i.test(initialPath));
     if (windows.size === 0) {
       const first = createWindow({ initialPath, noRestore: initialDirOrWs });
       for (const extra of earlyOpen.splice(0)) first.pendingOpen.push(extra);
+      for (const u of earlyUris.splice(0)) first.pendingUris.push(u);
     }
   });
 }

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { languagesApi } from "./api-languages";
-import { authenticationApi, commentsApi, createEnvVariableCollection, debugApi, scmApi } from "./api-parity";
+import { authenticationApi, chatApi, commentsApi, createEnvVariableCollection, debugApi, lmApi, notebooksApi, scmApi } from "./api-parity";
 import { windowApi } from "./api-window";
 import { workspaceApi } from "./api-workspace";
 import { requireCapability, type HostCtx, type LoadedExt } from "./context";
@@ -289,10 +289,10 @@ export function buildApi(hc: HostCtx, ext: LoadedExt | null): Record<string, unk
     scm: lenient(hc, ext, "scm", scmApi(hc, ext)),
     authentication: lenient(hc, ext, "authentication", authenticationApi(hc, ext)),
     comments: lenient(hc, ext, "comments", commentsApi(hc, ext)),
-    notebooks: lenient(hc, ext, "notebooks", {}),
+    notebooks: lenient(hc, ext, "notebooks", notebooksApi(hc, ext)),
     tests: lenient(hc, ext, "tests", { createTestController: (id: string, label: string) => createTestController(hc, id, label) }),
-    chat: lenient(hc, ext, "chat", {}),
-    lm: lenient(hc, ext, "lm", { tools: [], selectChatModels: async () => [] }),
+    chat: lenient(hc, ext, "chat", chatApi(hc, ext)),
+    lm: lenient(hc, ext, "lm", lmApi(hc, ext)),
     l10n: { t: (m: string | { message: string }, ...a: unknown[]) => String(typeof m === "string" ? m : m.message).replace(/\{(\d+)\}/g, (_m, i) => String(a[Number(i)] ?? "")), bundle: undefined, uri: undefined },
   };
   const out = new Proxy(api, {

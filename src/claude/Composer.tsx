@@ -35,7 +35,9 @@ import { api } from "../lib/ipc";
 import { basename, relative } from "../lib/paths";
 import { projectFiles } from "../lib/projectFiles";
 import { MENTIONS } from "./mentions";
-import { activeTab, toast, useStore } from "../state/store";
+import { activeTab, promptDialog, toast, useStore } from "../state/store";
+import { useExtHost } from "../exthost/state";
+import { errMsg } from "../lib/ipc";
 import {
   agentChoice,
   agentMeta,
@@ -59,6 +61,8 @@ import {
   setTabDraft,
   toggleQueuePause,
   modesAvailable,
+  NATIVE_CLI_SLASH_CMDS,
+  NATIVE_SLASH_AGENTS,
   useAgentSessions,
   type ComposerImage,
 } from "./claude";
@@ -213,9 +217,17 @@ const MODE_ICON: Record<string, React.ReactNode> = {
 
 // ---------------- Saran @ dan / ----------------
 
+type SlashBadge = "CLI" | "Skill" | "MCP" | "Ext" | "IDE";
+
 interface Suggest {
   kind: "file" | "cmd";
-  items: { id: string; label: string; detail?: string; ctx?: boolean; folder?: boolean; run: () => void }[];
+  items: { id: string; label: string; detail?: string; badge?: SlashBadge; ctx?: boolean; folder?: boolean; run: () => void }[];
+}
+
+interface DiscoveredMcpPrompt {
+  serverId: string;
+  serverName: string;
+  prompt: { name: string; description?: string; arguments?: { name: string; description?: string; required?: boolean }[] };
 }
 
 function uniqueFolders(paths: string[]): string[] {
@@ -291,6 +303,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
   const ultracodeAvail = useStore((s) => s.claudeUltracodeAvailable);
   const caps = useMemo(() => ({ ...baseCaps, modes: modesAvailable(agent) }), [agent, baseCaps, dynModes, claudeInfo, models, allowDangerous, tabChoiceKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const cliCommands = useStore((s) => s.claudeCommands);
+  const extChatParticipants = useExtHost((s) => s.chatParticipants);
   const usage = useStore((s) => s.chatUsage);
   const tab = useStore((s) => activeTab(s));
   const selKey = useCursorSelector((c) => (c.sel > 0 ? `${c.line}:${c.col}:${c.sel}` : ""));
@@ -310,12 +323,14 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     const val = typeof next === "function" ? next(cur) : next;
     setTabDraft(activeTabKey, { draftImages: val });
   };
-  const [includeFile, setIncludeFile] = useState(includeDefault);
+  const [includeFile, setIncludeFile] = useState(includeDefault ?? false);
   const [useSel, setUseSel] = useState(true);
   const [suggest, setSuggest] = useState<Suggest | null>(null);
   const [sel, setSel] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const [customSkills, setCustomSkills] = useState<CustomSkill[]>([]);
+  const [mcpPrompts, setMcpPrompts] = useState<DiscoveredMcpPrompt[]>([]);
+  const mcpPromptsLoadedRef = useRef<string | null | undefined>(undefined);
   const [skillPreview, setSkillPreview] = useState<{ skill: CustomSkill; expanded: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const files = useRef<string[]>([]);
@@ -340,7 +355,18 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     };
   }, [root]);
 
-  useEffect(() => setIncludeFile(includeDefault), [includeDefault]);
+  useEffect(() => setIncludeFile(includeDefault ?? false), [includeDefault]);
+  useEffect(() => {
+    mcpPromptsLoadedRef.current = undefined;
+    setMcpPrompts([]);
+  }, [root]);
+  useEffect(() => {
+    if (suggest?.kind === "cmd" && text.startsWith("/")) {
+      const selPos = area.current?.selectionStart;
+      refreshSuggest(text, selPos && selPos > 0 ? selPos : text.length);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mcpPrompts, customSkills, cliCommands, extChatParticipants]);
   useEffect(() => {
     if (root) {
       void projectFiles(root).then((f) => (files.current = f));
@@ -412,45 +438,100 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
       setSel(0);
       return;
     }
-    const slash = /^\/([\w:-]*)$/.exec(before);
+    const slash = /^\/([\w:.-]*)$/.exec(before);
     if (slash) {
       const q = slash[1].toLowerCase();
-      const all = [
-        ...LOCAL_CMDS.filter((c) =>
-          c.name === "compact"
-            ? agent === "byok" || agent === "claude"
-            : c.name === "ultracode"
-              ? agent === "claude" && ultracodeAvail
-              : c.name === "resume"
-                ? caps.history
-                : c.name === "effort"
-                  ? showEffort
-                  : c.name === "mode"
-                    ? caps.modes.length > 0
-                    : c.name === "model"
-                      ? caps.models
-                      : true
-        ).map((c) => ({ ...c, local: true })),
-        ...cliCommands
-          .filter((c) => !LOCAL_CMDS.some((l) => l.name === c.name))
-          .map((c) => ({ ...c, local: false })),
-        ...customSkills
-          .filter((s) => !LOCAL_CMDS.some((l) => l.name === s.name))
-          .map((s) => ({
+      // Muat daftar MCP Prompts secara on-demand hanya saat pengguna mengetik `/` (nol fetch latar saat mount).
+      if (mcpPromptsLoadedRef.current !== root) {
+        mcpPromptsLoadedRef.current = root;
+        void api
+          .mcpPrompts(root)
+          .then((res) => setMcpPrompts(res.prompts ?? []))
+          .catch(() => setMcpPrompts([]));
+      }
+      const canCompact = agent === "byok" || agent === "claude" || agent === "antigravity" || agent === "codex" || agent === "acp";
+      const ideEntries = LOCAL_CMDS.filter((c) =>
+        c.name === "compact"
+          ? canCompact
+          : c.name === "ultracode"
+            ? agent === "claude" && ultracodeAvail
+            : c.name === "resume"
+              ? caps.history
+              : c.name === "effort"
+                ? showEffort
+                : c.name === "mode"
+                  ? caps.modes.length > 0
+                  : c.name === "model"
+                    ? caps.models
+                    : true
+      ).map((c) => ({ name: c.name, description: c.description, badge: "IDE" as SlashBadge, local: true }));
+
+      const seenNames = new Set(ideEntries.map((c) => c.name.toLowerCase()));
+      const cliEntries = cliCommands
+        .filter((c) => c.name && !seenNames.has(c.name.toLowerCase()))
+        .map((c) => {
+          seenNames.add(c.name.toLowerCase());
+          return { name: c.name, description: c.description || tl("Perintah CLI {name}", { name: meta.short }), badge: "CLI" as SlashBadge, local: false };
+        });
+
+      const skillEntries = customSkills
+        .filter((s) => s.name && !seenNames.has(s.name.toLowerCase()))
+        .map((s) => {
+          seenNames.add(s.name.toLowerCase());
+          return {
             name: s.name,
-            description: `[${s.scope}/${s.kind}] ${s.description}${s.argumentHint ? ` (${s.argumentHint})` : ""}`,
+            description: `${s.description || s.kind}${s.argumentHint ? ` (${s.argumentHint})` : ""}`,
+            badge: "Skill" as SlashBadge,
             local: false,
-          })),
-      ];
-      const items = all
-        .filter((c) => c.name.toLowerCase().startsWith(q))
-        .slice(0, 10)
-        .map((c) => ({
-          id: c.name,
-          label: `/${c.name}`,
-          detail: c.description,
-          run: () => runSlash(c.name, c.local),
-        }));
+          };
+        });
+
+      const mcpEntries = mcpPrompts.map((p) => ({
+        name: `mcp:${p.serverId}:${p.prompt.name}`,
+        description: p.prompt.description ? `${p.serverName} — ${p.prompt.description}` : p.serverName,
+        badge: "MCP" as SlashBadge,
+        local: false,
+      }));
+
+      const extEntries: { name: string; description: string; badge: SlashBadge; local: boolean }[] = [];
+      for (const p of Object.values(extChatParticipants)) {
+        const pid = p.id || p.name;
+        if (!pid) continue;
+        extEntries.push({
+          name: `ext:${pid}`,
+          description: p.description || p.fullName || p.owner || tl("ExtHost Chat Participant"),
+          badge: "Ext",
+          local: false,
+        });
+        for (const sub of p.commands ?? []) {
+          if (!sub.name) continue;
+          extEntries.push({
+            name: `ext:${pid}:${sub.name}`,
+            description: sub.description || p.fullName || pid,
+            badge: "Ext",
+            local: false,
+          });
+        }
+      }
+
+      const all = [...cliEntries, ...skillEntries, ...mcpEntries, ...extEntries, ...ideEntries];
+      const matches = all.filter((c) => {
+        if (!q) return true;
+        return c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q);
+      });
+      matches.sort((a, b) => {
+        const ap = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+        const bp = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+        if (ap !== bp) return ap - bp;
+        return 0;
+      });
+      const items = matches.slice(0, 40).map((c) => ({
+        id: `${c.badge}:${c.name}`,
+        label: `/${c.name}`,
+        detail: c.description,
+        badge: c.badge,
+        run: () => runSlash(c.name, c.local),
+      }));
       setSuggest(items.length ? { kind: "cmd", items } : null);
       setSel(0);
       return;
@@ -483,14 +564,63 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
     const prompt = text.trim();
     if (!prompt && !images.length) return;
     const withSel = !!selection && useSel;
+    const mcpSlash = /^\/mcp:([^:\s]+):([^\s]+)(?:\s+([\s\S]*))?$/.exec(prompt);
+    if (mcpSlash && !running) {
+      const [, serverId, promptName, rawArgs = ""] = mcpSlash;
+      const found = mcpPrompts.find((p) => p.serverId === serverId && p.prompt.name === promptName);
+      const args: Record<string, string> = {};
+      const argList = found?.prompt.arguments ?? [];
+      if (argList.length === 1 && rawArgs.trim()) {
+        args[argList[0].name] = rawArgs.trim();
+      } else {
+        for (const a of argList) {
+          const val = await promptDialog(`${promptName}: ${a.name}`, {
+            message: a.description,
+            placeholder: a.name,
+            validate: (v) => (a.required && !v.trim() ? tl("{label} wajib diisi.", { label: a.name }) : null),
+          });
+          if (val === null) return;
+          if (val.trim()) args[a.name] = val.trim();
+        }
+      }
+      try {
+        const res = await api.mcpGetPrompt(serverId, promptName, Object.keys(args).length ? args : undefined, root);
+        const expanded = res.messages.map((m) => m.content.text ?? "").filter(Boolean).join("\n\n");
+        if (!expanded.trim()) {
+          toast(tl("Prompt MCP tidak mengembalikan teks."), "info");
+          return;
+        }
+        const ok = await sendToClaude(expanded, {
+          includeFile: includeFile && !withSel,
+          includeSelection: withSel,
+          images: images.map(({ media_type, data }) => ({ media_type, data })),
+        });
+        if (ok) {
+          setText("");
+          setImages([]);
+        }
+      } catch (e) {
+        toast(errMsg(e), "error");
+      }
+      return;
+    }
     const slashMatch = /^\/([A-Za-z0-9_:-]+)(?:\s+([\s\S]*))?$/.exec(prompt);
     if (slashMatch && !running) {
-      const matchedSkill = customSkills.find((s) => s.name.toLowerCase() === slashMatch[1].toLowerCase());
-      if (matchedSkill) {
-        const expanded = expandSkillArgs(matchedSkill.body, slashMatch[2] ?? "");
-        setSkillPreview({ skill: matchedSkill, expanded });
-        setSuggest(null);
-        return;
+      const slashCmd = slashMatch[1].toLowerCase();
+      const isNativeCliCmd =
+        NATIVE_SLASH_AGENTS.has(agent) &&
+        (NATIVE_CLI_SLASH_CMDS.has(slashCmd) ||
+          cliCommands.some(
+            (c) => c.name.toLowerCase() === slashCmd && (c as { source?: string }).source === "cli"
+          ));
+      if (!isNativeCliCmd) {
+        const matchedSkill = customSkills.find((s) => s.name.toLowerCase() === slashCmd);
+        if (matchedSkill) {
+          const expanded = expandSkillArgs(matchedSkill.body, slashMatch[2] ?? "");
+          setSkillPreview({ skill: matchedSkill, expanded });
+          setSuggest(null);
+          return;
+        }
       }
     }
     if (running) {
@@ -505,7 +635,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
       setSuggest(null);
       return;
     }
-    if (/^\/compact\b/i.test(prompt) && (agent === "byok" || agent === "claude")) {
+    if (/^\/compact$/i.test(prompt) && (agent === "byok" || agent === "claude" || agent === "antigravity" || agent === "codex" || agent === "acp")) {
       setText("");
       setSuggest(null);
       await compactConversation(activeTabKey);
@@ -698,7 +828,7 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
               onClick={() => setIncludeFile((v) => !v)}
               disabled={!fileName}
               aria-pressed={includeFile}
-              title={tl("Isi berkas aktif ikut dikirim")}
+              title={includeFile ? tl("Isi berkas aktif ikut dikirim (klik untuk lepas)") : tl("Lampirkan isi berkas aktif (opsional)")}
             >
               <FileCode2 size={12} aria-hidden />{" "}
               {fileName ?? tl("tidak ada berkas")}
@@ -747,6 +877,9 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
                 <span className="cz-sug-label">
                   {suggest.kind === "file" ? it.label : it.label.slice(1)}
                 </span>
+                {it.badge && (
+                  <span className={`cz-sug-badge is-${it.badge.toLowerCase()}`}>{it.badge}</span>
+                )}
                 {it.detail && (
                   <span className="cz-sug-detail">{it.detail}</span>
                 )}

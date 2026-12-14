@@ -1,9 +1,9 @@
 {
   "name": "alexel-studio",
   "private": true,
-  "version": "4.0.0",
+  "version": "5.0.0",
   "type": "module",
-  "description": "Alexel Studio: a minimalist, fast, local-first code editor with a real terminal, language servers, debugger, Git, built-in dev tools, and optional AI agents.",
+  "description": "Alexel Studio: a minimalist, fast, local-first code editor & IDE with a real terminal, language servers, debugger, Git, built-in dev tools, connected Open VSX multi-registry/VSIX & live MCP ecosystem, and optional native CLI agents.",
   "author": {
     "name": "Alexel Studio contributors"
   },
@@ -238,7 +238,7 @@
       "icon": "build/icon.png",
       "category": "Development",
       "maintainer": "Alexel Studio contributors <noreply@alexel.dev>",
-      "synopsis": "Minimalist, fast, local-first code editor and IDE",
+      "synopsis": "Minimalist, fast, local-first code editor & IDE with Open VSX/VSIX, live MCP, and CLI agents",
       "executableName": "alexel-studio"
     },
     "appImage": {

@@ -7,8 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } from "../util";
+import { childEnv, findExecutable, isRealPathWithin, isSensitiveFilePath, killTree, runCapture, spawnable, type Ctx } from "../util";
 import type { AgentStatus } from "./index";
+import { hasSymlinkComponent, parseSkillFrontmatter } from "./skills";
+import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
 export function findAgy(): string | null {
   const local = path.join(os.homedir(), ".gemini", "bin", process.platform === "win32" ? "agy.exe" : "agy");
@@ -28,6 +30,218 @@ export interface AgyModel {
   isDefault?: boolean;
   supportsEffort: boolean;
   supportedEffortLevels: string[];
+}
+
+export interface AgyCommand {
+  name: string;
+  description: string;
+  source: "cli" | "skill" | "workflow";
+}
+
+const CLI_CMD_CACHE_TTL_MS = 60_000;
+const cliCmdCache = new Map<string, { ts: number; commands: AgyCommand[] }>();
+
+const AGY_FALLBACK_CLI_COMMANDS: readonly AgyCommand[] = [
+  { name: "plan", description: "Plan complex work step-by-step before execution.", source: "cli" },
+  { name: "compact", description: "Compact and summarize conversation context.", source: "cli" },
+  { name: "goal", description: "Run a thorough long-running goal until complete.", source: "cli" },
+  { name: "browser", description: "Interact with web pages or web applications.", source: "cli" },
+  { name: "schedule", description: "Schedule a one-shot timer or recurring task.", source: "cli" },
+  { name: "grill-me", description: "Interactive design interview to clarify requirements.", source: "cli" },
+  { name: "teamwork", description: "Coordinate autonomous agents on a larger project.", source: "cli" },
+  { name: "learn", description: "Persist solved setup or agent guidance for future tasks.", source: "cli" },
+  { name: "boost", description: "Deep multi-perspective planning and rigorous verification.", source: "cli" },
+];
+
+/** Parse slash commands listed in `agy commands` or `agy --help` output. */
+export function parseAgyCliCommands(out: string): AgyCommand[] {
+  const cleaned = out.replace(ANSI_RE, "");
+  const found: AgyCommand[] = [];
+  const seen = new Set<string>();
+  let inSlashSection = false;
+
+  for (const rawLine of cleaned.split(/[\r\n]+/)) {
+    const line = rawLine.trimEnd();
+    if (/^\s*(?:slash\s+commands|built-?in\s+commands|commands)\s*:?\s*$/i.test(line)) {
+      inSlashSection = true;
+      continue;
+    }
+    if (inSlashSection && /^\S/.test(line) && !line.trim().startsWith("/") && !line.trim().startsWith("-")) {
+      inSlashSection = false;
+    }
+
+    // Explicit `/cmd` notation anywhere in command/help output
+    const slashMatch = /^\s*(?:[-*]\s+)?\/([a-zA-Z0-9][a-zA-Z0-9:_-]{0,48})(?:\s*[:–—-]\s*|\s{2,}|\s+)([^\r\n]+)$/.exec(line);
+    if (slashMatch) {
+      const name = slashMatch[1].trim();
+      const desc = slashMatch[2].trim().slice(0, 200);
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        found.push({ name, description: desc, source: "cli" });
+      }
+      continue;
+    }
+
+    // Indented command lines under a Slash Commands / Commands section
+    if (inSlashSection) {
+      const bareMatch = /^\s{2,}([a-z][a-z0-9:_-]{1,40})\s{2,}([^\r\n]+)$/.exec(line);
+      if (bareMatch) {
+        const name = bareMatch[1].trim();
+        const desc = bareMatch[2].trim().slice(0, 200);
+        const key = name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push({ name, description: desc, source: "cli" });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function readSafeTextFile(boundary: string, filePath: string): string | null {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 128 * 1024) return null;
+    if (hasSymlinkComponent(boundary, filePath) || !isRealPathWithin(boundary, filePath)) return null;
+    if (isSensitiveFilePath(filePath)) return null;
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function firstSummaryLine(body: string, fallback: string): string {
+  for (const line of body.split(/\r?\n/)) {
+    const t = line.trim().replace(/^#+\s*/, "").trim();
+    if (t) return t.slice(0, 180);
+  }
+  return fallback;
+}
+
+function scanAgySkillsDir(skillsDir: string, boundary: string): AgyCommand[] {
+  const out: AgyCommand[] = [];
+  if (!fs.existsSync(skillsDir) || hasSymlinkComponent(boundary, skillsDir) || !isRealPathWithin(boundary, skillsDir, true)) {
+    return out;
+  }
+  try {
+    for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      const dir = path.join(skillsDir, entry.name);
+      if (!isRealPathWithin(skillsDir, dir)) continue;
+      const mdPath = path.join(dir, "SKILL.md");
+      const raw = readSafeTextFile(dir, mdPath);
+      if (raw == null) continue;
+      const parsed = parseSkillFrontmatter(raw);
+      const name = (parsed.name || entry.name).trim().replace(/^\/+/, "");
+      if (!name || !/^[\w:.-]{1,64}$/.test(name)) continue;
+      out.push({
+        name,
+        description: (parsed.description || firstSummaryLine(parsed.body, "Antigravity skill")).slice(0, 200),
+        source: "skill",
+      });
+    }
+  } catch {
+    /* ignore unreadable dir */
+  }
+  return out;
+}
+
+function scanAgyWorkflowsDir(workflowsDir: string, boundary: string): AgyCommand[] {
+  const out: AgyCommand[] = [];
+  if (!fs.existsSync(workflowsDir) || hasSymlinkComponent(boundary, workflowsDir) || !isRealPathWithin(boundary, workflowsDir, true)) {
+    return out;
+  }
+  try {
+    for (const entry of fs.readdirSync(workflowsDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const mdPath = path.join(workflowsDir, entry.name);
+      const raw = readSafeTextFile(workflowsDir, mdPath);
+      if (raw == null) continue;
+      const parsed = parseSkillFrontmatter(raw);
+      const slug = entry.name.slice(0, -3).trim();
+      const name = (parsed.name || slug).trim().replace(/^\/+/, "");
+      if (!name || !/^[\w:.-]{1,64}$/.test(name)) continue;
+      out.push({
+        name,
+        description: (parsed.description || firstSummaryLine(parsed.body, "Antigravity workflow")).slice(0, 200),
+        source: "workflow",
+      });
+    }
+  } catch {
+    /* ignore unreadable dir */
+  }
+  return out;
+}
+
+async function probeAgyCliCommands(bin: string | null): Promise<AgyCommand[]> {
+  if (!bin) return [];
+  const now = Date.now();
+  const cached = cliCmdCache.get(bin);
+  if (cached && now - cached.ts < CLI_CMD_CACHE_TTL_MS) return cached.commands;
+
+  let discovered: AgyCommand[] = [];
+  for (const args of [["commands"], ["--help"]]) {
+    const r = await runCapture(bin, args, { timeoutMs: 5_000 }).catch(() => null);
+    if (!r) continue;
+    const parsed = parseAgyCliCommands(`${r.stdout}\n${r.stderr}`);
+    if (parsed.length > 0) {
+      discovered = parsed;
+      break;
+    }
+  }
+  cliCmdCache.set(bin, { ts: now, commands: discovered });
+  return discovered;
+}
+
+/**
+ * Discover real Antigravity slash commands, skills, and workflows dynamically (zero hardcoded `commands: []`):
+ * - Global skills: `~/.gemini/antigravity/builtin/skills/<skill>/SKILL.md` & `~/.gemini/config/skills/<skill>/SKILL.md`
+ * - Trusted project skills & workflows: `<cwd>/.agents/skills/<skill>/SKILL.md` & `<cwd>/.agents/workflows/<name>.md`
+ * - Live CLI slash commands via `agy commands` / `agy --help` (60s TTL cache, fallback to built-in CLI commands only if help omits them).
+ */
+export async function discoverAgyCommands(
+  ctx: Ctx,
+  cwd?: string | null,
+  opts?: { homeDir?: string; bin?: string | null; skipCliProbe?: boolean }
+): Promise<AgyCommand[]> {
+  const home = opts?.homeDir ?? os.homedir();
+  const out: AgyCommand[] = [];
+  const seen = new Set<string>();
+  const add = (cmd: AgyCommand) => {
+    const key = cmd.name.trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(cmd);
+  };
+
+  // 1. Trusted workspace workflows & skills first (project overrides global)
+  if (cwd && fs.existsSync(cwd) && isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+    const agentsDir = path.join(cwd, ".agents");
+    if (fs.existsSync(agentsDir) && isRealPathWithin(cwd, agentsDir)) {
+      for (const wf of scanAgyWorkflowsDir(path.join(agentsDir, "workflows"), cwd)) add(wf);
+      for (const sk of scanAgySkillsDir(path.join(agentsDir, "skills"), cwd)) add(sk);
+    }
+  }
+
+  // 2. Real CLI commands (60s TTL cache) with fallback when help omits slash commands
+  const bin = opts?.bin !== undefined ? opts.bin : findAgy();
+  const cliCmds = opts?.skipCliProbe ? [] : await probeAgyCliCommands(bin);
+  if (cliCmds.length > 0) {
+    for (const c of cliCmds) add(c);
+  } else {
+    for (const c of AGY_FALLBACK_CLI_COMMANDS) add({ ...c });
+  }
+
+  // 3. Global Antigravity skills (`~/.gemini/config/skills` & `~/.gemini/antigravity/builtin/skills`)
+  const geminiRoot = path.join(home, ".gemini");
+  if (fs.existsSync(geminiRoot)) {
+    for (const sk of scanAgySkillsDir(path.join(geminiRoot, "config", "skills"), geminiRoot)) add(sk);
+    for (const sk of scanAgySkillsDir(path.join(geminiRoot, "antigravity", "builtin", "skills"), geminiRoot)) add(sk);
+  }
+
+  return out;
 }
 
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -412,33 +626,37 @@ export async function agySend(ctx: Ctx, key: string, raw: Record<string, unknown
     if (!cfg.resume && stopped) cfg.resume = stopped;
     s = start(ctx, key, cfg);
     // Daftar model dari status terakhir; hanya menjalankan `agy models` lagi bila belum ada dan belum ada tanda gagal masuk.
-    const emitModels = (models: AgyModel[]) =>
-      emitLine(ctx, key, { type: "control_response", response: { subtype: "success", request_id: `init-${key}`, response: { models, commands: [] } } });
-    if (lastModels.length) emitModels(lastModels);
-    else if (!authFailed) void agyModels(findAgy()).then((m) => m.length && emitModels(m));
+    const emitModels = (models: AgyModel[], commands: AgyCommand[]) =>
+      emitLine(ctx, key, { type: "control_response", response: { subtype: "success", request_id: `init-${key}`, response: { models, commands } } });
+    const cmdsPromise = discoverAgyCommands(ctx, cfg.cwd).catch(() => []);
+    if (lastModels.length) void cmdsPromise.then((commands) => emitModels(lastModels, commands));
+    else if (!authFailed) void Promise.all([agyModels(findAgy()), cmdsPromise]).then(([m, commands]) => (m.length > 0 || commands.length > 0) && emitModels(m, commands));
+    else void cmdsPromise.then((commands) => commands.length > 0 && emitModels([], commands));
   }
   s.child.stdin?.write(JSON.stringify({ event: "user", message: { content: text } }) + "\n");
 }
 
-/** Muat daftar model Antigravity lebih awal agar pemilih model & effort di panel langsung akurat. */
+/** Muat daftar model Antigravity & slash commands/skills lebih awal agar panel langsung akurat. */
 export async function agyWarm(ctx: Ctx, key: string, cfg: Record<string, unknown> = {}): Promise<void> {
   if (!/^[A-Za-z0-9-]{1,80}$/.test(key)) return;
   const force = cfg?.force === true;
+  const cwd = typeof cfg?.cwd === "string" && cfg.cwd.trim() ? cfg.cwd : undefined;
   if (force || lastModels.length === 0) {
     const bin = findAgy();
-    if (!bin) return;
-    if (!force && authFailed) return;
-    if (!inflightWarm) {
-      inflightWarm = agyModels(bin).finally(() => {
-        inflightWarm = null;
-      });
+    if (bin && (force || !authFailed)) {
+      if (!inflightWarm) {
+        inflightWarm = agyModels(bin).finally(() => {
+          inflightWarm = null;
+        });
+      }
+      await inflightWarm.catch(() => []);
     }
-    await inflightWarm.catch(() => []);
   }
-  if (lastModels.length > 0) {
+  const commands = await discoverAgyCommands(ctx, cwd).catch(() => []);
+  if (lastModels.length > 0 || commands.length > 0) {
     emitLine(ctx, key, {
       type: "control_response",
-      response: { subtype: "success", request_id: `init-${key}`, response: { models: lastModels, commands: [] } },
+      response: { subtype: "success", request_id: `init-${key}`, response: { models: lastModels, commands } },
     });
   }
 }
@@ -571,4 +789,5 @@ export const _test = {
   setLastModels,
   getLastModels: () => lastModels,
   getModelEfforts: () => modelEfforts,
+  clearCliCommandCache: () => cliCmdCache.clear(),
 };

@@ -6,7 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { childEnv, findExecutable, isAppPackaged, isTrustedExtension, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { childEnv, findExecutable, isAppPackaged, isRealPathWithin, isSensitiveFilePath, isTrustedExtension, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { hasSymlinkComponent, parseSkillFrontmatter } from "./agents/skills";
+import { isTrustedWorkspaceOrWorktree } from "./agents/worktree";
 
 const MAX_PROMPT_BYTES = 400 * 1024;
 const MAX_ONCE_STDOUT_CHARS = 2 * 1024 * 1024;
@@ -312,7 +314,7 @@ function startSession(ctx: Ctx, key: string, cfg: SessionCfg): Live {
   });
   const rl = readline.createInterface({ input: child.stdout! });
   rl.on("line", (line) => {
-    if (line.trim()) ctx.emit("agent-event", { run_id: key, line });
+    if (line.trim()) ctx.emit("agent-event", { run_id: key, line: mergeClaudeInitLine(ctx, cfg.cwd, line) });
   });
   let done = false;
   const finish = (code: number | null) => {
@@ -455,9 +457,145 @@ export function claudeSessionClose(key: string, winId?: number) {
   live.child.once("close", () => clearTimeout(t));
 }
 
-// ---------------- Riwayat sesi (~/.claude/projects) ----------------
+// ---------------- Riwayat sesi (~/.claude/projects) & Discovery ~/.claude/{commands,skills} ----------------
 
 const configDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+
+export interface ClaudeCommand {
+  name: string;
+  description: string;
+  source: "cli" | "skill" | "command";
+}
+
+function readClaudeMd(boundary: string, filePath: string): string | null {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 128 * 1024) return null;
+    if (hasSymlinkComponent(boundary, filePath) || !isRealPathWithin(boundary, filePath)) return null;
+    if (isSensitiveFilePath(filePath)) return null;
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function scanClaudeScopeDir(claudeDir: string, boundary: string): ClaudeCommand[] {
+  const out: ClaudeCommand[] = [];
+  if (!fs.existsSync(claudeDir) || hasSymlinkComponent(boundary, claudeDir) || !isRealPathWithin(boundary, claudeDir, true)) {
+    return out;
+  }
+  const cmdsDir = path.join(claudeDir, "commands");
+  if (fs.existsSync(cmdsDir) && !hasSymlinkComponent(claudeDir, cmdsDir) && isRealPathWithin(claudeDir, cmdsDir, true)) {
+    try {
+      for (const entry of fs.readdirSync(cmdsDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || !entry.isFile() || !entry.name.endsWith(".md")) continue;
+        const raw = readClaudeMd(cmdsDir, path.join(cmdsDir, entry.name));
+        if (raw == null) continue;
+        const parsed = parseSkillFrontmatter(raw);
+        const name = (parsed.name || entry.name.slice(0, -3)).trim().replace(/^\/+/, "");
+        if (!name || !/^[\w:.-]{1,64}$/.test(name)) continue;
+        const desc = parsed.description || parsed.body.split(/\r?\n/).map((l) => l.trim().replace(/^#+\s*/, "")).find(Boolean) || "Claude command";
+        out.push({ name, description: desc.slice(0, 200), source: "command" });
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const skillsDir = path.join(claudeDir, "skills");
+  if (fs.existsSync(skillsDir) && !hasSymlinkComponent(claudeDir, skillsDir) && isRealPathWithin(claudeDir, skillsDir, true)) {
+    try {
+      for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+        const dir = path.join(skillsDir, entry.name);
+        if (!isRealPathWithin(skillsDir, dir)) continue;
+        const raw = readClaudeMd(dir, path.join(dir, "SKILL.md"));
+        if (raw == null) continue;
+        const parsed = parseSkillFrontmatter(raw);
+        const name = (parsed.name || entry.name).trim().replace(/^\/+/, "");
+        if (!name || !/^[\w:.-]{1,64}$/.test(name)) continue;
+        const desc = parsed.description || parsed.body.split(/\r?\n/).map((l) => l.trim().replace(/^#+\s*/, "")).find(Boolean) || "Claude skill";
+        out.push({ name, description: desc.slice(0, 200), source: "skill" });
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return out;
+}
+
+/** Discover Claude commands & skills from `~/.claude/{commands,skills}` and trusted `<cwd>/.claude/{commands,skills}`. */
+export function discoverClaudeCommands(ctx: Ctx, cwd?: string | null, opts?: { configDir?: string }): ClaudeCommand[] {
+  const out: ClaudeCommand[] = [];
+  const seen = new Set<string>();
+  const add = (cmd: ClaudeCommand) => {
+    const key = cmd.name.trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(cmd);
+  };
+  if (cwd && fs.existsSync(cwd) && isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+    const projClaude = path.join(cwd, ".claude");
+    for (const c of scanClaudeScopeDir(projClaude, cwd)) add(c);
+  }
+  const globalDir = opts?.configDir ?? configDir();
+  for (const c of scanClaudeScopeDir(globalDir, globalDir)) add(c);
+  return out;
+}
+
+/** Merge live Claude CLI init `commands` / `slash_commands` with discovered local `~/.claude` & trusted project commands/skills. */
+export function mergeClaudeInitLine(ctx: Ctx, cwd: string | undefined, line: string, opts?: { configDir?: string }): string {
+  if (!line.includes('"control_response"') && !line.includes('"slash_commands"')) return line;
+  try {
+    const obj = JSON.parse(line) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (obj.type === "control_response" && typeof obj.response?.request_id === "string" && obj.response.request_id.startsWith("init-")) {
+      const inner = obj.response.response;
+      if (inner && typeof inner === "object") {
+        const localCmds = discoverClaudeCommands(ctx, cwd, opts);
+        if (localCmds.length > 0) {
+          const existing = Array.isArray(inner.commands) ? inner.commands : [];
+          const merged: Record<string, unknown>[] = [];
+          const seen = new Set<string>();
+          for (const item of existing) {
+            if (!item || typeof item !== "object") continue;
+            const n = typeof item.name === "string" ? item.name.trim().replace(/^\/+/, "") : "";
+            if (!n) continue;
+            const key = n.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            merged.push({ ...item, name: n, source: typeof item.source === "string" ? item.source : "cli" });
+          }
+          for (const c of localCmds) {
+            const key = c.name.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            merged.push({ name: c.name, description: c.description, source: c.source });
+          }
+          inner.commands = merged;
+          return JSON.stringify(obj);
+        }
+      }
+    } else if (obj.type === "system" && obj.subtype === "init" && Array.isArray(obj.slash_commands)) {
+      const localCmds = discoverClaudeCommands(ctx, cwd, opts);
+      if (localCmds.length > 0) {
+        const seen = new Set<string>(
+          obj.slash_commands.filter((x: unknown): x is string => typeof x === "string").map((x: string) => x.replace(/^\/+/, "").toLowerCase())
+        );
+        const merged = [...obj.slash_commands];
+        for (const c of localCmds) {
+          if (!seen.has(c.name.toLowerCase())) {
+            seen.add(c.name.toLowerCase());
+            merged.push(c.name);
+          }
+        }
+        obj.slash_commands = merged;
+        return JSON.stringify(obj);
+      }
+    }
+  } catch {
+    /* pass original line through on parse error */
+  }
+  return line;
+}
 
 /** Folder sesi Claude Code sebuah project: path dengan semua karakter non-alfanumerik jadi "-". */
 export function projectSessionDirs(cwd: string, base = path.join(configDir(), "projects")): string[] {

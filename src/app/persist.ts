@@ -94,6 +94,11 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
     if (raw.design === undefined) s.design = "studio";
   }
   s.claudeConsent = s.claudeConsent === true;
+  // Migrasi v4 -> v5: hentikan auto-dump file terbuka ke chat (default baru opt-in: false).
+  if (migrate && raw && !("extAutoCheckUpdates" in raw) && !("extOfflineMode" in raw)) {
+    s.claudeIncludeFile = false;
+  }
+  s.claudeIncludeFile = s.claudeIncludeFile === true;
   s.agentReview = s.agentReview !== false;
   if (!["off", "delay", "focus"].includes(s.autoSave)) s.autoSave = "off";
   // Nilai salah ketik di settings.json tidak boleh menyalakan Git Bot (afterSave hanya memeriksa !== "off").
@@ -151,6 +156,72 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
     }
   }
   s.extCapabilities = extCaps;
+  s.extOfflineMode = s.extOfflineMode === true;
+  s.extAutoCheckUpdates = s.extAutoCheckUpdates === true;
+  const allowlist: Record<string, string[]> = {};
+  if (s.extNetworkAllowlist && typeof s.extNetworkAllowlist === "object" && !Array.isArray(s.extNetworkAllowlist)) {
+    for (const [k, v] of Object.entries(s.extNetworkAllowlist)) {
+      if (Array.isArray(v)) {
+        const cleaned = v
+          .filter((x): x is string => typeof x === "string")
+          .map((x) => x.trim().toLowerCase())
+          .filter((x) => x.length > 0 && x.length <= 253)
+          .slice(0, 100);
+        if (cleaned.length) allowlist[k.toLowerCase()] = [...new Set(cleaned)];
+      }
+    }
+  }
+  s.extNetworkAllowlist = allowlist;
+  if (Array.isArray(s.extRegistries)) {
+    s.extRegistries = s.extRegistries
+      .filter(
+        (r): r is NonNullable<Settings["extRegistries"]>[number] =>
+          !!r &&
+          typeof r === "object" &&
+          typeof r.id === "string" &&
+          r.id.trim().length > 0 &&
+          typeof r.name === "string" &&
+          typeof r.apiBaseUrl === "string" &&
+          /^https?:\/\//i.test(r.apiBaseUrl.trim())
+      )
+      .slice(0, 32)
+      .map((r) => ({
+        id: r.id.trim(),
+        name: r.name.trim() || r.id.trim(),
+        kind: r.kind === "openvsx-selfhosted" ? "openvsx-selfhosted" : "openvsx",
+        apiBaseUrl: r.apiBaseUrl.trim().replace(/\/+$/, ""),
+        enabled: r.enabled !== false,
+        priority: Number.isFinite(Number(r.priority)) ? Math.max(1, Math.min(1000, Number(r.priority))) : 100,
+        trustLevel: r.trustLevel === "private-verified" ? "private-verified" : "public",
+        requireSha256: r.requireSha256 !== false,
+        ...(typeof r.authSecretKey === "string" && r.authSecretKey.trim() ? { authSecretKey: r.authSecretKey.trim() } : {}),
+        ...(typeof r.federateUpstream === "boolean" ? { federateUpstream: r.federateUpstream } : {}),
+      }));
+  } else {
+    delete s.extRegistries;
+  }
+  if (Array.isArray(s.mcpRegistries)) {
+    s.mcpRegistries = s.mcpRegistries
+      .filter(
+        (r): r is NonNullable<Settings["mcpRegistries"]>[number] =>
+          !!r &&
+          typeof r === "object" &&
+          typeof r.id === "string" &&
+          r.id.trim().length > 0 &&
+          typeof r.name === "string" &&
+          typeof r.baseUrl === "string" &&
+          /^https?:\/\//i.test(r.baseUrl.trim())
+      )
+      .slice(0, 32)
+      .map((r) => ({
+        id: r.id.trim(),
+        name: r.name.trim() || r.id.trim(),
+        baseUrl: r.baseUrl.trim().replace(/\/+$/, ""),
+        enabled: r.enabled !== false,
+      }));
+  } else {
+    delete s.mcpRegistries;
+  }
   const memAuto: NonNullable<Settings["memoryAutoInject"]> = {};
   if (s.memoryAutoInject && typeof s.memoryAutoInject === "object" && !Array.isArray(s.memoryAutoInject)) {
     for (const [k, v] of Object.entries(s.memoryAutoInject)) {

@@ -30,14 +30,18 @@ export interface InstalledExt {
   activationEvents?: string[];
   namespace?: string;
   name?: string;
-  /** "unavailable": Open VSX tidak menyediakan checksum SHA-256, paket dipasang tanpa verifikasi. */
+  /** "unavailable": sumber tidak menyediakan checksum SHA-256, paket dipasang tanpa verifikasi eksternal. */
   checksum?: "verified" | "unavailable";
+  sourceKind?: "registry" | "vsix-url" | "vsix-file";
+  registryId?: string;
+  sourceUrl?: string;
+  sha256?: string;
 }
 
-/** Catat peringatan di Output bila paket dipasang tanpa checksum dari registry. */
+/** Catat peringatan di Output bila paket dipasang tanpa checksum dari sumbernya. */
 export function warnIfUnverified(m: Pick<InstalledExt, "id" | "version" | "checksum">) {
   if (m.checksum !== "unavailable") return;
-  void import("../app/output").then((o) => o.logOutput("Alexel Studio", tl("Peringatan: Open VSX tidak menyediakan checksum SHA-256 untuk {id} {version}. Paket dipasang tanpa verifikasi checksum.", { id: m.id, version: m.version })));
+  void import("../app/output").then((o) => o.logOutput("Alexel Studio", tl("Peringatan: sumber ekstensi tidak menyediakan checksum SHA-256 untuk {id} {version}. Paket dipasang tanpa verifikasi checksum.", { id: m.id, version: m.version })));
 }
 
 export const useExtensions = create<{ list: InstalledExt[]; loaded: boolean }>(() => ({ list: [], loaded: false }));
@@ -174,14 +178,31 @@ function findGrammar(scopeName: string) {
   return null;
 }
 
-/** Pasang grammar bawaan pendukung (sekali per sesi per ekstensi); true bila berhasil. */
-function installBuiltin(name: string): Promise<boolean> {
+/** Nama paket grammar bawaan untuk scope yang lazim di-embed, bila pengguna ingin memasangnya secara opt-in. */
+export const builtinGrammarForScope = (scopeName: string): string | null => BUILTIN_SCOPES[scopeName] ?? null;
+
+/**
+ * Pasang grammar bawaan pendukung SECARA EKSPLISIT (opt-in atas permintaan pengguna).
+ * Tidak pernah dipanggil otomatis di latar belakang saat membuka berkas, dan menghormati mode offline.
+ */
+export function requestBuiltinGrammar(name: string, opts?: { registryId?: string | null }): Promise<boolean> {
+  const offline = (getState().settings as { extOfflineMode?: boolean }).extOfflineMode === true;
+  if (offline) {
+    toast(tl("Mode offline aktif: grammar pendukung tidak diunduh."), "info");
+    return Promise.resolve(false);
+  }
   let p = pendingBuiltin.get(name);
   if (!p) {
     p = (async () => {
       try {
-        toast(`Memasang grammar pendukung: ${name}`, "info");
-        warnIfUnverified(await call<InstalledExt>("ext_install", { namespace: "vscode", name }));
+        toast(tl("Memasang grammar pendukung: {name}", { name }), "info");
+        warnIfUnverified(
+          await call<InstalledExt>("ext_install", {
+            namespace: "vscode",
+            name,
+            ...(opts?.registryId ? { registryId: opts.registryId } : {}),
+          })
+        );
         await loadExtensions();
         return true;
       } catch (e) {
@@ -196,9 +217,9 @@ function installBuiltin(name: string): Promise<boolean> {
 }
 
 async function grammarReader(scopeName: string) {
-  let hit = findGrammar(scopeName);
-  const builtin = BUILTIN_SCOPES[scopeName];
-  if (!hit && builtin && (await installBuiltin(builtin))) hit = findGrammar(scopeName);
+  // Local-first: tidak pernah mengunduh ekstensi di latar belakang saat membuka berkas;
+  // bila grammar embedded belum terpasang, kembalikan null agar fallback CodeMirror bawaan bekerja mulus.
+  const hit = findGrammar(scopeName);
   if (!hit) return null;
   return { content: await call<string>("ext_read_file", { id: hit.ext.id, path: hit.g.path }), path: hit.g.path };
 }

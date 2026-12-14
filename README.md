@@ -6,11 +6,11 @@
 
 <p align="center">
   Minimalist, fast, local-first open-source code editor &amp; IDE for macOS, Windows, and Linux.<br/>
-  Zero-lag CodeMirror 6 editor, real PTY terminal, LSP, DAP debugger, Git diff review, built-in dev tools, VS Code ExtHost sandbox, and optional pluggable AI agents.
+  Zero-lag CodeMirror 6 editor, real PTY terminal, LSP, DAP debugger, Git diff review, built-in dev tools, connected multi-registry Open VSX/.vsix &amp; Live MCP ecosystem, and optional native CLI agents.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v4.0.0-38BDF8?style=flat" alt="Latest Release" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.0.0-38BDF8?style=flat" alt="Latest Release" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platforms" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="MIT License" /></a>
 </p>
@@ -30,15 +30,15 @@
   <img src="docs/screenshots/light.jpg" alt="Alexel Studio clean local-first code editor interface" width="100%" />
 </p>
 
-Alexel Studio **v4.0.0** is an Electron + CodeMirror 6 desktop code editor crafted to stay fast, quiet, and local-first — putting your code, terminal, debugger, Git diffs, and everyday developer tools in one clean window without accounts or telemetry.
+Alexel Studio **v5.0.0** is an Electron + CodeMirror 6 desktop code editor & IDE crafted to stay fast, minimalist, and local-first — putting your code, terminal, debugger, Git diffs, everyday dev tools, and a connected open ecosystem in one clean window without accounts, telemetry, or background network calls.
 
 - **Zero-lag CodeMirror 6 editor**: Decoupled cursor micro-store, 10 incremental compartments, split editors, sticky scroll, indent guides, bracket pair colors, Emmet, minimap, and Prettier formatting.
 - **Real native PTY terminal, LSP & DAP**: Split `node-pty` / ConPTY terminals (`zsh`, `bash`, `powershell.exe`), bundled & one-click verified language servers, and a multi-language Debug Adapter Protocol debugger.
 - **Git & unified diff review**: Side-by-side and unified `@codemirror/merge` diffs across Review Mode, commit graph, gutter stage/revert, inline blame, stash/merge/rebase/cherry-pick, and GitHub PR review.
 - **Built-in dev tools in one window**: 5-engine Database client (with direct local SQL execution and streaming exports), `.http` API client, Docker & `.env` masked table editor, Jupyter notebooks, isolated dev-server browser tab, Remote Server v4 (SSH/WSL/Devcontainer), and CRDT Live Share.
-- **Sandboxed VS Code ExtHost**: Install 20,000+ Open VSX extensions with capability-gated Node sandboxing, Workspace Trust, OS Keychain isolation, and Ed25519 + SHA-512 verified updates.
-- **Optional pluggable AI agents**: Bring your own Claude Code, Codex, Gemini, Antigravity, Ollama, BYOK, or ACP agent whenever you choose — closed by default, with line-by-line diff approval and per-message checkpoints.
-- **Zero telemetry**: No analytics, no crash reporting, and no account required. Everything runs locally on your machine.
+- **Connected Open Ecosystem (v5.0.0)**: Multi-registry Open VSX & self-hosted mirrors, direct local/HTTPS `.vsix` installs with SHA-256 verification & dependency/pack resolution, expanded VS Code ExtHost parity (`createQuickPick`/`createInputBox`, `CustomExecution`, `vscode.lm`/`chat`/`notebooks`, `tabGroups`, `alexel://`) inside a domain-allowlisted Node sandbox, Live MCP Registry + Remote MCP Streamable HTTP & OAuth 2.1, and a 4-in-1 Unified Ecosystem Hub (`agentskills.io` Skills + `marketplace.json` Plugins).
+- **Optional native CLI AI agents**: Bring Claude Code, Codex, Gemini, Antigravity (`agy`), Ollama, BYOK, or any ACP agent whenever you choose — closed by default, with real dynamic `/` slash command pass-through, clean opt-in file context, line-by-line diff approval, and per-message checkpoints.
+- **Zero telemetry & zero background network**: No analytics, no crash reporting, no silent update polling, and no account required. Registries, remote MCP servers, and cloud agents only connect on demand.
 
 ---
 
@@ -73,22 +73,24 @@ Built on the **Debug Adapter Protocol** with conditional breakpoints, call stack
 - **Notebooks & In-App Browser**: Jupyter `.ipynb` with local kernel execution and an isolated dev-server browser tab (`WebContentsView`) with device presets and DevTools.
 - **Remote Server v4 & Live Share**: Multiplexed remote daemon over SSH, WSL, or Devcontainer (running remote LSP, DAP, file watcher, and terminals with per-window isolation) plus real-time CRDT Live Share over WebRTC P2P.
 
-### Open VSX Extensions & Capability Sandbox
+### Connected Open Ecosystem (v5.0.0)
 
 <p align="center">
-  <img src="docs/screenshots/ext.jpg" alt="Open VSX extension marketplace" width="90%" />
+  <img src="docs/screenshots/ext.jpg" alt="Alexel Studio Unified Ecosystem Hub" width="90%" />
 </p>
 
-- **Open VSX Registry**: Browse 20,000+ extensions with sorting, pagination, README/changelog/version views, and project recommendations.
-- **Up-front capability labels & Node sandbox**: Extensions are marked as **Full** (themes, icons, snippets, grammars) or **Runs code (experimental)** before download. Code-running extensions execute in an isolated Extension Host with per-extension Node capability gating (`fs`, `child_process`, `net/http`, `env`, `os`), symlink-aware asset guards, and Workspace Trust.
-- **Built-in formatting & LSP**: Prettier (`Shift+Alt+F`) is bundled for JS/TS, JSON, CSS/SCSS/Less, HTML, Markdown, and YAML (respects `.prettierrc`, optional format-on-save). One-click SHA-256 verified language servers for YAML, Prisma, and Dockerfile.
-- **Verified Updates**: In-app updater (**Settings → Check now**) downloads SHA-512 / Ed25519 verified installers from GitHub Releases (macOS, Windows, Linux AppImage; deb/rpm update via `apt`/`dnf`).
+- **Multi-Registry Open VSX & Direct `.vsix` Installer**: Search and federate public Open VSX alongside custom self-hosted or enterprise mirrors (`eclipse-openvsx/openvsx`) with priority routing, transparent source badges, and hard Microsoft Marketplace ToS guards. Install local `.vsix` files or explicit HTTPS `.vsix` URLs with mandatory SHA-256 verification, pre-install manifest inspection, and automatic `extensionDependencies` / `extensionPack` resolution.
+- **Expanded VS Code Extension Host Parity & `alexel://`**: Up-front compatibility tiers (**Full**, **Host-Supported**, **Host-Partial**) backed by stateful `window.createQuickPick` & `createInputBox` wizards, `tasks.CustomExecution` Pseudoterminals, `vscode.lm` / `vscode.chat` / `mcpServerDefinitionProviders`, `vscode.notebooks`, live `tabGroups` / `visibleTextEditors`, `workspace.registerTextDocumentContentProvider`, multi-provider `vscode.authentication`, and OS-level `alexel://` protocol routing (`window.registerUriHandler` & OAuth callbacks).
+- **Per-Extension Node Capability Sandbox**: Code-running extensions execute in an isolated Extension Host with opt-in Workspace Trust, per-extension capability gates (`filesystem`, `network`, `terminal`, `env`), **per-extension network domain allowlists**, symlink-aware asset guards, and OS Keychain secret isolation.
+- **Live MCP Registry, Streamable HTTP & OAuth 2.1**: Discover and configure MCP servers in 1 click from the Official MCP Registry (`registry.modelcontextprotocol.io`) or custom team registries (`npm`, `pypi`, `oci`, and `remotes` via `server.json`), with modern Streamable HTTP (`MCP-Protocol-Version`, `Mcp-Session-Id` auto-reinit, SSE fallback), full **OAuth 2.1** (RFC 9728, RFC 8414, DCR, PKCE & RFC 8707 audience binding) stored exclusively in OS Keychain, upgraded loopback-only Built-in IDE MCP (`POST`/`GET`/`DELETE`), strict SSRF CIDR guards, and mandatory confirmation for remote or open-world tools.
+- **Unified 4-in-1 Ecosystem Hub, `agentskills.io` & Agent Plugins**: Manage **Extensions**, **MCP Servers**, **Skills & Commands** (`agentskills.io` frontmatter + `references/`/`assets/`/`scripts/` with progressive disclosure via `ReadSkill` and explicit script approval), and **Agent Plugins** (`marketplace.json` / `plugin.json` bundles) in one cohesive IDE hub.
+- **Strict Local-First Defaults & Verified Updates**: Zero background catalog polling, opt-in manual update checks (`extAutoCheckUpdates: false` default), no silent grammar downloads, bundled Prettier (`Shift+Alt+F`), one-click SHA-256 verified language servers (YAML, Prisma, Dockerfile), and SHA-512 / Ed25519 verified app updates (**Settings → Check now**).
 
 ---
 
 ## Optional Pluggable AI Agents
 
-AI tools in Alexel Studio are modular and stay out of your way until you open them (`⌘⌥B` / `Ctrl+Alt+B`). Use native drivers for official CLI agents, local models (Ollama / LM Studio), BYOK APIs, or any **Agent Client Protocol (ACP)** agent — with full **MCP** (tools, resources, prompts, and built-in IDE MCP server):
+AI tools in Alexel Studio are modular and stay closed until you open them (`⌘⌥B` / `Ctrl+Alt+B`). Use native drivers for official CLI agents, local models (Ollama / LM Studio), BYOK APIs, or any **Agent Client Protocol (ACP)** agent — backed by the Live MCP Registry, Remote MCP OAuth 2.1, `agentskills.io` Skills, and `marketplace.json` Agent Plugins:
 
 <p align="center">
   <img src="docs/screenshots/agent.jpg" alt="Alexel Studio optional AI agent diff review" width="90%" />
@@ -103,16 +105,17 @@ AI tools in Alexel Studio are modular and stay out of your way until you open th
 | **BYOK / Local LLM** | Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini | Local or API Key | HTTP / SSE | Ask first, Auto, Read-only |
 | **Any ACP Agent** | Community | Provider-specific | ACP (stdio) | Configurable in Settings |
 
+- **Native zero-hardcode `/` slash integration**: Real dynamic slash command & skill discovery with raw pass-through (including `/compact`) across Antigravity (`agy`), Codex, Claude Code, and ACP — categorized cleanly (`CLI`, `Skill`, `MCP Prompt`, `IDE`) in composer autocomplete.
+- **Clean opt-in file context**: Open file attachment defaults to **off** — regular prompts send cleanly as typed instead of auto-dumping file contents, while `@problems`, `@terminal`, `@git-diff`, `@open-editors`, `@db`, or explicit file chips attach live context on demand.
 - **Bring your own accounts**: Connect directly to your local model or chosen provider with no API markup and no intermediary proxy.
 - **Granular diff & command approval**: Every file edit and shell command is shown as a diff card before touching disk. Accept or reject per chunk, or run parallel tasks in isolated Git Worktrees with **Orchestrator v2** and automatic **Test-Gate** verification.
 - **Per-message checkpoints**: Every prompt snapshots your working tree so you can roll back in one click; files created during that turn move to the OS Trash.
-- **Live IDE context**: Type `@problems`, `@terminal`, `@git-diff`, `@open-editors`, or `@db` in any prompt to attach live context.
 
 ### Known Limitations
 
 - macOS and Windows binaries are unsigned by default until Apple Developer / Windows EV certificates are configured in CI secrets (`build/entitlements.mac.plist` and signing hooks are included)
 - UI is available in English and Indonesian only
-- Some niche VS Code extension APIs are still expanding beyond the core parity set (`authentication`, `scm`, `comments`, `debug`, `semanticTokens`, `environmentVariableCollection`)
+- Under Microsoft Visual Studio Marketplace Terms of Use, Microsoft-only proprietary extensions (such as Pylance and C# Dev Kit) cannot be accessed from Microsoft's backend; Alexel Studio connects natively to Open VSX, custom self-hosted mirrors, direct `.vsix` packages, and broad VS Code Extension Host APIs
 
 ---
 
@@ -124,7 +127,7 @@ flowchart TD
         Editor["CodeMirror 6 Editor & Cursor Micro-Store"]
         TerminalUI["xterm.js Terminal"]
         DevToolsUI["DB / HTTP / Docker / Notebook / Browser"]
-        AgentUI["Optional Agent Panel & Diff Review"]
+        HubUI["4-in-1 Ecosystem Hub & Optional Agent Panel"]
     end
 
     subgraph IPC["Multiplexed IPC Bridge (Context Isolation)"]
@@ -136,15 +139,15 @@ flowchart TD
     subgraph Main["Node.js Main Process & Utility Workers"]
         LSPManager["LSP & DAP Hub"]
         CodebaseWorker["SQLite FTS5 + AST Worker"]
-        ExtHost["Sandboxed VS Code Extension Host"]
+        ExtHost["Sandboxed VS Code ExtHost + alexel://"]
         DevBackend["DB / Remote v4 / Live Share / Checkpoints"]
-        AgentRouter["Optional Agent & MCP Router"]
+        AgentRouter["Live MCP + OAuth 2.1, Skills/Plugins & CLI Agents"]
     end
 
-    subgraph External["Local Runtime & Optional Drivers"]
+    subgraph External["Local Runtime & On-Demand Open Ecosystem"]
         NativePTY["ConPTY / node-pty"]
         LangServers["LSP / DAP Binaries"]
-        Drivers["Local DBs / SSH / Optional AI CLIs"]
+        Drivers["Local DBs / Open VSX Mirrors / Remote MCP / CLI Agents"]
     end
 
     UI <--> IPC

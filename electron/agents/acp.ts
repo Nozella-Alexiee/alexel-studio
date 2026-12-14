@@ -9,8 +9,9 @@ import { childEnv, findExecutable, killTree, runCapture, spawnable, type Ctx } f
 import { captureNodeWorker, spawnNodeStdioWorker, type StdioProcessLike } from "../worker";
 import type { AgentStatus } from "./index";
 import { installedAgent } from "./install";
-import { mcpServersForAcp } from "./mcp";
+import { resolveMcpServersForAcp } from "./mcp";
 import { LineRpc } from "./rpc";
+import { formatSkillsMetadataPrompt, listSkillsAndCommands } from "./skills";
 
 type Agent = "gemini" | "acp";
 
@@ -153,9 +154,16 @@ const toolText = (tc: any): string => // eslint-disable-line @typescript-eslint/
     .filter(Boolean)
     .join("\n");
 
+export interface AcpCommand {
+  name: string;
+  description: string;
+  source: "cli" | "skill" | "command";
+}
+
 interface AcpCatalog {
   models: { value: string; displayName: string; description: string; isDefault?: boolean }[];
   modes: { id: string; label: string; hint: string }[];
+  commands: AcpCommand[];
   defaultModel: string | null;
   defaultMode: string | null;
 }
@@ -178,8 +186,61 @@ interface Session {
   stderr: string;
   seq: number;
   busy: boolean;
+  skillsInjected: boolean;
   aborted?: boolean;
   silentClose?: boolean;
+}
+
+/** Merge ACP CLI slash commands with local trusted Alexel skills/commands (deduplicated). */
+export function discoverAcpCommands(
+  ctx: Ctx,
+  cwd?: string | null,
+  cliCommands: { name: string; description: string }[] = []
+): AcpCommand[] {
+  const out: AcpCommand[] = [];
+  const seen = new Set<string>();
+  const add = (cmd: AcpCommand) => {
+    const cleanName = cmd.name.trim().replace(/^\/+/, "");
+    if (!cleanName || !/^[\w:/-]{1,64}$/.test(cleanName)) return;
+    const key = cleanName.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ name: cleanName, description: cmd.description.replace(/\s+/g, " ").trim().slice(0, 200), source: cmd.source });
+  };
+
+  for (const c of cliCommands) {
+    add({ name: c.name, description: c.description, source: "cli" });
+  }
+  const { items } = listSkillsAndCommands(ctx, cwd);
+  for (const item of items) {
+    add({
+      name: item.name,
+      description: item.description,
+      source: item.kind === "skill" ? "skill" : "command",
+    });
+  }
+  return out;
+}
+
+/**
+ * Progressive Disclosure Tier 1 for ACP sessions: prepends compact skill metadata (never full SKILL.md bodies)
+ * before the first non-slash user prompt, leaving raw `/` commands untouched.
+ */
+export function prependAcpSkillsMetadata(
+  ctx: Ctx,
+  cwd: string,
+  prompt: Record<string, unknown>[]
+): { prompt: Record<string, unknown>[]; injected: boolean } {
+  const firstText = prompt.find((p) => p.type === "text" && typeof p.text === "string")?.text as string | undefined;
+  if (firstText && firstText.trimStart().startsWith("/")) {
+    return { prompt, injected: false };
+  }
+  const meta = formatSkillsMetadataPrompt(ctx, cwd);
+  if (!meta) return { prompt, injected: false };
+  return {
+    prompt: [{ type: "text", text: `<agent-skills-metadata>\n${meta}\n</agent-skills-metadata>` }, ...prompt],
+    injected: true,
+  };
 }
 
 const sessions = new Map<string, Session>();
@@ -191,7 +252,7 @@ const catalogKey = (agent: Agent, cwd: string, command?: string | null) => `${ag
 const emitAcpCatalog = (ctx: Ctx, key: string, cat: AcpCatalog) =>
   emitLine(ctx, key, {
     type: "control_response",
-    response: { subtype: "success", request_id: `init-${key}`, response: { models: cat.models, modes: cat.modes, commands: [] } },
+    response: { subtype: "success", request_id: `init-${key}`, response: { models: cat.models, modes: cat.modes, commands: cat.commands } },
   });
 
 function flushText(ctx: Ctx, key: string, s: Session) {
@@ -238,10 +299,14 @@ function onUpdate(ctx: Ctx, key: string, s: Session, u: any) { // eslint-disable
       s.cfg.mode = u.currentModeId ?? s.cfg.mode;
       return;
     case "available_commands_update": {
-      // Slash command milik agen (Gemini: /memory, /tools, …): tampil di daftar "/" panel.
-      const commands = ((u.availableCommands ?? []) as { name?: unknown; description?: unknown }[])
-        .filter((c) => typeof c?.name === "string" && /^[\w:-]{1,60}$/.test(c.name as string))
-        .map((c) => ({ name: c.name as string, description: String(c.description ?? "").slice(0, 200) }));
+      // Slash command milik agen (Gemini: /memory, /tools, …): gabungkan dengan skills/commands terpercaya.
+      const cliCommands = ((u.availableCommands ?? []) as { name?: unknown; description?: unknown }[])
+        .filter((c) => typeof c?.name === "string" && /^\/?[\w:-]{1,60}$/.test(c.name as string))
+        .map((c) => ({ name: (c.name as string).replace(/^\/+/, ""), description: String(c.description ?? "").slice(0, 200) }));
+      const commands = discoverAcpCommands(ctx, s.cfg.cwd, cliCommands);
+      const cKey = catalogKey(s.agent, s.cfg.cwd, s.cfg.command);
+      const cached = catalogCache.get(cKey);
+      if (cached) cached.commands = commands;
       emitLine(ctx, key, { type: "control_response", response: { subtype: "success", request_id: `cmds-${key}`, response: { commands } } });
       return;
     }
@@ -277,7 +342,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   const child: StdioProcessLike = l.nodeScript
     ? spawnNodeStdioWorker(l.nodeScript, l.args, { cwd, serviceName: "Alexel Gemini ACP" })
     : spawn(l.cmd, l.args, { cwd, env: l.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: l.verbatim });
-  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, defaultModel: null, defaultMode: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false } as unknown as Session;
+  const s = { ctx, child, agent, cfg: { ...cfg, cwd }, sessionId: null, defaultModel: null, defaultMode: null, msgId: null, text: "", tools: new Set(), approvals: new Map(), started: Date.now(), stderr: "", seq: 0, busy: false, skillsInjected: false } as unknown as Session;
   s.rpc = new LineRpc(child, { onNotify: (m, p) => m === "session/update" && (!s.sessionId || p?.sessionId === s.sessionId) && onUpdate(ctx, key, s, p.update), onRequest: (id, m, p) => onRequest(ctx, key, s, id, m, p) }, true);
   const sk = skOf(key, ctx.windowId);
   sessions.set(sk, s);
@@ -294,7 +359,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
   });
   s.ready = (async () => {
     await s.rpc.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 60_000);
-    const mcpServers = mcpServersForAcp(ctx, cwd);
+    const mcpServers = await resolveMcpServersForAcp(ctx, cwd);
     const res = await s.rpc.request<any>("session/new", { cwd, mcpServers }, 120_000); // eslint-disable-line @typescript-eslint/no-explicit-any
     s.sessionId = res.sessionId;
     const rawModels = (res.models?.availableModels ?? []) as { modelId: string; name: string; description?: string }[];
@@ -309,6 +374,7 @@ async function start(ctx: Ctx, key: string, agent: Agent, cfg: Session["cfg"], c
         ...(s.defaultModel && m.modelId === s.defaultModel ? { isDefault: true } : {}),
       })),
       modes: rawModes.map((m) => ({ id: m.id, label: m.name, hint: m.description ?? "" })),
+      commands: discoverAcpCommands(ctx, cwd),
       defaultModel: s.defaultModel,
       defaultMode: s.defaultMode,
     };
@@ -380,8 +446,14 @@ export async function acpSend(ctx: Ctx, agent: Agent, key: string, raw: Record<s
     s.started = Date.now();
     s.tools.clear();
     const sess = s;
+    let promptToSend = prompt;
+    if (!sess.skillsInjected) {
+      const augmented = prependAcpSkillsMetadata(ctx, sess.cfg.cwd, prompt);
+      promptToSend = augmented.prompt;
+      if (augmented.injected) sess.skillsInjected = true;
+    }
     void sess.rpc
-      .request<{ stopReason?: string }>("session/prompt", { sessionId: sess.sessionId, prompt })
+      .request<{ stopReason?: string }>("session/prompt", { sessionId: sess.sessionId, prompt: promptToSend })
       .then((r) => {
         flushText(ctx, key, sess);
         const cancelled = r?.stopReason === "cancelled";

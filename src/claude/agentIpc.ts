@@ -32,6 +32,24 @@ export interface ByokPublicConfig {
 export type McpTransport = "stdio" | "http" | "sse";
 export type McpScope = "global" | "project";
 
+export interface McpOAuthMeta {
+  enabled: boolean;
+  resourceMetadataUrl?: string;
+  authorizationServer?: string;
+  clientId?: string;
+  scopes?: string[];
+  redirectMode?: "loopback" | "uri";
+  accountLabel?: string;
+  tokenExpiresAt?: number;
+}
+
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface McpServerConfig {
   id: string;
   name: string;
@@ -44,12 +62,15 @@ export interface McpServerConfig {
   cwd?: string;
   url?: string;
   headers?: Record<string, string>;
+  oauth?: McpOAuthMeta;
+  allowLocalNetwork?: boolean;
 }
 
 export interface McpToolDef {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
 }
 
 export interface McpProbeResult {
@@ -61,7 +82,234 @@ export interface McpProbeResult {
 export interface DiscoveredMcpTool {
   serverId: string;
   serverName: string;
+  transport?: McpTransport;
   tool: McpToolDef;
+}
+
+export interface McpRegistryConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+}
+
+export interface McpRegistryInputField {
+  name: string;
+  description?: string;
+  isRequired: boolean;
+  isSecret: boolean;
+  default?: string;
+  value?: string;
+}
+
+export interface McpRegistryArgument {
+  type: "positional" | "named" | string;
+  name?: string;
+  value?: string;
+  default?: string;
+  description?: string;
+  isRequired?: boolean;
+  isSecret?: boolean;
+}
+
+export interface McpRegistryPackage {
+  registryType: string;
+  identifier: string;
+  version?: string;
+  runtimeHint?: string;
+  transport?: { type?: string; url?: string };
+  runtimeArguments?: McpRegistryArgument[];
+  packageArguments?: McpRegistryArgument[];
+  environmentVariables?: McpRegistryInputField[];
+}
+
+export interface McpRegistryRemote {
+  type: "streamable-http" | "sse" | string;
+  url: string;
+  headers?: McpRegistryInputField[];
+}
+
+export interface McpRegistryServerEntry {
+  name: string;
+  title?: string;
+  description?: string;
+  version: string;
+  websiteUrl?: string;
+  repository?: { url?: string; source?: string; id?: string };
+  packages: McpRegistryPackage[];
+  remotes: McpRegistryRemote[];
+  registryId: string;
+  registryName: string;
+  isLatest?: boolean;
+  status?: string;
+  updatedAt?: string;
+}
+
+export interface McpRegistrySearchResult {
+  servers: McpRegistryServerEntry[];
+  nextCursor: string | null;
+  count: number;
+  registryId: string;
+  registryName: string;
+}
+
+export interface McpRegistryInstallPreview {
+  serverId: string;
+  serverName: string;
+  version: string;
+  description?: string;
+  sourceKind: "package" | "remote";
+  registryType?: string;
+  transport: McpTransport;
+  config: McpServerConfig;
+  envVars: McpRegistryInputField[];
+  headers: McpRegistryInputField[];
+  secretKeys: { kind: "env" | "header"; name: string; secretKey: string }[];
+  warnings: string[];
+}
+
+export interface McpOAuthStatus {
+  connected: boolean;
+  expired: boolean;
+  hasRefreshToken: boolean;
+  resourceMatches: boolean;
+  expiresAt?: number;
+  scope?: string;
+  authorizationServer?: string;
+  clientId?: string;
+  accountLabel?: string;
+}
+
+export interface AgentSkillEntry {
+  id: string;
+  name: string;
+  kind: "skill" | "command";
+  scope: "global" | "project";
+  source?: string;
+  description: string;
+  argumentHint?: string;
+  body: string;
+  filePath: string;
+  trusted: boolean;
+  license?: string;
+  compatibility?: string;
+  allowedTools?: string[];
+  metadata?: Record<string, string>;
+  hasScripts?: boolean;
+  scripts?: (string | { name?: string; rel?: string; sha256?: string; bytes?: number })[];
+  references?: (string | { rel?: string; name?: string; bytes?: number })[];
+  assets?: (string | { rel?: string; name?: string; bytes?: number })[];
+}
+
+export function normalizeSkillRefName(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const o = item as { rel?: unknown; name?: unknown };
+    if (typeof o.rel === "string" && o.rel) return o.rel;
+    if (typeof o.name === "string" && o.name) return o.name;
+  }
+  return "";
+}
+
+export function normalizeSkillScriptName(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const o = item as { name?: unknown; rel?: unknown };
+    if (typeof o.name === "string" && o.name) return o.name;
+    if (typeof o.rel === "string" && o.rel) return o.rel;
+  }
+  return "";
+}
+
+export interface AgentPluginSkillSummary {
+  name: string;
+  description?: string;
+  relPath?: string;
+  hasScripts?: boolean;
+}
+
+export interface AgentPluginCommandSummary {
+  name: string;
+  description?: string;
+  relPath?: string;
+}
+
+export interface AgentPluginMcpSummary {
+  id: string;
+  name: string;
+  transport?: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+}
+
+export interface AgentPluginHookSummary {
+  event?: string;
+  name?: string;
+  command?: string;
+  description?: string;
+  nonExecuting?: boolean;
+}
+
+export interface AgentPluginCatalogEntry {
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  source?: string;
+}
+
+export interface AgentPluginPreviewItem {
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  author?: string;
+  source?: string;
+  skills: AgentPluginSkillSummary[];
+  commands: AgentPluginCommandSummary[];
+  mcpServers: AgentPluginMcpSummary[];
+  hooks: AgentPluginHookSummary[];
+  warnings: string[];
+  sha256?: string;
+}
+
+export interface InstalledAgentPlugin {
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  source?: string;
+  scope: "global" | "project";
+  installedAt?: number;
+  skills?: string[];
+  commands?: string[];
+  mcpServerIds?: string[];
+  mcpServers?: string[];
+  hookCount?: number;
+  hooks?: AgentPluginHookSummary[];
+  hasHooks?: boolean;
+  hasScripts?: boolean;
+  scriptsApproved?: boolean;
+}
+
+export interface ExtHostLmToolView {
+  name: string;
+  owner?: string;
+  displayName?: string;
+  description?: string;
+  inputSchema?: unknown;
+  tags?: string[];
+}
+
+export interface ExtHostMcpDefView {
+  providerId: string;
+  owner?: string;
+  label: string;
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
 }
 
 export interface ProjectRuleFile {
@@ -301,6 +549,290 @@ export async function mcpCallTool(
     "mcp_call_tool",
     { serverId, toolName, args, cwd: cwd ?? null },
     [serverId, toolName, args, cwd]
+  );
+}
+
+export async function mcpRegistryList(): Promise<McpRegistryConfig[]> {
+  return await invokeOrCall<McpRegistryConfig[]>("mcpRegistryList", "mcp_registry_list", {}, []);
+}
+
+export async function mcpRegistrySave(registries: McpRegistryConfig[]): Promise<McpRegistryConfig[]> {
+  return await invokeOrCall<McpRegistryConfig[]>("mcpRegistrySave", "mcp_registry_save", { registries }, [registries]);
+}
+
+export async function mcpRegistrySearch(opts?: {
+  query?: string;
+  limit?: number;
+  cursor?: string;
+  registryId?: string;
+}): Promise<McpRegistrySearchResult> {
+  const payload = opts ?? {};
+  return await invokeOrCall<McpRegistrySearchResult>("mcpRegistrySearch", "mcp_registry_search", payload, [payload]);
+}
+
+export async function mcpInstallFromRegistryOrGallery(
+  root: string | null | undefined,
+  opts: {
+    id: string;
+    name: string;
+    transport: McpTransport;
+    scope: McpScope;
+    command?: string;
+    args?: string[];
+    url?: string;
+    env?: Record<string, string>;
+    secretEnv?: Record<string, string>;
+    headers?: Record<string, string>;
+    secretHeaders?: Record<string, string>;
+    oauth?: McpOAuthMeta;
+    allowLocalNetwork?: boolean;
+  }
+): Promise<McpServerConfig[]> {
+  return await call<McpServerConfig[]>("mcp_gallery_install", { root: root ?? null, opts });
+}
+
+export async function mcpRegistryServer(
+  serverName: string,
+  version = "latest",
+  registryId?: string
+): Promise<McpRegistryServerEntry> {
+  return await invokeOrCall<McpRegistryServerEntry>(
+    "mcpRegistryServer",
+    "mcp_registry_server",
+    { serverName, version, ...(registryId ? { registryId } : {}) },
+    [serverName, version, registryId]
+  );
+}
+
+export async function mcpOAuthConnect(
+  server: Partial<McpServerConfig>,
+  opts?: { root?: string | null; scopes?: string[] }
+): Promise<{ ok: boolean; oauth?: McpOAuthMeta; status?: McpOAuthStatus; error?: string }> {
+  return await invokeOrCall<{ ok: boolean; oauth?: McpOAuthMeta; status?: McpOAuthStatus; error?: string }>(
+    "mcpOAuthConnect",
+    "mcp_oauth_connect",
+    { server, ...(opts ?? {}) },
+    [server, opts]
+  );
+}
+
+export async function mcpOAuthDisconnect(
+  serverId: string,
+  scope: McpScope = "global",
+  root?: string | null
+): Promise<{ ok: boolean }> {
+  return await invokeOrCall<{ ok: boolean }>(
+    "mcpOAuthDisconnect",
+    "mcp_oauth_disconnect",
+    { serverId, scope, ...(root ? { root } : {}) },
+    [serverId, scope, root]
+  );
+}
+
+export async function mcpOAuthStatus(server: Partial<McpServerConfig>): Promise<McpOAuthStatus> {
+  return await invokeOrCall<McpOAuthStatus>("mcpOAuthStatus", "mcp_oauth_status", { server }, [server]);
+}
+
+// ---------------- Agent Plugins, Skills & ExtHost v5 ----------------
+
+function normalizePluginPreviewItem(raw: Record<string, unknown>, fallbackSource: string): AgentPluginPreviewItem {
+  const comps = (raw.components && typeof raw.components === "object" ? raw.components : raw) as Record<string, unknown>;
+  const rawSkills = Array.isArray(comps.skills) ? comps.skills : [];
+  const rawCommands = Array.isArray(comps.commands) ? comps.commands : [];
+  const rawMcp = Array.isArray(comps.mcpServers) ? comps.mcpServers : [];
+  const rawHooks = Array.isArray(comps.hooks) ? comps.hooks : [];
+  return {
+    id: String(raw.id ?? raw.name ?? "plugin"),
+    name: String(raw.name ?? raw.id ?? "Plugin"),
+    version: typeof raw.version === "string" ? raw.version : undefined,
+    description: typeof raw.description === "string" ? raw.description : undefined,
+    author: typeof raw.author === "string" ? raw.author : undefined,
+    source: typeof raw.source === "string" ? raw.source : fallbackSource,
+    skills: rawSkills.map((s) =>
+      typeof s === "string"
+        ? { name: s }
+        : {
+            name: String((s as Record<string, unknown>).name ?? "skill"),
+            description: typeof (s as Record<string, unknown>).description === "string" ? String((s as Record<string, unknown>).description) : undefined,
+            relPath: typeof (s as Record<string, unknown>).relPath === "string" ? String((s as Record<string, unknown>).relPath) : undefined,
+            hasScripts: Boolean((s as Record<string, unknown>).hasScripts),
+          }
+    ),
+    commands: rawCommands.map((c) =>
+      typeof c === "string"
+        ? { name: c }
+        : {
+            name: String((c as Record<string, unknown>).name ?? "command"),
+            description: typeof (c as Record<string, unknown>).description === "string" ? String((c as Record<string, unknown>).description) : undefined,
+            relPath: typeof (c as Record<string, unknown>).relPath === "string" ? String((c as Record<string, unknown>).relPath) : undefined,
+          }
+    ),
+    mcpServers: rawMcp.map((m) => {
+      const obj = (m && typeof m === "object" ? m : { id: String(m), name: String(m) }) as Record<string, unknown>;
+      const cfg = (obj.config && typeof obj.config === "object" ? obj.config : obj) as Record<string, unknown>;
+      return {
+        id: String(cfg.id ?? cfg.name ?? obj.id ?? obj.name ?? "mcp"),
+        name: String(cfg.name ?? cfg.id ?? obj.name ?? obj.id ?? "MCP"),
+        transport: typeof cfg.transport === "string" ? cfg.transport : undefined,
+        command: typeof cfg.command === "string" ? cfg.command : undefined,
+        args: Array.isArray(cfg.args) ? cfg.args.map(String) : undefined,
+        url: typeof cfg.url === "string" ? cfg.url : undefined,
+      };
+    }),
+    hooks: rawHooks.map((h) => {
+      const obj = (h && typeof h === "object" ? h : { name: String(h) }) as Record<string, unknown>;
+      return {
+        event: typeof obj.event === "string" ? obj.event : undefined,
+        name: typeof obj.name === "string" ? obj.name : undefined,
+        command: typeof obj.command === "string" ? obj.command : undefined,
+        description: typeof obj.description === "string" ? obj.description : undefined,
+        nonExecuting: obj.nonExecuting !== false,
+      };
+    }),
+    warnings: Array.isArray(raw.warnings) ? raw.warnings.map(String) : [],
+    sha256: typeof raw.sha256 === "string" ? raw.sha256 : undefined,
+  };
+}
+
+function normalizeCatalogEntries(raw: unknown): AgentPluginCatalogEntry[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw
+    .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+    .map((c) => ({
+      id: String(c.id ?? c.name ?? "plugin"),
+      name: String(c.name ?? c.id ?? "Plugin"),
+      version: typeof c.version === "string" ? c.version : undefined,
+      description: typeof c.description === "string" ? c.description : undefined,
+      source: typeof c.source === "string" ? c.source : undefined,
+    }));
+  return list.length ? list : undefined;
+}
+
+export async function agentPluginPreview(
+  source: string,
+  pluginId?: string
+): Promise<{ plugins: AgentPluginPreviewItem[]; warnings: string[]; catalogPlugins?: AgentPluginCatalogEntry[]; isMarketplace?: boolean }> {
+  const payload = { source, ...(pluginId ? { pluginId } : {}) };
+  const res = await invokeOrCall<unknown>("agentPluginPreview", "agent_plugin_preview", payload, [source, pluginId]);
+  if (res && typeof res === "object") {
+    const obj = res as Record<string, unknown>;
+    const catalogPlugins = normalizeCatalogEntries(obj.catalogPlugins);
+    const isMarketplace = Boolean(obj.isMarketplace || (catalogPlugins && catalogPlugins.length > 0));
+    if (Array.isArray(obj.plugins)) {
+      return {
+        plugins: obj.plugins
+          .filter((p): p is Record<string, unknown> => !!p && typeof p === "object")
+          .map((p) => normalizePluginPreviewItem(p, source)),
+        warnings: Array.isArray(obj.warnings) ? obj.warnings.map(String) : [],
+        ...(catalogPlugins ? { catalogPlugins } : {}),
+        ...(isMarketplace ? { isMarketplace } : {}),
+      };
+    }
+    const single = normalizePluginPreviewItem(obj, source);
+    return {
+      plugins: [single],
+      warnings: single.warnings,
+      ...(catalogPlugins ? { catalogPlugins } : {}),
+      ...(isMarketplace ? { isMarketplace } : {}),
+    };
+  }
+  return { plugins: [], warnings: [] };
+}
+
+export async function agentPluginInstall(
+  source: string,
+  opts: {
+    scope: "global" | "project";
+    root?: string | null;
+    pluginId?: string;
+    components?: { skills?: boolean; commands?: boolean; mcpServers?: boolean; hooks?: boolean };
+    selected?: { skills?: boolean; commands?: boolean; mcp?: boolean };
+    envValues?: Record<string, string>;
+    approveScripts?: boolean;
+  }
+): Promise<{ installed?: number; plugin?: InstalledAgentPlugin; warnings?: string[] }> {
+  const selected =
+    opts.selected ??
+    (opts.components
+      ? {
+          skills: opts.components.skills,
+          commands: opts.components.commands,
+          mcp: opts.components.mcpServers,
+        }
+      : undefined);
+  const payloadOpts = {
+    ...opts,
+    ...(selected ? { selected } : {}),
+  };
+  return await invokeOrCall("agentPluginInstall", "agent_plugin_install", { source, opts: payloadOpts }, [source, payloadOpts]);
+}
+
+export async function agentPluginsList(root?: string | null): Promise<{ items: InstalledAgentPlugin[]; projectTrusted?: boolean }> {
+  const res = await invokeOrCall<unknown>("agentPluginsList", "agent_plugins_list", { root: root ?? null }, [root]);
+  if (Array.isArray(res)) return { items: res as InstalledAgentPlugin[] };
+  if (res && typeof res === "object") {
+    const obj = res as Record<string, unknown>;
+    return {
+      items: Array.isArray(obj.items) ? (obj.items as InstalledAgentPlugin[]) : Array.isArray(obj.plugins) ? (obj.plugins as InstalledAgentPlugin[]) : [],
+      projectTrusted: typeof obj.projectTrusted === "boolean" ? obj.projectTrusted : undefined,
+    };
+  }
+  return { items: [] };
+}
+
+export async function agentPluginRemove(id: string, opts?: { scope?: "global" | "project"; root?: string | null }): Promise<boolean> {
+  return await invokeOrCall<boolean>("agentPluginRemove", "agent_plugin_remove", { id, ...(opts ?? {}) }, [id, opts]);
+}
+
+export async function agentSkillsListDetailed(root?: string | null): Promise<{ items: AgentSkillEntry[]; projectTrusted: boolean }> {
+  const res = await call<{ items: AgentSkillEntry[]; projectTrusted: boolean }>("agent_skills_list", { root: root ?? null });
+  return { items: Array.isArray(res?.items) ? res.items : [], projectTrusted: Boolean(res?.projectTrusted) };
+}
+
+export async function agentSkillRead(
+  id: string,
+  opts?: { root?: string | null; relPath?: string; refPath?: string }
+): Promise<{ id: string; content: string; references?: string[]; scripts?: string[]; filePath?: string }> {
+  const relPath = opts?.relPath ?? opts?.refPath;
+  const raw = await invokeOrCall<Record<string, unknown>>(
+    "agentSkillRead",
+    "agent_skill_read",
+    { id, root: opts?.root ?? null, ...(relPath ? { relPath } : {}) },
+    [id, { root: opts?.root ?? null, ...(relPath ? { relPath } : {}) }]
+  );
+  const references = Array.isArray(raw?.references)
+    ? raw.references.map(normalizeSkillRefName).filter(Boolean)
+    : undefined;
+  const scripts = Array.isArray(raw?.scripts)
+    ? raw.scripts.map(normalizeSkillScriptName).filter(Boolean)
+    : undefined;
+  return {
+    id: String(raw?.skillId ?? raw?.id ?? id),
+    content: typeof raw?.content === "string" ? raw.content : "",
+    ...(references ? { references } : {}),
+    ...(scripts ? { scripts } : {}),
+    ...(typeof raw?.filePath === "string" ? { filePath: raw.filePath } : {}),
+  };
+}
+
+export async function exthostLmTools(): Promise<ExtHostLmToolView[]> {
+  return await invokeOrCall<ExtHostLmToolView[]>("exthostLmTools", "exthost_lm_tools", {}, []);
+}
+
+export async function exthostMcpDefs(): Promise<ExtHostMcpDefView[]> {
+  return await invokeOrCall<ExtHostMcpDefView[]>("exthostMcpDefs", "exthost_mcp_defs", {}, []);
+}
+
+export async function exthostChatInvoke(
+  participantId: string,
+  prompt: string,
+  command?: string
+): Promise<{ text?: string; markdown?: string; error?: string }> {
+  return await invokeOrCall(
+    "exthostChatInvoke",
+    "exthost_chat_invoke",
+    { id: participantId, prompt, ...(command ? { command } : {}) },
+    [participantId, prompt, command]
   );
 }
 

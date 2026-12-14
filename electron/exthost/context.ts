@@ -50,6 +50,55 @@ export interface ProviderEntry {
   ext: LoadedExt | null;
 }
 
+export interface TabSnapshot {
+  id: string;
+  label: string;
+  uri?: string;
+  kind: string;
+  isActive: boolean;
+  isDirty: boolean;
+  isPinned: boolean;
+  viewType?: string;
+}
+
+export interface TabGroupSnapshot {
+  viewColumn: number;
+  isActive: boolean;
+  tabs: TabSnapshot[];
+}
+
+export interface NotebookCellSnapshot {
+  id?: string;
+  kind: 1 | 2;
+  value: string;
+  languageId: string;
+  metadata?: Record<string, unknown>;
+  outputs?: { items: { mime: string; data: string }[]; metadata?: Record<string, unknown> }[];
+  executionOrder?: number | null;
+}
+
+export interface NotebookDocState {
+  uri: Uri;
+  notebookType: string;
+  version: number;
+  isDirty: boolean;
+  isUntitled: boolean;
+  isClosed: boolean;
+  metadata: Record<string, unknown>;
+  cells: NotebookCellSnapshot[];
+  doc: Record<string, unknown>;
+}
+
+export interface InputSessionController {
+  handleEvent: (ev: Record<string, unknown>) => void;
+}
+
+export interface VirtualPtyController {
+  handleInput?: (data: string) => void;
+  setDimensions?: (dims: { columns: number; rows: number }) => void;
+  close?: () => void;
+}
+
 export interface HostCtx {
   rpc: Rpc;
   root: string | null;
@@ -79,6 +128,8 @@ export interface HostCtx {
   webviewHostFallback?: string;
   /** Peta kapabilitas per ekstensi (lowercase id -> set kapabilitas). */
   capabilities?: Map<string, Set<string>>;
+  /** Per-extension network domain allowlist (lowercase id -> exact or `*.domain.tld` patterns). */
+  networkAllowlist?: Map<string, string[]>;
   /** Provider dekorasi berkas di Explorer. */
   fileDecorationProviders?: Map<number, { provider: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Registered VS Code authentication providers (`vscode.authentication`). */
@@ -95,17 +146,55 @@ export interface HostCtx {
   activeDebugSession?: Record<string, unknown>;
   /** Per-extension environmentVariableCollection entries (`context.environmentVariableCollection`). */
   envCollections?: Map<string, { variable: string; type: 1 | 2 | 3; value: string; options?: unknown }[]>;
+  /** Active stateful `window.createInputBox()` sessions. */
+  inputBoxSessions?: Map<number, InputSessionController>;
+  /** Active stateful `window.createQuickPick()` sessions. */
+  quickPickSessions?: Map<number, InputSessionController>;
+  /** Active virtual pseudoterminals (`tasks.CustomExecution` / `ExtensionTerminalOptions`). */
+  virtualPtys?: Map<number, VirtualPtyController>;
+  /** Registered URI handlers (`window.registerUriHandler`, keyed by lowercase extId). */
+  uriHandlers?: Map<string, { handler: { handleUri(uri: Uri): unknown }; ext: LoadedExt }>;
+  /** Registered virtual text document content providers (`workspace.registerTextDocumentContentProvider`). */
+  docContentProviders?: Map<string, { scheme: string; provider: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Synchronized split tab groups from renderer. */
+  tabGroups?: TabGroupSnapshot[];
+  /** Synchronized visible text editor URIs per view column. */
+  visibleEditorUris?: { uri: string; viewColumn: number }[];
+  /** Registered `vscode.lm` tools (`lm.registerTool`). */
+  lmTools?: Map<string, { name: string; tool: any; ext: LoadedExt | null; metadata?: Record<string, unknown> }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Registered `vscode.lm` MCP server definition providers. */
+  mcpDefProviders?: Map<string, { id: string; provider: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Registered `vscode.chat` participants (`chat.createChatParticipant`). */
+  chatParticipants?: Map<string, { id: string; handler: any; ext: LoadedExt | null; meta: Record<string, unknown> }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Open notebooks synchronized with renderer or opened via `workspace.openNotebookDocument`. */
+  notebooks?: Map<string, NotebookDocState>;
+  /** Active notebook URI in renderer. */
+  activeNotebookUri?: string | null;
+  /** Visible notebook URIs in renderer. */
+  visibleNotebookUris?: string[];
+  /** Registered `vscode.notebooks` controllers. */
+  notebookControllers?: Map<string, { id: string; notebookType: string; label: string; controller: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Registered `workspace.registerNotebookSerializer` serializers. */
+  notebookSerializers?: Map<string, { notebookType: string; serializer: any; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   events: {
     openDoc: EventEmitter<HostDocument>;
     closeDoc: EventEmitter<HostDocument>;
     changeDoc: EventEmitter<{ document: HostDocument; contentChanges: { range: import("./types").Range; rangeOffset: number; rangeLength: number; text: string }[]; reason: undefined }>;
     saveDoc: EventEmitter<HostDocument>;
     activeEditor: EventEmitter<unknown>;
+    visibleEditors: EventEmitter<unknown[]>;
     selection: EventEmitter<{ textEditor: unknown; selections: Selection[]; kind: undefined }>;
     config: EventEmitter<{ affectsConfiguration(section: string, scope?: unknown): boolean }>;
     diagnostics: EventEmitter<{ uris: Uri[] }>;
     folders: EventEmitter<{ added: unknown[]; removed: unknown[] }>;
     fsChanged: EventEmitter<{ kind: "create" | "change" | "delete"; uri: Uri }>;
+    tabsChanged: EventEmitter<{ opened: unknown[]; closed: unknown[]; changed: unknown[] }>;
+    tabGroupsChanged: EventEmitter<{ opened: unknown[]; closed: unknown[]; changed: unknown[] }>;
+    openNotebook: EventEmitter<unknown>;
+    closeNotebook: EventEmitter<unknown>;
+    changeNotebook: EventEmitter<unknown>;
+    activeNotebookEditor: EventEmitter<unknown>;
+    visibleNotebookEditors: EventEmitter<unknown[]>;
   };
   activate(id: string, reason?: string): Promise<void>;
   activateByEvent(event: string): Promise<void>;
@@ -124,6 +213,92 @@ export function requireCapability(hc: HostCtx, ext: LoadedExt | null, cap: "file
   }
 }
 
+function normalizeHost(raw: string): string {
+  const s = raw.trim().toLowerCase().replace(/\.+$/, "");
+  if (s.startsWith("[") && s.endsWith("]")) return s.slice(1, -1);
+  return s;
+}
+
+/** Exact or wildcard (`*.domain.tld`) hostname matcher for `extNetworkAllowlist`. */
+export function matchesDomainPattern(hostname: string, pattern: string): boolean {
+  const host = normalizeHost(hostname);
+  const pat = normalizeHost(pattern);
+  if (!host || !pat) return false;
+  if (pat.startsWith("*.")) {
+    const suffix = pat.slice(2);
+    if (!suffix || suffix.includes("*")) return false;
+    return host.length > suffix.length + 1 && host.endsWith(`.${suffix}`);
+  }
+  if (pat.includes("*")) return false;
+  return host === pat;
+}
+
+function stripPortFromHost(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    return end > 0 ? trimmed.slice(1, end) : trimmed;
+  }
+  const idx = trimmed.lastIndexOf(":");
+  if (idx > 0 && /^\d+$/.test(trimmed.slice(idx + 1)) && trimmed.indexOf(":") === idx) {
+    return trimmed.slice(0, idx);
+  }
+  return trimmed;
+}
+
+/** Extract target hostname from URL, Request, string, or Node net/http options object. */
+export function extractHostnameFromTarget(target: unknown): string | null {
+  if (target === null || target === undefined) return null;
+  if (target instanceof URL) return target.hostname ? normalizeHost(target.hostname) : null;
+  if (typeof target === "string") {
+    const s = target.trim();
+    if (!s) return null;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+      try {
+        const u = new URL(s);
+        return u.hostname ? normalizeHost(u.hostname) : null;
+      } catch {
+        return null;
+      }
+    }
+    const bare = stripPortFromHost(s.split(/[/?#]/)[0]);
+    return bare ? normalizeHost(bare) : null;
+  }
+  if (typeof target === "object") {
+    const obj = target as Record<string, unknown>;
+    if (typeof obj.url === "string") return extractHostnameFromTarget(obj.url);
+    if (typeof obj.href === "string") return extractHostnameFromTarget(obj.href);
+    if (typeof obj.hostname === "string" && obj.hostname.trim()) return normalizeHost(obj.hostname);
+    if (typeof obj.host === "string" && obj.host.trim()) return normalizeHost(stripPortFromHost(obj.host));
+    if (typeof obj.servername === "string" && obj.servername.trim()) return normalizeHost(obj.servername);
+  }
+  return null;
+}
+
+/**
+ * Enforce both `'network'` capability and per-extension `extNetworkAllowlist` (if configured).
+ * Unset or empty allowlist preserves existing `'network'` capability behavior.
+ */
+export function requireNetworkDomain(hc: HostCtx, ext: LoadedExt | null, target: unknown, contextLabel = "network"): void {
+  requireCapability(hc, ext, "network");
+  if (!ext || !hc.networkAllowlist) return;
+  const patterns = hc.networkAllowlist.get(ext.id.toLowerCase());
+  if (!patterns || patterns.length === 0) return;
+  const hostname = extractHostnameFromTarget(target);
+  if (!hostname || !patterns.some((p) => matchesDomainPattern(hostname, p))) {
+    hc.rpc.notify("security/networkDenied", {
+      extId: ext.id,
+      host: hostname ?? "<unknown>",
+      allowlist: patterns,
+      context: contextLabel,
+    });
+    throw new Error(
+      `Permission denied: extension '${ext.id}' cannot access host '${hostname ?? "<unknown>"}' (blocked by extNetworkAllowlist at ${contextLabel}).`
+    );
+  }
+}
+
 export function newEvents(): HostCtx["events"] {
   return {
     openDoc: new EventEmitter(),
@@ -131,10 +306,18 @@ export function newEvents(): HostCtx["events"] {
     changeDoc: new EventEmitter(),
     saveDoc: new EventEmitter(),
     activeEditor: new EventEmitter(),
+    visibleEditors: new EventEmitter(),
     selection: new EventEmitter(),
     config: new EventEmitter(),
     diagnostics: new EventEmitter(),
     folders: new EventEmitter(),
     fsChanged: new EventEmitter(),
+    tabsChanged: new EventEmitter(),
+    tabGroupsChanged: new EventEmitter(),
+    openNotebook: new EventEmitter(),
+    closeNotebook: new EventEmitter(),
+    changeNotebook: new EventEmitter(),
+    activeNotebookEditor: new EventEmitter(),
+    visibleNotebookEditors: new EventEmitter(),
   };
 }

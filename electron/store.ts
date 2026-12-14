@@ -1,6 +1,7 @@
 // Penyimpanan JSON kecil (pengaturan, sesi, project terakhir) di folder userData,
-// plus migrasi sekali jalan dari nama lama (Nozel Code) dan versi Tauri.
+// plus migrasi sekali jalan dari nama lama (Nozel Code), versi Tauri, dan migrasi settings v4 -> v5.
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +24,36 @@ export async function storeSave(ctx: Ctx, key: string, json: string) {
   if (!validKey(key) || !ALLOWED_STORE_KEYS.has(key)) throw new Error("Kunci tidak valid.");
   JSON.parse(json);
   await writeAtomic(path.join(ctx.userData, `${key}.json`), json);
+}
+
+/**
+ * Migrate v4 -> v5 `settings.json` idempotently:
+ * preserves every existing user setting untouched while initializing default
+ * `extAutoCheckUpdates: false` if unset (zero-background local-first default).
+ */
+export function migrateSettingsV4ToV5(ctx: Ctx): boolean {
+  if (!ctx.userData) return false;
+  const target = path.join(ctx.userData, "settings.json");
+  if (!fs.existsSync(target)) return false;
+  try {
+    const raw = fs.readFileSync(target, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.extAutoCheckUpdates === "boolean") return false;
+    const next = { ...obj, extAutoCheckUpdates: false };
+    const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
+      fs.renameSync(tmp, target);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      throw e;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const CARRY_FILES = ["settings.json", "session.json", "recents.json"];
@@ -52,10 +83,11 @@ function carryOver(ctx: Ctx, old: string, marker: string) {
 
 /**
  * Bawa pengaturan, sesi, riwayat, dan ekstensi dari nama lama aplikasi ("Nozel Code"),
- * lalu dari versi Tauri lama bila masih ada.
+ * lalu dari versi Tauri lama bila masih ada, dan terapkan migrasi settings v4 -> v5.
  */
 export function migrateOldData(ctx: Ctx, appData: string) {
   // Versi Nozel memakai folder "Nozel Code" (nama produk) atau "nozel-code" (nama paket).
   for (const old of ["Nozel Code", "nozel-code"]) carryOver(ctx, path.join(appData, old), `.migrated-from-${old.replace(/\W+/g, "-").toLowerCase()}`);
   if (process.platform === "darwin") carryOver(ctx, path.join(os.homedir(), "Library/Application Support/com.nozel.code"), ".migrated-from-tauri");
+  migrateSettingsV4ToV5(ctx);
 }

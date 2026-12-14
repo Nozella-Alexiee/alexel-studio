@@ -668,6 +668,22 @@ function ToolsOverflowMenu({
             <button
               type="button"
               role="menuitem"
+              className="cz-pop-item"
+              onClick={() => {
+                setOpen(false);
+                setState({ ecosystemTab: "extensions" });
+                setLayout({ sidebar: true, sideView: "ext" });
+              }}
+            >
+              <Puzzle size={13} aria-hidden />
+              <span className="cz-pop-text">
+                <strong>{tl("Ecosystem Hub")}</strong>
+                <span>{tl("Ekstensi, MCP Registry, Skills & Plugins")}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
               className={`cz-pop-item ${view === "mcp" ? "is-on" : ""}`}
               onClick={() => {
                 setView(view === "mcp" ? "chat" : "mcp");

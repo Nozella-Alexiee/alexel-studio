@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { api, on } from "../lib/ipc";
 import { useStore } from "../state/store";
-import type { NbOutput } from "./model";
+import { fromHostNotebookOutputs, type HostNbOutput, type NbOutput } from "./model";
 
 export interface KernelState {
   id: string | null;
@@ -174,4 +174,42 @@ export async function shutdownKernel(path: string) {
   const id = useKernels.getState().byPath[path]?.id;
   setK(path, { id: null, status: "none", error: undefined });
   if (id) await api.jupyterShutdown(id).catch(() => {});
+}
+
+export interface ExtNotebookOutputEvent {
+  uri: string;
+  path: string;
+  cellIndex: number;
+  cellId?: string;
+  op: "start" | "end" | "clear" | "replace" | "append";
+  outputs?: HostNbOutput[];
+  executionOrder?: number;
+}
+
+type ExtNbListener = (ev: ExtNotebookOutputEvent & { nbOutputs: NbOutput[] }) => void;
+const extNbListeners = new Map<string, Set<ExtNbListener>>();
+
+/** Subscribe a `NotebookView` instance to outputs pushed from an extension `vscode.notebooks` controller. */
+export function onExtNotebookOutput(path: string, listener: ExtNbListener): () => void {
+  let set = extNbListeners.get(path);
+  if (!set) extNbListeners.set(path, (set = new Set()));
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set?.size === 0) extNbListeners.delete(path);
+  };
+}
+
+/** Dispatch `ui/notebookCellOutput` notifications from Extension Host into active `NotebookView` listeners. */
+export function handleExtNotebookOutput(ev: ExtNotebookOutputEvent): void {
+  const listeners = extNbListeners.get(ev.path);
+  if (!listeners?.size) return;
+  const nbOutputs = fromHostNotebookOutputs(ev.outputs);
+  for (const fn of [...listeners]) {
+    try {
+      fn({ ...ev, nbOutputs });
+    } catch {
+      /* ignore listener error */
+    }
+  }
 }

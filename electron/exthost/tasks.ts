@@ -1,6 +1,6 @@
-// vscode.tasks dasar: provider task dari ekstensi (mis. npm, Gradle, Cargo) jadi target Smart Run,
-// dan executeTask menjalankan ShellExecution/ProcessExecution di terminal Alexel Studio.
-// CustomExecution (pseudoterminal) belum didukung.
+// vscode.tasks: provider task dari ekstensi (mis. npm, Gradle, Cargo) jadi target Smart Run,
+// executeTask menjalankan ShellExecution/ProcessExecution di terminal Alexel Studio,
+// serta CustomExecution lewat Pseudoterminal virtual di xterm.js tanpa shell OS.
 
 import path from "node:path";
 import { requireCapability, type HostCtx, type LoadedExt } from "./context";
@@ -10,8 +10,20 @@ type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const providers = new Map<number, { type: string; provider: Any; ext: LoadedExt | null }>();
 let seq = 0;
+let virtualPtySeq = 0;
 /** Task terakhir dari `tasks/list` (id → objek Task) supaya `tasks/run` memakai objek aslinya. */
 const listed = new Map<string, Any>();
+
+export interface PseudoterminalLike {
+  onDidWrite: T.Event<string>;
+  onDidClose?: T.Event<number | void>;
+  onDidChangeName?: T.Event<string>;
+  onDidOverrideDimensions?: T.Event<{ columns: number; rows: number } | undefined>;
+  open(initialDimensions: { columns: number; rows: number } | undefined): void | Promise<void>;
+  close(): void;
+  handleInput?(data: string): void;
+  setDimensions?(dimensions: { columns: number; rows: number }): void;
+}
 
 const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, "\\$1")}"`);
 const argText = (a: Any): string => (typeof a === "string" ? a : typeof a?.value === "string" ? a.value : String(a ?? ""));
@@ -35,11 +47,97 @@ export function taskCommand(task: Any, root: string | null, platform = process.p
   return { command: command.replace(/\$\{workspaceFolder\}/g, root ?? "."), cwd };
 }
 
+/** Bridge a VS Code `Pseudoterminal` to a virtual terminal tab in the renderer without spawning an OS shell. */
+export async function launchVirtualPty(
+  hc: HostCtx,
+  ext: LoadedExt | null,
+  name: string,
+  pty: PseudoterminalLike,
+  onClosed?: (exitCode: number | undefined) => void
+): Promise<{ id: number; close: () => void }> {
+  hc.virtualPtys ??= new Map();
+  const id = ++virtualPtySeq;
+  const disposables: { dispose(): unknown }[] = [];
+  let closed = false;
+
+  const finish = (exitCode: number | undefined, notifyUi = true) => {
+    if (closed) return;
+    closed = true;
+    hc.virtualPtys?.delete(id);
+    for (const d of disposables.splice(0)) {
+      try {
+        d?.dispose?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      pty.close?.();
+    } catch {
+      /* ignore */
+    }
+    if (notifyUi) hc.rpc.notify("ui/ptyVirtualClose", { id, exitCode });
+    onClosed?.(exitCode);
+  };
+
+  hc.virtualPtys.set(id, {
+    handleInput: (data) => {
+      if (!closed) pty.handleInput?.(data);
+    },
+    setDimensions: (dims) => {
+      if (!closed) pty.setDimensions?.(dims);
+    },
+    close: () => finish(undefined, false),
+  });
+
+  const dims = await hc.rpc
+    .request<{ columns?: number; rows?: number } | null>("ui/ptyVirtualCreate", {
+      id,
+      name,
+      owner: ext?.id,
+    })
+    .catch(() => null);
+
+  if (typeof pty.onDidWrite === "function") {
+    disposables.push(
+      pty.onDidWrite((data: string) => {
+        if (!closed) hc.rpc.notify("ui/ptyVirtualWrite", { id, data: String(data) });
+      })
+    );
+  }
+  if (typeof pty.onDidChangeName === "function") {
+    disposables.push(
+      pty.onDidChangeName((nextName: string) => {
+        if (!closed) hc.rpc.notify("ui/ptyVirtualName", { id, name: String(nextName) });
+      })
+    );
+  }
+  if (typeof pty.onDidClose === "function") {
+    disposables.push(
+      pty.onDidClose((code?: number | void) => {
+        finish(typeof code === "number" ? code : 0, true);
+      })
+    );
+  }
+
+  const initialDims =
+    dims && typeof dims.columns === "number" && typeof dims.rows === "number"
+      ? { columns: dims.columns, rows: dims.rows }
+      : { columns: 100, rows: 24 };
+  await pty.open(initialDims);
+
+  return { id, close: () => finish(undefined, true) };
+}
+
 export function tasksApi(hc: HostCtx, ext: LoadedExt | null) {
   const started = new T.EventEmitter<Any>();
   const ended = new T.EventEmitter<Any>();
+  const startedProcess = new T.EventEmitter<Any>();
+  const endedProcess = new T.EventEmitter<Any>();
+  const taskExecutions: Any[] = [];
+
   const api = {
-    taskExecutions: [] as Any[],
+    taskExecutions,
     registerTaskProvider(type: string, provider: Any) {
       const id = ++seq;
       providers.set(id, { type, provider, ext });
@@ -50,17 +148,45 @@ export function tasksApi(hc: HostCtx, ext: LoadedExt | null) {
     },
     async executeTask(task: Any) {
       requireCapability(hc, ext, "terminal");
+      const ex = task?.execution;
+      if (ex instanceof T.CustomExecution || typeof ex?.callback === "function") {
+        const pty = (await ex.callback(task.definition ?? {})) as PseudoterminalLike;
+        if (!pty || typeof pty.open !== "function") {
+          throw new Error(`CustomExecution untuk task "${task?.name}" tidak mengembalikan Pseudoterminal yang valid.`);
+        }
+        let closePty: (() => void) | null = null;
+        const exec = {
+          task,
+          terminate() {
+            closePty?.();
+          },
+        };
+        taskExecutions.push(exec);
+        started.fire({ execution: exec });
+        startedProcess.fire({ execution: exec, processId: 0 });
+        const label = `${task.name}${task.source ? ` (${task.source})` : ""}`;
+        const handle = await launchVirtualPty(hc, ext, label, pty, (exitCode) => {
+          const idx = taskExecutions.indexOf(exec);
+          if (idx >= 0) taskExecutions.splice(idx, 1);
+          endedProcess.fire({ execution: exec, exitCode });
+          ended.fire({ execution: exec });
+        });
+        closePty = handle.close;
+        return exec;
+      }
+
       const c = taskCommand(task, hc.root);
-      if (!c) throw new Error(`Task "${task?.name}" tidak bisa dijalankan (CustomExecution belum didukung).`);
+      if (!c) throw new Error(`Task "${task?.name}" tidak memiliki execution yang valid.`);
       await hc.rpc.request("ui/runTask", { label: `${task.name}${task.source ? ` (${task.source})` : ""}`, ...c });
       const exec = { task, terminate() {} };
+      taskExecutions.push(exec);
       started.fire({ execution: exec });
       return exec;
     },
     onDidStartTask: started.event,
     onDidEndTask: ended.event,
-    onDidStartTaskProcess: new T.EventEmitter<Any>().event,
-    onDidEndTaskProcess: new T.EventEmitter<Any>().event,
+    onDidStartTaskProcess: startedProcess.event,
+    onDidEndTaskProcess: endedProcess.event,
   };
   return api;
 }

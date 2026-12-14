@@ -271,59 +271,59 @@
   resetHmCycle();
   if (!reduce) requestAnimationFrame(tickHm);
 
-  /* Apa yang baru di v4.0.0 */
+  /* Apa yang baru di v5.0.0 */
   const WHATS_NEW = [
     {
       tone: "sky",
-      icon: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M9 4v14M15 4v14M3 10h18"/>',
-      kind: ["Minimalist Craft", "Fokus Editor Minimalis"],
-      title: ["Code-Editor-First Minimalist Experience", "Pengalaman Minimalis Berfokus Editor Kode"],
+      icon: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
+      kind: ["Extension Ecosystem", "Ekosistem Ekstensi"],
+      title: ["Multi-Registry Open VSX & Direct .vsix Installer", "Multi-Registry Open VSX & Installer .vsix Langsung"],
       items: [
-        ["Clean editor-first default layouts across all 8 WCAG AA designs open directly to your code canvas, keeping optional AI panels one shortcut away.", "Tata letak awal yang bersih di seluruh 8 desain WCAG AA langsung membuka kanvas kode, sementara panel AI opsional tetap satu pintasan saja."],
-        ["Elevated core Dashboard actions (Open file ⌘P, Open terminal, Search), tightened compact ControlShell titlebars, aligned ZenShell omnibar spacing, and boosted MCP Command Palette ranking.", "Aksi inti Dashboard (Buka berkas ⌘P, Buka terminal, Cari) menjadi prioritas utama, ditambah pemolesan titlebar ControlShell, jarak omnibar ZenShell, dan pencarian MCP di Command Palette."],
-        ["Eliminated CSS !important specificity debt and modularized component stylesheets so themes and extensions compose cleanly.", "Menghapus utang spesifisitas !important CSS dan memodularisasi stylesheet komponen agar tema dan ekstensi lebih bersih."],
+        ["Connect public Open VSX alongside custom self-hosted or enterprise mirrors with priority federation, transparent source badges, and strict Microsoft Marketplace ToS guards.", "Terhubung ke Open VSX publik sekaligus mirror self-hosted atau enterprise kustom dengan federasi prioritas, badge sumber transparan, serta pagar kepatuhan ToS Microsoft Marketplace."],
+        ["Install extensions directly from local .vsix files or HTTPS URLs with mandatory SHA-256 verification, pre-install manifest audit, and automatic dependency/pack resolution.", "Pasang ekstensi langsung dari berkas .vsix lokal atau URL HTTPS dengan verifikasi SHA-256 wajib, audit manifes pra-instalasi, serta resolusi dependensi dan pack otomatis."],
+        ["Strict opt-in local-first defaults: zero background catalog or update polling, manual update checks, and no silent background grammar downloads.", "Bawaan local-first opt-in yang ketat: nol polling katalog atau pembaruan di latar belakang, cek pembaruan manual, dan tanpa unduhan grammar diam-diam."],
       ],
-      tags: [["Editor-First", "Fokus Editor"], ["8 WCAG AA Designs", "8 Desain WCAG AA"], ["Zero !important", "Nol !important"]],
-    },
-    {
-      tone: "mint",
-      icon: '<path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/>',
-      kind: ["Speed & Runtime", "Kecepatan & Performa"],
-      title: ["Zero-Lag Keystroke Engine & Faster Boot", "Mesin Ketik Tanpa Lag & Boot Lebih Cepat"],
-      items: [
-        ["Decoupled live cursor state into an external micro-store — zero synchronous JSON.stringify cascades or wasted panel re-renders while typing.", "Memisahkan state kursor ke micro-store eksternal — nol eksekusi JSON.stringify sinkron atau re-render panel yang sia-sia saat mengetik."],
-        ["Cut Welcome-screen eager bundle preload via lightweight webview state boundaries, lazy English dictionary loading, and event-driven terminal error detection (0% idle CPU).", "Memangkas preload bundel layar awal lewat pemisahan state webview ringan, pemuatan kamus Inggris secara lazy, dan deteksi error terminal berbasis event (0% CPU saat idle)."],
-        ["Added streaming database exports, single-spawn git diff branch reviews, and non-blocking async asset serving in previews and webviews.", "Menambahkan ekspor database secara streaming, review branch git diff dalam satu proses, serta pembacaan aset asinkron di preview dan webview."],
-      ],
-      tags: [["Zero-Lag Typing", "Ketik Tanpa Lag"], ["Streaming DB Export", "Ekspor DB Streaming"], ["Fast Boot", "Boot Cepat"]],
+      tags: [["Open VSX Mirrors", "Mirror Open VSX"], [".vsix + SHA-256", ".vsix + SHA-256"], ["Zero Background Net", "Nol Jaringan Latar"]],
     },
     {
       tone: "rose",
       icon: '<path d="M12 3 4 7v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7l-8-4Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/>',
-      kind: ["Deep Security Hardening", "Penguatan Keamanan Mendalam"],
-      title: ["Sandbox, Database & Trust Boundary Hardening", "Penguatan Sandbox, Database & Batas Kepercayaan"],
+      kind: ["Extension Host Parity", "Paritas Extension Host"],
+      title: ["Expanded VS Code ExtHost Parity & alexel://", "Perluasan Paritas ExtHost VS Code & alexel://"],
       items: [
-        ["Upgraded MongoDB driver to 7.10.0, hardened multi-host DB URI secret extraction, cleared stale keychain credentials on host changes, and scoped MySQL schemas + Postgres cursor cleanup.", "Meng-upgrade driver MongoDB ke 7.10.0, memperkuat ekstraksi kredensial URI multi-host, membersihkan kredensial lama saat host berubah, dan mengunci cakupan skema MySQL + cleanup cursor Postgres."],
-        ["Removed NOZEL_WEBVIEW_SECRET from Extension Host env, wrapped process.env behind capability checks, blocked extension process.kill/exit/abort, and enforced realpath symlink & UNC guards.", "Menghapus NOZEL_WEBVIEW_SECRET dari env Extension Host, melindungi process.env dengan gerbang kapabilitas, memblokir process.kill/exit/abort ekstensi, serta menegakkan cek symlink realpath & UNC."],
-        ["Enforced per-window Remote Server v4 session isolation, masked multiline .env secrets, and scoped temp caches with 0o700 permissions.", "Menegakkan isolasi sesi Remote Server v4 per jendela, menyamarkan nilai rahasia multiline di .env, dan mengunci direktori temp dengan izin 0o700."],
+        ["Real stateful window.createQuickPick and createInputBox multi-step wizards, tasks.CustomExecution Pseudoterminal bridges, live tabGroups, and virtual document content providers.", "Wizard multi-tahap stateful window.createQuickPick dan createInputBox nyata, jembatan Pseudoterminal tasks.CustomExecution, tabGroups aktif, serta provider dokumen virtual."],
+        ["Native bridges for vscode.lm, vscode.chat, mcpServerDefinitionProviders, and vscode.notebooks wired directly to Alexel Studio's local notebook kernel and agent runtime.", "Jembatan native untuk vscode.lm, vscode.chat, mcpServerDefinitionProviders, dan vscode.notebooks yang tersambung langsung ke kernel notebook lokal dan runtime agen Alexel Studio."],
+        ["OS-level alexel:// deep-link routing for window.registerUriHandler & OAuth callbacks, plus per-extension network domain allowlists inside the Node capability sandbox.", "Routing deep-link alexel:// tingkat OS untuk window.registerUriHandler & callback OAuth, ditambah allowlist domain jaringan per ekstensi di dalam sandbox kapabilitas Node."],
       ],
-      tags: [["MongoDB 7.10", "MongoDB 7.10"], ["ExtHost Sandbox", "Sandbox ExtHost"], ["Multi-Window Trust", "Isolasi Multi-Jendela"]],
+      tags: [["QuickPick & Pseudoterm", "QuickPick & Pseudoterm"], ["lm · chat · notebooks", "lm · chat · notebook"], ["alexel:// + Allowlist", "alexel:// + Allowlist"]],
+    },
+    {
+      tone: "mint",
+      icon: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+      kind: ["Live MCP & OAuth 2.1", "MCP Live & OAuth 2.1"],
+      title: ["Live MCP Registry, Streamable HTTP & OAuth 2.1", "Live MCP Registry, Streamable HTTP & OAuth 2.1"],
+      items: [
+        ["Discover and install servers in 1 click from the Official MCP Registry or custom team registries, with automatic server.json mapping for npm, PyPI, OCI, and remote endpoints.", "Temukan dan pasang server dalam 1 klik dari Official MCP Registry atau registry kustom tim, dengan pemetaan server.json otomatis untuk npm, PyPI, OCI, dan endpoint remote."],
+        ["Modern Streamable HTTP (MCP-Protocol-Version, Mcp-Session-Id auto-reinit, legacy SSE fallback) plus full OAuth 2.1 (RFC 9728, RFC 8414, PKCE & RFC 8707) stored solely in OS Keychain.", "Streamable HTTP modern (MCP-Protocol-Version, auto-reinit Mcp-Session-Id, fallback SSE legacy) plus OAuth 2.1 penuh (RFC 9728, RFC 8414, PKCE & RFC 8707) khusus di Keychain OS."],
+        ["Upgraded loopback-only Built-in IDE MCP (POST/GET/DELETE sessions), strict SSRF CIDR guards, and mandatory approval gates for remote or open-world MCP tools.", "Built-in IDE MCP khusus loopback yang diperbarui (sesi POST/GET/DELETE), proteksi SSRF CIDR ketat, serta gerbang persetujuan wajib untuk tool MCP remote dan open-world."],
+      ],
+      tags: [["Live MCP Registry", "Registry MCP Live"], ["OAuth 2.1 · RFC 8707", "OAuth 2.1 · RFC 8707"], ["Keychain Tokens", "Token di Keychain"]],
     },
     {
       tone: "amber",
-      icon: '<path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M20 4v4.5h-4.5M4 20v-4.5h4.5"/>',
-      kind: ["Preload & Web Reliability", "Keandalan Preload & Web"],
-      title: ["Strict CSP & Preload/Runtime Reliability", "CSP Ketat & Keandalan Preload/Runtime"],
+      icon: '<path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/>',
+      kind: ["Hub & Native CLI Agents", "Hub & Agen CLI Native"],
+      title: ["Unified Ecosystem Hub & Native Agent / Commands", "Ecosystem Hub Terpadu & Perintah / Agen Native"],
       items: [
-        ["Fixed multi-window AI agent & checkpoint session keys across all 5 drivers plus clean utilityProcess tree shutdown with zero orphan processes.", "Memperbaiki kunci sesi agen AI & checkpoint lintas jendela pada seluruh 5 driver serta pembersihan pohon proses utilityProcess tanpa proses yatim."],
-        ["Replaced per-subscriber Electron preload IPC listeners with a single O(1) multiplexer, permanently eliminating MaxListenersExceededWarning.", "Mengganti listener IPC per-subscriber di preload Electron dengan satu multiplexer O(1), menghilangkan MaxListenersExceededWarning secara permanen."],
-        ["Hardened the product website with a strict 'self' Content-Security-Policy (zero 'unsafe-inline' scripts or styles) and direct local-first SQL execution showcase.", "Memperketat situs web dengan Content-Security-Policy 'self' tanpa 'unsafe-inline' pada script maupun style, serta demo eksekusi SQL lokal langsung."],
+        ["One cohesive 4-in-1 Ecosystem Hub unifying Extensions, Live MCP Servers, agentskills.io Skills (progressive disclosure + references/scripts), and marketplace.json Agent Plugins.", "Satu Ecosystem Hub 4-in-1 yang menyatukan Ekstensi, Server MCP Live, Skill agentskills.io (progressive disclosure + references/scripts), dan Plugin Agen marketplace.json."],
+        ["Real dynamic / slash command & skill discovery with raw native pass-through (including /compact) for Antigravity (agy), Codex, Claude Code, and ACP — zero hardcoded empty lists.", "Penemuan dinamis perintah slash / & skill nyata dengan pass-through mentah (termasuk /compact) untuk Antigravity (agy), Codex, Claude Code, dan ACP — nol daftar kosong hardcode."],
+        ["Clean opt-in file context: normal messages send cleanly as typed without auto-dumping open file contents into prompts unless you explicitly attach them.", "Konteks berkas opt-in yang bersih: pesan biasa terkirim apa adanya tanpa otomatis memuntahkan isi berkas terbuka ke prompt kecuali Anda melampirkannya secara eksplisit."],
       ],
-      tags: [["Strict CSP", "CSP Ketat"], ["O(1) Preload IPC", "IPC Preload O(1)"], ["Zero Orphan Procs", "Nol Proses Yatim"]],
+      tags: [["4-in-1 Ecosystem Hub", "Ecosystem Hub 4-in-1"], ["agentskills.io & Plugins", "agentskills.io & Plugin"], ["Native / Commands", "Perintah / Native"]],
     },
   ];
   function renderWhatsNew() {
-    $("#wnGrid").innerHTML = WHATS_NEW.map((w) => `<article class="card wn-card"><div class="wn-top"><span class="wn-ic tone-${w.tone}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${w.icon}</svg></span><div><div class="wn-kind">${T(...w.kind)}</div><h3>${T(...w.title)}</h3></div></div><ul class="wn-list">${w.items.map((it) => `<li><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span>${T(...it)}</span></li>`).join("")}</ul><div class="tags">${w.tags.map(([en, id]) => `<span class="tag" data-en="${esc(en)}" data-id="${esc(id)}">${esc(T(en, id))}</span>`).join("")}</div></article>`).join("");
+    $("#wnGrid").innerHTML = WHATS_NEW.map((w) => `<article class="card wn-card"><div class="wn-top"><span class="wn-ic tone-${w.tone}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${w.icon}</svg></span><div><div class="wn-kind">${esc(T(...w.kind))}</div><h3>${esc(T(...w.title))}</h3></div></div><ul class="wn-list">${w.items.map((it) => `<li><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span>${esc(T(...it))}</span></li>`).join("")}</ul><div class="tags">${w.tags.map(([en, id]) => `<span class="tag" data-en="${esc(en)}" data-id="${esc(id)}">${esc(T(en, id))}</span>`).join("")}</div></article>`).join("");
   }
   rerender.push(renderWhatsNew);
 
@@ -336,46 +336,46 @@
   ];
   const PILLARS = [
     {
-      cat: "ai", phase: "Codebase Engine", tone: "sky",
+      cat: "ai", phase: ["Codebase Engine", "Mesin Codebase"], tone: "sky",
       icon: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6M11 8v6"/>',
       en: ["Worker-Isolated AST & Hybrid Search", "Persistent SQLite FTS5 + AST symbol call-graph running in an isolated worker, with local Ollama/ONNX or BYOK embeddings, Cmd+T Workspace Symbols, and Call Hierarchy."],
       id: ["AST Worker & Hybrid Codebase Intelligence", "SQLite FTS5 persisten + call-graph AST di proses worker terisolasi, Hybrid Embeddings lokal (Ollama/ONNX) atau BYOK, Cmd+T Simbol Workspace, dan Call Hierarchy."],
-      tags: ["SQLite FTS5", "Ollama / ONNX", "Cmd+T"],
+      tags: [["SQLite FTS5", "SQLite FTS5"], ["Ollama / ONNX", "Ollama / ONNX"], ["Cmd+T Symbols", "Simbol Cmd+T"]],
     },
     {
-      cat: "core", phase: "Diff & Security", tone: "ice",
+      cat: "core", phase: ["Diff & Security", "Diff & Keamanan"], tone: "ice",
       icon: '<path d="M9 5H5v14h4M15 5h4v14h-4M12 4v16"/>',
       en: ["Unified Diff Review & Security Center", "Syntax-highlighted Side-by-Side and Unified @codemirror/merge diffs across Review Mode, Agent Arena, and GitHub PR Review, plus Ed25519 signed updates & Electron Fuses."],
       id: ["Review Diff Terpadu & Pusat Keamanan", "Diff Side-by-Side & Unified @codemirror/merge di Review Mode, Agent Arena, dan GitHub PR Review, dilengkapi pembaruan bertanda tangan Ed25519 & Electron Fuses."],
-      tags: ["Side-by-Side Diff", "PR Review", "Electron Fuses"],
+      tags: [["Side-by-Side Diff", "Diff Berdampingan"], ["PR Review", "Review PR"], ["Electron Fuses", "Electron Fuses"]],
     },
     {
-      cat: "core", phase: "Extensions", tone: "rose",
+      cat: "core", phase: ["Extensions", "Ekstensi"], tone: "rose",
       icon: '<path d="M12 3 4 7v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V7l-8-4Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/>',
-      en: ["VS Code ExtHost Parity & Node Sandboxing", "Expanded vscode.authentication (OS Keychain + GitHub), scm, comments, debug providers & semantic tokens — backed by per-extension Node module capability sandboxing."],
-      id: ["Paritas ExtHost VS Code & Sandboxing Node", "Dukungan vscode.authentication (Keychain OS + GitHub), scm, comments, debug provider & semantic tokens — diamankan sandboxing kapabilitas modul Node per ekstensi."],
-      tags: ["Open VSX", "Capability Sandbox", "Keychain"],
+      en: ["Multi-Registry Open VSX, .vsix & ExtHost Parity", "Connect Open VSX & self-hosted mirrors, install local/URL .vsix with SHA-256 verification, and run stateful QuickPick, CustomExecution, vscode.lm/notebooks, tabGroups & alexel:// inside a domain-allowlisted Node sandbox."],
+      id: ["Multi-Registry Open VSX, .vsix & Paritas ExtHost", "Terhubung ke Open VSX & mirror self-hosted, pasang .vsix lokal/URL berverifikasi SHA-256, serta jalankan QuickPick stateful, CustomExecution, vscode.lm/notebooks, tabGroups & alexel:// di sandbox Node ber-allowlist domain."],
+      tags: [["Multi-Registry Open VSX", "Multi-Registry Open VSX"], [".vsix Direct", ".vsix Langsung"], ["Domain Sandbox", "Sandbox Domain"]],
     },
     {
-      cat: "remote", phase: "Remote", tone: "mint",
+      cat: "remote", phase: ["Remote", "Remote"], tone: "mint",
       icon: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9l3 2.5L7 14m5 0h5"/>',
       en: ["True Remote Server Architecture v4", "Multiplexed remote daemon deployed over SSH, WSL, or Docker containers — running remote LSP, DAP, Extension Host, file watcher, and terminals natively on the target host."],
       id: ["Arsitektur Remote Server v4 Penuh", "Daemon remote termultipleks lewat SSH, WSL, atau container Docker — menjalankan LSP, DAP, Extension Host, file watcher, dan terminal secara native di host tujuan."],
-      tags: ["SSH / WSL", "Docker", "Remote LSP"],
+      tags: [["SSH / WSL", "SSH / WSL"], ["Docker", "Docker"], ["Remote LSP", "LSP Remote"]],
     },
     {
-      cat: "remote", phase: "Collaboration", tone: "violet",
+      cat: "remote", phase: ["Collaboration", "Kolaborasi"], tone: "violet",
       icon: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19a5 5 0 0 1 10 0m-2 0a5 5 0 0 1 10 0"/>',
       en: ["Real-Time CRDT Live Share (WebRTC P2P)", "Collaborate in real time with multi-cursor presence, follow-mode, shared read/write terminals, and collaborative diff voting over direct WebRTC P2P or self-hosted relay."],
       id: ["Live Share CRDT Real-Time (WebRTC P2P)", "Kolaborasi langsung dengan multi-kursor, mode ikuti (follow-mode), terminal baca/tulis bersama, dan voting diff kolaboratif lewat WebRTC P2P atau relay self-host."],
-      tags: ["CRDT", "WebRTC P2P", "Follow-Mode"],
+      tags: [["CRDT", "CRDT"], ["WebRTC P2P", "WebRTC P2P"], ["Follow-Mode", "Mode Ikuti"]],
     },
     {
-      cat: "ai", phase: "Optional Agents", tone: "amber",
+      cat: "ai", phase: ["Optional Agents & MCP", "Agen Opsional & MCP"], tone: "amber",
       icon: '<path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/>',
-      en: ["Pluggable Agents, Orchestrator v2 & Full MCP", "Bring Claude Code, Codex, Gemini, Antigravity, Ollama, or any ACP agent in isolated Git Worktrees with automatic Test-Gate before merge and full built-in IDE MCP support."],
-      id: ["Agen Modular, Orchestrator v2 & MCP Penuh", "Gunakan Claude Code, Codex, Gemini, Antigravity, Ollama, atau agen ACP apa pun di Git Worktree terisolasi dengan Test-Gate otomatis sebelum merge dan dukungan MCP penuh."],
-      tags: ["Git Worktree", "Test-Gate", "IDE MCP"],
+      en: ["Live MCP, Skills/Plugins & Native CLI Agents", "Unified 4-in-1 Ecosystem Hub with Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1, agentskills.io, marketplace.json Plugins, Git Worktree Orchestrator v2, and native / commands for Claude Code, Codex, Antigravity & ACP."],
+      id: ["Live MCP, Skills/Plugins & Agen CLI Native", "Ecosystem Hub 4-in-1 dengan Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1, agentskills.io, Plugin marketplace.json, Orchestrator v2 Git Worktree, serta perintah / native untuk Claude Code, Codex, Antigravity & ACP."],
+      tags: [["Live MCP + OAuth 2.1", "Live MCP + OAuth 2.1"], ["Agent Skills & Plugins", "Skills & Plugin Agen"], ["Native / Commands", "Perintah / Native"]],
     },
   ];
   let v3Cat = "all";
@@ -390,7 +390,7 @@
     const list = v3Cat === "all" ? PILLARS : PILLARS.filter((p) => p.cat === v3Cat);
     $("#v3Grid").innerHTML = list.map((p) => {
       const [title, desc] = lang === "id" ? p.id : p.en;
-      return `<article class="card pillar"><div class="pillar-top"><span class="pillar-ic tone-${p.tone}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg></span><div><div class="pillar-phase">${p.phase}</div><h3>${title}</h3></div></div><p>${desc}</p><div class="tags">${p.tags.map((t) => `<span class="tag">${t}</span>`).join("")}</div></article>`;
+      return `<article class="card pillar"><div class="pillar-top"><span class="pillar-ic tone-${p.tone}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p.icon}</svg></span><div><div class="pillar-phase">${esc(T(...p.phase))}</div><h3>${esc(title)}</h3></div></div><p>${esc(desc)}</p><div class="tags">${p.tags.map(([en, id]) => `<span class="tag" data-en="${esc(en)}" data-id="${esc(id)}">${esc(T(en, id))}</span>`).join("")}</div></article>`;
     }).join("");
   }
   rerender.push(renderV3);
@@ -604,12 +604,12 @@
     ["Built-in Local-First Dev Suite: 5-engine Database client (PostgreSQL, MySQL, SQLite, MongoDB 7.10, Redis) with streaming exports & ER diagrams, .http API client, Docker & .env masked editor, Jupyter notebooks, and isolated dev browser tab.", "Paket Dev Local-First Bawaan: klien Database 5 engine (PostgreSQL, MySQL, SQLite, MongoDB 7.10, Redis) dengan ekspor streaming & diagram ER, klien API .http, Docker & editor .env tersamar, notebook Jupyter, dan tab browser dev terisolasi."],
     ["Worker-Isolated AST & Hybrid Codebase Search: persistent SQLite FTS5 + AST symbol call-graph in a dedicated utilityProcess worker, Cmd+T Workspace Symbols, Call Hierarchy, and offline Ollama/ONNX or BYOK embeddings.", "AST Worker & Pencarian Codebase Hybrid: SQLite FTS5 persisten + call-graph AST di worker utilityProcess terisolasi, Cmd+T Simbol Workspace, Call Hierarchy, dan embedding offline Ollama/ONNX atau BYOK."],
     ["True Remote Server Architecture v4 (SSH / WSL / Devcontainer): per-window isolated remote daemon over SSH, wsl.exe, or docker exec running remote LSP, DAP, Extension Host, file watcher, and terminals natively on the target host.", "Arsitektur Remote Server v4 Penuh (SSH / WSL / Devcontainer): daemon remote terisolasi per jendela lewat SSH, wsl.exe, atau docker exec untuk menjalankan LSP, DAP, Extension Host, file watcher, dan terminal secara native di host tujuan."],
-    ["VS Code Extension Host Parity & Deep Node Sandboxing: Open VSX extensions with vscode.authentication (OS Keychain + GitHub), scm, comments, debug providers, semantic tokens, capability-gated process.env, and realpath symlink guards.", "Paritas Extension Host VS Code & Sandboxing Node Mendalam: ekstensi Open VSX dengan vscode.authentication (Keychain OS + GitHub), scm, comments, provider debug, semantic tokens, process.env berkapabilitas, dan proteksi symlink realpath."],
+    ["Connected Multi-Registry Open VSX, Direct .vsix & Expanded ExtHost Parity: public Open VSX + custom self-hosted mirrors, SHA-256 verified local/URL .vsix with dependency/pack resolution, stateful QuickPick/InputBox, CustomExecution Pseudoterminals, vscode.lm/chat/notebooks, tabGroups, alexel:// URI handlers, and per-extension network domain allowlists.", "Multi-Registry Open VSX Terhubung, .vsix Langsung & Paritas ExtHost Luas: Open VSX publik + mirror self-hosted kustom, .vsix lokal/URL berverifikasi SHA-256 dengan resolusi dependensi/pack, QuickPick/InputBox stateful, Pseudoterminal CustomExecution, vscode.lm/chat/notebooks, tabGroups, URI handler alexel://, serta allowlist domain jaringan per ekstensi."],
     ["Unified @codemirror/merge Diff Review, Live Share & Security Center: Side-by-Side and Unified diffs across Review Mode & GitHub PRs, real-time CRDT Live Share (WebRTC P2P), Ed25519 + SHA-512 signed updates, and Electron Fuses.", "Review Diff @codemirror/merge Terpadu, Live Share & Pusat Keamanan: diff Side-by-Side dan Unified di Review Mode & PR GitHub, Live Share CRDT real-time (WebRTC P2P), pembaruan bertanda tangan Ed25519 + SHA-512, dan Electron Fuses."],
-    ["Optional Pluggable AI Agents & Full MCP: bring Claude Code, Codex, Gemini, Antigravity, Ollama, or any ACP agent when you want — with Git Worktree Orchestrator v2, automatic Test-Gate, per-message checkpoints, and built-in IDE MCP.", "Agen AI Modular Opsional & MCP Penuh: pakai Claude Code, Codex, Gemini, Antigravity, Ollama, atau agen ACP apa pun saat dibutuhkan — lengkap dengan Orchestrator v2 Git Worktree, Test-Gate otomatis, checkpoint per pesan, dan MCP IDE bawaan."],
+    ["Live MCP Registry, OAuth 2.1, Unified Ecosystem Hub & Native CLI Agents: 4-in-1 Hub for Extensions, Live MCP Registry + Streamable HTTP/OAuth 2.1 (OS Keychain), agentskills.io Skills & marketplace.json Plugins, Git Worktree Orchestrator v2 with Test-Gate, and dynamic native / slash commands + opt-in context for Claude Code, Codex, Antigravity & ACP.", "Live MCP Registry, OAuth 2.1, Ecosystem Hub Terpadu & Agen CLI Native: Hub 4-in-1 untuk Ekstensi, Live MCP Registry + Streamable HTTP/OAuth 2.1 (Keychain OS), Skill agentskills.io & Plugin marketplace.json, Orchestrator v2 Git Worktree dengan Test-Gate, serta perintah slash / dinamis + konteks opt-in untuk Claude Code, Codex, Antigravity & ACP."],
   ];
   const BEHIND = [
-    ["Broader extension compatibility: extensions come from Open VSX, and some niche VS Code APIs are still expanding.", "Kompatibilitas ekstensi yang lebih luas: ekstensi berasal dari Open VSX, dan sebagian kecil API khusus VS Code masih terus diperluas."],
+    ["Microsoft Marketplace proprietary extensions: under Microsoft Visual Studio Marketplace Terms of Use, Microsoft-only proprietary extensions (such as Pylance and C# Dev Kit) cannot be fetched from Microsoft's backend. Alexel Studio connects natively to Open VSX, custom self-hosted registries, direct .vsix packages, and broad VS Code Extension Host APIs.", "Ekstensi proprietary Microsoft Marketplace: sesuai Ketentuan Penggunaan (ToS) Microsoft Visual Studio Marketplace, ekstensi proprietary milik Microsoft (seperti Pylance dan C# Dev Kit) tidak dapat diakses dari backend Microsoft. Alexel Studio terhubung secara native ke Open VSX, registry self-hosted kustom, paket .vsix langsung, serta API Extension Host VS Code yang luas."],
     ["Public notarized Apple Developer &amp; Windows EV certificates for zero-warning OS Gatekeeper / SmartScreen installs (CI signing hooks are ready).", "Sertifikat Apple Developer notarized &amp; Windows EV publik agar bebas peringatan Gatekeeper / SmartScreen (hook signing CI sudah siap)."],
   ];
   const li2 = (x, icon, cls) => `<li><svg width="18" height="18" class="${cls}" aria-hidden="true"><use href="#${icon}"/></svg><span>${T(...x)}</span></li>`;
@@ -618,11 +618,11 @@
   /* FAQ */
   const FAQ = [
     [["Is Alexel Studio free?", "Yes. It's open source (MIT), needs no account, has zero telemetry, and has no paid plan. Optional AI agents use your own subscription, API key, or local Ollama model."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source (MIT), tanpa akun, tanpa telemetri, dan tanpa paket berbayar. Agen AI opsional menggunakan langganan, API key, atau model lokal Ollama Anda sendiri."]],
-    [["Do I have to use AI features?", "No. Alexel Studio v4.0.0 opens directly to a clean, fast code editor, terminal, debugger, Git, and built-in dev tools. AI panels stay closed by default until you open them."], ["Apakah saya wajib memakai fitur AI?", "Tidak. Alexel Studio v4.0.0 langsung terbuka ke editor kode yang bersih dan cepat, lengkap dengan terminal, debugger, Git, dan alat developer bawaan. Panel AI tertutup secara bawaan sampai Anda membukanya."]],
+    [["Do I have to use AI features?", "No. Alexel Studio v5.0.0 opens directly to a clean, fast code editor, terminal, debugger, Git, and built-in dev tools. AI panels stay closed by default until you open them."], ["Apakah saya wajib memakai fitur AI?", "Tidak. Alexel Studio v5.0.0 langsung terbuka ke editor kode yang bersih dan cepat, lengkap dengan terminal, debugger, Git, dan alat developer bawaan. Panel AI tertutup secara bawaan sampai Anda membukanya."]],
     [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Stale credentials are also cleared automatically when a connection host changes."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Kredensial lama juga dibersihkan otomatis saat host koneksi berubah."]],
-    [["Which AI agents are supported?", "Claude Code, Codex, Antigravity, Gemini, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) with MCP servers, and extensions such as Cline, Roo Code, Continue, and Kilo."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity, Gemini, agen apa pun yang mendukung ACP, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) lengkap dengan server MCP, serta ekstensi seperti Cline, Roo Code, Continue, dan Kilo."]],
-    [["Can I install extensions?", "Yes, from Open VSX. Themes, language packs, tree views, webviews, tests, and debuggers run in the extension host with per-extension capability sandboxing."], ["Apakah saya bisa memasang ekstensi?", "Bisa, dari Open VSX. Tema, paket bahasa, tree view, webview, test, dan debugger berjalan di extension host lengkap dengan sandboxing kapabilitas per ekstensi."]],
-    [["Does it work offline?", "Yes. Everything runs locally except cloud AI agents and the extension catalog — the editor, PTY terminal, LSP, DAP, Git, database client, AST codebase search, and Ollama models all work fully offline."], ["Apakah bisa digunakan secara offline?", "Bisa. Semua fitur berjalan lokal kecuali agen AI cloud dan katalog ekstensi — editor, terminal PTY, LSP, DAP, Git, klien database, pencarian AST codebase, dan model Ollama semuanya bekerja penuh secara offline."]],
+    [["Which AI agents are supported?", "Claude Code, Codex, Antigravity (agy), Gemini, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) — with dynamic native / slash command discovery &amp; pass-through, opt-in file context, Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1 (stored in OS Keychain), agentskills.io Skills, and marketplace.json Agent Plugins."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity (agy), Gemini, agen ACP apa pun, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) — dilengkapi penemuan dinamis &amp; pass-through perintah slash / native, konteks berkas opt-in, Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1 (tersimpan di Keychain OS), Skill agentskills.io, serta Plugin Agen marketplace.json."]],
+    [["Can I install extensions?", "Yes — from public Open VSX, custom self-hosted or enterprise mirrors, or direct local/HTTPS .vsix packages with SHA-256 verification and automatic dependency/pack resolution. Themes, language packs, tree views, webviews, stateful QuickPick/InputBox wizards, CustomExecution tasks, notebooks, vscode.lm/chat, and alexel:// URI handlers run inside a capability-sandboxed Extension Host with per-extension network domain allowlists."], ["Apakah saya bisa memasang ekstensi?", "Bisa — dari Open VSX publik, mirror self-hosted atau enterprise kustom, maupun paket .vsix lokal/HTTPS langsung dengan verifikasi SHA-256 dan resolusi dependensi/pack otomatis. Tema, paket bahasa, tree view, webview, wizard stateful QuickPick/InputBox, task CustomExecution, notebook, vscode.lm/chat, dan URI handler alexel:// berjalan di Extension Host ber-sandbox kapabilitas lengkap dengan allowlist domain jaringan per ekstensi."]],
+    [["Does it work offline?", "Yes. Everything runs locally with zero background network calls — the editor, PTY terminal, LSP, DAP, Git, database client, AST codebase search, local .vsix installs, and Ollama models all work fully offline. Online registries, remote MCP servers, and cloud agents only connect on demand when you invoke them."], ["Apakah bisa digunakan secara offline?", "Bisa. Semuanya berjalan lokal tanpa panggilan jaringan latar belakang — editor, terminal PTY, LSP, DAP, Git, klien database, pencarian AST codebase, instalasi .vsix lokal, dan model Ollama bekerja penuh secara offline. Registry daring, server MCP remote, dan agen cloud hanya terhubung saat Anda memintanya."]],
   ];
   rerender.push(() => { const open = $$("#faqList details").map((d) => d.open); $("#faqList").innerHTML = FAQ.map((f, i) => { const [q, a] = T(f[0], f[1]); return `<details${open[i] ? " open" : ""}><summary>${q}</summary><p>${a}</p></details>`; }).join(""); });
 

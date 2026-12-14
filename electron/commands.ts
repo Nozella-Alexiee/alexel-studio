@@ -2,7 +2,7 @@
 // (lihat src/lib/ipc.ts), jadi frontend tidak perlu berubah.
 
 import { ideServer, stopIde } from "./ide";
-import { hostManager } from "./exthost/manager";
+import { hostManager, readExtNetworkAllowlist } from "./exthost/manager";
 import { managedInstall as installManaged, managedRemove } from "./managedServers";
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, powerMonitor, shell } from "electron";
 import fs from "node:fs";
@@ -22,6 +22,7 @@ import { updateApply, updateCheck, updatePrepare } from "./updater";
 import * as CI from "./codebaseIndex";
 import * as claude from "./claude";
 import * as X from "./extensions";
+import { listExtRegistries, saveExtRegistries } from "./extRegistry";
 import * as F from "./fsOps";
 import * as G from "./git";
 import * as GH from "./github";
@@ -47,14 +48,43 @@ export type Handler = (args: A, win: BrowserWindow | null) => unknown;
 let dbMod: Promise<typeof import("./db/index")> | null = null;
 let dbDetectMod: Promise<typeof import("./db/detect")> | null = null;
 let mcpMod: Promise<typeof import("./agents/mcp")> | null = null;
+let mcpRegistryMod: Promise<typeof import("./agents/mcpRegistry")> | null = null;
+let mcpOAuthMod: Promise<typeof import("./agents/mcpOAuth")> | null = null;
 let liveShareMod: Promise<typeof import("./liveShare")> | null = null;
 let remoteServerMod: Promise<typeof import("./remoteServer")> | null = null;
 
 const getDb = () => (dbMod ??= import("./db/index"));
 const getDbDetect = () => (dbDetectMod ??= import("./db/detect"));
 const getMcp = () => (mcpMod ??= import("./agents/mcp"));
+const getMcpRegistry = () => (mcpRegistryMod ??= import("./agents/mcpRegistry"));
+const getMcpOAuth = () => (mcpOAuthMod ??= import("./agents/mcpOAuth"));
 const getLiveShare = () => (liveShareMod ??= import("./liveShare"));
 const getRemoteServer = () => (remoteServerMod ??= import("./remoteServer"));
+
+async function saveMcpRegistries(ctx: Ctx, rawList: unknown[]) {
+  const [mcp, regMod] = await Promise.all([getMcp(), getMcpRegistry()]);
+  const clean: import("./agents/mcpRegistry").McpRegistryConfig[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    const parsed = regMod.sanitizeMcpRegistryConfig(item);
+    if (!parsed) throw new Error("Konfigurasi MCP Registry tidak valid.");
+    await mcp.assertSafeRemoteMcpUrl(parsed.baseUrl, false, { requireHttpsExceptLoopback: true });
+    if (seen.has(parsed.id)) throw new Error(`ID MCP Registry duplikat: "${parsed.id}".`);
+    seen.add(parsed.id);
+    clean.push(parsed);
+  }
+  const final = clean.length ? clean : [regMod.defaultMcpRegistry()];
+  const settingsFile = path.join(ctx.userData, "settings.json");
+  let existing: Record<string, unknown> = {};
+  try {
+    const raw = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) existing = raw as Record<string, unknown>;
+  } catch {
+    /* fresh settings */
+  }
+  await F.writeAtomic(settingsFile, JSON.stringify({ ...existing, mcpRegistries: final }, null, 2) + "\n");
+  return final;
+}
 
 /** Stop per-window resources for lazy-loaded modules only if they were actually initialized. */
 export function stopWindowLazySubsystems(winId: number): void {
@@ -258,6 +288,31 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     agent_skills_list: (a, w) => agents.listSkillsAndCommands(ctxOf(w), typeof a.root === "string" ? a.root : null),
     agent_skill_save: (a, w) => agents.saveCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, a.input as agents.SaveCustomSkillInput),
     agent_skill_delete: (a, w) => agents.deleteCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, String(a.id ?? "")),
+    agent_skill_read: (a, w) =>
+      agents.readSkillDocument(
+        ctxOf(w),
+        typeof a.root === "string" ? a.root : null,
+        String(a.skillId ?? a.id ?? ""),
+        typeof a.relPath === "string" ? a.relPath : typeof a.refPath === "string" ? a.refPath : undefined
+      ),
+    agent_plugin_preview: (a) =>
+      agents.previewAgentPlugin(String(a.source ?? ""), {
+        pluginId: typeof a.pluginId === "string" ? a.pluginId : undefined,
+      }),
+    agent_plugin_install: (a, w) =>
+      agents.installAgentPlugin(
+        ctxOf(w),
+        String(a.source ?? ""),
+        (a.opts && typeof a.opts === "object" ? a.opts : {}) as agents.InstallAgentPluginOpts
+      ),
+    agent_plugins_list: (a, w) => agents.listInstalledPlugins(ctxOf(w), typeof a.root === "string" ? a.root : null),
+    agent_plugin_remove: (a, w) =>
+      agents.removeInstalledPlugin(
+        ctxOf(w),
+        typeof a.root === "string" ? a.root : null,
+        String(a.id ?? ""),
+        a.scope === "project" ? "project" : a.scope === "global" ? "global" : undefined
+      ),
     agent_memory_list: (a, w) => agents.listProjectMemory(ctxOf(w), typeof a.root === "string" ? a.root : null),
     agent_memory_save: (a, w) => agents.saveProjectMemory(ctxOf(w), String(a.root ?? ""), a.input as agents.SaveProjectMemoryInput),
     agent_memory_delete: (a, w) => agents.deleteProjectMemory(ctxOf(w), String(a.root ?? ""), String(a.id ?? "")),
@@ -401,6 +456,90 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         typeof a.cwd === "string" ? a.cwd : null
       ),
     mcp_builtin_status: () => agents.getBuiltinMcpStatus(),
+    mcp_registry_list: async (_a, w) => (await getMcpRegistry()).getMcpRegistries(ctxOf(w)),
+    mcp_registry_save: async (a, w) => saveMcpRegistries(ctxOf(w), Array.isArray(a.registries) ? a.registries : []),
+    mcp_registry_search: async (a, w) =>
+      (await getMcpRegistry()).searchMcpRegistry(ctxOf(w), {
+        query: typeof a.query === "string" ? a.query : undefined,
+        limit: typeof a.limit === "number" ? a.limit : undefined,
+        cursor: typeof a.cursor === "string" ? a.cursor : undefined,
+        registryId: typeof a.registryId === "string" ? a.registryId : undefined,
+        updatedSince: typeof a.updatedSince === "string" ? a.updatedSince : undefined,
+      }),
+    mcp_registry_server: async (a, w) =>
+      (await getMcpRegistry()).getMcpRegistryServer(
+        ctxOf(w),
+        String(a.serverName ?? ""),
+        typeof a.version === "string" ? a.version : "latest",
+        typeof a.registryId === "string" ? a.registryId : undefined
+      ),
+    mcp_oauth_connect: async (a, w) => {
+      const ctx = ctxOf(w);
+      const [mcp, oauthMod] = await Promise.all([getMcp(), getMcpOAuth()]);
+      const rawSrv = (a.server && typeof a.server === "object" ? a.server : {}) as Record<string, unknown>;
+      const defaultScope = rawSrv.scope === "project" ? "project" : "global";
+      const root = typeof a.root === "string" && a.root.trim() ? a.root : null;
+      if (defaultScope === "project") requireTrusted(w, root, "menghubungkan OAuth MCP proyek");
+      const server = mcp.sanitizeMcpServer(rawSrv as never, defaultScope);
+      if (!server) throw new Error("Konfigurasi server Remote MCP tidak valid.");
+      const oauth = await oauthMod.startMcpOAuthFlow(ctx, server, {
+        scopes: Array.isArray(a.scopes) ? a.scopes.map(String) : undefined,
+        redirectMode: a.redirectMode === "uri" ? "uri" : a.redirectMode === "loopback" ? "loopback" : undefined,
+      });
+      if (defaultScope === "project" && root) {
+        const existing = mcp.loadProjectMcpServers(root, ctx);
+        if (existing.some((s) => s.id === server.id)) {
+          await mcp.saveProjectMcpServers(
+            root,
+            existing.map((s) => (s.id === server.id ? { ...s, oauth } : s)),
+            ctx
+          );
+        }
+      } else {
+        const existing = mcp.loadGlobalMcpServers(ctx);
+        if (existing.some((s) => s.id === server.id)) {
+          await mcp.saveGlobalMcpServers(
+            ctx,
+            existing.map((s) => (s.id === server.id ? { ...s, oauth } : s))
+          );
+        }
+      }
+      const status = oauthMod.getMcpOAuthStatus(ctx, { ...server, oauth });
+      return { ok: true, oauth, status };
+    },
+    mcp_oauth_disconnect: async (a, w) => {
+      const ctx = ctxOf(w);
+      const scope = a.scope === "project" ? "project" : "global";
+      const serverId = String(a.serverId ?? "");
+      let root: string | null = null;
+      if (scope === "project") {
+        root = requireTrusted(w, String(a.root ?? ""), "Putuskan OAuth MCP project");
+      }
+      const [oauthMod, mcp] = await Promise.all([getMcpOAuth(), getMcp()]);
+      await oauthMod.revokeMcpOAuthToken(ctx, serverId, scope);
+      mcp.closeMcpServerClient(serverId, scope, root);
+      if (scope === "project" && root) {
+        const existing = mcp.loadProjectMcpServers(root, ctx);
+        if (existing.some((s) => s.id === serverId)) {
+          await mcp.saveProjectMcpServers(
+            root,
+            existing.map((s) => (s.id === serverId ? { ...s, oauth: s.oauth ? { ...s.oauth, enabled: false } : undefined } : s)),
+            ctx
+          );
+        }
+      } else {
+        const existing = mcp.loadGlobalMcpServers(ctx);
+        if (existing.some((s) => s.id === serverId)) {
+          await mcp.saveGlobalMcpServers(
+            ctx,
+            existing.map((s) => (s.id === serverId ? { ...s, oauth: s.oauth ? { ...s.oauth, enabled: false } : undefined } : s))
+          );
+        }
+      }
+      return { ok: true };
+    },
+    mcp_oauth_status: async (a, w) =>
+      (await getMcpOAuth()).getMcpOAuthStatus(ctxOf(w), (a.server && typeof a.server === "object" ? a.server : {}) as never),
     rules_list: (a) => agents.listProjectRules(typeof a.root === "string" ? a.root : null),
     rules_save: (a, w) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? ""), ctxOf(w)),
     rules_context: (a, w) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null, ctxOf(w)),
@@ -438,13 +577,45 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     dap_stop: (a, w) => dap.dapStop(String(a.id ?? ""), winIdOf(w)),
     dap_build: (a, w) => dap.buildForDebug(String(a.file ?? ""), ctxOf(w)),
 
-    // Ekstensi (Open VSX, data saja)
-    ext_search: (a) => X.extSearch({ query: String(a.query ?? ""), category: a.category ?? null, sortBy: a.sortBy, offset: Number(a.offset) || 0, size: Number(a.size) || undefined }),
-    ext_lookup: (a) => X.extLookup(Array.isArray(a.ids) ? a.ids.map(String) : []),
-    ext_inspect: (a) => X.extInspect(String(a.namespace), String(a.name), String(a.manifestUrl)),
-    ext_details: (a) => X.extDetails(String(a.namespace), String(a.name)),
+    // Ekstensi (Multi-Registry Open VSX + .vsix langsung + graf dependensi)
+    ext_search: (a, w) =>
+      X.extSearch(ctxOf(w), {
+        query: String(a.query ?? ""),
+        category: a.category ?? null,
+        sortBy: a.sortBy,
+        offset: Number(a.offset) || 0,
+        size: Number(a.size) || undefined,
+        registryId: typeof a.registryId === "string" ? a.registryId : null,
+      }),
+    ext_lookup: (a, w) =>
+      X.extLookup(ctxOf(w), Array.isArray(a.ids) ? a.ids.map(String) : [], typeof a.registryId === "string" ? a.registryId : null),
+    ext_inspect: (a, w) =>
+      X.extInspect(
+        String(a.namespace ?? ""),
+        String(a.name ?? ""),
+        String(a.manifestUrl ?? ""),
+        ctxOf(w),
+        typeof a.registryId === "string" ? a.registryId : null
+      ),
+    ext_details: (a, w) =>
+      X.extDetails(ctxOf(w), String(a.namespace ?? ""), String(a.name ?? ""), typeof a.registryId === "string" ? a.registryId : null),
     ext_updates: (_a, w) => X.extUpdates(ctxOf(w)),
-    ext_install: (a, w) => X.extInstall(ctxOf(w), a.namespace, a.name, a.version ?? null),
+    ext_install: (a, w) =>
+      X.extInstall(ctxOf(w), String(a.namespace ?? ""), String(a.name ?? ""), a.version ?? null, {
+        registryId: typeof a.registryId === "string" ? a.registryId : null,
+        installDependencies: !!a.installDependencies,
+      }),
+    ext_registries_list: (_a, w) => listExtRegistries(ctxOf(w)),
+    ext_registries_save: (a, w) => saveExtRegistries(ctxOf(w), Array.isArray(a.registries) ? a.registries : []),
+    ext_inspect_vsix: (a, w) => X.extInspectVsix(ctxOf(w), a.source as X.VsixSource),
+    ext_install_vsix: (a, w) =>
+      X.extInstallFromVsix(ctxOf(w), a.source as X.VsixSource, (a.opts && typeof a.opts === "object" ? a.opts : {}) as X.InstallVsixOpts),
+    ext_resolve_graph: (a, w) =>
+      X.resolveExtensionGraph(
+        ctxOf(w),
+        (a.pkg && typeof a.pkg === "object" ? a.pkg : {}) as never,
+        typeof a.registryId === "string" ? a.registryId : null
+      ),
     ext_list: (a, w) => X.extList(ctxOf(w), typeof a.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(a.lang) ? a.lang : "en"),
     ext_remove: (a, w) => X.extRemove(ctxOf(w), a.id),
     ext_read_file: (a, w) => X.extReadFile(ctxOf(w), a.id, a.path),
@@ -713,6 +884,16 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       hostManager(ctxOf(w)).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
       return null;
     },
+    exthost_lm_tools: (_a, w) => hostManager(ctxOf(w)).listExtLmTools(),
+    exthost_mcp_defs: (a, w) =>
+      a.refresh ? hostManager(ctxOf(w)).refreshExtMcpDefinitions() : hostManager(ctxOf(w)).getExtMcpDefinitions(),
+    exthost_chat_invoke: (a, w) => {
+      const id = String(a.id ?? a.participantId ?? "");
+      return hostManager(ctxOf(w)).invokeChatParticipant(id, String(a.prompt ?? ""), {
+        command: typeof a.command === "string" ? a.command : undefined,
+        history: Array.isArray(a.history) ? a.history : undefined,
+      });
+    },
     exthost_update_capabilities: async (a, w) => {
       const ctx = ctxOf(w);
       const mgr = hostManager(ctx);
@@ -722,7 +903,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         for (const ext of X.extList(ctx, "en")) {
           if (ext.hasCode) diskCaps[ext.id.toLowerCase()] = getExtCapabilities(ctx, ext.id);
         }
-        await mgr.call("capabilities/update", { capabilities: diskCaps }).catch(() => {});
+        await mgr.call("capabilities/update", { capabilities: diskCaps, networkAllowlist: readExtNetworkAllowlist(ctx) }).catch(() => {});
       }
       if (a.extId) {
         recordSecurityAudit(ctx, {

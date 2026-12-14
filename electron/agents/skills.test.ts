@@ -2,7 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { deleteCustomSkillOrCommand, expandSkillTemplate, listSkillsAndCommands, parseSkillFrontmatter, saveCustomSkillOrCommand } from "./skills";
+import {
+  deleteCustomSkillOrCommand,
+  expandSkillTemplate,
+  formatSkillsMetadataPrompt,
+  listSkillsAndCommands,
+  parseSkillFrontmatter,
+  readSkillDocument,
+  saveCustomSkillOrCommand,
+} from "./skills";
 import type { Ctx } from "../util";
 
 const temps: string[] = [];
@@ -107,5 +115,92 @@ describe("custom skills & commands loader", () => {
       saveCustomSkillOrCommand(ctx, workspace, { name: "trap", kind: "command", scope: "project", body: "evil" })
     ).toThrow(/di luar|symlink/i);
     expect(fs.readFileSync(targetFile, "utf8")).toBe("SAFE");
+  });
+
+  it("parses full agentskills.io YAML frontmatter (license, compatibility, allowed-tools, metadata)", () => {
+    const raw = [
+      "---",
+      "name: release-helper",
+      "description: Guides release verification",
+      "license: Apache-2.0",
+      "compatibility: Requires Node.js 20+ and git",
+      "allowed-tools: Bash(git:*) Read Write",
+      "argument-hint: <version>",
+      "metadata:",
+      "  author: alexel-org",
+      '  version: "2.1"',
+      "---",
+      "Release steps for $1",
+    ].join("\n");
+    const parsed = parseSkillFrontmatter(raw);
+    expect(parsed.name).toBe("release-helper");
+    expect(parsed.license).toBe("Apache-2.0");
+    expect(parsed.compatibility).toBe("Requires Node.js 20+ and git");
+    expect(parsed.allowedTools).toEqual(["Bash(git:*)", "Read", "Write"]);
+    expect(parsed.metadata).toEqual({ author: "alexel-org", version: "2.1" });
+    expect(parsed.argumentHint).toBe("<version>");
+    expect(parsed.body).toBe("Release steps for $1");
+
+    const listStyle = parseSkillFrontmatter(
+      ["---", "name: list-tools", "allowedTools:", "  - Read", "  - Grep", "metadata: { team: core, tier: 1 }", "---", "Body"].join("\n")
+    );
+    expect(listStyle.allowedTools).toEqual(["Read", "Grep"]);
+    expect(listStyle.metadata).toEqual({ team: "core", tier: "1" });
+  });
+
+  it("indexes references/, assets/, scripts/ (with SHA-256) and enforces readSkillDocument sandboxing", () => {
+    const { ctx, workspace } = setupEnv(true);
+    const skillDir = path.join(workspace, ".alexel", "skills", "pdf-ops");
+    fs.mkdirSync(path.join(skillDir, "references"), { recursive: true });
+    fs.mkdirSync(path.join(skillDir, "assets"), { recursive: true });
+    fs.mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: pdf-ops\ndescription: PDF workflow\nlicense: MIT\n---\nFull PDF instructions body SECRET_BODY_TOKEN",
+      "utf8"
+    );
+    fs.writeFileSync(path.join(skillDir, "references", "guide.md"), "# Guide\nUse pypdf cleanly.", "utf8");
+    fs.writeFileSync(path.join(skillDir, "assets", "schema.json"), '{"type":"object"}', "utf8");
+    fs.writeFileSync(path.join(skillDir, "scripts", "merge.sh"), "#!/bin/sh\necho merge\n", "utf8");
+
+    // Symlink escape inside references/ must be ignored & rejected
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-skill-ref-out-"));
+    temps.push(outside);
+    const secretOutside = path.join(outside, "escape.md");
+    fs.writeFileSync(secretOutside, "TOP_SECRET", "utf8");
+    fs.symlinkSync(secretOutside, path.join(skillDir, "references", "escape.md"));
+
+    const listed = listSkillsAndCommands(ctx, workspace);
+    const skill = listed.items.find((i) => i.name === "pdf-ops")!;
+    expect(skill).toBeTruthy();
+    expect(skill.license).toBe("MIT");
+    expect(skill.references).toEqual(["references/guide.md"]);
+    expect(skill.assets).toEqual(["assets/schema.json"]);
+    expect(skill.hasScripts).toBe(true);
+    expect(skill.scripts).toHaveLength(1);
+    expect(skill.scripts[0].name).toBe("merge.sh");
+    expect(skill.scripts[0].sha256).toMatch(/^[a-f0-9]{64}$/);
+
+    // Tier 1 metadata prompt never includes full SKILL.md body
+    const metaPrompt = formatSkillsMetadataPrompt(ctx, workspace);
+    expect(metaPrompt).toContain("pdf-ops");
+    expect(metaPrompt).toContain("hasScripts:true");
+    expect(metaPrompt).not.toContain("SECRET_BODY_TOKEN");
+
+    // Tier 2: ReadSkill loads SKILL.md on demand
+    const mainDoc = readSkillDocument(ctx, workspace, skill.id);
+    expect(mainDoc.relPath).toBe("SKILL.md");
+    expect(mainDoc.content).toContain("SECRET_BODY_TOKEN");
+    expect(mainDoc.references).toEqual(["references/guide.md"]);
+
+    // Tier 3: ReadSkill loads references/ & assets/ read-only, blocks scripts/ & symlink escapes
+    const refDoc = readSkillDocument(ctx, workspace, skill.id, "references/guide.md");
+    expect(refDoc.content).toContain("Use pypdf cleanly.");
+    const assetDoc = readSkillDocument(ctx, workspace, skill.id, "assets/schema.json");
+    expect(assetDoc.content).toBe('{"type":"object"}');
+
+    expect(() => readSkillDocument(ctx, workspace, skill.id, "scripts/merge.sh")).toThrow(/scripts\//i);
+    expect(() => readSkillDocument(ctx, workspace, skill.id, "references/escape.md")).toThrow(/symlink|di luar/i);
+    expect(() => readSkillDocument(ctx, workspace, skill.id, "../outside.md")).toThrow(/traversal|tidak valid|di luar/i);
   });
 });

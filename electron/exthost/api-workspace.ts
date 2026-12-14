@@ -2,12 +2,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { buildNotebookDocument, parseIpynbJson } from "./api-parity";
 import { HostDocument } from "./document";
 import { globMatch } from "./glob";
-import { requireCapability, type HostCtx, type LoadedExt } from "./context";
+import { requireCapability, type HostCtx, type LoadedExt, type NotebookCellSnapshot, type NotebookDocState } from "./context";
 import { edits as jEdits } from "./convert";
 import { tasksApi } from "./tasks";
-import { Disposable, EventEmitter, FileSystemError, FileType, Position, Range, RelativePattern, TextEdit, WorkspaceEdit } from "./types";
+import { CancellationToken, Disposable, EventEmitter, FileSystemError, FileType, Position, Range, RelativePattern, TextEdit, WorkspaceEdit, type NotebookData } from "./types";
 import { Uri } from "./uri";
 
 /** `p` ada di dalam (atau sama dengan) folder `dir`; "/proj" tidak cocok dengan "/proj2". */
@@ -181,7 +182,9 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
     get textDocuments() {
       return [...hc.docs.values()].filter((d) => !d.isClosed && d.isOpenInEditor);
     },
-    notebookDocuments: [],
+    get notebookDocuments() {
+      return [...(hc.notebooks?.values() ?? [])].filter((n) => !n.isClosed).map((n) => n.doc);
+    },
     fs: fsApi,
     getConfiguration: configurationApi(hc, ext),
     onDidChangeConfiguration: hc.events.config.event,
@@ -189,6 +192,10 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
     onDidCloseTextDocument: hc.events.closeDoc.event,
     onDidChangeTextDocument: hc.events.changeDoc.event,
     onDidSaveTextDocument: hc.events.saveDoc.event,
+    onDidOpenNotebookDocument: hc.events.openNotebook.event,
+    onDidCloseNotebookDocument: hc.events.closeNotebook.event,
+    onDidChangeNotebookDocument: hc.events.changeNotebook.event,
+    onDidSaveNotebookDocument: new EventEmitter<unknown>().event,
     onWillSaveTextDocument: new EventEmitter<unknown>().event,
     onDidChangeWorkspaceFolders: hc.events.folders.event,
     onDidGrantWorkspaceTrust: new EventEmitter<void>().event,
@@ -219,6 +226,16 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
       const uri = typeof arg === "string" ? Uri.file(arg) : (arg as Uri);
       const open = hc.docs.get(uri.toString());
       if (open && !open.isClosed) return open;
+      const contentProvider = hc.docContentProviders?.get(uri.scheme);
+      if (contentProvider) {
+        const provided = await contentProvider.provider.provideTextDocumentContent?.(uri, CancellationToken.None);
+        if (provided === null || provided === undefined) throw FileSystemError.FileNotFound(uri);
+        const text = String(provided);
+        const doc = new HostDocument(uri, languageFromPath(uri.path), 1, text, text.includes("\r\n") ? 2 : 1);
+        hc.docs.set(uri.toString(), doc);
+        hc.events.openDoc.fire(doc);
+        return doc;
+      }
       requireCapability(hc, ext, "filesystem");
       return readDocFromDisk(hc, uri);
     },
@@ -291,8 +308,41 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
         onDidDelete: del.event,
       });
     },
-    registerTextDocumentContentProvider(_scheme: string, _p: unknown) {
-      return new Disposable(() => {});
+    registerTextDocumentContentProvider(
+      scheme: string,
+      provider: {
+        provideTextDocumentContent(uri: Uri, token: unknown): string | null | undefined | Promise<string | null | undefined>;
+        onDidChange?: (listener: (uri: Uri) => unknown) => { dispose(): void };
+      }
+    ) {
+      hc.docContentProviders ??= new Map();
+      hc.docContentProviders.set(scheme, { scheme, provider, ext });
+      const sub =
+        typeof provider.onDidChange === "function"
+          ? provider.onDidChange((uri: Uri) => {
+              const target = uri instanceof Uri ? uri : Uri.parse(String(uri));
+              const existing = hc.docs.get(target.toString());
+              if (!existing || existing.isClosed) return;
+              void Promise.resolve(provider.provideTextDocumentContent(target, CancellationToken.None))
+                .then((next) => {
+                  if (typeof next !== "string") return;
+                  const oldText = existing.getText();
+                  if (oldText === next) return;
+                  const endPos = existing.positionAt(oldText.length);
+                  existing.setText(next, existing.version + 1);
+                  hc.events.changeDoc.fire({
+                    document: existing,
+                    contentChanges: [{ range: new Range(new Position(0, 0), endPos), rangeOffset: 0, rangeLength: oldText.length, text: next }],
+                    reason: undefined,
+                  });
+                })
+                .catch((e) => hc.log(ext, `TextDocumentContentProvider(${scheme}) refresh failed: ${e instanceof Error ? e.message : String(e)}`));
+            })
+          : null;
+      return new Disposable(() => {
+        sub?.dispose();
+        if (hc.docContentProviders?.get(scheme)?.provider === provider) hc.docContentProviders.delete(scheme);
+      });
     },
     registerFileSystemProvider() {
       return new Disposable(() => {});
@@ -300,11 +350,97 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
     registerTaskProvider(type: string, provider: Parameters<ReturnType<typeof tasksApi>["registerTaskProvider"]>[1]) {
       return tasksApi(hc, ext).registerTaskProvider(type, provider);
     },
+    registerNotebookSerializer(
+      notebookType: string,
+      serializer: {
+        deserializeNotebook(content: Uint8Array, token: unknown): NotebookData | Promise<NotebookData>;
+        serializeNotebook(data: NotebookData, token: unknown): Uint8Array | Promise<Uint8Array>;
+      },
+      _options?: unknown
+    ) {
+      hc.notebookSerializers ??= new Map();
+      hc.notebookSerializers.set(notebookType, { notebookType, serializer, ext });
+      hc.rpc.notify("ui/notebookSerializerRegistered", { notebookType, owner: ext?.id });
+      return new Disposable(() => {
+        if (hc.notebookSerializers?.get(notebookType)?.serializer === serializer) {
+          hc.notebookSerializers.delete(notebookType);
+          hc.rpc.notify("ui/notebookSerializerRegistered", { notebookType, removed: true });
+        }
+      });
+    },
     updateWorkspaceFolders() {
       return false;
     },
-    openNotebookDocument: async () => {
-      throw new Error("Notebooks are not supported");
+    async openNotebookDocument(uriOrType: Uri | string, content?: NotebookData) {
+      hc.notebooks ??= new Map();
+      if (typeof uriOrType === "string") {
+        const uri = Uri.from({ scheme: "untitled", path: `Untitled-${++untitledSeq}.ipynb` });
+        const cells: NotebookCellSnapshot[] = (content?.cells ?? []).map((c, idx) => ({
+          id: `cell-${idx}`,
+          kind: c.kind === 1 ? 1 : 2,
+          value: c.value,
+          languageId: c.languageId,
+          metadata: {},
+          outputs: [],
+        }));
+        const state: NotebookDocState = {
+          uri,
+          notebookType: uriOrType,
+          version: 1,
+          isDirty: true,
+          isUntitled: true,
+          isClosed: false,
+          metadata: content?.metadata ?? {},
+          cells,
+          doc: {},
+        };
+        const doc = buildNotebookDocument(state);
+        hc.notebooks.set(uri.toString(), state);
+        hc.events.openNotebook.fire(doc);
+        return doc;
+      }
+      const uri = uriOrType instanceof Uri ? uriOrType : Uri.parse(String(uriOrType));
+      const key = uri.toString();
+      const existing = hc.notebooks.get(key);
+      if (existing && !existing.isClosed) return existing.doc;
+
+      requireCapability(hc, ext, "filesystem");
+      const rawBytes = new Uint8Array(fs.readFileSync(uri.fsPath));
+      const notebookType = /\.ipynb$/i.test(uri.fsPath) ? "jupyter-notebook" : "custom-notebook";
+      const ser = hc.notebookSerializers?.get(notebookType) ?? [...(hc.notebookSerializers?.values() ?? [])][0];
+      let cells: NotebookCellSnapshot[];
+      let metadata: Record<string, unknown>;
+      if (ser?.serializer?.deserializeNotebook) {
+        const data = (await ser.serializer.deserializeNotebook(rawBytes, CancellationToken.None)) as NotebookData;
+        cells = (data?.cells ?? []).map((c, idx) => ({
+          id: `cell-${idx}`,
+          kind: c.kind === 1 ? 1 : 2,
+          value: c.value,
+          languageId: c.languageId,
+          metadata: {},
+          outputs: [],
+        }));
+        metadata = data?.metadata ?? {};
+      } else {
+        const parsed = parseIpynbJson(Buffer.from(rawBytes).toString("utf8"));
+        cells = parsed.cells;
+        metadata = parsed.metadata;
+      }
+      const state: NotebookDocState = {
+        uri,
+        notebookType: ser?.notebookType ?? notebookType,
+        version: 1,
+        isDirty: false,
+        isUntitled: false,
+        isClosed: false,
+        metadata,
+        cells,
+        doc: {},
+      };
+      const doc = buildNotebookDocument(state);
+      hc.notebooks.set(key, state);
+      hc.events.openNotebook.fire(doc);
+      return doc;
     },
     textEditsFrom: (list: TextEdit[]) => list,
   };

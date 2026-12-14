@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { requireCapability, type HostCtx, type LoadedExt } from "./context";
+import { requireCapability, requireNetworkDomain, type HostCtx, type LoadedExt } from "./context";
 
 type Capability = "filesystem" | "network" | "terminal" | "env";
 
@@ -400,6 +400,282 @@ function wrapFsModule<T extends object>(hc: HostCtx, ext: LoadedExt, modName: st
   });
 }
 
+const NETWORK_OUTBOUND_METHODS: Record<string, Set<string>> = {
+  http: new Set(["request", "get", "ClientRequest"]),
+  https: new Set(["request", "get", "ClientRequest"]),
+  http2: new Set(["connect"]),
+  net: new Set(["connect", "createConnection"]),
+  tls: new Set(["connect", "createConnection"]),
+  dns: new Set(["lookup", "lookupService", "resolve", "resolve4", "resolve6", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"]),
+  "dns/promises": new Set(["lookup", "lookupService", "resolve", "resolve4", "resolve6", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"]),
+};
+
+function enforceNetworkAllowlistForCall(hc: HostCtx, ext: LoadedExt, modName: string, prop: string, args: unknown[]): void {
+  const patterns = hc.networkAllowlist?.get(ext.id.toLowerCase());
+  if (!patterns || patterns.length === 0) return;
+  const methods = NETWORK_OUTBOUND_METHODS[modName];
+  if (!methods || !methods.has(prop)) return;
+
+  if (modName === "http" || modName === "https") {
+    const a0 = args[0];
+    const a1 = args[1];
+    requireNetworkDomain(hc, ext, a0, `${modName}.${prop}`);
+    if (a1 && typeof a1 === "object" && !Array.isArray(a1) && ("hostname" in a1 || "host" in a1)) {
+      requireNetworkDomain(hc, ext, a1, `${modName}.${prop}`);
+    }
+    return;
+  }
+  if (modName === "http2") {
+    requireNetworkDomain(hc, ext, args[0], `${modName}.${prop}`);
+    return;
+  }
+  if (modName === "net" || modName === "tls") {
+    if (typeof args[0] === "number") {
+      const host = typeof args[1] === "string" ? args[1] : "localhost";
+      requireNetworkDomain(hc, ext, host, `${modName}.${prop}`);
+    } else {
+      const a0 = args[0];
+      if (a0 && typeof a0 === "object" && !("hostname" in a0) && !("host" in a0) && !("servername" in a0) && "port" in a0) {
+        requireNetworkDomain(hc, ext, "localhost", `${modName}.${prop}`);
+      } else {
+        requireNetworkDomain(hc, ext, a0, `${modName}.${prop}`);
+        if (a0 && typeof a0 === "object" && "servername" in a0 && typeof (a0 as { servername?: unknown }).servername === "string") {
+          requireNetworkDomain(hc, ext, (a0 as { servername: string }).servername, `${modName}.${prop}`);
+        }
+      }
+    }
+    return;
+  }
+  if (modName === "dns" || modName === "dns/promises") {
+    requireNetworkDomain(hc, ext, args[0], `${modName}.${prop}`);
+  }
+}
+
+function wrapDgramSocket(hc: HostCtx, ext: LoadedExt, sock: unknown): unknown {
+  if (!sock || typeof sock !== "object") return sock;
+  const s = sock as {
+    send?: (...a: unknown[]) => unknown;
+    connect?: (...a: unknown[]) => unknown;
+    disconnect?: (...a: unknown[]) => unknown;
+  };
+  let connectedHost: string | null = null;
+  if (typeof s.connect === "function") {
+    const origConnect = s.connect.bind(s);
+    s.connect = (...cArgs: unknown[]) => {
+      enforce(hc, ext, "network", "dgram", "Socket.connect");
+      const host = typeof cArgs[1] === "string" && cArgs[1].trim() ? cArgs[1] : "localhost";
+      requireNetworkDomain(hc, ext, host, "dgram.Socket.connect");
+      connectedHost = host;
+      return origConnect(...cArgs);
+    };
+  }
+  if (typeof s.disconnect === "function") {
+    const origDisconnect = s.disconnect.bind(s);
+    s.disconnect = (...dArgs: unknown[]) => {
+      connectedHost = null;
+      return origDisconnect(...dArgs);
+    };
+  }
+  if (typeof s.send === "function") {
+    const origSend = s.send.bind(s);
+    s.send = (...sArgs: unknown[]) => {
+      enforce(hc, ext, "network", "dgram", "Socket.send");
+      let targetHost: string | null;
+      if (typeof sArgs[1] === "number" && typeof sArgs[2] === "number") {
+        if (typeof sArgs[3] === "number") {
+          targetHost = typeof sArgs[4] === "string" && sArgs[4].trim() ? sArgs[4] : "localhost";
+        } else {
+          targetHost = connectedHost;
+        }
+      } else if (typeof sArgs[1] === "number") {
+        targetHost = typeof sArgs[2] === "string" && sArgs[2].trim() ? sArgs[2] : "localhost";
+      } else {
+        targetHost = connectedHost;
+      }
+      requireNetworkDomain(hc, ext, targetHost, "dgram.Socket.send");
+      return origSend(...sArgs);
+    };
+  }
+  return sock;
+}
+
+function wrapNetworkModule<T extends object>(hc: HostCtx, ext: LoadedExt, modName: string, rawMod: T): T {
+  const isAsyncMod = modName === "dns/promises";
+  const fnCache = new Map<string, unknown>();
+  let wrappedPromises: unknown = null;
+  return new Proxy(rawMod, {
+    get(target, prop, receiver) {
+      if (modName === "dns" && prop === "promises" && "promises" in target) {
+        if (!wrappedPromises) {
+          const inner = Reflect.get(target, prop, receiver);
+          if (inner && typeof inner === "object") {
+            wrappedPromises = wrapNetworkModule(hc, ext, "dns/promises", inner as object);
+          }
+        }
+        return wrappedPromises ?? Reflect.get(target, prop, receiver);
+      }
+      const val = Reflect.get(target, prop, receiver);
+      if ((modName === "http" || modName === "https") && prop === "globalAgent" && val && typeof val === "object") {
+        const cachedAgent = fnCache.get(prop);
+        if (cachedAgent) return cachedAgent;
+        const netMod = modName === "https" ? "tls" : "net";
+        const wrappedGlobalAgent = new Proxy(val as object, {
+          get(aTarget, aProp, aReceiver) {
+            const aVal = Reflect.get(aTarget, aProp, aReceiver);
+            if (aProp === "createConnection" && typeof aVal === "function") {
+              return (...cArgs: unknown[]) => {
+                enforce(hc, ext, "network", modName, "globalAgent.createConnection");
+                enforceNetworkAllowlistForCall(hc, ext, netMod, "createConnection", cArgs);
+                return (aVal as (...a: unknown[]) => unknown).apply(aTarget, cArgs);
+              };
+            }
+            if (aProp === "addRequest" && typeof aVal === "function") {
+              return (req: unknown, options: unknown, ...rest: unknown[]) => {
+                enforce(hc, ext, "network", modName, "globalAgent.addRequest");
+                if (options && typeof options === "object") {
+                  enforceNetworkAllowlistForCall(hc, ext, netMod, "createConnection", [options]);
+                }
+                return (aVal as (...a: unknown[]) => unknown).apply(aTarget, [req, options, ...rest]);
+              };
+            }
+            return typeof aVal === "function" ? (aVal as (...a: unknown[]) => unknown).bind(aTarget) : aVal;
+          },
+        });
+        fnCache.set(prop, wrappedGlobalAgent);
+        return wrappedGlobalAgent;
+      }
+      if (typeof prop !== "string" || typeof val !== "function") return val;
+      const cached = fnCache.get(prop);
+      if (cached) return cached;
+
+      if ((modName === "net" || modName === "tls") && (prop === "Socket" || prop === "TLSSocket")) {
+        const SocketCtor = val as new (...a: unknown[]) => { connect?: (...a: unknown[]) => unknown };
+        const wrappedCtor: typeof SocketCtor = new Proxy(SocketCtor, {
+          construct(t, argArray, newTarget): InstanceType<typeof SocketCtor> {
+            enforce(hc, ext, "network", modName, prop);
+            const sock = Reflect.construct(t, argArray, newTarget === wrappedCtor ? t : newTarget) as InstanceType<typeof SocketCtor>;
+            if (sock && typeof sock.connect === "function") {
+              const origConnect = sock.connect.bind(sock);
+              sock.connect = (...cArgs: unknown[]) => {
+                enforce(hc, ext, "network", modName, `${prop}.connect`);
+                enforceNetworkAllowlistForCall(hc, ext, modName, "connect", cArgs);
+                return origConnect(...cArgs);
+              };
+            }
+            return sock;
+          },
+          apply(t, thisArg, argArray) {
+            enforce(hc, ext, "network", modName, prop);
+            return Reflect.apply(t as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
+          },
+        });
+        fnCache.set(prop, wrappedCtor);
+        return wrappedCtor;
+      }
+
+      if ((modName === "http" || modName === "https") && prop === "Agent") {
+        const AgentCtor = val as new (...a: unknown[]) => { createConnection?: (...a: unknown[]) => unknown };
+        const netMod = modName === "https" ? "tls" : "net";
+        const wrappedCtor: typeof AgentCtor = new Proxy(AgentCtor, {
+          construct(t, argArray, newTarget): InstanceType<typeof AgentCtor> {
+            enforce(hc, ext, "network", modName, prop);
+            const agent = Reflect.construct(t, argArray, newTarget === wrappedCtor ? t : newTarget) as InstanceType<typeof AgentCtor>;
+            if (agent && typeof agent.createConnection === "function") {
+              const origCreateConn = agent.createConnection.bind(agent);
+              agent.createConnection = (...cArgs: unknown[]) => {
+                enforce(hc, ext, "network", modName, "Agent.createConnection");
+                enforceNetworkAllowlistForCall(hc, ext, netMod, "createConnection", cArgs);
+                return origCreateConn(...cArgs);
+              };
+            }
+            return agent;
+          },
+          apply(t, thisArg, argArray) {
+            enforce(hc, ext, "network", modName, prop);
+            return Reflect.apply(t as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
+          },
+        });
+        fnCache.set(prop, wrappedCtor);
+        return wrappedCtor;
+      }
+
+      if (modName === "dgram" && prop === "createSocket") {
+        const origCreateSocket = val as (...a: unknown[]) => unknown;
+        const wrappedCreate = (...args: unknown[]) => {
+          enforce(hc, ext, "network", "dgram", "createSocket");
+          const sock = origCreateSocket.apply(target, args);
+          return wrapDgramSocket(hc, ext, sock);
+        };
+        fnCache.set(prop, wrappedCreate);
+        return wrappedCreate;
+      }
+
+      if (modName === "dgram" && prop === "Socket") {
+        const DgramCtor = val as new (...a: unknown[]) => object;
+        const wrappedCtor: typeof DgramCtor = new Proxy(DgramCtor, {
+          construct(t, argArray, newTarget): InstanceType<typeof DgramCtor> {
+            enforce(hc, ext, "network", "dgram", "Socket");
+            const sock = Reflect.construct(t, argArray, newTarget === wrappedCtor ? t : newTarget);
+            return wrapDgramSocket(hc, ext, sock) as InstanceType<typeof DgramCtor>;
+          },
+          apply(t, thisArg, argArray) {
+            enforce(hc, ext, "network", "dgram", "Socket");
+            return wrapDgramSocket(hc, ext, Reflect.apply(t as unknown as (...a: unknown[]) => unknown, thisArg, argArray));
+          },
+        });
+        fnCache.set(prop, wrappedCtor);
+        return wrappedCtor;
+      }
+
+      if ((modName === "dns" || modName === "dns/promises") && prop === "Resolver") {
+        const ResolverCtor = val as new (...a: unknown[]) => Record<string, unknown>;
+        const wrappedCtor: typeof ResolverCtor = new Proxy(ResolverCtor, {
+          construct(t, argArray, newTarget): InstanceType<typeof ResolverCtor> {
+            enforce(hc, ext, "network", modName, "Resolver");
+            const inst = Reflect.construct(t, argArray, newTarget === wrappedCtor ? t : newTarget) as Record<string, unknown>;
+            const proto = Object.getPrototypeOf(inst) as Record<string, unknown> | null;
+            const propNames = new Set<string>([
+              ...Object.getOwnPropertyNames(inst),
+              ...(proto ? Object.getOwnPropertyNames(proto) : []),
+            ]);
+            for (const name of propNames) {
+              if (!name.startsWith("resolve") && name !== "reverse") continue;
+              const origFn = inst[name];
+              if (typeof origFn !== "function") continue;
+              inst[name] = wrapCallable(
+                (origFn as (...a: unknown[]) => unknown).bind(inst),
+                (rArgs) => {
+                  enforce(hc, ext, "network", modName, `Resolver.${name}`);
+                  requireNetworkDomain(hc, ext, rArgs[0], `${modName}.Resolver.${name}`);
+                },
+                isAsyncMod
+              );
+            }
+            return inst as InstanceType<typeof ResolverCtor>;
+          },
+          apply(t, thisArg, argArray) {
+            enforce(hc, ext, "network", modName, "Resolver");
+            return Reflect.apply(t as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
+          },
+        });
+        fnCache.set(prop, wrappedCtor);
+        return wrappedCtor;
+      }
+
+      const wrapped = wrapCallable(
+        val as (...a: unknown[]) => unknown,
+        (args) => {
+          enforce(hc, ext, "network", modName, prop);
+          enforceNetworkAllowlistForCall(hc, ext, modName, prop, args);
+        },
+        isAsyncMod
+      );
+      fnCache.set(prop, wrapped);
+      return wrapped;
+    },
+  });
+}
+
 function wrapAllFunctions<T extends object>(
   hc: HostCtx,
   ext: LoadedExt,
@@ -511,7 +787,7 @@ export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null
   } else if (norm === "child_process") {
     wrapped = wrapAllFunctions(hc, ext, "terminal", "child_process", rawMod as object, CHILD_PROCESS_PROPS);
   } else if (NETWORK_MODULES.has(norm)) {
-    wrapped = wrapAllFunctions(hc, ext, "network", norm, rawMod as object);
+    wrapped = wrapNetworkModule(hc, ext, norm, rawMod as object);
   } else if (norm === "os") {
     wrapped = wrapAllFunctions(hc, ext, "env", "os", rawMod as object, OS_SENSITIVE_PROPS);
   } else if (norm === "module") {

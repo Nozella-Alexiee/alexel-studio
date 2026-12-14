@@ -6,34 +6,68 @@ import { installExtension, removeExtension, revokeTrust, trustExtension } from "
 import { featureSections } from "../extensions/featureList";
 import { useExtHost } from "../exthost/state";
 import { useStore } from "../state/store";
-import { fetchDetails, fmtDl, type Details } from "../extensions/market";
+import { fetchDetails, type Details } from "../extensions/market";
 import { cmpVersion, useExtensions } from "../extensions/registry";
 import { Segmented, Spinner } from "../components/ui";
 import { errMsg, openExternal } from "../lib/ipc";
 import { renderRemoteMarkdown } from "../lib/markdown";
-import { tl } from "../i18n";
+import { lang, tl } from "../i18n";
+
+function formatDownloads(n: number): string {
+  const isEn = lang === "en";
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} ${isEn ? "M" : "jt"}`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} ${isEn ? "K" : "rb"}`;
+  return String(n);
+}
 import { CompatBadge, contribList } from "./CompatBadge";
 
 export const EXT_TAB_PREFIX = "nozel:ext:";
 
+/** Parse id tab detail ekstensi: `"ns.name"`, `"ns.name@registryId"`, atau `"ns.name?registry=registryId"`. */
+export function parseExtensionTabId(raw: string): { id: string; namespace: string; name: string; registryId: string | null } {
+  const clean = raw.startsWith(EXT_TAB_PREFIX) ? raw.slice(EXT_TAB_PREFIX.length) : raw;
+  let extId = clean;
+  let registryId: string | null = null;
+  const qIdx = clean.indexOf("?");
+  if (qIdx >= 0) {
+    extId = clean.slice(0, qIdx);
+    const params = new URLSearchParams(clean.slice(qIdx + 1));
+    registryId = params.get("registry") || params.get("registryId") || null;
+  } else {
+    const atIdx = clean.indexOf("@");
+    if (atIdx >= 0) {
+      extId = clean.slice(0, atIdx);
+      registryId = clean.slice(atIdx + 1) || null;
+    }
+  }
+  const [namespace, ...rest] = extId.split(".");
+  return { id: extId, namespace: namespace ?? "", name: rest.join("."), registryId };
+}
+
+/** Bentuk id tab detail ekstensi yang membawa `registryId` opsional (`nozel:ext:ns.name@registryId`). */
+export function formatExtensionTabId(namespace: string, name: string, registryId?: string | null): string {
+  const base = `${EXT_TAB_PREFIX}${namespace}.${name}`;
+  return registryId ? `${base}@${registryId}` : base;
+}
+
 export default function ExtensionDetail({ id }: { id: string }) {
-  const [ns, ...rest] = id.split(".");
-  const name = rest.join(".");
+  const { id: extId, namespace: ns, name, registryId: tabRegistryId } = useMemo(() => parseExtensionTabId(id), [id]);
   const [d, setD] = useState<Details | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<"readme" | "features" | "changelog">("readme");
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(false);
-  const installed = useExtensions((s) => s.list.find((e) => e.id === id));
-  const trusted = useStore((s) => s.settings.trustedExts.includes(id));
-  const activated = useExtHost((s) => s.activated[id]);
-  const failed = useExtHost((s) => s.failed[id]);
+  const installed = useExtensions((s) => s.list.find((e) => e.id === extId));
+  const trusted = useStore((s) => s.settings.trustedExts.includes(extId));
+  const activated = useExtHost((s) => s.activated[extId]);
+  const failed = useExtHost((s) => s.failed[extId]);
+  const effectiveRegistryId = tabRegistryId ?? (installed?.sourceKind === "registry" ? installed.registryId ?? null : null);
 
   useEffect(() => {
     let alive = true;
     setD(null);
     setErr(null);
-    fetchDetails(ns, name)
+    fetchDetails(ns, name, effectiveRegistryId)
       .then((x) => {
         if (!alive) return;
         setD(x);
@@ -43,12 +77,15 @@ export default function ExtensionDetail({ id }: { id: string }) {
     return () => {
       alive = false;
     };
-  }, [ns, name]);
+  }, [ns, name, effectiveRegistryId]);
 
-  const html = useMemo(() => (d && tab !== "features" ? renderRemoteMarkdown(tab === "readme" ? d.readme : d.changelog, `https://open-vsx.org/api/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/${encodeURIComponent(d.version)}/file/`) : ""), [d, tab, ns, name]);
+  const html = useMemo(
+    () => (d && tab !== "features" ? renderRemoteMarkdown(tab === "readme" ? d.readme : d.changelog, d.assetBaseUrl ?? undefined) : ""),
+    [d, tab]
+  );
   const sections = useMemo(() => featureSections(d?.contributes ?? null), [d]);
 
-  if (err) return <div className="ext-detail pad"><p className="hint">{tl("Gagal menghubungi Open VSX: {error}", { error: err })}</p></div>;
+  if (err) return <div className="ext-detail pad"><p className="hint">{tl("Gagal menghubungi registry ekstensi: {error}", { error: err })}</p></div>;
   if (!d) return <div className="ext-detail pad"><Spinner /></div>;
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -59,7 +96,8 @@ export default function ExtensionDetail({ id }: { id: string }) {
       setBusy(false);
     }
   };
-  const hasUpdate = installed && cmpVersion(d.version, installed.version) > 0;
+  const targetRegistryId = d.registryId ?? effectiveRegistryId;
+  const hasUpdate = installed && installed.sourceKind !== "vsix-file" && installed.sourceKind !== "vsix-url" && cmpVersion(d.version, installed.version) > 0;
   const canInstall = d.compat.level !== "none";
   const onClick = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
@@ -79,8 +117,9 @@ export default function ExtensionDetail({ id }: { id: string }) {
           </h1>
           <div className="ext-meta">
             <span>{d.publisher}</span>
+            {d.registryName && <span>· {d.registryName}</span>}
             <span>
-              · <Download size={11} aria-hidden /> {fmtDl(d.downloads)}
+              · <Download size={11} aria-hidden /> {formatDownloads(d.downloads)}
             </span>
             {d.rating != null && (
               <span>
@@ -109,7 +148,7 @@ export default function ExtensionDetail({ id }: { id: string }) {
           {installed ? (
             <>
               {hasUpdate && (
-                <button className="btn btn-primary" disabled={busy} onClick={() => void act(() => installExtension(ns, name, { quiet: true }))}>
+                <button className="btn btn-primary" disabled={busy} onClick={() => void act(() => installExtension(ns, name, { quiet: true, registryId: targetRegistryId }))}>
                   {busy ? <Spinner size={11} /> : tl("Perbarui ke {v}", { v: d.version })}
                 </button>
               )}
@@ -120,7 +159,11 @@ export default function ExtensionDetail({ id }: { id: string }) {
             </>
           ) : (
             <>
-              <button className="btn btn-primary" disabled={busy || !canInstall} onClick={() => void act(() => installExtension(ns, name, { version: version !== d.version ? version : undefined }))}>
+              <button
+                className="btn btn-primary"
+                disabled={busy || !canInstall}
+                onClick={() => void act(() => installExtension(ns, name, { version: version !== d.version ? version : undefined, registryId: targetRegistryId }))}
+              >
                 {busy ? <Spinner size={11} /> : tl("Pasang")}
               </button>
               {d.versions.length > 1 && (

@@ -1,6 +1,7 @@
 // Backend tiruan untuk mode pratinjau browser (npm run dev tanpa Electron).
 // Hanya dimuat saat import.meta.env.DEV dan bukan di dalam aplikasi desktop.
 
+import { tl } from "../i18n";
 import type { ClaudeModel, FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
 
 const demoPending = new Map<string, () => void>();
@@ -493,8 +494,69 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
   ];
   let mcpProject: Record<string, unknown>[] = [];
+  let extRegistries = [
+    {
+      id: "openvsx-public",
+      name: "Open VSX",
+      kind: "openvsx" as const,
+      apiBaseUrl: "https://open-vsx.org/api",
+      enabled: true,
+      priority: 100,
+      trustLevel: "public" as const,
+      requireSha256: true,
+      federateUpstream: true,
+    },
+  ];
+  let mcpRegistries = [
+    {
+      id: "official-mcp",
+      name: "Official MCP Registry",
+      baseUrl: "https://registry.modelcontextprotocol.io",
+      enabled: true,
+    },
+  ];
+  const mcpOAuthConnected = new Map<string, { accountLabel?: string; scope?: string; expiresAt: number }>();
+  let agentPlugins: {
+    id: string;
+    name: string;
+    version?: string;
+    description?: string;
+    source?: string;
+    scope: "global" | "project";
+    skills?: string[];
+    commands?: string[];
+    mcpServerIds?: string[];
+    mcpServers?: string[];
+    hookCount?: number;
+    hooks?: { event?: string; name?: string; nonExecuting?: boolean }[];
+    hasScripts?: boolean;
+  }[] = [];
+  const demoMcpRegistryServers = [
+    {
+      name: "io.github.modelcontextprotocol/server-filesystem",
+      title: "Filesystem MCP",
+      description: "Secure local file system access for MCP clients.",
+      version: "1.0.0",
+      packages: [{ registryType: "npm", identifier: "@modelcontextprotocol/server-filesystem", version: "latest" }],
+      remotes: [],
+      registryId: "official-mcp",
+      registryName: "Official MCP Registry",
+      isLatest: true,
+    },
+    {
+      name: "io.github.github/github-mcp-server",
+      title: "GitHub MCP Server",
+      description: "Manage repositories, issues, and pull requests via MCP.",
+      version: "1.2.0",
+      packages: [],
+      remotes: [{ type: "streamable-http", url: "https://api.githubcopilot.com/mcp/", headers: [] }],
+      registryId: "official-mcp",
+      registryName: "Official MCP Registry",
+      isLatest: true,
+    },
+  ];
   let securityAudit: { id: string; ts: number; category: string; action: string; target: string; decision: string; detail?: string }[] = [
-    { id: "demo-audit-1", ts: Date.now() - 60_000, category: "trust", action: "trust_workspace", target: ROOT, decision: "allowed", detail: "Mode pratinjau" },
+    { id: "demo-audit-1", ts: Date.now() - 60_000, category: "trust", action: "trust_workspace", target: ROOT, decision: "allowed", detail: tl("Mode pratinjau") },
   ];
 
   // Worktree mock state
@@ -792,6 +854,99 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     mcp_prompts: () => ({ prompts: [], errors: [] }),
     mcp_get_prompt: () => ({ messages: [] }),
     mcp_builtin_status: () => ({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
+    mcp_registry_list: () => mcpRegistries,
+    mcp_registry_save: ({ registries = [] } = {}) => {
+      if (Array.isArray(registries)) mcpRegistries = registries;
+      return mcpRegistries;
+    },
+    mcp_registry_search: ({ query = "", registryId } = {}) => {
+      const q = String(query ?? "").trim().toLowerCase();
+      const filtered = q
+        ? demoMcpRegistryServers.filter((s) => `${s.name} ${s.title} ${s.description}`.toLowerCase().includes(q))
+        : demoMcpRegistryServers;
+      const reg = mcpRegistries.find((r) => r.id === registryId) ?? mcpRegistries[0];
+      return {
+        servers: filtered,
+        nextCursor: null,
+        count: filtered.length,
+        registryId: reg?.id ?? "official-mcp",
+        registryName: reg?.name ?? "Official MCP Registry",
+      };
+    },
+    mcp_registry_server: ({ serverName }) =>
+      demoMcpRegistryServers.find((s) => s.name === serverName) ?? demoMcpRegistryServers[0],
+    mcp_oauth_connect: ({ server } = {}) => {
+      const id = String(server?.id ?? "remote");
+      const scope = String(server?.scope ?? "global");
+      const expiresAt = Date.now() + 3600_000;
+      mcpOAuthConnected.set(`${scope}:${id}`, { accountLabel: "demo@alexel", scope: "mcp:tools", expiresAt });
+      return {
+        ok: true,
+        status: { connected: true, expired: false, hasRefreshToken: true, resourceMatches: true, expiresAt, accountLabel: "demo@alexel", scope: "mcp:tools" },
+      };
+    },
+    mcp_oauth_disconnect: ({ serverId, scope = "global" } = {}) => {
+      mcpOAuthConnected.delete(`${String(scope)}:${String(serverId)}`);
+      return { ok: true };
+    },
+    mcp_oauth_status: ({ server } = {}) => {
+      const id = String(server?.id ?? "");
+      const scope = String(server?.scope ?? "global");
+      const hit = mcpOAuthConnected.get(`${scope}:${id}`);
+      return hit
+        ? { connected: true, expired: false, hasRefreshToken: true, resourceMatches: true, expiresAt: hit.expiresAt, accountLabel: hit.accountLabel, scope: hit.scope }
+        : { connected: false, expired: false, hasRefreshToken: false, resourceMatches: true };
+    },
+    agent_plugin_preview: ({ source = "" } = {}) => ({
+      plugins: [
+        {
+          id: "demo-plugin",
+          name: `Demo Plugin (${String(source || "local")})`,
+          version: "1.0.0",
+          description: "Pratinjau plugin dalam mode browser.",
+          source: String(source),
+          skills: [{ name: "code-review", description: "Review perubahan kode" }],
+          commands: [{ name: "audit", description: "Audit cepat" }],
+          mcpServers: [],
+          hooks: [],
+          warnings: [],
+        },
+      ],
+      warnings: [],
+    }),
+    agent_plugin_install: ({ source = "", opts = {} } = {}) => {
+      const sel = opts?.selected;
+      const comp = opts?.components;
+      const includeSkills = sel?.skills !== undefined ? Boolean(sel.skills) : comp?.skills !== undefined ? Boolean(comp.skills) : true;
+      const includeCommands = sel?.commands !== undefined ? Boolean(sel.commands) : comp?.commands !== undefined ? Boolean(comp.commands) : true;
+      const includeMcp = sel?.mcp !== undefined ? Boolean(sel.mcp) : comp?.mcpServers !== undefined ? Boolean(comp.mcpServers) : true;
+      const entry = {
+        id: String(opts?.pluginId || `plugin-${Date.now().toString(36)}`),
+        name: String(source || "Demo Plugin"),
+        version: "1.0.0",
+        source: String(source),
+        scope: opts?.scope === "project" ? ("project" as const) : ("global" as const),
+        skills: includeSkills ? ["code-review"] : [],
+        commands: includeCommands ? ["audit"] : [],
+        mcpServerIds: includeMcp ? [] : [],
+        mcpServers: includeMcp ? [] : [],
+        hookCount: 0,
+        hooks: [],
+      };
+      agentPlugins = [...agentPlugins.filter((p) => p.id !== entry.id), entry];
+      return { installed: 1, plugin: entry };
+    },
+    agent_plugins_list: () => ({ items: agentPlugins, projectTrusted: true }),
+    agent_plugin_remove: ({ id } = {}) => {
+      agentPlugins = agentPlugins.filter((p) => p.id !== String(id));
+      return true;
+    },
+    agent_skill_read: ({ id } = {}) => ({ id: String(id ?? ""), content: "# Demo Skill\n\nPratinjau dokumen SKILL.md.", references: [], scripts: [] }),
+    exthost_lm_tools: () => [],
+    exthost_mcp_defs: () => [],
+    exthost_chat_invoke: (a = {}) => ({
+      text: `[Preview ExtHost @${String(a.id ?? a.participantId ?? "ext")}] ${String(a.prompt ?? "")}`,
+    }),
     remote_server_list: () => [],
     remote_server_connect: () => {
       throw new Error("Remote Server v4 membutuhkan aplikasi desktop Alexel Studio.");
@@ -1184,8 +1339,8 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
               commands:
                 agent === "claude"
                   ? [
-                      { name: "compact", description: "Ringkas percakapan" },
-                      { name: "review", description: "Tinjau perubahan" },
+                      { name: "compact", description: tl("Ringkas percakapan") },
+                      { name: "review", description: tl("Tinjau perubahan") },
                     ]
                   : [],
             },
@@ -1232,8 +1387,8 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
                   { value: "haiku", displayName: "Haiku 5.5", description: "Paling cepat", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
                 ],
                 commands: [
-                  { name: "compact", description: "Ringkas percakapan" },
-                  { name: "review", description: "Tinjau perubahan" },
+                  { name: "compact", description: tl("Ringkas percakapan") },
+                  { name: "review", description: tl("Tinjau perubahan") },
                 ],
               },
             },
@@ -1746,7 +1901,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         },
         updater: { sha512: true, ed25519Configured: false, pubKeyFingerprint: null },
         keychain: { persistent: true, count: httpSecrets.size + 1 },
-        auditLog: securityAudit,
+        auditLog: securityAudit.map((e) => (e.id === "demo-audit-1" ? { ...e, detail: tl("Mode pratinjau") } : e)),
       };
     },
     exthost_update_capabilities: () => ({ ok: true }),
@@ -1794,6 +1949,34 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     edit_action: () => undefined,
     clipboard_write_image: () => undefined,
     ext_list: () => [],
+    ext_registries_list: () => extRegistries,
+    ext_registries_save: ({ registries = [] } = {}) => {
+      if (Array.isArray(registries)) extRegistries = registries;
+      return extRegistries;
+    },
+    ext_inspect_vsix: ({ source } = {}) => ({
+      id: "demo.vsix-preview",
+      namespace: "demo",
+      name: "vsix-preview",
+      displayName: "Demo VSIX Preview",
+      version: "1.0.0",
+      publisher: "demo",
+      description: "Pratinjau paket .vsix pada mode browser.",
+      sha256Computed: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      checksumStatus: "unavailable",
+      compat: { level: "full", data: ["tema"], code: false, needs: [], alt: null, server: null },
+      extensionDependencies: [],
+      extensionPack: [],
+      hasCode: false,
+      sourceKind: source?.kind === "url" ? "vsix-url" : "vsix-file",
+      sourceUrl: source?.url,
+      sizeBytes: 12800,
+    }),
+    ext_install_vsix: () => {
+      throw new Error("Pemasangan .vsix membutuhkan aplikasi desktop Alexel Studio.");
+    },
+    ext_resolve_graph: () => ({ missing: [], installed: [], skippedBuiltins: [], cycles: [] }),
+    ext_updates: () => [],
     ext_search: ({ query = "", category = null, offset = 0, size = 20 } = {}) => {
       const q = String(query ?? "").trim().toLowerCase();
       const cat = category ? String(category).toLowerCase() : null;
@@ -1804,7 +1987,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       });
       const start = Math.max(0, Number(offset) || 0);
       const count = Math.max(1, Number(size) || 20);
-      const items = filtered.slice(start, start + count).map(({ categories: _c, ...rest }) => rest);
+      const items = filtered
+        .slice(start, start + count)
+        .map(({ categories: _c, ...rest }) => ({ ...rest, registryId: "openvsx-public", registryName: "Open VSX" }));
       return { items, total: filtered.length, offset: start };
     },
     ext_lookup: ({ ids = [] } = {}) => {

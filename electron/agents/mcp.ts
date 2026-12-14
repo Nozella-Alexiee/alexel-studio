@@ -11,40 +11,67 @@ import { writeAtomic } from "../fsOps";
 import { recordSecurityAudit } from "../security";
 import { childEnv, findExecutable, isRealPathWithin, isWithin, killTree, spawnable, type Ctx } from "../util";
 import {
+  assertSafeRemoteMcpUrl,
+  checkRemoteMcpUrl,
+  isSafeRemoteMcpUrl,
   isValidHttpUrl,
   loadGlobalMcpServers,
   loadMcpServers,
   loadProjectMcpServers,
   mcpServersForAcp,
   prepareGalleryInstall,
+  resolveMcpServersForAcp,
   resolveServerEnv,
   sanitizeMcpServer,
   writeGlobalMcpServers,
   writeProjectMcpServers,
+  type McpOAuthMeta,
   type McpScope,
   type McpServerConfig,
   type McpTransport,
 } from "./mcpConfig";
+import { getMcpOAuthAccessToken } from "./mcpOAuth";
 import { LineRpc } from "./rpc";
 import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
 export {
+  assertSafeRemoteMcpUrl,
+  checkRemoteMcpUrl,
+  isSafeRemoteMcpUrl,
   isValidHttpUrl,
   loadGlobalMcpServers,
   loadMcpServers,
   loadProjectMcpServers,
   mcpServersForAcp,
+  resolveMcpServersForAcp,
   resolveServerEnv,
   sanitizeMcpServer,
+  type McpOAuthMeta,
   type McpScope,
   type McpServerConfig,
   type McpTransport,
 };
 
+export const MCP_LATEST_PROTOCOL_VERSION = "2025-11-25";
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+] as const;
+
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface McpToolDef {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
 }
 
 export interface McpResourceDef {
@@ -107,6 +134,10 @@ export async function installMcpFromGallery(
     url?: string;
     env?: Record<string, string>;
     secretEnv?: Record<string, string>;
+    headers?: Record<string, string>;
+    secretHeaders?: Record<string, string>;
+    oauth?: McpOAuthMeta;
+    allowLocalNetwork?: boolean;
   }
 ): Promise<McpServerConfig[]> {
   const next = await prepareGalleryInstall(ctx, root, opts);
@@ -192,9 +223,9 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
       .request(
         "initialize",
         {
-          protocolVersion: "2024-11-05",
+          protocolVersion: MCP_LATEST_PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: "alexel_studio", version: "1.2.0" },
+          clientInfo: { name: "alexel_studio", version: "5.0.0" },
         },
         MCP_INIT_TIMEOUT_MS
       )
@@ -310,21 +341,72 @@ async function readSseJsonRpcStream(res: Response, reqId: number): Promise<unkno
   }
 }
 
+class McpHttpStatusError extends Error {
+  readonly status: number;
+  readonly wwwAuthenticate: string | null;
+  constructor(status: number, message: string, wwwAuthenticate: string | null = null) {
+    super(message);
+    this.status = status;
+    this.wwwAuthenticate = wwwAuthenticate;
+  }
+}
+
+function setAuthBearerHeader(headers: Record<string, string>, token: string) {
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === "authorization") delete headers[k];
+  }
+  headers.Authorization = `Bearer ${token}`;
+}
+
+function normalizeNegotiatedVersion(raw: unknown): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if ((MCP_SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(trimmed)) return trimmed;
+    if (trimmed) return trimmed;
+  }
+  return "2024-11-05";
+}
+
 async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   const url = server.url!;
   const resolvedHeaders = resolveServerEnv(ctx, server.headers);
   let seq = 0;
   let sessionId: string | null = null;
+  let negotiatedProtocolVersion: string | null = null;
+  let caps: { resources?: unknown; prompts?: unknown } = {};
+  let reinitInFlight: Promise<void> | null = null;
+  let lastBearerToken: string | null = null;
   const ctrl = new AbortController();
 
-  const post = async <T = unknown>(method: string, params?: unknown, notify = false, timeoutMs = MCP_INIT_TIMEOUT_MS): Promise<T> => {
-    const id = notify ? undefined : ++seq;
+  const buildHeaders = async (forceRefresh = false): Promise<Record<string, string>> => {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       ...resolvedHeaders,
     };
     if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+    if (negotiatedProtocolVersion) headers["MCP-Protocol-Version"] = negotiatedProtocolVersion;
+    if (server.oauth?.enabled && ctx) {
+      const token = await getMcpOAuthAccessToken(ctx, server, { forceRefresh });
+      if (token) {
+        lastBearerToken = token;
+        setAuthBearerHeader(headers, token);
+      }
+    }
+    return headers;
+  };
+
+  const post = async <T = unknown>(
+    method: string,
+    params?: unknown,
+    notify = false,
+    timeoutMs = MCP_INIT_TIMEOUT_MS,
+    retryOpts?: { retriedAuth?: boolean; retriedSession?: boolean }
+  ): Promise<T> => {
+    const id = notify ? undefined : ++seq;
+    const sentSessionId = sessionId;
+    const hadSession = sentSessionId !== null;
+    const headers = await buildHeaders(false);
     const res = await fetch(url, {
       method: "POST",
       headers,
@@ -334,11 +416,44 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
     });
     const sid = res.headers.get("mcp-session-id");
     if (sid) sessionId = sid;
+
+    // 401 Unauthorized: attempt one OAuth 2.1 refresh + retry
+    if (res.status === 401 && !retryOpts?.retriedAuth && server.oauth?.enabled && ctx) {
+      const wwwAuth = res.headers.get("www-authenticate");
+      await res.body?.cancel().catch(() => {});
+      const refreshed = await getMcpOAuthAccessToken(ctx, server, { forceRefresh: true });
+      if (refreshed) {
+        lastBearerToken = refreshed;
+        return await post<T>(method, params, notify, timeoutMs, { ...retryOpts, retriedAuth: true });
+      }
+      throw new McpHttpStatusError(401, `MCP HTTP 401: autentikasi OAuth 2.1 diperlukan.`, wwwAuth);
+    }
+
+    // 404 Session Expired: auto re-initialize once on an active session (handles concurrent 404s cleanly)
+    const reinitRetried = !!retryOpts?.retriedSession;
+    if (res.status === 404 && method !== "initialize" && !reinitRetried && (hadSession || reinitInFlight !== null)) {
+      await res.body?.cancel().catch(() => {});
+      if (reinitInFlight) {
+        await reinitInFlight;
+      } else if (sessionId === sentSessionId) {
+        sessionId = null;
+        negotiatedProtocolVersion = null;
+        reinitInFlight = initializeSession().finally(() => {
+          reinitInFlight = null;
+        });
+        await reinitInFlight;
+      }
+      return await post<T>(method, params, notify, timeoutMs, { ...retryOpts, retriedSession: true });
+    }
+
     if (notify) {
       await res.body?.cancel().catch(() => {});
       return undefined as T;
     }
-    if (!res.ok) throw new Error(`MCP HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const text = (await res.text().catch(() => "")).slice(0, 200);
+      throw new McpHttpStatusError(res.status, `MCP HTTP ${res.status}: ${text}`, res.headers.get("www-authenticate"));
+    }
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
     if (ct.includes("text/event-stream")) return (await readSseJsonRpcStream(res, id!)) as T;
     const raw = await res.text();
@@ -347,14 +462,35 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
     return msg.result as T;
   };
 
-  const initRes = await post<{ capabilities?: { resources?: unknown; prompts?: unknown } }>(
-    "initialize",
-    { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "alexel_studio", version: "3.0.0" } },
-    false,
-    MCP_INIT_TIMEOUT_MS
-  );
-  const caps = initRes?.capabilities ?? {};
-  await post("notifications/initialized", {}, true).catch(() => {});
+  const initializeSession = async (): Promise<void> => {
+    const initRes = await post<{ protocolVersion?: string; capabilities?: { resources?: unknown; prompts?: unknown } }>(
+      "initialize",
+      {
+        protocolVersion: MCP_LATEST_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "alexel_studio", version: "5.0.0" },
+      },
+      false,
+      MCP_INIT_TIMEOUT_MS
+    );
+    negotiatedProtocolVersion = normalizeNegotiatedVersion(initRes?.protocolVersion);
+    caps = initRes?.capabilities ?? {};
+    await post("notifications/initialized", {}, true).catch(() => {});
+  };
+
+  try {
+    await initializeSession();
+  } catch (e) {
+    // Controlled fallback to legacy HTTP+SSE when POST initialize returns 404 or 405
+    if (e instanceof McpHttpStatusError && (e.status === 404 || e.status === 405)) {
+      try {
+        return await connectSseMcp(server, onClose, ctx);
+      } catch {
+        throw e;
+      }
+    }
+    throw e;
+  }
 
   return {
     async listTools() {
@@ -397,7 +533,30 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
       return { description: res?.description, messages: Array.isArray(res?.messages) ? res.messages : [] };
     },
     close() {
+      const sid = sessionId;
+      const proto = negotiatedProtocolVersion;
+      sessionId = null;
       ctrl.abort();
+      if (sid) {
+        const delHeaders: Record<string, string> = {
+          ...resolvedHeaders,
+          "Mcp-Session-Id": sid,
+          ...(proto ? { "MCP-Protocol-Version": proto } : {}),
+        };
+        if (lastBearerToken) setAuthBearerHeader(delHeaders, lastBearerToken);
+        const delCtrl = new AbortController();
+        const delTimer = setTimeout(() => delCtrl.abort(), 1500);
+        delTimer.unref?.();
+        void fetch(url, {
+          method: "DELETE",
+          headers: delHeaders,
+          redirect: "error",
+          signal: delCtrl.signal,
+        })
+          .then((r) => r.body?.cancel())
+          .catch(() => {})
+          .finally(() => clearTimeout(delTimer));
+      }
       onClose?.();
     },
   };
@@ -407,15 +566,39 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
   const sseUrl = server.url!;
   const resolvedHeaders = resolveServerEnv(ctx, server.headers);
   const ctrl = new AbortController();
+  let negotiatedProtocolVersion: string | null = null;
+
+  const getSseHeaders = async (extra: Record<string, string>, forceRefresh = false): Promise<Record<string, string>> => {
+    const h: Record<string, string> = { ...resolvedHeaders, ...extra };
+    if (negotiatedProtocolVersion) h["MCP-Protocol-Version"] = negotiatedProtocolVersion;
+    if (server.oauth?.enabled && ctx) {
+      const token = await getMcpOAuthAccessToken(ctx, server, { forceRefresh });
+      if (token) setAuthBearerHeader(h, token);
+    }
+    return h;
+  };
+
   const connectTimer = setTimeout(() => ctrl.abort(new Error("MCP SSE connect timeout.")), MCP_INIT_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetch(sseUrl, {
       method: "GET",
-      headers: { Accept: "text/event-stream", ...resolvedHeaders },
+      headers: await getSseHeaders({ Accept: "text/event-stream" }, false),
       redirect: "error",
       signal: ctrl.signal,
     });
+    if (res.status === 401 && server.oauth?.enabled && ctx) {
+      await res.body?.cancel().catch(() => {});
+      const refreshed = await getMcpOAuthAccessToken(ctx, server, { forceRefresh: true });
+      if (refreshed) {
+        res = await fetch(sseUrl, {
+          method: "GET",
+          headers: await getSseHeaders({ Accept: "text/event-stream" }, false),
+          redirect: "error",
+          signal: ctrl.signal,
+        });
+      }
+    }
   } catch (e) {
     clearTimeout(connectTimer);
     if (ctrl.signal.aborted && ctrl.signal.reason instanceof Error) throw ctrl.signal.reason;
@@ -517,22 +700,39 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
     ctrl.abort();
     throw e;
   }
+  const postSse = async (body: string, timeoutMs: number, retriedAuth = false): Promise<void> => {
+    const postHeaders = await getSseHeaders({ "Content-Type": "application/json" }, false);
+    const resp = await fetch(postUrl, {
+      method: "POST",
+      headers: postHeaders,
+      body,
+      redirect: "error",
+      signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
+    });
+    // 401 Unauthorized: attempt one OAuth 2.1 refresh + retry (matching Streamable HTTP)
+    if (resp.status === 401 && !retriedAuth && server.oauth?.enabled && ctx) {
+      const wwwAuth = resp.headers.get("www-authenticate");
+      await resp.body?.cancel().catch(() => {});
+      const refreshed = await getMcpOAuthAccessToken(ctx, server, { forceRefresh: true });
+      if (refreshed) {
+        return await postSse(body, timeoutMs, true);
+      }
+      throw new McpHttpStatusError(401, `MCP HTTP 401: autentikasi OAuth 2.1 diperlukan.`, wwwAuth);
+    }
+    try {
+      if (!resp.ok) {
+        throw new McpHttpStatusError(resp.status, `MCP SSE POST ${resp.status}`, resp.headers.get("www-authenticate"));
+      }
+    } finally {
+      await resp.body?.cancel().catch(() => {});
+    }
+  };
+
   const sendRpc = async <T = unknown>(method: string, params?: unknown, notify = false, timeoutMs = MCP_INIT_TIMEOUT_MS): Promise<T> => {
     const id = notify ? undefined : ++seq;
     const body = JSON.stringify({ jsonrpc: "2.0", ...(id !== undefined ? { id } : {}), method, ...(params !== undefined ? { params } : {}) });
     if (notify) {
-      const resp = await fetch(postUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...resolvedHeaders },
-        body,
-        redirect: "error",
-        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
-      });
-      try {
-        if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
-      } finally {
-        await resp.body?.cancel().catch(() => {});
-      }
+      await postSse(body, timeoutMs);
       return undefined as T;
     }
 
@@ -551,18 +751,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
     pending.set(id!, { resolve: resolveRpc as (v: unknown) => void, reject: rejectRpc, timer });
 
     try {
-      const resp = await fetch(postUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...resolvedHeaders },
-        body,
-        redirect: "error",
-        signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
-      });
-      try {
-        if (!resp.ok) throw new Error(`MCP SSE POST ${resp.status}`);
-      } finally {
-        await resp.body?.cancel().catch(() => {});
-      }
+      await postSse(body, timeoutMs);
     } catch (e) {
       clearTimeout(timer);
       pending.delete(id!);
@@ -573,11 +762,12 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
 
   let caps: { resources?: unknown; prompts?: unknown } = {};
   try {
-    const initRes = await sendRpc<{ capabilities?: { resources?: unknown; prompts?: unknown } }>("initialize", {
-      protocolVersion: "2024-11-05",
+    const initRes = await sendRpc<{ protocolVersion?: string; capabilities?: { resources?: unknown; prompts?: unknown } }>("initialize", {
+      protocolVersion: MCP_LATEST_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: "alexel_studio", version: "1.2.0" },
+      clientInfo: { name: "alexel_studio", version: "5.0.0" },
     });
+    negotiatedProtocolVersion = normalizeNegotiatedVersion(initRes?.protocolVersion);
     caps = initRes?.capabilities ?? {};
     await sendRpc("notifications/initialized", {}, true);
   } catch (e) {
@@ -635,12 +825,13 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
   };
 }
 
-export function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
+export async function connectMcpServer(server: McpServerConfig, cwd?: string | null, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   if (server.transport === "stdio") {
-    if (!server.command) return Promise.reject(new Error("Perintah server stdio kosong."));
+    if (!server.command) throw new Error("Perintah server stdio kosong.");
     return connectStdioMcp(server, cwd, onClose, ctx);
   }
-  if (!server.url || !isValidHttpUrl(server.url)) return Promise.reject(new Error("URL server MCP tidak valid."));
+  if (!server.url || !isValidHttpUrl(server.url)) throw new Error("URL server MCP tidak valid.");
+  await assertSafeRemoteMcpUrl(server.url, server.allowLocalNetwork === true);
   if (server.transport === "sse") return connectSseMcp(server, onClose, ctx);
   return connectHttpMcp(server, onClose, ctx);
 }
@@ -677,12 +868,25 @@ export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string
 }
 
 interface PooledClient {
+  serverId: string;
   scope: McpScope;
   root: string | null;
   winIds: Set<number>;
   promise: Promise<McpClientHandle>;
 }
 const clientPool = new Map<string, PooledClient>();
+
+/** Tutup dan keluarkan koneksi client MCP yang sedang di-pool untuk `serverId` tertentu. */
+export function closeMcpServerClient(serverId: string, scope?: McpScope, root?: string | null): void {
+  const normRoot = root ? path.resolve(root) : null;
+  for (const [k, v] of [...clientPool.entries()]) {
+    if (v.serverId !== serverId) continue;
+    if (scope && v.scope !== scope) continue;
+    if (scope === "project" && normRoot && v.root !== normRoot) continue;
+    clientPool.delete(k);
+    void v.promise.then((c) => c.close()).catch(() => {});
+  }
+}
 
 function closePooledScope(scope: McpScope, root?: string | null) {
   const normRoot = root ? path.resolve(root) : null;
@@ -727,6 +931,7 @@ async function getPooledClient(ctx: Ctx, server: McpServerConfig, cwd?: string |
     }
   }
   const entry: PooledClient = {
+    serverId: server.id,
     scope,
     root: scope === "project" ? normRoot : null,
     winIds: new Set([winId]),
@@ -748,6 +953,7 @@ async function getPooledClient(ctx: Ctx, server: McpServerConfig, cwd?: string |
 export interface DiscoveredMcpTool {
   serverId: string;
   serverName: string;
+  transport?: McpTransport;
   tool: McpToolDef;
 }
 
@@ -775,7 +981,7 @@ export async function listAllMcpTools(
   if (opts?.includeBuiltin && cwd) {
     const builtin = await import("./builtinMcp");
     for (const t of builtin.BUILTIN_MCP_TOOLS) {
-      tools.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, tool: t });
+      tools.push({ serverId: builtin.BUILTIN_MCP_SERVER_ID, serverName: builtin.BUILTIN_MCP_SERVER_NAME, transport: "stdio", tool: t });
     }
   }
   await Promise.all(
@@ -783,7 +989,7 @@ export async function listAllMcpTools(
       try {
         const c = await getPooledClient(ctx, s, cwd);
         const list = await c.listTools();
-        for (const t of list) tools.push({ serverId: s.id, serverName: s.name, tool: t });
+        for (const t of list) tools.push({ serverId: s.id, serverName: s.name, transport: s.transport, tool: t });
       } catch (e) {
         errors.push({ serverId: s.id, error: e instanceof Error ? e.message : String(e) });
       }

@@ -5,19 +5,26 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   callMcpTool,
+  closeMcpServerClient,
   connectMcpServer,
   installMcpFromGallery,
+  isSafeRemoteMcpUrl,
   killAllMcp,
   listAllMcpTools,
   listProjectRules,
   loadMcpServers,
+  MCP_LATEST_PROTOCOL_VERSION,
   mcpServersForAcp,
   probeMcpServer,
   readProjectRulesContext,
+  resolveMcpServersForAcp,
   saveGlobalMcpServers,
   saveProjectMcpServers,
   saveProjectRule,
 } from "./mcp";
+import { startBuiltinMcpHttpServer, stopBuiltinMcpHttpServer } from "./builtinMcp";
+import { isMcpToolReadOnly } from "./byok";
+import { mcpOAuthSecretKey } from "./mcpOAuth";
 import { getSecret, setSafeStorage, setSecret } from "../secrets";
 import type { Ctx } from "../util";
 
@@ -58,8 +65,9 @@ rl.on("line", (line) => {
   return script;
 }
 
-afterEach(() => {
+afterEach(async () => {
   killAllMcp();
+  await stopBuiltinMcpHttpServer();
   setSafeStorage(null);
 });
 
@@ -500,6 +508,542 @@ rl.on("line", (line) => {
       expect(streamClosed).toBe(true);
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});
+
+describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, resolveMcpServersForAcp & Tool Annotations", () => {
+  it("enforces SSRF CIDR guard (always blocks cloud metadata, allows loopback by default, gates private LAN on allowLocalNetwork)", async () => {
+    // Always blocked (even with allowLocalNetwork = true)
+    const alwaysBlocked = [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://169.254.0.1/mcp",
+      "http://[fd00:ec2::254]/latest/meta-data/",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://100.100.100.200/latest/meta-data/",
+      "http://0.0.0.0:8080/mcp",
+      "http://[::ffff:169.254.169.254]/mcp",
+    ];
+    for (const u of alwaysBlocked) {
+      expect(await isSafeRemoteMcpUrl(u, false), `expected blocked (false): ${u}`).toBe(false);
+      expect(await isSafeRemoteMcpUrl(u, true), `expected blocked (true): ${u}`).toBe(false);
+    }
+
+    // Loopback allowed by default (v4.0.0 compatibility)
+    for (const u of ["http://127.0.0.1:8080/mcp", "http://localhost:3000/mcp", "http://[::1]:8080/mcp"]) {
+      expect(await isSafeRemoteMcpUrl(u, false), `expected loopback allowed: ${u}`).toBe(true);
+    }
+
+    // Private LAN blocked by default, allowed only with allowLocalNetwork = true
+    const privateLan = [
+      "http://10.0.0.1:8080/mcp",
+      "http://172.16.0.1:8080/mcp",
+      "http://192.168.1.10:8080/mcp",
+      "http://[fc00::1]:8080/mcp",
+      "http://[fd12:3456::1]:8080/mcp",
+    ];
+    for (const u of privateLan) {
+      expect(await isSafeRemoteMcpUrl(u, false), `expected private LAN blocked: ${u}`).toBe(false);
+      expect(await isSafeRemoteMcpUrl(u, true), `expected private LAN allowed with opt-in: ${u}`).toBe(true);
+    }
+
+    // DNS resolution guard catches rebinding to metadata or private LAN
+    expect(
+      await isSafeRemoteMcpUrl("https://rebind.example/mcp", true, {
+        lookup: async () => [{ address: "169.254.169.254", family: 4 }],
+      })
+    ).toBe(false);
+    expect(
+      await isSafeRemoteMcpUrl("https://lan.example/mcp", false, {
+        lookup: async () => [{ address: "10.0.0.5", family: 4 }],
+      })
+    ).toBe(false);
+    expect(
+      await isSafeRemoteMcpUrl("https://lan.example/mcp", true, {
+        lookup: async () => [{ address: "10.0.0.5", family: 4 }],
+      })
+    ).toBe(true);
+    expect(
+      await isSafeRemoteMcpUrl("https://public.example/mcp", false, {
+        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      })
+    ).toBe(true);
+  });
+
+  it("handles Streamable HTTP protocol negotiation, MCP-Protocol-Version header, 404 session auto-reinit, DELETE on close, and 405 legacy SSE fallback", async () => {
+    let activeSid = "sid-v1";
+    let initCount = 0;
+    let expiredOnce = false;
+    const seenProtoHeaders: string[] = [];
+    const seenDeleteSids: string[] = [];
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/mcp" && req.method === "DELETE") {
+        seenDeleteSids.push(String(req.headers["mcp-session-id"] ?? ""));
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.url === "/mcp" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method?: string; params?: { protocolVersion?: string } };
+          if (msg.method === "initialize") {
+            initCount++;
+            activeSid = `sid-v${initCount}`;
+            expect(msg.params?.protocolVersion).toBe(MCP_LATEST_PROTOCOL_VERSION);
+            res.writeHead(200, {
+              "Content-Type": "application/json",
+              "Mcp-Session-Id": activeSid,
+              "MCP-Protocol-Version": MCP_LATEST_PROTOCOL_VERSION,
+            });
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: MCP_LATEST_PROTOCOL_VERSION, capabilities: { tools: {} } } }));
+            return;
+          }
+          if (msg.id === undefined) {
+            res.writeHead(202, { "Mcp-Session-Id": activeSid });
+            res.end();
+            return;
+          }
+          seenProtoHeaders.push(String(req.headers["mcp-protocol-version"] ?? ""));
+          // Simulate session expiry (404) once on tools/call
+          if (msg.method === "tools/call" && !expiredOnce) {
+            expiredOnce = true;
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Session expired" }));
+            return;
+          }
+          if (req.headers["mcp-session-id"] !== activeSid) {
+            res.writeHead(404);
+            res.end();
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": activeSid });
+          if (msg.method === "tools/list") {
+            res.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: {
+                  tools: [{ name: "status", description: "Check status", annotations: { readOnlyHint: true, openWorldHint: false } }],
+                },
+              })
+            );
+            return;
+          }
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: `ok:${activeSid}` }] } }));
+        });
+        return;
+      }
+      // Legacy SSE endpoint that rejects POST initialize with 405
+      if (req.url === "/legacy-sse" && req.method === "POST") {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      if (req.url === "/legacy-sse" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write("event: endpoint\ndata: /legacy-post\n\n");
+        (srv as unknown as { _legacySse?: http.ServerResponse })._legacySse = res;
+        return;
+      }
+      if (req.url === "/legacy-post" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method?: string };
+          res.writeHead(202);
+          res.end();
+          const sseRes = (srv as unknown as { _legacySse?: http.ServerResponse })._legacySse;
+          if (sseRes && msg.id !== undefined) {
+            const result =
+              msg.method === "initialize"
+                ? { protocolVersion: "2024-11-05", capabilities: { tools: {} } }
+                : { tools: [{ name: "legacy_tool" }] };
+            sseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+          }
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { port } = srv.address() as { port: number };
+
+    try {
+      const client = await connectMcpServer({
+        id: "modern-http",
+        name: "Modern HTTP",
+        transport: "http",
+        enabled: true,
+        url: `http://127.0.0.1:${port}/mcp`,
+      });
+      const tools = await client.listTools();
+      expect(tools[0]?.annotations?.readOnlyHint).toBe(true);
+      const out = await client.callTool("status", {});
+      expect(out.content[0]?.text).toBe("ok:sid-v2");
+      expect(initCount).toBe(2);
+      expect(seenProtoHeaders.every((v) => v === MCP_LATEST_PROTOCOL_VERSION)).toBe(true);
+
+      client.close();
+      const deadline = Date.now() + 2000;
+      while (seenDeleteSids.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(seenDeleteSids).toEqual(["sid-v2"]);
+
+      // Controlled fallback from HTTP transport to legacy SSE on 405
+      const legacyClient = await connectMcpServer({
+        id: "legacy-auto",
+        name: "Legacy Auto",
+        transport: "http",
+        enabled: true,
+        url: `http://127.0.0.1:${port}/legacy-sse`,
+      });
+      try {
+        const legacyTools = await legacyClient.listTools();
+        expect(legacyTools.map((t) => t.name)).toEqual(["legacy_tool"]);
+      } finally {
+        legacyClient.close();
+      }
+    } finally {
+      (srv as unknown as { _legacySse?: http.ServerResponse })._legacySse?.end();
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+
+  it("upgrades builtinMcp HTTP server with MCP-Protocol-Version, Mcp-Session-Id, POST/GET/DELETE, and Origin rejection", async () => {
+    const { ctx, root } = makeCtx();
+    const endpoint = await startBuiltinMcpHttpServer(() => ctx, () => root);
+    const auth = { Authorization: `Bearer ${endpoint.token}` };
+
+    // 1. Rejects non-empty Origin header with 403
+    const badOrigin = await fetch(endpoint.url, {
+      method: "POST",
+      headers: { ...auth, Origin: "https://evil.example", "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } }),
+    });
+    expect(badOrigin.status).toBe(403);
+
+    // 2. Rejects wrong bearer token with 401
+    const badAuth = await fetch(endpoint.url, {
+      method: "POST",
+      headers: { Authorization: "Bearer wrong", "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+    });
+    expect(badAuth.status).toBe(401);
+
+    // 3. POST initialize negotiates protocolVersion and returns Mcp-Session-Id
+    const initRes = await fetch(endpoint.url, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } }),
+    });
+    expect(initRes.status).toBe(200);
+    const sid = initRes.headers.get("mcp-session-id");
+    expect(sid).toBeTruthy();
+    expect(initRes.headers.get("mcp-protocol-version")).toBe("2025-11-25");
+    const initJson = (await initRes.json()) as { result: { protocolVersion: string } };
+    expect(initJson.result.protocolVersion).toBe("2025-11-25");
+
+    // 4. GET /mcp opens SSE stream for valid session
+    const sseCtrl = new AbortController();
+    const sseRes = await fetch(endpoint.url, {
+      method: "GET",
+      headers: { ...auth, Accept: "text/event-stream", "Mcp-Session-Id": sid!, "MCP-Protocol-Version": "2025-11-25" },
+      signal: sseCtrl.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    expect(new TextDecoder().decode(firstChunk.value)).toContain(": connected");
+    sseCtrl.abort();
+    await reader.cancel().catch(() => {});
+
+    // 5. POST tools/list with session id returns annotated built-in tools
+    const listRes = await fetch(endpoint.url, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json", "Mcp-Session-Id": sid!, "MCP-Protocol-Version": "2025-11-25" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { result: { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] } };
+    expect(listJson.result.tools.find((t) => t.name === "ide_diagnostics")?.annotations?.readOnlyHint).toBe(true);
+    expect(listJson.result.tools.find((t) => t.name === "ide_run_tests")?.annotations?.readOnlyHint).toBe(false);
+
+    // 6. DELETE /mcp terminates session; subsequent POST returns 404
+    const delRes = await fetch(endpoint.url, {
+      method: "DELETE",
+      headers: { ...auth, "Mcp-Session-Id": sid! },
+    });
+    expect(delRes.status).toBe(204);
+
+    const afterDel = await fetch(endpoint.url, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json", "Mcp-Session-Id": sid! },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }),
+    });
+    expect(afterDel.status).toBe(404);
+  });
+
+  it("injects OAuth 2.1 Bearer token in resolveMcpServersForAcp only for trusted workspaces and enforces Remote MCP + openWorldHint in isMcpToolReadOnly", async () => {
+    const { ctx, root } = makeCtx();
+    const untrustedRoot = tmp("untrusted-acp");
+    try {
+      await saveGlobalMcpServers(ctx, [
+        {
+          id: "oauth-srv",
+          name: "OAuth MCP",
+          transport: "http",
+          enabled: true,
+          url: "https://mcp.example.com/v1",
+          oauth: { enabled: true },
+        },
+      ]);
+      setSecret(
+        ctx,
+        mcpOAuthSecretKey("global", "oauth-srv"),
+        JSON.stringify({
+          accessToken: "oauth-acp-bearer-123",
+          tokenType: "Bearer",
+          resource: "https://mcp.example.com/v1",
+          expiresAt: Date.now() + 3600_000,
+        })
+      );
+
+      // Sync mcpServersForAcp stays backward compatible (no async OAuth injection)
+      const syncAcp = mcpServersForAcp(ctx, root) as { name: string; headers?: { name: string; value: string }[] }[];
+      expect(syncAcp[0]?.headers).toEqual([]);
+
+      // Async resolveMcpServersForAcp injects OAuth token for trusted workspace
+      const trustedAcp = (await resolveMcpServersForAcp(ctx, root)) as { name: string; headers?: { name: string; value: string }[] }[];
+      expect(trustedAcp[0]?.headers).toContainEqual({ name: "Authorization", value: "Bearer oauth-acp-bearer-123" });
+
+      // Async resolveMcpServersForAcp MUST NOT inject OAuth token for untrusted workspace
+      const untrustedAcp = (await resolveMcpServersForAcp(ctx, untrustedRoot)) as { name: string; headers?: { name: string; value: string }[] }[];
+      expect(untrustedAcp[0]?.headers).toEqual([]);
+
+      // byok.ts isMcpToolReadOnly policy checks:
+      // 1. openWorldHint === true ALWAYS requires confirmation (even if readOnlyHint === true)
+      expect(
+        isMcpToolReadOnly({
+          serverId: "web",
+          serverName: "Web",
+          transport: "stdio",
+          tool: { name: "get_page", annotations: { readOnlyHint: true, openWorldHint: true } },
+        })
+      ).toBe(false);
+
+      // 2. Remote MCP (http / sse) requires explicit annotations.readOnlyHint === true (no name heuristic fallback)
+      expect(
+        isMcpToolReadOnly({
+          serverId: "rem",
+          serverName: "Remote",
+          transport: "http",
+          tool: { name: "get_repository" },
+        })
+      ).toBe(false);
+      expect(
+        isMcpToolReadOnly({
+          serverId: "rem",
+          serverName: "Remote",
+          transport: "sse",
+          tool: { name: "list_issues" },
+        })
+      ).toBe(false);
+      expect(
+        isMcpToolReadOnly({
+          serverId: "rem",
+          serverName: "Remote",
+          transport: "http",
+          tool: { name: "get_repository", annotations: { readOnlyHint: true, openWorldHint: false } },
+        })
+      ).toBe(true);
+
+      // 3. Local stdio keeps heuristic fallback when annotations are absent
+      expect(
+        isMcpToolReadOnly({
+          serverId: "loc",
+          serverName: "Local",
+          transport: "stdio",
+          tool: { name: "get_repository" },
+        })
+      ).toBe(true);
+      expect(
+        isMcpToolReadOnly({
+          serverId: "loc",
+          serverName: "Local",
+          transport: "stdio",
+          tool: { name: "delete_repository" },
+        })
+      ).toBe(false);
+    } finally {
+      fs.rmSync(untrustedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("P2-9: handles concurrent Streamable HTTP 404 session re-init, SSE POST 401 OAuth refresh, and closeMcpServerClient eviction", async () => {
+    const { ctx, root } = makeCtx();
+    let activeSid = "sid-1";
+    let initCount = 0;
+    let failedSid1 = false;
+    let sseAuthedToken = "tok-v1";
+    let ssePost401Once = true;
+    let sseStreamRes: http.ServerResponse | null = null;
+    let deleteCount = 0;
+
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/token" && req.method === "POST") {
+        sseAuthedToken = "tok-v2";
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ access_token: "tok-v2", refresh_token: "ref-v2", expires_in: 3600, token_type: "Bearer" }));
+        return;
+      }
+      if (req.url === "/mcp-concurrent" && req.method === "DELETE") {
+        deleteCount++;
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.url === "/mcp-concurrent" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method?: string; params?: { name?: string } };
+          if (msg.method === "initialize") {
+            initCount++;
+            activeSid = `sid-${initCount}`;
+            setTimeout(() => {
+              res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": activeSid });
+              res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: MCP_LATEST_PROTOCOL_VERSION, capabilities: { tools: {} } } }));
+            }, 25);
+            return;
+          }
+          if (msg.id === undefined) {
+            res.writeHead(202, { "Mcp-Session-Id": activeSid });
+            res.end();
+            return;
+          }
+          if (msg.method === "tools/call" && req.headers["mcp-session-id"] === "sid-1") {
+            failedSid1 = true;
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "expired" }));
+            return;
+          }
+          res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": activeSid });
+          if (msg.method === "tools/list") {
+            res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping" }] } }));
+            return;
+          }
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: `${msg.params?.name}:${activeSid}` }] } }));
+        });
+        return;
+      }
+      if (req.url === "/sse-oauth" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+        res.write("event: endpoint\ndata: /sse-oauth-post\n\n");
+        sseStreamRes = res;
+        return;
+      }
+      if (req.url === "/sse-oauth-post" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method?: string };
+          if (msg.method === "tools/call" && ssePost401Once && req.headers.authorization === "Bearer tok-v1") {
+            ssePost401Once = false;
+            res.writeHead(401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+            res.end();
+            return;
+          }
+          if (msg.method === "tools/call" && req.headers.authorization !== `Bearer ${sseAuthedToken}`) {
+            res.writeHead(401);
+            res.end();
+            return;
+          }
+          res.writeHead(202);
+          res.end();
+          if (sseStreamRes && msg.id !== undefined) {
+            const result =
+              msg.method === "initialize"
+                ? { protocolVersion: "2024-11-05", capabilities: { tools: {} } }
+                : msg.method === "tools/list"
+                  ? { tools: [{ name: "sse_tool" }] }
+                  : { content: [{ type: "text", text: `refreshed:${req.headers.authorization}` }] };
+            sseStreamRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+          }
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const { port } = srv.address() as { port: number };
+    const httpUrl = `http://127.0.0.1:${port}/mcp-concurrent`;
+    const sseUrl = `http://127.0.0.1:${port}/sse-oauth`;
+
+    try {
+      // 1. Concurrent 404 session expiry -> single re-init, both concurrent calls succeed
+      await saveGlobalMcpServers(ctx, [{ id: "conc-http", name: "Conc HTTP", transport: "http", enabled: true, url: httpUrl }]);
+      await listAllMcpTools(ctx, root);
+      const [r1, r2] = await Promise.all([
+        callMcpTool(ctx, "conc-http", "pingA", {}, root),
+        callMcpTool(ctx, "conc-http", "pingB", {}, root),
+      ]);
+      expect(failedSid1).toBe(true);
+      expect(initCount).toBe(2); // Initial + single shared re-init
+      expect(r1.content[0]?.text).toBe("pingA:sid-2");
+      expect(r2.content[0]?.text).toBe("pingB:sid-2");
+
+      // 2. closeMcpServerClient evicts and closes the pooled client (sending DELETE)
+      closeMcpServerClient("conc-http");
+      const deadline = Date.now() + 2000;
+      while (deleteCount === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+      expect(deleteCount).toBe(1);
+
+      // 3. Legacy SSE POST 401 -> refreshes OAuth token once and succeeds
+      setSecret(
+        ctx,
+        mcpOAuthSecretKey("global", "sse-oauth-srv"),
+        JSON.stringify({
+          accessToken: "tok-v1",
+          refreshToken: "ref-v1",
+          tokenType: "Bearer",
+          resource: sseUrl,
+          tokenEndpoint: `http://127.0.0.1:${port}/token`,
+          clientId: "cid-1",
+          expiresAt: Date.now() + 3600_000,
+        })
+      );
+      const sseClient = await connectMcpServer(
+        {
+          id: "sse-oauth-srv",
+          name: "SSE OAuth",
+          transport: "sse",
+          enabled: true,
+          scope: "global",
+          url: sseUrl,
+          oauth: { enabled: true },
+        },
+        root,
+        undefined,
+        ctx
+      );
+      try {
+        const out = await sseClient.callTool("sse_tool", {});
+        expect(out.content[0]?.text).toBe("refreshed:Bearer tok-v2");
+      } finally {
+        sseClient.close();
+      }
+    } finally {
+      (sseStreamRes as http.ServerResponse | null)?.end();
+      await new Promise<void>((r) => srv.close(() => r()));
     }
   });
 });

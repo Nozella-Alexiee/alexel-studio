@@ -95,3 +95,61 @@ export function appendOutput(list: NbOutput[], o: NbOutput): NbOutput[] {
   if (o.output_type === "stream" && last?.output_type === "stream" && last.name === o.name) return [...list.slice(0, -1), { ...last, text: join(last.text) + join(o.text) }];
   return [...list, o];
 }
+
+export interface HostNbOutput {
+  items: { mime: string; data: string }[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface HostNbCell {
+  id: string;
+  kind: 1 | 2;
+  value: string;
+  languageId: string;
+  metadata?: Record<string, unknown>;
+  outputs?: HostNbOutput[];
+  executionOrder?: number | null;
+}
+
+/** Convert local Notebook cells into Extension Host `vscode.notebooks` snapshot format. */
+export function toHostNotebookCells(nb: Notebook): HostNbCell[] {
+  const lang = String(((nb.metadata?.language_info as { name?: string } | undefined)?.name ?? "python"));
+  return nb.cells.map((c) => ({
+    id: c.id,
+    kind: c.cell_type === "markdown" ? 1 : 2,
+    value: c.source,
+    languageId: c.cell_type === "markdown" ? "markdown" : lang,
+    metadata: c.metadata,
+    executionOrder: c.execution_count ?? null,
+  }));
+}
+
+/** Convert serialized VS Code `NotebookCellOutput` entries into Jupyter `NbOutput[]`. */
+export function fromHostNotebookOutputs(outputs: HostNbOutput[] = []): NbOutput[] {
+  const out: NbOutput[] = [];
+  for (const o of outputs) {
+    const items = o.items ?? [];
+    for (const it of items) {
+      if (it.mime === "application/vnd.code.notebook.stdout") {
+        out.push({ output_type: "stream", name: "stdout", text: it.data });
+      } else if (it.mime === "application/vnd.code.notebook.stderr") {
+        out.push({ output_type: "stream", name: "stderr", text: it.data });
+      } else if (it.mime === "application/vnd.code.notebook.error") {
+        try {
+          const parsed = JSON.parse(it.data) as { name?: string; message?: string; stack?: string };
+          out.push({
+            output_type: "error",
+            ename: parsed.name ?? "Error",
+            evalue: parsed.message ?? "",
+            traceback: parsed.stack ? parsed.stack.split("\n") : [],
+          });
+        } catch {
+          out.push({ output_type: "error", ename: "Error", evalue: it.data, traceback: [it.data] });
+        }
+      } else {
+        out.push({ output_type: "display_data", data: { [it.mime]: it.data }, metadata: o.metadata ?? {} });
+      }
+    }
+  }
+  return out;
+}

@@ -5,8 +5,26 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { alternativeFor, classifyManifest } from "./extCompat";
 import { createHash } from "node:crypto";
-import { cmpVersion, downloadVsix, expectedSha256, extInstall, extList, extSearch, SHA_RETRY_MSG } from "./extensions";
-import type { Ctx } from "./util";
+import http from "node:http";
+import {
+  cmpVersion,
+  downloadVsix,
+  expectedSha256,
+  extDetails,
+  extInspect,
+  extInspectVsix,
+  extInstall,
+  extInstallFromVsix,
+  extList,
+  extSearch,
+  extUpdates,
+  inspectVsixBuffer,
+  resolveExtensionGraph,
+  SHA_RETRY_MSG,
+} from "./extensions";
+import { MICROSOFT_MARKETPLACE_BLOCK_MSG, saveExtRegistries } from "./extRegistry";
+import { listSecurityAudit } from "./security";
+import { isTrustedExtension, type Ctx } from "./util";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -16,11 +34,32 @@ describe("kecocokan ekstensi", () => {
     expect(c).toMatchObject({ level: "full", data: ["themes"], code: false, server: null });
   });
 
-  it("ada kode (main) = dijalankan extension host (eksperimental), data tetap tercatat", () => {
+  it("ada kode (main) dengan kontribusi terjembatani = host-supported, data tetap tercatat", () => {
     const c = classifyManifest({ main: "./out/ext.js", contributes: { iconThemes: [{}], commands: [{ command: "x" }] } });
-    expect(c.level).toBe("host");
+    expect(c.level).toBe("host-supported");
     expect(c.data).toEqual(["iconThemes"]);
     expect(c.needs).toEqual(["commands"]);
+  });
+
+  it("ada kode (main) dengan kontribusi/API tak dijembatani = host-partial", () => {
+    const c1 = classifyManifest({ main: "./out/ext.js", contributes: { commands: [{ command: "x" }], walkthroughs: [{ id: "w" }] } });
+    expect(c1.level).toBe("host-partial");
+    expect(c1.unsupported).toContain("walkthroughs");
+
+    const c2 = classifyManifest(
+      { main: "./out/ext.js", contributes: { commands: [{ command: "x" }] } },
+      "pub.ext",
+      { entrySource: "const vscode = require('vscode'); vscode.workspace.registerFileSystemProvider('x', p);" }
+    );
+    expect(c2.level).toBe("host-partial");
+    expect(c2.unsupported).toContain("workspace.registerFileSystemProvider");
+  });
+
+  it("ekstensi proprietary Microsoft ditandai none + proprietary + alternatif bawaan", () => {
+    const c = classifyManifest({ main: "./dist/server.js", contributes: { commands: [{ command: "x" }] } }, "ms-python.vscode-pylance");
+    expect(c.level).toBe("none");
+    expect(c.proprietary).toBe(true);
+    expect(c.alt).toContain("Python");
   });
 
   it("tanpa data dan tanpa kode = tidak didukung; pengganti bawaan tetap tercatat", () => {
@@ -349,5 +388,449 @@ describe("extAsset malformed URI handling", () => {
     const { extAsset } = await import("./extensions");
     const res = extAsset(ctxFor(tmp()), "/icons/ext/%E0%A4%A");
     expect(res).toEqual({ status: 400, body: "Bad request", mime: "text/plain" });
+  });
+});
+
+// ---------------- Phase 1 v5.0.0 tests: Multi-Registry, Direct .vsix, Dependencies, Updates ----------------
+
+interface MockPkgEntry {
+  namespace: string;
+  name: string;
+  version: string;
+  displayName?: string;
+  description?: string;
+  pkg: Record<string, unknown>;
+  files?: Record<string, string>;
+  omitSha256?: boolean;
+}
+
+async function startMockRegistry(entries: MockPkgEntry[]) {
+  const hits: string[] = [];
+  const byKey = new Map<string, { entry: MockPkgEntry; vsix: Uint8Array; sha: string }>();
+  for (const entry of entries) {
+    const vsix = vsixOf({ publisher: entry.namespace, name: entry.name, version: entry.version, displayName: entry.displayName, ...entry.pkg }, entry.files);
+    const sha = createHash("sha256").update(vsix).digest("hex");
+    byKey.set(`${entry.namespace.toLowerCase()}.${entry.name.toLowerCase()}`, { entry, vsix, sha });
+  }
+
+  let port = 0;
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+    hits.push(u.pathname);
+    const origin = `http://127.0.0.1:${port}`;
+
+    if (u.pathname === "/api/-/search") {
+      const q = (u.searchParams.get("query") ?? "").toLowerCase();
+      const matched = [...byKey.values()]
+        .filter(({ entry }) => !q || `${entry.namespace}.${entry.name} ${entry.displayName ?? ""}`.toLowerCase().includes(q))
+        .map(({ entry }) => ({
+          namespace: entry.namespace,
+          name: entry.name,
+          version: entry.version,
+          displayName: entry.displayName ?? entry.name,
+          description: entry.description ?? "",
+          downloadCount: 100,
+          files: {
+            download: `${origin}/api/${entry.namespace}/${entry.name}/${entry.version}/file/${entry.namespace}.${entry.name}-${entry.version}.vsix`,
+          },
+        }));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ totalSize: matched.length, offset: 0, extensions: matched }));
+      return;
+    }
+
+    const fileMatch = /^\/api\/([^/]+)\/([^/]+)\/([^/]+)\/file\/(.+)$/.exec(u.pathname);
+    if (fileMatch) {
+      const hit = byKey.get(`${fileMatch[1].toLowerCase()}.${fileMatch[2].toLowerCase()}`);
+      if (!hit) {
+        res.writeHead(404);
+        res.end("not found");
+        return;
+      }
+      const fname = fileMatch[4];
+      if (fname === "package.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ publisher: hit.entry.namespace, name: hit.entry.name, version: hit.entry.version, ...hit.entry.pkg }));
+        return;
+      }
+      if (fname.endsWith(".sha256")) {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`${hit.sha}  pkg.vsix\n`);
+        return;
+      }
+      if (fname === "README.md") {
+        res.writeHead(200, { "Content-Type": "text/markdown" });
+        res.end("# Readme\n![logo](./logo.png)");
+        return;
+      }
+      if (fname.endsWith(".vsix")) {
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.end(Buffer.from(hit.vsix));
+        return;
+      }
+    }
+
+    const metaMatch = /^\/api\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/.exec(u.pathname);
+    if (metaMatch) {
+      const [, ns, name, third] = metaMatch;
+      const hit = byKey.get(`${ns.toLowerCase()}.${name.toLowerCase()}`);
+      // Platform-specific probe returns 404 so universal fallback is exercised
+      if (!hit || (third && third.includes("-") && third !== hit.entry.version)) {
+        res.writeHead(404);
+        res.end("not found");
+        return;
+      }
+      const fileBase = `${origin}/api/${hit.entry.namespace}/${hit.entry.name}/${hit.entry.version}/file`;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          namespace: hit.entry.namespace,
+          name: hit.entry.name,
+          version: hit.entry.version,
+          displayName: hit.entry.displayName ?? hit.entry.name,
+          description: hit.entry.description ?? "",
+          allVersions: { [hit.entry.version]: `${origin}/api/${hit.entry.namespace}/${hit.entry.name}/${hit.entry.version}` },
+          files: {
+            download: `${fileBase}/${hit.entry.namespace}.${hit.entry.name}-${hit.entry.version}.vsix`,
+            manifest: `${fileBase}/package.json`,
+            readme: `${fileBase}/README.md`,
+            ...(hit.entry.omitSha256 ? {} : { sha256: `${fileBase}/${hit.entry.namespace}.${hit.entry.name}-${hit.entry.version}.sha256` }),
+          },
+        })
+      );
+      return;
+    }
+
+    res.writeHead(404);
+    res.end("not found");
+  });
+
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  port = (server.address() as { port: number }).port;
+  return {
+    apiBaseUrl: `http://127.0.0.1:${port}/api`,
+    hits,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}
+
+describe("Phase 1: multi-registry priority search, upstream 404 fallback, and details", () => {
+  it("federates search by priority, deduplicates by id, and falls back to upstream on 404", async () => {
+    const corp = await startMockRegistry([
+      {
+        namespace: "shared",
+        name: "theme",
+        version: "2.0.0",
+        displayName: "Corp Shared Theme",
+        pkg: { contributes: { themes: [{ label: "Corp", path: "./t.json" }] } },
+        files: { "t.json": "{}" },
+      },
+    ]);
+    const upstream = await startMockRegistry([
+      {
+        namespace: "shared",
+        name: "theme",
+        version: "1.0.0",
+        displayName: "Upstream Shared Theme",
+        pkg: { contributes: { themes: [{ label: "Up", path: "./t.json" }] } },
+        files: { "t.json": "{}" },
+      },
+      {
+        namespace: "up",
+        name: "only",
+        version: "1.5.0",
+        displayName: "Upstream Only",
+        pkg: { contributes: { themes: [{ label: "Only", path: "./o.json" }] } },
+        files: { "o.json": "{}" },
+      },
+    ]);
+
+    try {
+      const ctx = ctxFor(tmp());
+      saveExtRegistries(ctx, [
+        { id: "corp-mirror", name: "Corp Mirror", kind: "openvsx-selfhosted", apiBaseUrl: corp.apiBaseUrl, enabled: true, priority: 10, trustLevel: "private-verified", requireSha256: true, federateUpstream: true },
+        { id: "upstream", name: "Upstream VSX", kind: "openvsx", apiBaseUrl: upstream.apiBaseUrl, enabled: true, priority: 100, trustLevel: "public", requireSha256: true, federateUpstream: true },
+      ]);
+
+      // Federated search: corp-mirror wins for shared.theme, upstream provides up.only
+      const page = await extSearch(ctx, { query: "", registryId: "all" });
+      expect(page.items.map((i) => `${i.id}@${i.registryId}`)).toEqual(["shared.theme@corp-mirror", "up.only@upstream"]);
+      expect(page.items[0].displayName).toBe("Corp Shared Theme");
+
+      // Inspect validates against configured registry origin & blocks Microsoft Marketplace
+      const compat = await extInspect("shared", "theme", page.items[0].manifestUrl!, ctx, "corp-mirror");
+      expect(compat.level).toBe("full");
+      await expect(extInspect("shared", "theme", "https://marketplace.visualstudio.com/package.json", ctx)).rejects.toThrow(MICROSOFT_MARKETPLACE_BLOCK_MSG);
+
+      // Details carry registryId and non-hardcoded assetBaseUrl
+      const det = await extDetails(ctx, "shared", "theme", "corp-mirror");
+      expect(det.registryId).toBe("corp-mirror");
+      expect(det.assetBaseUrl).toBe(`${corp.apiBaseUrl}/shared/theme/2.0.0/file/`);
+
+      // Install up.only: 404 on corp-mirror -> falls back to upstream
+      const installed = await extInstall(ctx, "up", "only");
+      expect(installed.sourceKind).toBe("registry");
+      expect(installed.registryId).toBe("upstream");
+      expect(installed.checksum).toBe("verified");
+      expect(installed.sha256).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      await corp.close();
+      await upstream.close();
+    }
+  });
+});
+
+describe("Phase 1: direct .vsix installer (local file & URL), SHA-256, zip-bomb/traversal, dependencies, and extUpdates", () => {
+  it("inspects & installs local .vsix with SHA-256 verification and audit log, rejecting mismatch/traversal/proprietary", async () => {
+    const ud = tmp();
+    const ctx = ctxFor(ud);
+    const vsixBuf = vsixOf(
+      {
+        publisher: "localpub",
+        name: "my-tool",
+        version: "1.2.3",
+        displayName: "My Local Tool",
+        main: "./index.js",
+        contributes: { commands: [{ command: "local.run", title: "Run" }] },
+        extensionDependencies: ["vscode.typescript-language-features"],
+      },
+      { "index.js": "exports.activate = () => {};" }
+    );
+    const sha = createHash("sha256").update(vsixBuf).digest("hex");
+    const filePath = path.join(ud, "my-tool.vsix");
+    fs.writeFileSync(filePath, vsixBuf);
+
+    const preview = await extInspectVsix(ctx, { kind: "file", path: filePath });
+    expect(preview).toMatchObject({
+      id: "localpub.my-tool",
+      version: "1.2.3",
+      sha256Computed: sha,
+      checksumStatus: "unavailable",
+      hasCode: true,
+      sourceKind: "vsix-file",
+      extensionDependencies: ["vscode.typescript-language-features"],
+    });
+    expect(preview.compat.level).toBe("host-supported");
+
+    // Wrong SHA-256 rejects and records denied audit entry
+    await expect(extInstallFromVsix(ctx, { kind: "file", path: filePath }, { expectedSha256: "f".repeat(64) })).rejects.toThrow(/tidak cocok/);
+
+    // Matching SHA-256 installs cleanly with sourceKind: "vsix-file" and untrusted code
+    const installed = await extInstallFromVsix(ctx, { kind: "file", path: filePath }, { expectedSha256: sha });
+    expect(installed).toMatchObject({ id: "localpub.my-tool", sourceKind: "vsix-file", sha256: sha, checksum: "verified", hasCode: true });
+    expect(isTrustedExtension(ctx, "localpub.my-tool")).toBe(false);
+
+    const audits = listSecurityAudit(ctx);
+    expect(audits.some((a) => a.category === "extension" && a.action === "vsix.install.file" && a.decision === "allowed")).toBe(true);
+
+    // Path traversal inside VSIX rejected
+    const badZip = zipSync({ "extension/package.json": strToU8(JSON.stringify({ publisher: "bad", name: "zip", version: "1.0.0" })), "extension/../escape.js": strToU8("evil") });
+    expect(() => inspectVsixBuffer(badZip)).toThrow(/path yang tidak aman/);
+
+    // Proprietary Microsoft VSIX rejected
+    const msZip = vsixOf({ publisher: "ms-python", name: "vscode-pylance", version: "1.0.0", main: "./dist/server.js" }, { "dist/server.js": "x" });
+    const msFile = path.join(ud, "pylance.vsix");
+    fs.writeFileSync(msFile, msZip);
+    await expect(extInstallFromVsix(ctx, { kind: "file", path: msFile })).rejects.toThrow(/proprietary Microsoft/i);
+  });
+
+  it("installs direct URL .vsix with unverified confirmation gate and blocks Microsoft Marketplace URLs", async () => {
+    const ud = tmp();
+    const ctx = ctxFor(ud);
+    const vsixBuf = vsixOf(
+      { publisher: "urlpub", name: "url-theme", version: "0.5.0", contributes: { themes: [{ label: "URL Theme", path: "./t.json" }] } },
+      { "t.json": "{}" }
+    );
+    const sha = createHash("sha256").update(vsixBuf).digest("hex");
+
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/octet-stream" });
+      res.end(Buffer.from(vsixBuf));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/url-theme.vsix`;
+
+    try {
+      await expect(extInstallFromVsix(ctx, { kind: "url", url: "https://marketplace.visualstudio.com/a.vsix" })).rejects.toThrow(MICROSOFT_MARKETPLACE_BLOCK_MSG);
+
+      // Without expectedSha256 and without confirmUnverified -> throws with computed fingerprint
+      await expect(extInstallFromVsix(ctx, { kind: "url", url })).rejects.toThrow(sha);
+
+      // With confirmUnverified: true -> installs as vsix-url
+      const m = await extInstallFromVsix(ctx, { kind: "url", url }, { confirmUnverified: true });
+      expect(m).toMatchObject({ id: "urlpub.url-theme", sourceKind: "vsix-url", sourceUrl: url, sha256: sha, checksum: "unavailable" });
+    } finally {
+      server.close();
+    }
+  });
+
+  it("resolves cyclic extensionDependencies & extensionPack topologically without auto-trusting code", async () => {
+    const reg = await startMockRegistry([
+      {
+        namespace: "dep",
+        name: "a",
+        version: "1.0.0",
+        pkg: { main: "./a.js", extensionDependencies: ["dep.b", "vscode.git"] },
+        files: { "a.js": "exports.activate = () => {};" },
+      },
+      {
+        namespace: "dep",
+        name: "b",
+        version: "1.0.0",
+        pkg: { main: "./b.js", extensionDependencies: ["dep.a"] }, // cycle back to dep.a
+        files: { "b.js": "exports.activate = () => {};" },
+      },
+      {
+        namespace: "pack",
+        name: "item",
+        version: "1.0.0",
+        pkg: { contributes: { themes: [{ label: "P", path: "./p.json" }] } },
+        files: { "p.json": "{}" },
+      },
+    ]);
+
+    try {
+      const ud = tmp();
+      const ctx = ctxFor(ud);
+      saveExtRegistries(ctx, [
+        { id: "mock", name: "Mock", kind: "openvsx-selfhosted", apiBaseUrl: reg.apiBaseUrl, enabled: true, priority: 10, trustLevel: "private-verified", requireSha256: true },
+      ]);
+
+      const graph = await resolveExtensionGraph(ctx, {
+        publisher: "root",
+        name: "app",
+        extensionDependencies: ["dep.a", "vscode.typescript-language-features"],
+        extensionPack: ["pack.item"],
+      });
+      // dep.b must appear before dep.a (topological order), cycle recorded safely, vscode.* skipped
+      expect(graph.missing.map((n) => n.id)).toEqual(["dep.b", "dep.a", "pack.item"]);
+      expect([...graph.skippedBuiltins].sort()).toEqual(["vscode.git", "vscode.typescript-language-features"]);
+      expect(graph.cycles).toEqual(["dep.b -> dep.a"]);
+
+      // Installing a local VSIX with installDependencies: true installs deps and keeps code deps UNTRUSTED
+      const rootVsix = vsixOf(
+        { publisher: "root", name: "app", version: "1.0.0", contributes: { themes: [{ label: "R", path: "./r.json" }] }, extensionDependencies: ["dep.a"], extensionPack: ["pack.item"] },
+        { "r.json": "{}" }
+      );
+      const rootFile = path.join(ud, "root.vsix");
+      fs.writeFileSync(rootFile, rootVsix);
+      await extInstallFromVsix(ctx, { kind: "file", path: rootFile }, { installDependencies: true });
+
+      const ids = extList(ctx).map((e) => e.id).sort();
+      expect(ids).toEqual(["dep.a", "dep.b", "pack.item", "root.app"]);
+      expect(isTrustedExtension(ctx, "dep.a")).toBe(false);
+      expect(isTrustedExtension(ctx, "dep.b")).toBe(false);
+    } finally {
+      await reg.close();
+    }
+  });
+
+  it("extUpdates skips vsix-file/vsix-url extensions and routes registry extensions to their origin registryId", async () => {
+    const regA = await startMockRegistry([
+      { namespace: "corp", name: "ext", version: "2.0.0", pkg: { contributes: { themes: [{ label: "C", path: "./t.json" }] } }, files: { "t.json": "{}" } },
+    ]);
+    const regB = await startMockRegistry([
+      { namespace: "pub", name: "ext", version: "3.0.0", pkg: { contributes: { themes: [{ label: "P", path: "./t.json" }] } }, files: { "t.json": "{}" } },
+    ]);
+
+    try {
+      const ud = tmp();
+      const ctx = ctxFor(ud);
+      saveExtRegistries(ctx, [
+        { id: "reg-a", name: "Reg A", kind: "openvsx-selfhosted", apiBaseUrl: regA.apiBaseUrl, enabled: true, priority: 10, trustLevel: "private-verified", requireSha256: true },
+        { id: "reg-b", name: "Reg B", kind: "openvsx", apiBaseUrl: regB.apiBaseUrl, enabled: true, priority: 100, trustLevel: "public", requireSha256: true },
+      ]);
+
+      const mkExt = (id: string, manifest: Record<string, unknown>) => {
+        const d = path.join(ud, "extensions", id);
+        fs.mkdirSync(d, { recursive: true });
+        fs.writeFileSync(path.join(d, "nozel-manifest.json"), JSON.stringify({ id, displayName: id, description: "", themes: [], iconThemes: [], snippets: [], grammars: [], languages: [], installedAt: 1, ...manifest }));
+      };
+
+      mkExt("corp.ext", { namespace: "corp", name: "ext", version: "1.0.0", sourceKind: "registry", registryId: "reg-a" });
+      mkExt("pub.ext", { namespace: "pub", name: "ext", version: "1.0.0", sourceKind: "registry", registryId: "reg-b" });
+      mkExt("priv.file", { namespace: "priv", name: "file", version: "1.0.0", sourceKind: "vsix-file" });
+      mkExt("priv.url", { namespace: "priv", name: "url", version: "1.0.0", sourceKind: "vsix-url", sourceUrl: "https://internal.example/a.vsix" });
+
+      const updates = await extUpdates(ctx);
+      expect(updates.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+        { id: "corp.ext", installed: "1.0.0", latest: "2.0.0", registryId: "reg-a" },
+        { id: "pub.ext", installed: "1.0.0", latest: "3.0.0", registryId: "reg-b" },
+      ]);
+      // Neither registry was ever queried for private vsix-file or vsix-url IDs, and regB was never queried for corp.ext
+      expect(regA.hits.some((p) => p.includes("priv"))).toBe(false);
+      expect(regB.hits.some((p) => p.includes("priv") || p.includes("corp"))).toBe(false);
+    } finally {
+      await regA.close();
+      await regB.close();
+    }
+  });
+
+  it("P1-6: routes getJson, extInspect, getText, and expectedSha256 through fetchWithSafeRedirects (blocking SSRF/Marketplace redirects)", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url?.startsWith("/api/-/search")) {
+        res.writeHead(302, { Location: "https://marketplace.visualstudio.com/_apis/search" });
+        res.end();
+        return;
+      }
+      if (req.url === "/api/pub/ext/1.0.0/file/package.json") {
+        res.writeHead(302, { Location: "https://169.254.169.254/latest/meta-data/" });
+        res.end();
+        return;
+      }
+      if (req.url === "/api/pub/ext") {
+        const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            namespace: "pub",
+            name: "ext",
+            version: "1.0.0",
+            files: {
+              readme: `${origin}/redirect-meta-readme`,
+              manifest: `${origin}/redirect-ms-manifest`,
+            },
+          })
+        );
+        return;
+      }
+      if (req.url === "/redirect-meta-readme") {
+        res.writeHead(302, { Location: "https://169.254.169.254/latest/meta-data/" });
+        res.end();
+        return;
+      }
+      if (req.url === "/redirect-ms-manifest") {
+        res.writeHead(302, { Location: "https://marketplace.visualstudio.com/pkg.json" });
+        res.end();
+        return;
+      }
+      if (req.url === "/redirect-sha") {
+        res.writeHead(302, { Location: "https://169.254.169.254/sha256" });
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const origin = `http://127.0.0.1:${port}`;
+    try {
+      const ctx = ctxFor(tmp());
+      saveExtRegistries(ctx, [
+        { id: "evil-redir", name: "Evil Redir", kind: "openvsx", apiBaseUrl: `${origin}/api`, enabled: true, priority: 1, trustLevel: "public", requireSha256: true },
+      ]);
+      // getJson blocks 302 -> marketplace.visualstudio.com
+      await expect(extSearch(ctx, { query: "test", registryId: "evil-redir" })).rejects.toThrow(MICROSOFT_MARKETPLACE_BLOCK_MSG);
+      // extInspect blocks 302 -> 169.254.169.254
+      await expect(extInspect("pub", "ext", `${origin}/api/pub/ext/1.0.0/file/package.json`, ctx, "evil-redir")).rejects.toThrow(/SSRF/i);
+      // getText swallows blocked redirects safely as empty string without following them
+      const det = await extDetails(ctx, "pub", "ext", "evil-redir");
+      expect(det.readme).toBe("");
+      // expectedSha256 rejects on SSRF redirect with SHA_RETRY_MSG
+      await expect(expectedSha256({ sha256: `${origin}/redirect-sha` })).rejects.toThrow(SHA_RETRY_MSG);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });
