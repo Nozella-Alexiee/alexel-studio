@@ -224,9 +224,9 @@ export async function ghLoginToken(ctx: Ctx, tokenRaw: string): Promise<GitHubAu
   };
 }
 
-// Client ID publik resmi GitHub CLI untuk OAuth Device Flow (RFC 8628, tanpa client_secret).
+// Client ID publik resmi OAuth App Alexel Studio untuk OAuth Device Flow (RFC 8628, tanpa client_secret).
 // Dapat dioverride lewat argumen clientId atau env ALEXEL_GITHUB_CLIENT_ID.
-const DEFAULT_GITHUB_DEVICE_CLIENT_ID = "178c6fc778ccc68e1d6a";
+const DEFAULT_GITHUB_DEVICE_CLIENT_ID = "Ov23liO5J2Q7DZIm2SWq";
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
 let activeWebLoginAbort: AbortController | null = null;
 
