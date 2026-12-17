@@ -31,8 +31,29 @@ export interface EncryptedSyncEnvelope {
   ciphertext: string;
 }
 
-const SENSITIVE_KEY_RE = /^(?:apiKey|api[_-]?key|x-api-key|x-goog-api-key|token|password|secret|auth|authorization|proxy-authorization|credentials|byokKeys|mcpEnvSecrets|privateKey)$/i;
+const SENSITIVE_KEY_RE = /^(?:apiKey|api[_-]?key|x-api-key|x-goog-api-key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|password|passwd|secret|client[_-]?secret|webhook[_-]?secret|signing[_-]?key|auth|authorization|proxy-authorization|cookie|set-cookie|credentials|byokKeys|mcpEnvSecrets|privateKey|private[_-]?key|connection[_-]?string|database[_-]?url|dsn)$/i;
 const GIST_ID_RE = /^[a-f0-9]{8,64}$/i;
+const MARKDOWN_SECRET_PATTERNS: RegExp[] = [
+  /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bglpat-[A-Za-z0-9_-]{16,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,
+  /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:@/]+:[^\s@/]+@[^\s/]+/gi,
+];
+
+export function redactSyncText(text: string): string {
+  let out = text;
+  for (const re of MARKDOWN_SECRET_PATTERNS) {
+    out = out.replace(re, "[REDACTED]");
+  }
+  return out;
+}
 
 /** Hapus seluruh field rahasia dari objek konfigurasi secara rekursif sebelum sinkronisasi. */
 export function redactSyncData<T>(value: T): T {
@@ -124,8 +145,8 @@ export function buildSyncBundle(ctx: Ctx): SyncBundle {
     exportedAt: new Date().toISOString(),
     settings,
     profiles,
-    skills: collectGlobalMarkdown(path.join(ctx.userData, "skills"), true),
-    commands: collectGlobalMarkdown(path.join(ctx.userData, "commands"), false),
+    skills: collectGlobalMarkdown(path.join(ctx.userData, "skills"), true).map((item) => ({ ...item, content: redactSyncText(item.content) })),
+    commands: collectGlobalMarkdown(path.join(ctx.userData, "commands"), false).map((item) => ({ ...item, content: redactSyncText(item.content) })),
   };
 }
 

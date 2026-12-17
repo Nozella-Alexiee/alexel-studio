@@ -31,7 +31,14 @@ const VALID_CATEGORIES = new Set<MemoryCategory>(["architecture", "convention", 
 const SECRET_PATTERNS: RegExp[] = [
   /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b/,
   /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bglpat-[A-Za-z0-9_-]{16,}\b/,
   /\bAKIA[0-9A-Z]{16}\b/,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:@/]+:[^\s@/]+@[^\s/]+/i,
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
 ];
 
@@ -88,7 +95,7 @@ function writeRawEntries(ctx: Ctx, root: string, entries: ProjectMemoryEntry[]):
   const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
   if (st?.isSymbolicLink()) throw new Error("Berkas memory.json tidak boleh berupa symlink.");
   const tmp = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(entries, null, 2) + "\n", { encoding: "utf8", mode: 0o644 });
+  fs.writeFileSync(tmp, JSON.stringify(entries, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
   fs.renameSync(tmp, filePath);
 }
 

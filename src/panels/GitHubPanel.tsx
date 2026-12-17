@@ -260,8 +260,8 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             <div className="gh-login-stack">
               <div className="gh-login-label">{tl("Belum masuk ke akun GitHub")}</div>
               <div className="gh-login-actions">
-                <button type="button" className="btn btn-xs btn-claude" onClick={() => void loginWeb()}>
-                  <LogIn size={11} aria-hidden /> {tl("Masuk via Browser")}
+                <button type="button" className="btn btn-xs btn-claude" disabled={busy} onClick={() => void loginWeb()}>
+                  <LogIn size={11} aria-hidden /> {busy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
                 </button>
                 <IconButton label={tl("Masuk dengan Personal Access Token")} onClick={() => setShowPat((v) => !v)}>
                   <KeyRound size={12} />

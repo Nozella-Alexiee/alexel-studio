@@ -64,7 +64,7 @@ function flatten(v: unknown, depth = 0): unknown[][] {
 
 export async function redisDriver(url: string, db: number | undefined, readOnly: boolean, onError?: (err: Error) => void): Promise<Driver> {
   const { default: IORedis } = await import("ioredis");
-  const client: Redis = new IORedis(url, { lazyConnect: true, connectTimeout: 10_000, maxRetriesPerRequest: 1, db, enableOfflineQueue: false, connectionName: "alexel-studio" });
+  const client: Redis = new IORedis(url, { lazyConnect: true, connectTimeout: 10_000, maxRetriesPerRequest: 0, db, enableOfflineQueue: false, connectionName: "alexel-studio" });
   let closed = false;
   client.on("error", (err: Error) => {
     if (!closed) onError?.(err);

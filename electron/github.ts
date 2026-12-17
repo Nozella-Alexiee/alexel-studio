@@ -224,86 +224,183 @@ export async function ghLoginToken(ctx: Ctx, tokenRaw: string): Promise<GitHubAu
   };
 }
 
-export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAuthStatus> {
-  const ghBin = findExecutable("gh");
-  if (ghBin) {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(ghBin, ["auth", "login", "--web", "--git-protocol", "https", "--hostname", "github.com"], {
-        env: childEnv(),
+// Client ID publik resmi GitHub CLI untuk OAuth Device Flow (RFC 8628, tanpa client_secret).
+// Dapat dioverride lewat argumen clientId atau env ALEXEL_GITHUB_CLIENT_ID.
+const DEFAULT_GITHUB_DEVICE_CLIENT_ID = "178c6fc778ccc68e1d6a";
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
+let activeWebLoginAbort: AbortController | null = null;
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("Login GitHub dibatalkan."));
+    const t = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new Error("Login GitHub dibatalkan."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function runGhCliWebLogin(ctx: Ctx, ghBin: string, signal: AbortSignal): Promise<GitHubAuthStatus> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      ghBin,
+      ["auth", "login", "--web", "--git-protocol", "https", "--hostname", "github.com", "--skip-ssh-key"],
+      {
+        env: { ...childEnv(), NO_COLOR: "1", BROWSER: "true" },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-      });
-      let out = "";
-      let opened = false;
-      const handleChunk = (chunk: Buffer) => {
-        out += chunk.toString("utf8");
-        const codeMatch = /one-time code:\s*([A-Z0-9-]{4,16})/i.exec(out);
-        if (codeMatch && !opened) {
-          opened = true;
-          ctx.emit("github-auth-code", { userCode: codeMatch[1], verificationUri: "https://github.com/login/device" });
-          try {
-            void shell.openExternal("https://github.com/login/device");
-          } catch {
-            /* abaikan di non-Electron test */
-          }
-          // Kirim Enter untuk melanjutkan prompt `Press Enter to open github.com in your browser...`
-          child.stdin?.write("\n");
+      }
+    );
+    let out = "";
+    let opened = false;
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(startupTimer);
+      clearTimeout(overallTimer);
+      signal.removeEventListener("abort", onAbort);
+      if (err) {
+        try {
+          child.kill();
+        } catch {
+          /* abaikan */
         }
-      };
-      child.stdout?.on("data", handleChunk);
-      child.stderr?.on("data", handleChunk);
-      child.on("error", reject);
-      child.on("close", (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(out.trim() || `gh auth login gagal (kode ${code})`));
-      });
+        reject(err);
+      } else {
+        resolve();
+      }
+    };
+    const onAbort = () => finish(new Error("Login GitHub dibatalkan."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    const startupTimer = setTimeout(() => {
+      if (!opened) finish(new Error("GitHub CLI tidak merespons kode perangkat dalam 20 detik."));
+    }, 20_000);
+    const overallTimer = setTimeout(() => {
+      finish(new Error("Waktu login GitHub habis. Silakan coba lagi."));
+    }, 5 * 60_000);
+
+    const handleChunk = (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+      const clean = out.replace(ANSI_ESCAPE_RE, "");
+      const codeMatch = /one-time code:\s*([A-Z0-9-]{4,16})/i.exec(clean);
+      if (codeMatch && !opened) {
+        opened = true;
+        clearTimeout(startupTimer);
+        ctx.emit("github-auth-code", { userCode: codeMatch[1], verificationUri: "https://github.com/login/device" });
+        try {
+          void shell.openExternal("https://github.com/login/device");
+        } catch {
+          /* abaikan di non-Electron test */
+        }
+        child.stdin?.write("\n");
+      }
+    };
+    child.stdout?.on("data", handleChunk);
+    child.stderr?.on("data", handleChunk);
+    child.on("error", (err) => finish(err));
+    child.on("close", (code) => {
+      if (code === 0) finish();
+      else finish(new Error(out.replace(ANSI_ESCAPE_RE, "").trim() || `gh auth login gagal (kode ${code})`));
     });
-    await runCapture(ghBin, ["auth", "setup-git"], { timeoutMs: 10_000 }).catch(() => null);
-    recordSecurityAudit(ctx, { category: "secret", action: "github.login.gh", target: "github.com", decision: "allowed" });
-    return await ghAuthStatus(ctx);
-  }
-
-  const cid = (clientId || process.env.ALEXEL_GITHUB_CLIENT_ID || "").trim();
-  if (!cid) {
-    throw new Error("GitHub CLI (gh) belum terpasang. Masuk menggunakan Personal Access Token (PAT) atau pasang gh CLI.");
-  }
-
-  const devRes = await fetch("https://github.com/login/device/code", {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: cid, scope: "repo gist read:user" }),
-    signal: AbortSignal.timeout(15_000),
   });
-  if (!devRes.ok) throw new Error(`Gagal memulai GitHub Device Flow (${devRes.status}).`);
-  const devJson = (await devRes.json()) as { device_code: string; user_code: string; verification_uri: string; interval?: number; expires_in?: number };
-  ctx.emit("github-auth-code", { userCode: devJson.user_code, verificationUri: devJson.verification_uri });
-  try {
-    void shell.openExternal(devJson.verification_uri);
-  } catch {
-    /* abaikan */
-  }
+  await runCapture(ghBin, ["auth", "setup-git"], { timeoutMs: 10_000 }).catch(() => null);
+  recordSecurityAudit(ctx, { category: "secret", action: "github.login.gh", target: "github.com", decision: "allowed" });
+  return await ghAuthStatus(ctx);
+}
 
-  const deadline = Date.now() + (devJson.expires_in ?? 300) * 1000;
-  const intervalMs = Math.max(5, devJson.interval ?? 5) * 1000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, intervalMs));
-    const tokRes = await fetch("https://github.com/login/oauth/access_token", {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: cid,
-        device_code: devJson.device_code,
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const tokJson = (await tokRes.json()) as { access_token?: string; error?: string };
-    if (tokJson.access_token) return await ghLoginToken(ctx, tokJson.access_token);
-    if (tokJson.error && tokJson.error !== "authorization_pending" && tokJson.error !== "slow_down") {
-      throw new Error(`OAuth GitHub gagal: ${tokJson.error}`);
+export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAuthStatus> {
+  activeWebLoginAbort?.abort();
+  const ac = new AbortController();
+  activeWebLoginAbort = ac;
+  const cid = (clientId || process.env.ALEXEL_GITHUB_CLIENT_ID || DEFAULT_GITHUB_DEVICE_CLIENT_ID).trim();
+
+  try {
+    type DeviceCodeResponse = {
+      device_code?: string;
+      user_code?: string;
+      verification_uri?: string;
+      interval?: number;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    };
+    let devJson: DeviceCodeResponse | null = null;
+    let deviceFlowErr: Error | null = null;
+
+    if (cid) {
+      try {
+        const devRes = await fetch("https://github.com/login/device/code", {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Alexel-Studio" },
+          body: new URLSearchParams({ client_id: cid, scope: "repo read:org gist read:user" }),
+          signal: AbortSignal.any([ac.signal, AbortSignal.timeout(15_000)]),
+        });
+        if (!devRes.ok) {
+          throw new Error(`Gagal memulai GitHub Device Flow (${devRes.status}).`);
+        }
+        devJson = (await devRes.json()) as DeviceCodeResponse;
+        if (!devJson?.device_code || !devJson?.user_code || !devJson?.verification_uri) {
+          throw new Error(devJson?.error_description || devJson?.error || "Respons GitHub Device Flow tidak lengkap.");
+        }
+      } catch (err) {
+        if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.");
+        deviceFlowErr = err instanceof Error ? err : new Error(String(err));
+      }
     }
+
+    if (!devJson?.device_code || !devJson.user_code || !devJson.verification_uri) {
+      const ghBin = findExecutable("gh");
+      if (ghBin) {
+        return await runGhCliWebLogin(ctx, ghBin, ac.signal);
+      }
+      throw deviceFlowErr ?? new Error("Gagal memulai login GitHub via browser. Coba lagi atau gunakan Personal Access Token (PAT).");
+    }
+
+    ctx.emit("github-auth-code", { userCode: devJson.user_code, verificationUri: devJson.verification_uri });
+    try {
+      void shell.openExternal(devJson.verification_uri);
+    } catch {
+      /* abaikan di non-Electron test */
+    }
+
+    const deadline = Date.now() + (devJson.expires_in ?? 300) * 1000;
+    let intervalMs = Math.max(0, (devJson.interval ?? 5) * 1000);
+    while (Date.now() < deadline) {
+      await sleepWithAbort(intervalMs, ac.signal);
+      const tokRes = await fetch("https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Alexel-Studio" },
+        body: new URLSearchParams({
+          client_id: cid,
+          device_code: devJson.device_code,
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        }),
+        signal: AbortSignal.any([ac.signal, AbortSignal.timeout(15_000)]),
+      });
+      if (!tokRes.ok) {
+        throw new Error(`Gagal memverifikasi token GitHub (${tokRes.status}).`);
+      }
+      const tokJson = (await tokRes.json()) as { access_token?: string; error?: string; error_description?: string; interval?: number };
+      if (tokJson.access_token) return await ghLoginToken(ctx, tokJson.access_token);
+      if (tokJson.error === "authorization_pending") continue;
+      if (tokJson.error === "slow_down") {
+        intervalMs = typeof tokJson.interval === "number" ? Math.max(intervalMs, tokJson.interval * 1000) : intervalMs + 5_000;
+        continue;
+      }
+      if (tokJson.error) {
+        throw new Error(`OAuth GitHub gagal: ${tokJson.error_description || tokJson.error}`);
+      }
+    }
+    throw new Error("Waktu login GitHub habis. Silakan coba lagi.");
+  } finally {
+    if (activeWebLoginAbort === ac) activeWebLoginAbort = null;
   }
-  throw new Error("Waktu login GitHub habis. Silakan coba lagi.");
 }
 
 export async function ghLogout(ctx: Ctx): Promise<GitHubAuthStatus> {
@@ -641,6 +738,9 @@ export async function ghIssueView(ctx: Ctx, dir: string, num: number | string): 
 }
 
 export async function ghPrComment(ctx: Ctx, dir: string, num: number | string, body: string): Promise<{ ok: boolean; url?: string }> {
+  if (!dir || !isTrustedWorkspace(ctx, dir)) {
+    throw new Error("Workspace belum dipercaya: mengirim komentar PR diblokir di mode terbatas.");
+  }
   const n = validatePrOrIssueNumber(num);
   const text = body.trim();
   if (!text) throw new Error("Komentar PR tidak boleh kosong.");

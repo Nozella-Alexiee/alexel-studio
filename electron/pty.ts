@@ -151,14 +151,14 @@ export function ptySpawn(
 export function ptyWrite(id: number, data: string, winId?: number) {
   const s = sessions.get(id);
   if (!s) throw new Error("Terminal sudah ditutup.");
-  if (winId && winId > 0 && s.winId > 0 && s.winId !== winId) throw new Error("Akses terminal lintas jendela ditolak.");
+  if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) throw new Error("Akses terminal lintas jendela ditolak.");
   s.pty.write(data);
 }
 
 export function ptyResize(id: number, cols: number, rows: number, winId?: number) {
   const s = sessions.get(id);
   if (!s) return;
-  if (winId && winId > 0 && s.winId > 0 && s.winId !== winId) return;
+  if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) return;
   const safeCols = Number.isFinite(cols) ? Math.max(10, Math.round(cols)) : 80;
   const safeRows = Number.isFinite(rows) ? Math.max(2, Math.round(rows)) : 24;
   s.pty.resize(safeCols, safeRows);
@@ -168,7 +168,7 @@ export function ptyResize(id: number, cols: number, rows: number, winId?: number
 export function ptyKill(id: number, winId?: number) {
   const s = sessions.get(id);
   if (!s) return;
-  if (winId && winId > 0 && s.winId > 0 && s.winId !== winId) return;
+  if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) return;
   const pid = s.pty.pid;
   if (!Number.isInteger(pid) || pid <= 0) {
     try {

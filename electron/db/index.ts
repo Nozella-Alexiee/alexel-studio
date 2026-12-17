@@ -675,11 +675,31 @@ export function history(ctx: Ctx, id: string): HistoryEntry[] {
   }
 }
 
+const DB_HISTORY_SECRET_PATTERNS: RegExp[] = [
+  /\b(PASSWORD|IDENTIFIED\s+BY|PASSWD)\s*(=|\s)\s*'[^']*'/gi,
+  /\bAUTH\s+(?:\S+\s+)?\S+/gi,
+  /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|Bearer\s+[A-Za-z0-9._~+/-]{16,}=*|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g,
+  /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s:@/]+:[^\s@/]+@[^\s/]+/gi,
+];
+
+function redactDbHistoryText(raw: string): string {
+  let out = raw;
+  for (const re of DB_HISTORY_SECRET_PATTERNS) {
+    out = out.replace(re, (_m, kw, sep) => (kw ? `${kw}${sep ?? " "}'[REDACTED]'` : "[REDACTED]"));
+  }
+  return out;
+}
+
 function pushHistory(ctx: Ctx, id: string, e: HistoryEntry) {
   try {
-    const list = [e, ...history(ctx, id).filter((x) => x.text !== e.text)].slice(0, 200);
-    fs.mkdirSync(path.dirname(historyFile(ctx, id)), { recursive: true });
-    fs.writeFileSync(historyFile(ctx, id), JSON.stringify(list));
+    const clean: HistoryEntry = {
+      ...e,
+      text: redactDbHistoryText(e.text),
+      ...(e.error ? { error: redactDbHistoryText(e.error) } : {}),
+    };
+    const list = [clean, ...history(ctx, id).filter((x) => x.text !== clean.text)].slice(0, 200);
+    fs.mkdirSync(path.dirname(historyFile(ctx, id)), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(historyFile(ctx, id), JSON.stringify(list), { encoding: "utf8", mode: 0o600 });
   } catch {
     /* riwayat opsional */
   }

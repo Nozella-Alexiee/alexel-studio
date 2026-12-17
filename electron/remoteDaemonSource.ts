@@ -185,7 +185,12 @@ function spawnChannel(params) {
     const candidate = resolveScopedPath(String(params.cwd), scope);
     if (fs.existsSync(candidate)) cwd = candidate;
   }
-  const extraEnv = params.env && typeof params.env === "object" ? params.env : {};
+  const rawExtraEnv = params.env && typeof params.env === "object" ? params.env : {};
+  const BLOCKED_ENV_RE = /^(?:LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH|NODE_OPTIONS|NODE_PATH|ELECTRON_RUN_AS_NODE|PYTHONSTARTUP|PYTHONPATH|RUBYOPT|PERL5OPT|BASH_ENV|ENV|ZDOTDIR|PROMPT_COMMAND)$/i;
+  const extraEnv = {};
+  for (const [k, v] of Object.entries(rawExtraEnv)) {
+    if (!BLOCKED_ENV_RE.test(k) && typeof v === "string") extraEnv[k] = v;
+  }
   const channelId = kind + "-" + (++seq);
 
   const child = spawn(command, args, {

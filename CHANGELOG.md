@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.1
+
+Mini patch release focused on critical GitHub authentication, editor `Tab` autocomplete ergonomics, and deep security hardening:
+
+- **GitHub Browser Login (OAuth Device Flow)**: `ghLoginWeb` now calls GitHub's official OAuth Device Flow API (`POST /login/device/code` + RFC 8628 polling) directly with `AbortController` deduplication and OS Keychain storage, keeping hardened `gh` CLI login as fallback. Added loading states in `GitHubPanel` and device-code display in `SettingsView`.
+- **Instant `Tab` Autocomplete**: Bound `Tab` to `acceptCompletion` with high precedence in `documents.ts` (ahead of AI ghost-text, Emmet, snippets, and `indentWithTab`) and in `MiniEditor.tsx` so pressing `Tab` immediately accepts active completion suggestions.
+- **Deep Security Hardening**: Hardened Live Share host authentication & relay authorization, MCP config/transport validation, BYOK/memory/sync/HTTP/PTY/DB/Redis boundary checks, and Remote Server daemon handling.
+
 ## 3.1.0
 
 Comprehensive post-audit hardening, full end-to-end UI wiring for v3.0.0 pillars, and responsive UI/UX polish resolving **207 audit findings** (25 Critical, 77 High, 80 Medium, 25 Low) and **17 live UI/UX issues**:

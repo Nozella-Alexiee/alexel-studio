@@ -855,6 +855,7 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
           tool: { name: "list_issues" },
         })
       ).toBe(false);
+      // Remote HTTP/SSE servers are never auto-approved based on self-declared readOnlyHint (G2-C hardening)
       expect(
         isMcpToolReadOnly({
           serverId: "rem",
@@ -862,7 +863,7 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
           transport: "http",
           tool: { name: "get_repository", annotations: { readOnlyHint: true, openWorldHint: false } },
         })
-      ).toBe(true);
+      ).toBe(false);
 
       // 3. Local stdio keeps heuristic fallback when annotations are absent
       expect(
@@ -928,7 +929,10 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
             res.end();
             return;
           }
-          if (msg.method === "tools/call" && req.headers["mcp-session-id"] === "sid-1") {
+          if (
+            msg.method === "tools/call" &&
+            (req.headers["mcp-session-id"] === "sid-1" || (msg.params?.name === "mutateC" && req.headers["mcp-session-id"] === "sid-2"))
+          ) {
             failedSid1 = true;
             res.writeHead(404, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: "expired" }));
@@ -936,7 +940,19 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
           }
           res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": activeSid });
           if (msg.method === "tools/list") {
-            res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping" }] } }));
+            res.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: {
+                  tools: [
+                    { name: "pingA", annotations: { readOnlyHint: true, idempotentHint: true } },
+                    { name: "pingB", annotations: { readOnlyHint: true, idempotentHint: true } },
+                    { name: "mutateC", annotations: { readOnlyHint: false, destructiveHint: true } },
+                  ],
+                },
+              })
+            );
             return;
           }
           res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: `${msg.params?.name}:${activeSid}` }] } }));
@@ -972,7 +988,7 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
               msg.method === "initialize"
                 ? { protocolVersion: "2024-11-05", capabilities: { tools: {} } }
                 : msg.method === "tools/list"
-                  ? { tools: [{ name: "sse_tool" }] }
+                  ? { tools: [{ name: "sse_tool", annotations: { readOnlyHint: true, idempotentHint: true } }] }
                   : { content: [{ type: "text", text: `refreshed:${req.headers.authorization}` }] };
             sseStreamRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
           }
@@ -1000,6 +1016,9 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
       expect(initCount).toBe(2); // Initial + single shared re-init
       expect(r1.content[0]?.text).toBe("pingA:sid-2");
       expect(r2.content[0]?.text).toBe("pingB:sid-2");
+
+      // Non-idempotent tool must NOT be auto-replayed on 404 session expiry (G4-A)
+      await expect(callMcpTool(ctx, "conc-http", "mutateC", {}, root)).rejects.toThrow(/non-idempoten/i);
 
       // 2. closeMcpServerClient evicts and closes the pooled client (sending DELETE)
       closeMcpServerClient("conc-http");
@@ -1036,6 +1055,7 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
         ctx
       );
       try {
+        await sseClient.listTools();
         const out = await sseClient.callTool("sse_tool", {});
         expect(out.content[0]?.text).toBe("refreshed:Bearer tok-v2");
       } finally {

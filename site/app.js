@@ -271,8 +271,20 @@
   resetHmCycle();
   if (!reduce) requestAnimationFrame(tickHm);
 
-  /* Apa yang baru di v5.0.0 */
+  /* Apa yang baru di v5.0.1 */
   const WHATS_NEW = [
+    {
+      tone: "mint",
+      icon: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/>',
+      kind: ["v5.0.1 Mini Patch", "Perbaikan Mini v5.0.1"],
+      title: ["GitHub Browser Login, Tab Autocomplete & Security Hardening", "Login GitHub Browser, Tab Autocomplete & Penguatan Keamanan"],
+      items: [
+        ["Fixed GitHub 'Sign in via Browser' by calling GitHub's official OAuth Device Flow API directly with instant 8-character code display, automatic browser launch, OS Keychain storage, and Settings UI sync.", "Memperbaiki tombol 'Masuk via Browser' GitHub dengan memanggil GitHub OAuth Device Flow API secara langsung: kode 8 karakter langsung muncul, browser otomatis terbuka, token aman di OS Keychain, dan sinkron di Pengaturan."],
+        ["Fixed Tab key autocomplete in both the main CodeMirror 6 editor and SQL query console so pressing Tab immediately accepts suggestions while preserving AI ghost-text, Emmet, snippets, and indentation.", "Memperbaiki tombol Tab di editor utama CodeMirror 6 dan konsol SQL agar langsung menerima saran autocomplete tanpa bentrok dengan AI ghost-text, Emmet, snippet, maupun indentasi."],
+        ["Applied deep security hardening across Live Share relay authentication, MCP/BYOK boundaries, database & Redis drivers, PTY/HTTP guards, and Remote Server daemon handling.", "Penguatan keamanan mendalam pada autentikasi relay Live Share, pagar MCP/BYOK, driver database & Redis, proteksi PTY/HTTP, serta daemon Remote Server."],
+      ],
+      tags: [["GitHub OAuth Device Flow", "GitHub OAuth Device Flow"], ["Instant Tab Complete", "Tab Autocomplete Instan"], ["Security Hardening", "Penguatan Keamanan"]],
+    },
     {
       tone: "sky",
       icon: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>',
@@ -618,7 +630,7 @@
   /* FAQ */
   const FAQ = [
     [["Is Alexel Studio free?", "Yes. It's open source (MIT), needs no account, has zero telemetry, and has no paid plan. Optional AI agents use your own subscription, API key, or local Ollama model."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source (MIT), tanpa akun, tanpa telemetri, dan tanpa paket berbayar. Agen AI opsional menggunakan langganan, API key, atau model lokal Ollama Anda sendiri."]],
-    [["Do I have to use AI features?", "No. Alexel Studio v5.0.0 opens directly to a clean, fast code editor, terminal, debugger, Git, and built-in dev tools. AI panels stay closed by default until you open them."], ["Apakah saya wajib memakai fitur AI?", "Tidak. Alexel Studio v5.0.0 langsung terbuka ke editor kode yang bersih dan cepat, lengkap dengan terminal, debugger, Git, dan alat developer bawaan. Panel AI tertutup secara bawaan sampai Anda membukanya."]],
+    [["Do I have to use AI features?", "No. Alexel Studio v5.0.1 opens directly to a clean, fast code editor, terminal, debugger, Git, and built-in dev tools. AI panels stay closed by default until you open them."], ["Apakah saya wajib memakai fitur AI?", "Tidak. Alexel Studio v5.0.1 langsung terbuka ke editor kode yang bersih dan cepat, lengkap dengan terminal, debugger, Git, dan alat developer bawaan. Panel AI tertutup secara bawaan sampai Anda membukanya."]],
     [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Stale credentials are also cleared automatically when a connection host changes."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Kredensial lama juga dibersihkan otomatis saat host koneksi berubah."]],
     [["Which AI agents are supported?", "Claude Code, Codex, Antigravity (agy), Gemini, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) — with dynamic native / slash command discovery &amp; pass-through, opt-in file context, Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1 (stored in OS Keychain), agentskills.io Skills, and marketplace.json Agent Plugins."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity (agy), Gemini, agen ACP apa pun, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) — dilengkapi penemuan dinamis &amp; pass-through perintah slash / native, konteks berkas opt-in, Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1 (tersimpan di Keychain OS), Skill agentskills.io, serta Plugin Agen marketplace.json."]],
     [["Can I install extensions?", "Yes — from public Open VSX, custom self-hosted or enterprise mirrors, or direct local/HTTPS .vsix packages with SHA-256 verification and automatic dependency/pack resolution. Themes, language packs, tree views, webviews, stateful QuickPick/InputBox wizards, CustomExecution tasks, notebooks, vscode.lm/chat, and alexel:// URI handlers run inside a capability-sandboxed Extension Host with per-extension network domain allowlists."], ["Apakah saya bisa memasang ekstensi?", "Bisa — dari Open VSX publik, mirror self-hosted atau enterprise kustom, maupun paket .vsix lokal/HTTPS langsung dengan verifikasi SHA-256 dan resolusi dependensi/pack otomatis. Tema, paket bahasa, tree view, webview, wizard stateful QuickPick/InputBox, task CustomExecution, notebook, vscode.lm/chat, dan URI handler alexel:// berjalan di Extension Host ber-sandbox kapabilitas lengkap dengan allowlist domain jaringan per ekstensi."]],

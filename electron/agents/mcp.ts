@@ -367,6 +367,31 @@ function normalizeNegotiatedVersion(raw: unknown): string {
   return "2024-11-05";
 }
 
+const MCP_SAFE_REPLAY_METHODS = new Set([
+  "initialize",
+  "notifications/initialized",
+  "tools/list",
+  "resources/list",
+  "resources/read",
+  "prompts/list",
+  "prompts/get",
+]);
+
+function isMcpCallSafeToReplay(
+  method: string,
+  params: unknown,
+  toolAnnotations: Map<string, McpToolAnnotations>
+): boolean {
+  if (MCP_SAFE_REPLAY_METHODS.has(method)) return true;
+  if (method === "tools/call" && params && typeof params === "object") {
+    const name = typeof (params as { name?: unknown }).name === "string" ? (params as { name: string }).name : "";
+    const ann = name ? toolAnnotations.get(name) : undefined;
+    if (!ann) return false;
+    return (ann.idempotentHint === true || ann.readOnlyHint === true) && ann.destructiveHint !== true;
+  }
+  return false;
+}
+
 async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx?: Ctx): Promise<McpClientHandle> {
   const url = server.url!;
   const resolvedHeaders = resolveServerEnv(ctx, server.headers);
@@ -376,6 +401,7 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
   let caps: { resources?: unknown; prompts?: unknown } = {};
   let reinitInFlight: Promise<void> | null = null;
   let lastBearerToken: string | null = null;
+  const toolAnnotations = new Map<string, McpToolAnnotations>();
   const ctrl = new AbortController();
 
   const buildHeaders = async (forceRefresh = false): Promise<Record<string, string>> => {
@@ -406,6 +432,7 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
     const id = notify ? undefined : ++seq;
     const sentSessionId = sessionId;
     const hadSession = sentSessionId !== null;
+    const safeToReplay = isMcpCallSafeToReplay(method, params, toolAnnotations);
     const headers = await buildHeaders(false);
     const res = await fetch(url, {
       method: "POST",
@@ -417,19 +444,26 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
     const sid = res.headers.get("mcp-session-id");
     if (sid) sessionId = sid;
 
-    // 401 Unauthorized: attempt one OAuth 2.1 refresh + retry
+    // 401 Unauthorized: refresh OAuth 2.1 token once, but ONLY auto-replay read-only/idempotent requests.
     if (res.status === 401 && !retryOpts?.retriedAuth && server.oauth?.enabled && ctx) {
       const wwwAuth = res.headers.get("www-authenticate");
       await res.body?.cancel().catch(() => {});
       const refreshed = await getMcpOAuthAccessToken(ctx, server, { forceRefresh: true });
       if (refreshed) {
         lastBearerToken = refreshed;
-        return await post<T>(method, params, notify, timeoutMs, { ...retryOpts, retriedAuth: true });
+        if (safeToReplay) {
+          return await post<T>(method, params, notify, timeoutMs, { ...retryOpts, retriedAuth: true });
+        }
+        throw new McpHttpStatusError(
+          401,
+          `MCP HTTP 401: token OAuth diperbarui, tetapi eksekusi alat non-idempoten tidak diulang otomatis. Silakan jalankan ulang secara eksplisit.`,
+          wwwAuth
+        );
       }
       throw new McpHttpStatusError(401, `MCP HTTP 401: autentikasi OAuth 2.1 diperlukan.`, wwwAuth);
     }
 
-    // 404 Session Expired: auto re-initialize once on an active session (handles concurrent 404s cleanly)
+    // 404 Session Expired: auto re-initialize once, but ONLY auto-replay read-only/idempotent requests.
     const reinitRetried = !!retryOpts?.retriedSession;
     if (res.status === 404 && method !== "initialize" && !reinitRetried && (hadSession || reinitInFlight !== null)) {
       await res.body?.cancel().catch(() => {});
@@ -443,7 +477,13 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
         });
         await reinitInFlight;
       }
-      return await post<T>(method, params, notify, timeoutMs, { ...retryOpts, retriedSession: true });
+      if (safeToReplay) {
+        return await post<T>(method, params, notify, timeoutMs, { ...retryOpts, retriedSession: true });
+      }
+      throw new McpHttpStatusError(
+        404,
+        `MCP HTTP 404: sesi MCP kedaluwarsa dan telah diinisialisasi ulang, tetapi eksekusi alat non-idempoten tidak diulang otomatis untuk mencegah efek samping ganda.`
+      );
     }
 
     if (notify) {
@@ -495,7 +535,12 @@ async function connectHttpMcp(server: McpServerConfig, onClose?: () => void, ctx
   return {
     async listTools() {
       const res = await post<{ tools?: McpToolDef[] }>("tools/list", {}, false, MCP_INIT_TIMEOUT_MS);
-      return Array.isArray(res?.tools) ? res.tools : [];
+      const list = Array.isArray(res?.tools) ? res.tools : [];
+      toolAnnotations.clear();
+      for (const t of list) {
+        if (t?.name && t.annotations) toolAnnotations.set(t.name, t.annotations);
+      }
+      return list;
     },
     async callTool(name, args) {
       const res = await post<McpToolCallResult>("tools/call", { name, arguments: args }, false, MCP_TOOL_TIMEOUT_MS);
@@ -567,6 +612,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
   const resolvedHeaders = resolveServerEnv(ctx, server.headers);
   const ctrl = new AbortController();
   let negotiatedProtocolVersion: string | null = null;
+  const toolAnnotations = new Map<string, McpToolAnnotations>();
 
   const getSseHeaders = async (extra: Record<string, string>, forceRefresh = false): Promise<Record<string, string>> => {
     const h: Record<string, string> = { ...resolvedHeaders, ...extra };
@@ -700,7 +746,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
     ctrl.abort();
     throw e;
   }
-  const postSse = async (body: string, timeoutMs: number, retriedAuth = false): Promise<void> => {
+  const postSse = async (body: string, timeoutMs: number, safeToReplay: boolean, retriedAuth = false): Promise<void> => {
     const postHeaders = await getSseHeaders({ "Content-Type": "application/json" }, false);
     const resp = await fetch(postUrl, {
       method: "POST",
@@ -709,13 +755,20 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
       redirect: "error",
       signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(timeoutMs)]),
     });
-    // 401 Unauthorized: attempt one OAuth 2.1 refresh + retry (matching Streamable HTTP)
+    // 401 Unauthorized: refresh OAuth 2.1 token once, but ONLY auto-replay read-only/idempotent requests.
     if (resp.status === 401 && !retriedAuth && server.oauth?.enabled && ctx) {
       const wwwAuth = resp.headers.get("www-authenticate");
       await resp.body?.cancel().catch(() => {});
       const refreshed = await getMcpOAuthAccessToken(ctx, server, { forceRefresh: true });
       if (refreshed) {
-        return await postSse(body, timeoutMs, true);
+        if (safeToReplay) {
+          return await postSse(body, timeoutMs, safeToReplay, true);
+        }
+        throw new McpHttpStatusError(
+          401,
+          `MCP HTTP 401: token OAuth diperbarui, tetapi eksekusi alat non-idempoten tidak diulang otomatis. Silakan jalankan ulang secara eksplisit.`,
+          wwwAuth
+        );
       }
       throw new McpHttpStatusError(401, `MCP HTTP 401: autentikasi OAuth 2.1 diperlukan.`, wwwAuth);
     }
@@ -731,8 +784,9 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
   const sendRpc = async <T = unknown>(method: string, params?: unknown, notify = false, timeoutMs = MCP_INIT_TIMEOUT_MS): Promise<T> => {
     const id = notify ? undefined : ++seq;
     const body = JSON.stringify({ jsonrpc: "2.0", ...(id !== undefined ? { id } : {}), method, ...(params !== undefined ? { params } : {}) });
+    const safeToReplay = isMcpCallSafeToReplay(method, params, toolAnnotations);
     if (notify) {
-      await postSse(body, timeoutMs);
+      await postSse(body, timeoutMs, safeToReplay);
       return undefined as T;
     }
 
@@ -751,7 +805,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
     pending.set(id!, { resolve: resolveRpc as (v: unknown) => void, reject: rejectRpc, timer });
 
     try {
-      await postSse(body, timeoutMs);
+      await postSse(body, timeoutMs, safeToReplay);
     } catch (e) {
       clearTimeout(timer);
       pending.delete(id!);
@@ -778,7 +832,12 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
   return {
     listTools: async () => {
       const r = await sendRpc<{ tools?: McpToolDef[] }>("tools/list");
-      return Array.isArray(r?.tools) ? r.tools : [];
+      const list = Array.isArray(r?.tools) ? r.tools : [];
+      toolAnnotations.clear();
+      for (const t of list) {
+        if (t?.name && t.annotations) toolAnnotations.set(t.name, t.annotations);
+      }
+      return list;
     },
     callTool: async (name, args) => {
       const r = await sendRpc<McpToolCallResult>("tools/call", { name, arguments: args }, false, MCP_TOOL_TIMEOUT_MS);
@@ -1002,6 +1061,20 @@ export async function callMcpTool(ctx: Ctx, serverId: string, toolName: string, 
   if (serverId === "alexel-builtin") {
     const builtin = await import("./builtinMcp");
     return builtin.callBuiltinMcpTool(ctx, cwd, toolName, args);
+  }
+  if (cwd && !isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+    try {
+      recordSecurityAudit(ctx, {
+        category: "mcp",
+        action: "call_mcp_tool",
+        target: `${serverId}/${toolName}`,
+        decision: "denied",
+        detail: "Workspace belum dipercaya",
+      });
+    } catch {
+      /* abaikan */
+    }
+    throw new Error("Folder workspace belum dipercaya untuk menjalankan alat MCP eksternal.");
   }
   const server = loadMcpServers(ctx, cwd).find((s) => s.id === serverId && s.enabled);
   if (!server) throw new Error(`Server MCP '${serverId}' tidak ditemukan atau nonaktif.`);

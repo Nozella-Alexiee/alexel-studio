@@ -41,7 +41,8 @@ export function parseLiveShareJoinUrl(rawInput: string): { relayUrl: string; roo
         tlsParam.toLowerCase() === "true" ||
         (u.searchParams.get("proto") ?? "").toLowerCase() === "wss";
       const roomId = u.pathname.replace(/^\/+/, "");
-      const token = u.searchParams.get("token") ?? "";
+      const hashParams = new URLSearchParams(u.hash.replace(/^#/, ""));
+      const token = hashParams.get("token") ?? u.searchParams.get("token") ?? "";
       if (!roomId || !token) return null;
       return { relayUrl: `${useTls ? "wss" : "ws"}://${u.host}`, roomId, token };
     } catch {
@@ -53,8 +54,9 @@ export function parseLiveShareJoinUrl(rawInput: string): { relayUrl: string; roo
     if ((u.protocol !== "ws:" && u.protocol !== "wss:") || !u.host) return null;
     const pathname = u.pathname === "/" ? "" : u.pathname;
     const relayUrl = `${u.protocol}//${u.host}${pathname}`;
-    const roomId = u.searchParams.get("room") ?? "";
-    const token = u.searchParams.get("token") ?? "";
+    const hashParams = new URLSearchParams(u.hash.replace(/^#/, ""));
+    const roomId = hashParams.get("room") ?? u.searchParams.get("room") ?? "";
+    const token = hashParams.get("token") ?? u.searchParams.get("token") ?? "";
     if (!roomId || !token) return null;
     return { relayUrl, roomId, token };
   } catch {
@@ -241,7 +243,7 @@ export default function LiveShareModal() {
                   aria-label={tl("Tautan undangan Live Share")}
                   style={{ flex: 1, fontSize: 11 }}
                   readOnly
-                  value={showInviteToken ? collab.joinUrl : collab.joinUrl.replace(/([?&]token=)[^&]+/i, "$1••••••••")}
+                  value={showInviteToken ? collab.joinUrl : collab.joinUrl.replace(/([?#&]token=)[^&]+/i, "$1••••••••")}
                 />
                 <button
                   type="button"

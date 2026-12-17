@@ -8,6 +8,7 @@ import {
   ghIssueList,
   ghIssueView,
   ghLoginToken,
+  ghLoginWeb,
   ghLogout,
   ghPrComment,
   ghPrDiff,
@@ -20,6 +21,21 @@ import {
 } from "./github";
 import { getSecret } from "./secrets";
 import type { Ctx } from "./util";
+
+// Hermetic: ghLogout() shells out to the real `gh auth logout`, which would wipe the developer's own
+// GitHub CLI login every time the suite runs. Intercept only that call; everything else stays real.
+vi.mock("./util", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./util")>();
+  return {
+    ...actual,
+    runCapture: ((cmd: string, args: string[], opts?: unknown) => {
+      if (Array.isArray(args) && args[0] === "auth" && (args[1] === "logout" || args[1] === "login" || args[1] === "refresh")) {
+        return Promise.resolve({ success: true, stdout: "", stderr: "", timedOut: false, code: 0 });
+      }
+      return (actual.runCapture as (c: string, a: string[], o?: unknown) => Promise<unknown>)(cmd, args, opts);
+    }) as typeof actual.runCapture,
+  };
+});
 
 const temps: string[] = [];
 
@@ -103,5 +119,60 @@ describe("GitHub integration & VS Code-style auth", () => {
     await expect(ghIssueList(ctx, untrustedDir)).rejects.toThrow(/Workspace belum dipercaya/);
     await expect(ghIssueView(ctx, untrustedDir, 1)).rejects.toThrow(/Workspace belum dipercaya/);
     await expect(ghPrComment(ctx, untrustedDir, 1, "hello")).rejects.toThrow(/Workspace belum dipercaya/);
+  });
+
+  it("ghLoginWeb calls GitHub OAuth Device Flow API directly, emits github-auth-code, polls pending/slow_down, and saves token", async () => {
+    const events: { event: string; payload: unknown }[] = [];
+    const ctx = makeCtx();
+    ctx.emit = (event: string, payload: unknown) => {
+      events.push({ event, payload });
+    };
+
+    let pollCount = 0;
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/login/device/code")) {
+        return new Response(
+          JSON.stringify({
+            device_code: "dev_code_123",
+            user_code: "ABCD-1234",
+            verification_uri: "https://github.com/login/device",
+            expires_in: 60,
+            interval: 0.01,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/login/oauth/access_token")) {
+        pollCount++;
+        if (pollCount === 1) {
+          return new Response(JSON.stringify({ error: "authorization_pending" }), { status: 200 });
+        }
+        if (pollCount === 2) {
+          return new Response(JSON.stringify({ error: "slow_down", interval: 0.01 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ access_token: "gho_deviceflowtoken123456" }), { status: 200 });
+      }
+      if (url.endsWith("/user")) {
+        return new Response(
+          JSON.stringify({ login: "nozella", name: "Alex", avatar_url: null, html_url: "https://github.com/nozella" }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const st = await ghLoginWeb(ctx);
+    expect(st.authenticated).toBe(true);
+    expect(st.method).toBe("token");
+    expect(st.user?.login).toBe("nozella");
+    expect(getSecret(ctx, "github:token")).toBe("gho_deviceflowtoken123456");
+    expect(pollCount).toBe(3);
+    expect(events).toContainEqual({
+      event: "github-auth-code",
+      payload: { userCode: "ABCD-1234", verificationUri: "https://github.com/login/device" },
+    });
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).endsWith("/login/device/code"))).toBe(true);
   });
 });

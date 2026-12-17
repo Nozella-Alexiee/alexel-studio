@@ -259,8 +259,16 @@ export class LiveShareRelayServer {
     iceServers: LiveShareIceServer[];
   } {
     const roomId = opts?.roomId?.trim() || `room-${randomBytes(4).toString("hex")}`;
-    const token = opts?.token?.trim() || randomBytes(16).toString("hex");
-    const hostSecret = opts?.hostSecret?.trim() || randomBytes(16).toString("hex");
+    const rawToken = opts?.token?.trim();
+    const rawHostSecret = opts?.hostSecret?.trim();
+    if (rawToken !== undefined && rawToken.length < 32) {
+      throw new Error("Live Share room token must be at least 32 characters.");
+    }
+    if (rawHostSecret !== undefined && rawHostSecret.length < 32) {
+      throw new Error("Live Share hostSecret must be at least 32 characters.");
+    }
+    const token = rawToken || randomBytes(24).toString("hex");
+    const hostSecret = rawHostSecret || randomBytes(24).toString("hex");
     const iceServers = opts?.iceServers?.length ? opts.iceServers : DEFAULT_ICE_SERVERS;
     this.rooms.set(roomId, {
       roomId,
@@ -279,7 +287,8 @@ export class LiveShareRelayServer {
       hostSecret,
       relayUrl,
       port: this.port,
-      joinUrl: `alexel://liveshare/${this.host}:${this.port}/${roomId}?token=${token}`,
+      // Store token in URL fragment (#token=...) so it is never transmitted in HTTP/WS query logs.
+      joinUrl: `alexel://liveshare/${this.host}:${this.port}/${roomId}#token=${token}`,
       iceServers,
     };
   }
@@ -306,7 +315,15 @@ export class LiveShareRelayServer {
   private handleConnection(ws: WebSocket, req: IncomingMessage): void {
     let joinedRoom: RoomState | null = null;
     let joinedPeerId: string | null = null;
+    let authTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearAuthTimer = () => {
+      if (authTimer) {
+        clearTimeout(authTimer);
+        authTimer = null;
+      }
+    };
     const cleanupPeer = () => {
+      clearAuthTimer();
       if (joinedRoom && joinedPeerId) {
         if (joinedRoom.peers.delete(joinedPeerId)) {
           broadcast(joinedRoom, { t: "peer.left", peerId: joinedPeerId });
@@ -328,6 +345,22 @@ export class LiveShareRelayServer {
 
     ws.on("close", cleanupPeer);
 
+    // Block cross-site WebSocket hijacking (CSWSH) from arbitrary web origins.
+    // Desktop Electron renderer uses absent/null/file:// origin (or local dev server origin).
+    const rawOrigin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+    if (rawOrigin) {
+      const lowerOrigin = rawOrigin.toLowerCase();
+      const devUrl = (process.env.VITE_DEV_SERVER_URL ?? "").trim().toLowerCase().replace(/\/+$/, "");
+      const isAllowedOrigin =
+        lowerOrigin === "null" ||
+        lowerOrigin === "file://" ||
+        (devUrl !== "" && lowerOrigin === devUrl);
+      if (!isAllowedOrigin) {
+        ws.close(4003, "Origin not allowed");
+        return;
+      }
+    }
+
     let url: URL;
     try {
       url = new URL(req.url ?? "/", `http://${this.host}:${this.port}`);
@@ -335,52 +368,75 @@ export class LiveShareRelayServer {
       ws.close(1008, "Invalid URL");
       return;
     }
-    const roomId = url.searchParams.get("room") ?? "";
-    const token = url.searchParams.get("token") ?? "";
-    const name = (url.searchParams.get("name") ?? "Guest").slice(0, 60);
-    const requestedRole = url.searchParams.get("role");
-    const hostSecret = url.searchParams.get("hostSecret") ?? "";
 
-    const room = this.rooms.get(roomId);
-    if (!room || !token || !safeTokenEqual(room.token, token)) {
-      ws.close(4001, "Unauthorized room or token");
-      return;
-    }
-    if (room.peers.size >= MAX_PEERS) {
-      ws.close(4002, "Room is full");
+    // Reject secrets passed in URL query strings so tokens/hostSecrets never leak into logs or history.
+    if (url.searchParams.has("token") || url.searchParams.has("hostSecret")) {
+      ws.close(4001, "Credentials must be sent in the initial auth frame, not URL query parameters");
       return;
     }
 
-    const role: "host" | "guest" =
-      requestedRole === "host" && hostSecret && safeTokenEqual(room.hostSecret, hostSecret) ? "host" : "guest";
+    const completeAuth = (params: {
+      roomId: string;
+      token: string;
+      name: string;
+      requestedRole: string | null;
+      hostSecret: string;
+    }) => {
+      clearAuthTimer();
+      const room = this.rooms.get(params.roomId);
+      if (!room || !params.token || !safeTokenEqual(room.token, params.token)) {
+        ws.close(4001, "Unauthorized room or token");
+        return;
+      }
+      if (room.peers.size >= MAX_PEERS) {
+        ws.close(4002, "Room is full");
+        return;
+      }
 
-    const peerId = `p-${randomBytes(4).toString("hex")}`;
-    const color = PEER_COLORS[room.peers.size % PEER_COLORS.length];
-    const meta: LiveSharePeer = {
-      peerId,
-      name,
-      color,
-      role,
-      file: null,
-      followingPeerId: null,
-      joinedAt: Date.now(),
+      const role: "host" | "guest" =
+        params.requestedRole === "host" && params.hostSecret && safeTokenEqual(room.hostSecret, params.hostSecret)
+          ? "host"
+          : "guest";
+
+      const peerId = `p-${randomBytes(4).toString("hex")}`;
+      const color = PEER_COLORS[room.peers.size % PEER_COLORS.length];
+      const meta: LiveSharePeer = {
+        peerId,
+        name: (params.name || "Guest").slice(0, 60),
+        color,
+        role,
+        file: null,
+        followingPeerId: null,
+        joinedAt: Date.now(),
+      };
+      joinedRoom = room;
+      joinedPeerId = peerId;
+      room.peers.set(peerId, { ws, meta });
+
+      // Send initial room snapshot (peers, ICE/TURN config, docs, shared terminals, active AI reviews).
+      sendWs(ws, {
+        t: "room.welcome",
+        peerId,
+        self: meta,
+        iceServers: room.iceServers,
+        peers: [...room.peers.values()].map((p) => p.meta),
+        docs: [...room.docs.entries()].map(([docPath, d]) => ({ docPath, version: d.version, content: d.content })),
+        terminals: [...room.terminals.values()],
+        reviews: [...room.reviews.values()],
+      });
+      broadcast(room, { t: "peer.joined", peer: meta }, peerId);
     };
-    joinedRoom = room;
-    joinedPeerId = peerId;
-    room.peers.set(peerId, { ws, meta });
 
-    // Send initial room snapshot (peers, ICE/TURN config, docs, shared terminals, active AI reviews).
-    sendWs(ws, {
-      t: "room.welcome",
-      peerId,
-      self: meta,
-      iceServers: room.iceServers,
-      peers: [...room.peers.values()].map((p) => p.meta),
-      docs: [...room.docs.entries()].map(([docPath, d]) => ({ docPath, version: d.version, content: d.content })),
-      terminals: [...room.terminals.values()],
-      reviews: [...room.reviews.values()],
-    });
-    broadcast(room, { t: "peer.joined", peer: meta }, peerId);
+    // Require an initial { t: "auth", room, token, name?, role?, hostSecret? } frame within 5s.
+    authTimer = setTimeout(() => {
+      if (!joinedRoom) {
+        try {
+          ws.close(4001, "Authentication timeout");
+        } catch {
+          /* ignore */
+        }
+      }
+    }, 5000);
 
     ws.on("message", (raw) => {
       let msg: Record<string, unknown>;
@@ -389,7 +445,21 @@ export class LiveShareRelayServer {
       } catch {
         return;
       }
-      this.handleMessage(room, peerId, ws, msg);
+      if (!joinedRoom || !joinedPeerId) {
+        if (String(msg.t ?? "") !== "auth") {
+          ws.close(4001, "Authentication required");
+          return;
+        }
+        completeAuth({
+          roomId: String(msg.room ?? msg.roomId ?? ""),
+          token: String(msg.token ?? ""),
+          name: String(msg.name ?? "Guest"),
+          requestedRole: typeof msg.role === "string" ? msg.role : null,
+          hostSecret: String(msg.hostSecret ?? ""),
+        });
+        return;
+      }
+      this.handleMessage(joinedRoom, joinedPeerId, ws, msg);
     });
   }
 
@@ -482,7 +552,8 @@ export class LiveShareRelayServer {
 
         const applied = applyDocChanges(doc.content, msg.changes);
         let nextContent: string | null = applied;
-        if (nextContent === null && typeof msg.content === "string") {
+        // Only host (or initial doc creation) may fall back to full-content replacement when changes are omitted/invalid.
+        if (nextContent === null && typeof msg.content === "string" && (sender.role === "host" || !existing)) {
           nextContent = msg.content;
         }
         if (nextContent === null || nextContent.length > MAX_DOC_CHARS) {
@@ -506,7 +577,8 @@ export class LiveShareRelayServer {
           version: nextVersion,
           peerId,
           changes: msg.changes ?? null,
-          ...(typeof msg.content === "string" ? { content: msg.content } : {}),
+          // Always broadcast authoritative server-computed content when full content is included.
+          ...(typeof msg.content === "string" ? { content: nextContent } : {}),
           ts: Date.now(),
         };
         doc.version = nextVersion;
@@ -640,12 +712,18 @@ export class LiveShareRelayServer {
 let hostedRelay: LiveShareRelayServer | null = null;
 let hostedRoom: LiveShareHostInfo | null = null;
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
 export async function startLiveShareHost(
   _ctx: Ctx,
-  opts?: { host?: string; port?: number; iceServers?: LiveShareIceServer[] }
+  opts?: { host?: string; port?: number; allowNonLoopback?: boolean; iceServers?: LiveShareIceServer[] }
 ): Promise<LiveShareHostInfo> {
+  const host = (opts?.host ?? "127.0.0.1").trim() || "127.0.0.1";
+  if (!LOOPBACK_HOSTS.has(host.toLowerCase()) && opts?.allowNonLoopback !== true) {
+    throw new Error(`Refusing to bind Live Share relay to non-loopback host "${host}" without explicit allowNonLoopback.`);
+  }
   if (!hostedRelay) hostedRelay = new LiveShareRelayServer();
-  await hostedRelay.start({ host: opts?.host ?? "127.0.0.1", port: opts?.port ?? 0 });
+  await hostedRelay.start({ host, port: opts?.port ?? 0 });
   if (hostedRoom) {
     hostedRelay.removeRoom(hostedRoom.roomId);
     hostedRoom = null;

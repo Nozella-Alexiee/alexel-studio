@@ -1,6 +1,6 @@
 // Editor query kecil (konsol database): CodeMirror dengan riwayat, autocomplete, dan Mod+Enter = jalankan.
 
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching } from "@codemirror/language";
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
@@ -38,7 +38,7 @@ export function MiniEditor({ initial, language, onRun, onRunNext, onChange, onFo
           closeBrackets(),
           autocompletion({ icons: true }),
           Prec.highest(keymap.of([{ key: "Mod-Enter", run: (x) => (run.current(x), true) }, { key: "Shift-Enter", run: (x) => ((next.current ?? run.current)(x), true) }])),
-          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, { key: "Tab", run: acceptCompletion }, ...completionKeymap, indentWithTab]),
           nozelEditorTheme,
           EditorView.lineWrapping,
           ph(placeholder ?? ""),

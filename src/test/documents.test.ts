@@ -303,8 +303,16 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
       });
       await vi.waitFor(() => expect(useCollabStore.getState().connected).toBe(true));
 
-      const hostWs = new WsWebSocket(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
-      await new Promise<void>((res) => hostWs.on("open", () => res()));
+      const hostWs = new WsWebSocket(room.relayUrl);
+      await new Promise<void>((res) => {
+        hostWs.on("open", () => {
+          hostWs.send(JSON.stringify({ t: "auth", room: room.roomId, token: room.token, name: "Host", role: "host", hostSecret: room.hostSecret }));
+        });
+        hostWs.on("message", (raw) => {
+          const m = JSON.parse(raw.toString("utf8")) as { t?: string };
+          if (m.t === "room.welcome") res();
+        });
+      });
 
       // 1. Remote snapshot arrives while Doc is unmounted
       hostWs.send(JSON.stringify({ t: "doc.snapshot", docPath: "src/unmounted.ts", content: "snap" }));
@@ -346,8 +354,16 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
 
     try {
       // Seed server room with two synced docs before guest connects
-      const hostWs = new WsWebSocket(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
-      await new Promise<void>((res) => hostWs.on("open", () => res()));
+      const hostWs = new WsWebSocket(room.relayUrl);
+      await new Promise<void>((res) => {
+        hostWs.on("open", () => {
+          hostWs.send(JSON.stringify({ t: "auth", room: room.roomId, token: room.token, name: "Host", role: "host", hostSecret: room.hostSecret }));
+        });
+        hostWs.on("message", (raw) => {
+          const m = JSON.parse(raw.toString("utf8")) as { t?: string };
+          if (m.t === "room.welcome") res();
+        });
+      });
       hostWs.send(JSON.stringify({ t: "doc.snapshot", docPath: "src/guest-stale.ts", content: "authoritative-host-v1" }));
       hostWs.send(JSON.stringify({ t: "doc.snapshot", docPath: "src/host-only.ts", content: "only-on-host" }));
       await new Promise((r) => setTimeout(r, 50));
@@ -388,5 +404,28 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
       setState({ root: null });
       await relay.stop();
     }
+  });
+});
+
+describe("Editor Tab autocomplete binding", () => {
+  it("binds Tab to acceptCompletion ahead of indentWithTab in EditorState keymaps", async () => {
+    const { acceptCompletion } = await import("@codemirror/autocomplete");
+    const { indentWithTab } = await import("@codemirror/commands");
+    const { keymap } = await import("@codemirror/view");
+    const { api } = await import("../lib/ipc");
+    const docs = await import("../editor/documents");
+
+    vi.spyOn(api, "readText").mockResolvedValue(file("const alpha = 1;\nalp"));
+    const doc = await docs.openDocument("/p/tab-complete.ts");
+    const st = docs.stateFor(doc, 0);
+    const allBindings = st.facet(keymap).flat();
+    const tabBindings = allBindings.filter((b) => b.key === "Tab");
+
+    const acceptIdx = tabBindings.findIndex((b) => b.run === acceptCompletion);
+    const indentIdx = tabBindings.findIndex((b) => b.run === indentWithTab.run);
+    expect(acceptIdx).toBeGreaterThanOrEqual(0);
+    expect(indentIdx).toBeGreaterThan(acceptIdx);
+
+    docs.closeDocument("/p/tab-complete.ts");
   });
 });

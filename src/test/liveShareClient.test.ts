@@ -173,8 +173,11 @@ describe("liveShareClient [FE-F2-001]", () => {
     await vi.waitFor(() => expect(getLiveShareDoc("src/main.ts")?.version).toBe(4));
 
     // Connect a second raw guest socket to verify server converged to v4 "hello!?" and test remote edits.
-    const guest = new WsWebSocket(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Bob`);
+    const guest = new WsWebSocket(room.relayUrl);
     const guestQueue: Record<string, unknown>[] = [];
+    guest.on("open", () => {
+      guest.send(JSON.stringify({ t: "auth", room: room.roomId, token: room.token, name: "Bob" }));
+    });
     guest.on("message", (raw) => {
       guestQueue.push(JSON.parse(raw.toString("utf8")) as Record<string, unknown>);
     });
@@ -269,8 +272,11 @@ describe("liveShareClient [FE-F2-001]", () => {
     });
     await vi.waitFor(() => expect(useCollabStore.getState().connected).toBe(true));
 
-    const guest = new WsWebSocket(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Guest`);
+    const guest = new WsWebSocket(room.relayUrl);
     const guestMsgs: Record<string, unknown>[] = [];
+    guest.on("open", () => {
+      guest.send(JSON.stringify({ t: "auth", room: room.roomId, token: room.token, name: "Guest" }));
+    });
     guest.on("message", (raw) => {
       guestMsgs.push(JSON.parse(raw.toString("utf8")) as Record<string, unknown>);
     });
@@ -405,8 +411,11 @@ describe("liveShareClient [FE-F2-001]", () => {
       });
       await vi.waitFor(() => expect(useCollabStore.getState().connected).toBe(true));
 
-      const guest = new WsWebSocket(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Guest`);
+      const guest = new WsWebSocket(room.relayUrl);
       const guestMsgs: Record<string, unknown>[] = [];
+      guest.on("open", () => {
+        guest.send(JSON.stringify({ t: "auth", room: room.roomId, token: room.token, name: "Guest" }));
+      });
       guest.on("message", (raw) => {
         guestMsgs.push(JSON.parse(raw.toString("utf8")) as Record<string, unknown>);
       });

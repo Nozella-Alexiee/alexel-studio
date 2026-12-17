@@ -9,7 +9,7 @@ import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
 import { confirmDialog, isSaver, promptDialog, toast, toastOnError, useStore, type Settings } from "../state/store";
 import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
 import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
-import { api, errMsg, isMac, type CodebaseIndexStats, type EmbeddingConfigView, type EmbeddingProvider } from "../lib/ipc";
+import { api, errMsg, isMac, on, openExternal, type CodebaseIndexStats, type EmbeddingConfigView, type EmbeddingProvider } from "../lib/ipc";
 import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
 import { lang, tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
@@ -661,6 +661,8 @@ export default function SettingsView() {
 
 function SyncAndGitHubSettings() {
   const [ghUser, setGhUser] = useState<string | null>(null);
+  const [ghBusy, setGhBusy] = useState(false);
+  const [deviceCode, setDeviceCode] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const [pat, setPat] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [gistId, setGistId] = useState("");
@@ -679,9 +681,13 @@ function SyncAndGitHubSettings() {
     };
     load();
     window.addEventListener("alexel:gh-auth", load);
+    const unsubCode = on<{ userCode: string; verificationUri: string }>("github-auth-code", (p) => {
+      if (aliveRef.current) setDeviceCode(p);
+    });
     return () => {
       aliveRef.current = false;
       window.removeEventListener("alexel:gh-auth", load);
+      void unsubCode.then((fn) => fn());
     };
   }, []);
 
@@ -710,10 +716,30 @@ function SyncAndGitHubSettings() {
     }
   };
 
+  const ghLoginWeb = async () => {
+    if (ghBusy) return;
+    setGhBusy(true);
+    try {
+      const st = await api.ghLoginWeb();
+      if (!aliveRef.current) return;
+      setDeviceCode(null);
+      setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null);
+      toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      window.dispatchEvent(new Event("alexel:gh-auth"));
+    } catch (e) {
+      if (aliveRef.current) {
+        setDeviceCode(null);
+        toast(errMsg(e), "error");
+      }
+    } finally {
+      if (aliveRef.current) setGhBusy(false);
+    }
+  };
+
   return (
     <section className="set-section" id="set-sync">
       <h2>{tl("Akun GitHub & Sinkronisasi")}</h2>
-      <Row label={tl("Akun GitHub")} hint={tl("Masuk via GitHub CLI atau PAT terenkripsi di OS Keychain untuk PR, Issues, Clone, & Gist Sync.")}>
+      <Row label={tl("Akun GitHub")} hint={tl("Masuk via GitHub OAuth Browser atau PAT terenkripsi di OS Keychain untuk PR, Issues, Clone, & Gist Sync.")}>
         {ghUser ? (
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <span className="tone-success-fg">@{ghUser}</span>
@@ -722,48 +748,65 @@ function SyncAndGitHubSettings() {
             </button>
           </div>
         ) : (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() =>
-                void api
-                  .ghLoginWeb()
-                  .then(async () => {
-                    await refreshGh();
-                    window.dispatchEvent(new Event("alexel:gh-auth"));
-                  })
-                  .catch((e) => toast(errMsg(e), "error"))
-              }
-            >
-              {tl("Masuk via Browser")}
-            </button>
-            <input
-              type="password"
-              className="input"
-              aria-label={tl("Personal Access Token GitHub")}
-              placeholder="PAT (ghp_...)"
-              value={pat}
-              onChange={(e) => setPat(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={!pat.trim()}
-              onClick={() => {
-                if (!pat.trim()) return;
-                void api
-                  .ghLoginToken(pat.trim())
-                  .then(async () => {
-                    setPat("");
-                    await refreshGh();
-                    window.dispatchEvent(new Event("alexel:gh-auth"));
-                  })
-                  .catch((e) => toast(errMsg(e), "error"));
-              }}
-            >
-              {tl("Simpan PAT")}
-            </button>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%", alignItems: "flex-end" }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={ghBusy} onClick={() => void ghLoginWeb()}>
+                {ghBusy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
+              </button>
+              <input
+                type="password"
+                className="input"
+                aria-label={tl("Personal Access Token GitHub")}
+                placeholder="PAT (ghp_...)"
+                value={pat}
+                disabled={ghBusy}
+                onChange={(e) => setPat(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={ghBusy || !pat.trim()}
+                onClick={() => {
+                  if (!pat.trim()) return;
+                  void api
+                    .ghLoginToken(pat.trim())
+                    .then(async () => {
+                      setPat("");
+                      await refreshGh();
+                      window.dispatchEvent(new Event("alexel:gh-auth"));
+                    })
+                    .catch((e) => toast(errMsg(e), "error"));
+                }}
+              >
+                {tl("Simpan PAT")}
+              </button>
+            </div>
+            {deviceCode && (
+              <div className="gh-device-code" style={{ width: "100%" }}>
+                <div>
+                  {tl("Masukkan kode di browser")}: <strong className="mono">{deviceCode.userCode}</strong>{" "}
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() =>
+                      void navigator.clipboard
+                        ?.writeText(deviceCode.userCode)
+                        .then(() => toast(tl("Disalin"), "success"))
+                        .catch(() => toast(tl("Tidak bisa menyalin ke clipboard."), "error"))
+                    }
+                  >
+                    {tl("Salin")}
+                  </button>
+                </div>
+                {deviceCode.verificationUri && (
+                  <div className="hint" style={{ fontSize: 11, marginTop: 4 }}>
+                    <button type="button" className="link" onClick={() => void openExternal(deviceCode.verificationUri)}>
+                      {deviceCode.verificationUri}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Row>

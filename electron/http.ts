@@ -194,7 +194,8 @@ async function isPrivateRedirectTarget(hostname: string): Promise<boolean> {
     const addrs = await dns.lookup(bare, { all: true });
     return addrs.some((a) => isPrivateIp(a.address));
   } catch {
-    return false;
+    // Fail-closed: if DNS resolution fails on a cross-origin redirect target, block it.
+    return true;
   }
 }
 

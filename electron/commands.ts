@@ -435,14 +435,27 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         ? mcp.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null, { includeBuiltin: !!a.includeBuiltin })
         : mcp.listAllMcpTools(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null);
     },
-    mcp_call_tool: async (a, w) =>
-      (await getMcp()).callMcpTool(
-        ctxOf(w),
-        String(a.serverId ?? ""),
-        String(a.toolName ?? ""),
+    mcp_call_tool: async (a, w) => {
+      const cwd = typeof a.cwd === "string" && a.cwd.trim() ? a.cwd : null;
+      if (cwd) requireTrusted(w, cwd, "menjalankan alat MCP");
+      const ctx = ctxOf(w);
+      const serverId = String(a.serverId ?? "");
+      const toolName = String(a.toolName ?? "");
+      recordSecurityAudit(ctx, {
+        category: "mcp",
+        action: "mcp_call_tool",
+        target: `${serverId}/${toolName}`,
+        decision: "allowed",
+        detail: cwd ?? "global",
+      });
+      return (await getMcp()).callMcpTool(
+        ctx,
+        serverId,
+        toolName,
         (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {}) as Record<string, unknown>,
-        typeof a.cwd === "string" ? a.cwd : null
-      ),
+        cwd
+      );
+    },
     mcp_resources: async (a, w) => (await getMcp()).listAllMcpResources(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
     mcp_read_resource: async (a, w) =>
       (await getMcp()).readMcpResource(ctxOf(w), String(a.serverId ?? ""), String(a.uri ?? ""), typeof a.cwd === "string" ? a.cwd : null),
@@ -742,7 +755,21 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     remote_server_watch: async (a, w) => (await getRemoteServer()).remoteWatchStart(String(a.sessionId ?? ""), String(a.dir ?? ""), winIdOf(w)),
     remote_server_unwatch: async (a, w) => (await getRemoteServer()).remoteWatchStop(String(a.sessionId ?? ""), String(a.watchId ?? ""), winIdOf(w)),
     // Real-Time Multiplayer Collaboration (CRDT Live Share — lazy-loaded)
-    liveshare_host_start: async (a, w) => (await getLiveShare()).startLiveShareHost(ctxOf(w), a.opts ?? undefined),
+    liveshare_host_start: async (a, w) => {
+      if (a.dir !== undefined || a.root !== undefined) {
+        requireTrusted(w, a.dir ?? a.root, "memulai host Live Share");
+      }
+      const rawOpts = a.opts && typeof a.opts === "object" ? (a.opts as Record<string, unknown>) : undefined;
+      const safeOpts = rawOpts
+        ? {
+            ...(typeof rawOpts.host === "string" ? { host: rawOpts.host } : {}),
+            ...(typeof rawOpts.port === "number" ? { port: rawOpts.port } : {}),
+            ...(rawOpts.allowNonLoopback === true ? { allowNonLoopback: true } : {}),
+            ...(Array.isArray(rawOpts.iceServers) ? { iceServers: rawOpts.iceServers as never } : {}),
+          }
+        : undefined;
+      return (await getLiveShare()).startLiveShareHost(ctxOf(w), safeOpts);
+    },
     liveshare_host_status: async () => (await getLiveShare()).getLiveShareHostStatus(),
     liveshare_host_stop: async () => (await getLiveShare()).stopLiveShareHost(),
 

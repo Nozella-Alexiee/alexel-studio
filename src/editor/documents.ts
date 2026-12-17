@@ -2,7 +2,7 @@
 // grup editor (kiri/kanan). Pindah tab = view.setState(), jadi undo, kursor, fold,
 // dan scroll tetap utuh. Edit di satu grup disinkronkan ke grup lain.
 
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
 import { forceLinting, lintGutter, lintKeymap } from "@codemirror/lint";
@@ -188,6 +188,7 @@ function baseExtensions(doc: Doc, group: number): Extension {
   const saver = isSaver();
   return [
     inlineClaude(),
+    Prec.high(keymap.of([{ key: "Tab", run: acceptCompletion }])),
     ghostCompleteExtension({
       isEnabled: () => getState().settings.ghostComplete !== false && !isSaver(),
       getContext: () => {

@@ -6,9 +6,13 @@ import type { Ctx } from "./util";
 let relay: LiveShareRelayServer | null = null;
 const sockets: WebSocket[] = [];
 
-function connectClient(url: string): Promise<{ ws: WebSocket; nextMsg: (pred?: (m: Record<string, unknown>) => boolean, timeoutMs?: number) => Promise<Record<string, unknown>> }> {
+function connectClient(
+  relayUrl: string,
+  auth?: { room: string; token: string; name?: string; role?: string; hostSecret?: string },
+  headers?: Record<string, string>
+): Promise<{ ws: WebSocket; nextMsg: (pred?: (m: Record<string, unknown>) => boolean, timeoutMs?: number) => Promise<Record<string, unknown>> }> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(relayUrl, headers ? { headers } : undefined);
     sockets.push(ws);
     const queue: Record<string, unknown>[] = [];
     const waiters: { pred?: (m: Record<string, unknown>) => boolean; res: (m: Record<string, unknown>) => void }[] = [];
@@ -41,7 +45,12 @@ function connectClient(url: string): Promise<{ ws: WebSocket; nextMsg: (pred?: (
         });
       });
 
-    ws.once("open", () => resolve({ ws, nextMsg }));
+    ws.once("open", () => {
+      if (auth) {
+        ws.send(JSON.stringify({ t: "auth", ...auth }));
+      }
+      resolve({ ws, nextMsg });
+    });
     ws.once("error", reject);
   });
 }
@@ -66,21 +75,48 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     relay = new LiveShareRelayServer();
     await relay.start({ host: "127.0.0.1", port: 0 });
     const room = relay.createRoom();
+    expect(room.joinUrl).toContain("#token=");
+    expect(room.joinUrl).not.toContain("?token=");
 
-    // 1. Reject unauthorized token
+    // 1. Reject unauthorized token (both in auth frame and in URL query string)
     const badCode = await new Promise<number>((resolve) => {
-      const bad = new WebSocket(`${room.relayUrl}?room=${room.roomId}&token=wrong&name=Eve`);
+      const bad = new WebSocket(room.relayUrl);
+      bad.once("open", () => bad.send(JSON.stringify({ t: "auth", room: room.roomId, token: "wrong", name: "Eve" })));
       bad.once("close", (code) => resolve(code));
     });
     expect(badCode).toBe(4001);
 
-    // 2. Connect Host (with hostSecret) & Guest
-    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=HostAlice&role=host&hostSecret=${room.hostSecret}`);
+    const queryLeakCode = await new Promise<number>((resolve) => {
+      const bad = new WebSocket(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Eve`);
+      bad.once("close", (code) => resolve(code));
+    });
+    expect(queryLeakCode).toBe(4001);
+
+    // 1b. Reject browser CSWSH Origin header
+    const cswshCode = await new Promise<number>((resolve) => {
+      const bad = new WebSocket(room.relayUrl, { headers: { Origin: "https://evil.example" } });
+      bad.once("close", (code) => resolve(code));
+    });
+    expect(cswshCode).toBe(4003);
+
+    // 2. Connect Host (with hostSecret) & Guest via initial auth frame
+    const host = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "HostAlice",
+      role: "host",
+      hostSecret: room.hostSecret,
+    });
     const hostWelcome = await host.nextMsg((m) => m.t === "room.welcome");
     const hostId = String(hostWelcome.peerId);
     expect((hostWelcome.self as { role: string }).role).toBe("host");
 
-    const guest = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=GuestBob&role=guest`);
+    const guest = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "GuestBob",
+      role: "guest",
+    });
     const guestWelcome = await guest.nextMsg((m) => m.t === "room.welcome");
     const guestId = String(guestWelcome.peerId);
     expect(Array.isArray(guestWelcome.iceServers)).toBe(true);
@@ -100,7 +136,21 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     const snap = await guest.nextMsg((m) => m.t === "doc.snapshot");
     expect(snap.version).toBe(1);
 
-    guest.ws.send(JSON.stringify({ t: "doc.update", docPath: "src/app.ts", baseVersion: 1, changes: [[12, " + 2"]], content: "const x = 1 + 2;\n" }));
+    // Guest cannot bypass doc.snapshot guard by sending invalid changes + full msg.content in doc.update
+    guest.ws.send(JSON.stringify({ t: "doc.update", docPath: "src/app.ts", baseVersion: 1, changes: null, content: "HIJACKED" }));
+    const guestOverwriteDenied = await guest.nextMsg((m) => m.t === "doc.conflict" && m.docPath === "src/app.ts");
+    expect(guestOverwriteDenied.version).toBe(1);
+    expect(guestOverwriteDenied.content).toBe("const x = 1;\n");
+
+    guest.ws.send(
+      JSON.stringify({
+        t: "doc.update",
+        docPath: "src/app.ts",
+        baseVersion: 1,
+        changes: [{ from: 11, to: 11, insert: " + 2" }],
+        content: "const x = 1 + 2;\n",
+      })
+    );
     const upd = await host.nextMsg((m) => m.t === "doc.update");
     expect((upd.update as { version: number; content: string }).version).toBe(2);
     expect((upd.update as { content: string }).content).toBe("const x = 1 + 2;\n");
@@ -148,10 +198,20 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
       expect(started.port).toBeGreaterThan(0);
 
       const room = relay.createRoom();
-      const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
+      const host = await connectClient(room.relayUrl, {
+        room: room.roomId,
+        token: room.token,
+        name: "Host",
+        role: "host",
+        hostSecret: room.hostSecret,
+      });
       await host.nextMsg((m) => m.t === "room.welcome");
 
-      const badGuest = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=BadPeer`);
+      const badGuest = await connectClient(room.relayUrl, {
+        room: room.roomId,
+        token: room.token,
+        name: "BadPeer",
+      });
       const badWelcome = await badGuest.nextMsg((m) => m.t === "room.welcome");
       const badId = String(badWelcome.peerId);
       // Prevent client-side uncaught error when relay terminates the oversized connection.
@@ -172,15 +232,30 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     await relay.start({ host: "127.0.0.1", port: 0 });
     const room = relay.createRoom();
 
-    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
+    const host = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "Host",
+      role: "host",
+      hostSecret: room.hostSecret,
+    });
     await host.nextMsg((m) => m.t === "room.welcome");
 
-    // Guest attempting ?role=host without hostSecret must be downgraded to guest.
-    const spoofer = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Spoofer&role=host`);
+    // Guest attempting role=host without hostSecret must be downgraded to guest.
+    const spoofer = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "Spoofer",
+      role: "host",
+    });
     const spooferWelcome = await spoofer.nextMsg((m) => m.t === "room.welcome");
     expect((spooferWelcome.self as { role: string }).role).toBe("guest");
 
-    const guestB = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=GuestB`);
+    const guestB = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "GuestB",
+    });
     await guestB.nextMsg((m) => m.t === "room.welcome");
 
     // Host initializes snapshot v1
@@ -215,7 +290,11 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     expect(ack3.version).toBe(3);
 
     // Late-joining peer receives up-to-date v3 content in room.welcome docs
-    const lateJoiner = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Late`);
+    const lateJoiner = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "Late",
+    });
     const lateWelcome = await lateJoiner.nextMsg((m) => m.t === "room.welcome");
     const docs = lateWelcome.docs as { docPath: string; version: number; content: string }[];
     expect(docs).toEqual([{ docPath: "main.ts", version: 3, content: "const a = 1;\nconst b = 3;" }]);
@@ -224,12 +303,23 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
   it("[BE-B3-005 / BE-B3-006] blocks terminal hijack, review overwrite, enforces bounds, and closes prior hostedRoom", async () => {
     relay = new LiveShareRelayServer();
     await relay.start({ host: "127.0.0.1", port: 0 });
+    expect(() => relay!.createRoom({ token: "too-short" })).toThrow(/at least 32/i);
     const room = relay.createRoom();
 
-    const host = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Host&role=host&hostSecret=${room.hostSecret}`);
+    const host = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "Host",
+      role: "host",
+      hostSecret: room.hostSecret,
+    });
     const hostWelcome = await host.nextMsg((m) => m.t === "room.welcome");
     const hostId = String(hostWelcome.peerId);
-    const guest = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Guest`);
+    const guest = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "Guest",
+    });
     await guest.nextMsg((m) => m.t === "room.welcome");
 
     // Host shares terminal; guest cannot hijack same terminalId
@@ -247,7 +337,11 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     expect(revDenied.id).toBe("rev-own");
 
     // Verify original review author & title are intact on welcome
-    const late = await connectClient(`${room.relayUrl}?room=${room.roomId}&token=${room.token}&name=Check`);
+    const late = await connectClient(room.relayUrl, {
+      room: room.roomId,
+      token: room.token,
+      name: "Check",
+    });
     const w = await late.nextMsg((m) => m.t === "room.welcome");
     const revs = w.reviews as { id: string; title: string; authorPeerId: string }[];
     expect(revs).toHaveLength(1);
@@ -260,10 +354,11 @@ describe("Phase 6: Real-Time Multiplayer Collaboration (CRDT Live Share & Hybrid
     const okAck = await host.nextMsg((m) => m.t === "doc.ack");
     expect(okAck.docPath).toBe("ok.ts");
 
-    // startLiveShareHost closes previous hostedRoom cleanly when called again
+    // startLiveShareHost rejects non-loopback host by default and closes previous hostedRoom cleanly when called again
     const dummyCtx = { userData: "", emit: () => {}, trash: async () => {}, reveal: () => {} } as Ctx;
+    await expect(startLiveShareHost(dummyCtx, { host: "0.0.0.0", port: 0 })).rejects.toThrow(/non-loopback/i);
     const r1 = await startLiveShareHost(dummyCtx, { host: "127.0.0.1", port: 0 });
-    const c1 = await connectClient(`${r1.relayUrl}?room=${r1.roomId}&token=${r1.token}&name=P1`);
+    const c1 = await connectClient(r1.relayUrl, { room: r1.roomId, token: r1.token, name: "P1" });
     await c1.nextMsg((m) => m.t === "room.welcome");
     const closedPromise = new Promise<number>((res) => c1.ws.once("close", (code) => res(code)));
     const r2 = await startLiveShareHost(dummyCtx, { host: "127.0.0.1", port: 0 });

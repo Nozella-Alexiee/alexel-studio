@@ -628,14 +628,8 @@ export function connectLiveShare(opts: {
 }) {
   disconnectLiveShare();
   const base = opts.relayUrl.replace(/\/+$/, "");
-  const q = new URLSearchParams({
-    room: opts.roomId,
-    token: opts.token,
-    name: opts.name.trim() || "Guest",
-    role: opts.role,
-    ...(opts.role === "host" && opts.hostSecret ? { hostSecret: opts.hostSecret } : {}),
-  });
-  const sock = new WebSocket(`${base}?${q.toString()}`);
+  // Never place room token or hostSecret in WebSocket URL query parameters; send them in the initial auth frame.
+  const sock = new WebSocket(base);
   ws = sock;
   activeHostSession = opts.role === "host";
   const ice = opts.iceServers ?? [{ urls: "stun:stun.l.google.com:19302" }];
@@ -646,6 +640,24 @@ export function connectLiveShare(opts: {
     joinUrl: opts.joinUrl ?? null,
     error: null,
   });
+
+  sock.onopen = () => {
+    if (ws !== sock) return;
+    try {
+      sock.send(
+        JSON.stringify({
+          t: "auth",
+          room: opts.roomId,
+          token: opts.token,
+          name: opts.name.trim() || "Guest",
+          role: opts.role,
+          ...(opts.role === "host" && opts.hostSecret ? { hostSecret: opts.hostSecret } : {}),
+        })
+      );
+    } catch {
+      /* ignore */
+    }
+  };
 
   sock.onmessage = (ev) => {
     try {

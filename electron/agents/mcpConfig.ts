@@ -432,8 +432,45 @@ export function resolveServerEnv(ctx: Ctx | undefined, env?: Record<string, stri
   return out;
 }
 
+const SENSITIVE_MCP_KEY_RE = /(?:^|[_-])(auth(?:orization)?|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|password|passwd|credential|cookie|session[_-]?key)(?:$|[_-])/i;
+const SENSITIVE_MCP_VAL_RE = /^(?:Bearer\s+\S{8,}|Basic\s+[A-Za-z0-9+/=]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/;
+
+function migrateSensitiveRecord(
+  ctx: Ctx | undefined,
+  serverId: string,
+  map?: Record<string, string>
+): Record<string, string> | undefined {
+  if (!map || !ctx) return map;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (typeof v === "string" && v.trim() && !v.startsWith("secret:") && (SENSITIVE_MCP_KEY_RE.test(k) || SENSITIVE_MCP_VAL_RE.test(v.trim()))) {
+      const secretKey = `mcp:${serverId}:${k}`;
+      try {
+        setSecret(ctx, secretKey, v);
+        out[k] = `secret:${secretKey}`;
+        continue;
+      } catch {
+        /* fallback jika keychain gagal di lingkungan uji minimal */
+      }
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+function migrateServerSecrets(ctx: Ctx | undefined, server: McpServerConfig): McpServerConfig {
+  if (!ctx) return server;
+  if (server.transport === "stdio") {
+    return { ...server, env: migrateSensitiveRecord(ctx, server.id, server.env) };
+  }
+  return { ...server, headers: migrateSensitiveRecord(ctx, server.id, server.headers) };
+}
+
 export async function writeGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
-  const servers = raw.map((s) => sanitizeMcpServer(s, "global")).filter((s): s is McpServerConfig => !!s);
+  const servers = raw
+    .map((s) => sanitizeMcpServer(s, "global"))
+    .filter((s): s is McpServerConfig => !!s)
+    .map((s) => migrateServerSecrets(ctx, s));
   await writeAtomic(globalMcpPath(ctx), JSON.stringify({ servers }, null, 2) + "\n");
   try {
     recordSecurityAudit(ctx, { category: "mcp", action: "save_global_mcp", target: `${servers.length} server`, decision: "allowed" });
@@ -453,7 +490,10 @@ export async function writeProjectMcpServers(root: string, raw: Partial<McpServe
     }
     throw new Error("Folder workspace belum dipercaya untuk menyimpan konfigurasi MCP proyek.");
   }
-  const servers = raw.map((s) => sanitizeMcpServer(s, "project")).filter((s): s is McpServerConfig => !!s);
+  const servers = raw
+    .map((s) => sanitizeMcpServer(s, "project"))
+    .filter((s): s is McpServerConfig => !!s)
+    .map((s) => migrateServerSecrets(ctx, s));
   await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
   if (ctx) {
     try {
@@ -543,6 +583,8 @@ export async function prepareGalleryInstall(
  * Dipertahankan sinkron untuk kompatibilitas penuh dengan pemanggil & test v4.0.0.
  */
 export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, unknown>[] {
+  const workspaceTrusted = Boolean(cwd && isTrustedWorkspaceOrWorktree(ctx, cwd));
+  const secretCtx = workspaceTrusted ? ctx : undefined;
   const out: Record<string, unknown>[] = [];
   for (const s of loadMcpServers(ctx, cwd)) {
     if (!s.enabled) continue;
@@ -551,14 +593,14 @@ export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, 
         name: s.name || s.id,
         command: s.command,
         args: s.args ?? [],
-        env: Object.entries(resolveServerEnv(ctx, s.env)).map(([name, value]) => ({ name, value })),
+        env: Object.entries(resolveServerEnv(secretCtx, s.env)).map(([name, value]) => ({ name, value })),
       });
     } else if ((s.transport === "http" || s.transport === "sse") && s.url) {
       out.push({
         type: s.transport,
         name: s.name || s.id,
         url: s.url,
-        headers: Object.entries(resolveServerEnv(ctx, s.headers)).map(([name, value]) => ({ name, value })),
+        headers: Object.entries(resolveServerEnv(secretCtx, s.headers)).map(([name, value]) => ({ name, value })),
       });
     }
   }
@@ -571,6 +613,7 @@ export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, 
  */
 export async function resolveMcpServersForAcp(ctx: Ctx, cwd?: string | null): Promise<Record<string, unknown>[]> {
   const workspaceTrusted = Boolean(cwd && isTrustedWorkspaceOrWorktree(ctx, cwd));
+  const secretCtx = workspaceTrusted ? ctx : undefined;
   const servers = loadMcpServers(ctx, cwd);
   const out: Record<string, unknown>[] = [];
   let oauthMod: typeof import("./mcpOAuth") | null = null;
@@ -582,10 +625,10 @@ export async function resolveMcpServersForAcp(ctx: Ctx, cwd?: string | null): Pr
         name: s.name || s.id,
         command: s.command,
         args: s.args ?? [],
-        env: Object.entries(resolveServerEnv(ctx, s.env)).map(([name, value]) => ({ name, value })),
+        env: Object.entries(resolveServerEnv(secretCtx, s.env)).map(([name, value]) => ({ name, value })),
       });
     } else if ((s.transport === "http" || s.transport === "sse") && s.url) {
-      const headers = resolveServerEnv(ctx, s.headers);
+      const headers = resolveServerEnv(secretCtx, s.headers);
       if (s.oauth?.enabled && workspaceTrusted) {
         if (!oauthMod) oauthMod = await import("./mcpOAuth");
         const token = await oauthMod.getMcpOAuthAccessToken(ctx, s).catch(() => null);
