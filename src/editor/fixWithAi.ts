@@ -28,7 +28,7 @@ export async function fixProblem(path: string, p: Problem) {
   await fixProblemWithAgent(path, p);
 }
 
-/** Perintah Mod+. / menu konteks: perbaiki masalah di baris kursor berkas aktif. */
+/** Perintah Mod+Alt+. / menu konteks: perbaiki masalah di baris kursor berkas aktif. */
 export async function fixAtCursor() {
   const s = getState();
   const tab = activeTab();

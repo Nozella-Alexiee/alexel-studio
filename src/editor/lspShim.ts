@@ -9,7 +9,7 @@ export interface ShimContext {
   rootName: string;
 }
 
-const HANDLED = /"method"\s*:\s*"(workspace\/configuration|client\/registerCapability|client\/unregisterCapability|window\/workDoneProgress\/create|workspace\/workspaceFolders)"/;
+const HANDLED = /"method"\s*:\s*"(workspace\/configuration|client\/registerCapability|client\/unregisterCapability|window\/workDoneProgress\/create|workspace\/workspaceFolders|workspace\/codeLens\/refresh|workspace\/inlayHint\/refresh|workspace\/semanticTokens\/refresh|workspace\/diagnostic\/refresh|workspace\/inlineValue\/refresh|workspace\/foldingRange\/refresh|window\/showDocument)"/;
 
 /** Ambil nilai bersarang: "yaml.format" → settings.yaml.format; seksi kosong → seluruh objek. */
 function section(settings: Record<string, unknown> | null, name: string | undefined): unknown {
@@ -43,7 +43,7 @@ export function answerServerRequest(message: string, ctx: ShimContext): string |
       result = [{ uri: ctx.rootUri, name: ctx.rootName }];
       break;
     default:
-      result = null; // registerCapability, unregisterCapability, workDoneProgress/create
+      result = null; // registerCapability, unregisterCapability, workDoneProgress/create, refresh, showDocument
   }
   return JSON.stringify({ jsonrpc: "2.0", id: m.id, result });
 }

@@ -130,6 +130,16 @@ export interface Settings {
   stickyScroll: boolean;
   /** AI Ghost-Text Tab Autocomplete di editor. */
   ghostComplete: boolean;
+  /** Tampilkan inlay hints (tipe & nama parameter) dari server bahasa. */
+  inlayHints: boolean;
+  /** Sorot semua kemunculan simbol di posisi kursor. */
+  occurrencesHighlight: boolean;
+  /** Tampilkan spasi dan tab sebagai karakter samar di editor. */
+  showWhitespace: boolean;
+  /** Warna token semantik dari server bahasa (semantic highlighting). */
+  semanticHighlighting: boolean;
+  /** CodeLens dari server bahasa (tautan aksi di atas simbol). */
+  codeLens: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -185,6 +195,11 @@ export const DEFAULT_SETTINGS: Settings = {
   emmet: true,
   stickyScroll: true,
   ghostComplete: true,
+  inlayHints: true,
+  occurrencesHighlight: true,
+  showWhitespace: false,
+  semanticHighlighting: true,
+  codeLens: true,
 };
 
 export interface Layout {

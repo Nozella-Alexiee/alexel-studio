@@ -2,7 +2,8 @@
 // Semua bekerja pada editor grup yang sedang fokus.
 
 import { addCursorAbove, addCursorBelow, copyLineDown, copyLineUp, moveLineDown, moveLineUp, redo, selectAll, selectLine, selectParentSyntax, toggleComment, undo } from "@codemirror/commands";
-import { findReferences, formatDocument, jumpToDefinition, LSPPlugin, renameSymbol } from "@codemirror/lsp-client";
+import { foldAll, unfoldAll } from "@codemirror/language";
+import { findReferences, formatDocument, jumpToDefinition, LSPPlugin, showSignatureHelp } from "@codemirror/lsp-client";
 import { openSearchPanel, selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import type { Command, EditorView } from "@codemirror/view";
 import * as A from "./actions";
@@ -11,6 +12,9 @@ import { uriToPath } from "../editor/lsp";
 import * as hostFeatures from "../exthost/features";
 import { call } from "../lib/ipc";
 import { prettierParser, formatWithPrettier, projectPrettierOptions } from "../editor/prettierFormat";
+import { openCodeActions, organizeImports as runOrganizeImports, workspaceEditToEdits } from "../editor/codeActions";
+import { renamePreviewItems, renamePreviewTitle } from "../editor/renamePreview";
+import { openPeekDefinition } from "../editor/peekDefinition";
 import { activeTab, getState, promptDialog, setState, toast } from "../state/store";
 import { tl } from "../i18n";
 
@@ -64,6 +68,33 @@ export function editAction(action: "undo" | "redo" | "cut" | "copy" | "paste" | 
 }
 
 export const find = onEditor(openSearchPanel);
+export const foldAllCode = onEditor(foldAll);
+export const unfoldAllCode = onEditor(unfoldAll);
+export const signatureHelp = needLsp((v) => showSignatureHelp(v), "Tampilkan bantuan parameter");
+
+/** Aksi cepat (quick fix / code action) di posisi kursor. */
+export function quickFix() {
+  const v = view();
+  if (!v) return;
+  v.focus();
+  void openCodeActions(v);
+}
+
+/** Intip definisi simbol di panel bawah editor. */
+export function peekDefinition() {
+  const v = view();
+  if (!v) return;
+  v.focus();
+  void openPeekDefinition(v);
+}
+
+/** Rapikan urutan impor lewat server bahasa. */
+export function organizeImports() {
+  const v = view();
+  if (!v) return;
+  v.focus();
+  void runOrganizeImports(v);
+}
 export function replace() {
   const v = view();
   if (!v) return;
@@ -144,7 +175,83 @@ export const references = lspOrHost("Cari referensi", (v) => findReferences(v), 
   if (picked?.length) await A.openFile(uriToPath(list[picked[0]].uri), { line: list[picked[0]].range.s.l + 1, col: list[picked[0]].range.s.c + 1 });
   return true;
 });
-export const rename = lspOrHost("Ganti nama simbol", (v) => renameSymbol(v), async (path, v) => {
+/** Ganti nama simbol lewat LSP dengan pratinjau semua berkas sebelum diterapkan. */
+async function lspRenameWithPreview(v: EditorView) {
+  const plugin = LSPPlugin.get(v);
+  if (!plugin) return;
+  const word = v.state.wordAt(v.state.selection.main.head);
+  if (!word) {
+    toast(tl("Letakkan kursor di atas simbol untuk mengganti nama."));
+    return;
+  }
+  const oldName = v.state.sliceDoc(word.from, word.to);
+  const newName = await promptDialog(tl("Ganti nama simbol"), { defaultValue: oldName, okLabel: tl("Ganti nama") });
+  if (!newName || newName === oldName) return;
+  const doc = v.state.doc;
+  try {
+    plugin.client.sync();
+    const res = await plugin.client.request<unknown, unknown>("textDocument/rename", {
+      textDocument: { uri: plugin.uri },
+      position: plugin.toPosition(word.from, doc),
+      newName,
+    });
+    if (v.state.doc !== doc) {
+      toast(tl("Dokumen berubah saat mengganti nama; coba lagi."));
+      return;
+    }
+    if (!res) {
+      toast(tl("Server bahasa tidak mengembalikan perubahan."));
+      return;
+    }
+    const files = workspaceEditToEdits(res);
+    if (!files.length) {
+      toast(tl("Tidak ada perubahan untuk ganti nama."));
+      return;
+    }
+    const { count, files: fileCount } = renamePreviewTitle(files);
+    const items = renamePreviewItems(files, uriToPath);
+    const picked = await new Promise<number[] | null>((resolve) =>
+      setState({
+        quickPick: {
+          items,
+          canPickMany: false,
+          title: tl("Pratinjau ganti nama: {n} perubahan di {f} berkas", { n: count, f: fileCount }),
+          placeHolder: tl("Pilih untuk menerapkan semua perubahan"),
+          resolve,
+        },
+      })
+    );
+    if (!picked?.length) return;
+    let ok = 0;
+    let fail = 0;
+    for (const f of files) {
+      if (await docs.applyTextEdits(uriToPath(f.uri), f.edits)) ok++;
+      else fail++;
+    }
+    if (fail) toast(tl("Ganti nama gagal di {n} berkas.", { n: fail }), "error");
+    else toast(tl("Ganti nama diterapkan di {n} berkas.", { n: ok }), "success");
+  } catch (e) {
+    toast(tl("Ganti nama gagal: {error}", { error: e instanceof Error ? e.message : String(e) }), "error");
+  }
+}
+
+const lspRename = (v: EditorView) => {
+  const plugin = LSPPlugin.get(v);
+  if (!plugin) return false;
+  const caps = plugin.client.serverCapabilities as Record<string, unknown> | null;
+  if (caps && !caps.renameProvider) {
+    toast(tl("Server bahasa tidak mendukung ganti nama simbol."));
+    return true;
+  }
+  if (!v.state.wordAt(v.state.selection.main.head)) {
+    toast(tl("Letakkan kursor di atas simbol untuk mengganti nama."));
+    return true;
+  }
+  void lspRenameWithPreview(v);
+  return true;
+};
+
+export const rename = lspOrHost("Ganti nama simbol", lspRename, async (path, v) => {
   if (!hostFeatures.hostProviders("rename", path).length) return false;
   const word = v.state.wordAt(v.state.selection.main.head);
   const name = await promptDialog(tl("Ganti nama simbol"), { defaultValue: word ? v.state.sliceDoc(word.from, word.to) : "", okLabel: tl("Ganti nama") });
@@ -154,6 +261,18 @@ export const rename = lspOrHost("Ganti nama simbol", (v) => renameSymbol(v), asy
   for (const f of r?.files ?? []) await docs.applyTextEdits(uriToPath(f.uri), f.edits);
   return true;
 });
+
+/** Titik masuk F2: pratinjau LSP bila ada server bahasa, kalau tidak alur biasa. */
+export function startRename(v?: EditorView | null) {
+  const target = v ?? view();
+  if (!target) return;
+  if (LSPPlugin.get(target)) {
+    target.focus();
+    lspRename(target);
+    return;
+  }
+  rename();
+}
 export const lineDown = onEditor(copyLineDown);
 export const lineUp = onEditor(copyLineUp);
 export const moveDown = onEditor(moveLineDown);

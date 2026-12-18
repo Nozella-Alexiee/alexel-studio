@@ -227,8 +227,19 @@ export const COMMANDS: Command[] = [
   { id: "comment", label: tl("Komentar / batal komentar baris"), group: "Edit", shownKeys: "Mod+/", run: E.comment, when: hasText },
   { id: "format", label: tl("Rapikan dokumen"), group: "Edit", shownKeys: "Shift+Alt+F", run: E.format, when: hasText },
   { id: "definition", label: tl("Pergi ke definisi"), group: tl("Pergi"), shownKeys: "F12", run: E.definition, when: hasText },
+  { id: "peekDefinition", label: tl("Intip definisi"), group: tl("Pergi"), keywords: ["peek", "definition"], shownKeys: "Alt+F12", run: E.peekDefinition, when: hasText },
   { id: "references", label: tl("Cari semua referensi"), group: tl("Pergi"), shownKeys: "Shift+F12", run: E.references, when: hasText },
   { id: "rename", label: tl("Ganti nama simbol"), group: "Edit", shownKeys: "F2", run: E.rename, when: hasText },
+  { id: "quickFix", label: tl("Aksi cepat / perbaikan"), group: "Edit", keywords: ["quick fix", "code action", "perbaiki"], keys: "Mod+.", run: E.quickFix, when: hasText },
+  { id: "organizeImports", label: tl("Rapikan impor"), group: "Edit", keywords: ["organize imports", "import"], run: E.organizeImports, when: hasText },
+  { id: "signatureHelp", label: tl("Tampilkan bantuan parameter"), group: "Edit", keywords: ["signature", "parameter"], shownKeys: "Mod+Shift+Space", run: E.signatureHelp, when: hasText },
+  { id: "foldAll", label: tl("Lipat semua blok"), group: "Editor", run: E.foldAllCode, when: hasText },
+  { id: "unfoldAll", label: tl("Buka semua lipatan"), group: "Editor", run: E.unfoldAllCode, when: hasText },
+  { id: "toggleOccurrences", label: tl("Sorot kemunculan simbol"), group: "Editor", run: () => A.updateSettings({ occurrencesHighlight: getState().settings.occurrencesHighlight === false }) },
+  { id: "toggleInlayHints", label: tl("Inlay hints"), group: "Editor", run: () => A.updateSettings({ inlayHints: getState().settings.inlayHints === false }) },
+  { id: "toggleWhitespace", label: tl("Tampilkan spasi"), group: "Editor", run: () => A.updateSettings({ showWhitespace: !getState().settings.showWhitespace }) },
+  { id: "toggleSemanticHighlighting", label: tl("Semantic highlighting"), group: "Editor", run: () => A.updateSettings({ semanticHighlighting: getState().settings.semanticHighlighting === false }) },
+  { id: "toggleCodeLens", label: "CodeLens", group: "Editor", run: () => A.updateSettings({ codeLens: getState().settings.codeLens === false }) },
   { id: "copyLineDown", label: tl("Salin baris ke bawah"), group: tl("Seleksi"), shownKeys: "Shift+Alt+Down", run: E.lineDown, when: hasText },
   { id: "copyLineUp", label: tl("Salin baris ke atas"), group: tl("Seleksi"), shownKeys: "Shift+Alt+Up", run: E.lineUp, when: hasText },
   { id: "moveLineDown", label: tl("Pindahkan baris ke bawah"), group: tl("Seleksi"), shownKeys: "Alt+Down", run: E.moveDown, when: hasText },
@@ -316,7 +327,7 @@ export const COMMANDS: Command[] = [
   { id: "askClaude2", label: tl("Tanya agen AI"), group: tl("Agen AI"), keys: "Mod+L", run: focusClaude, hidden: true },
   { id: "claudeHistory", label: tl("Agen AI: riwayat percakapan"), group: tl("Agen AI"), run: () => { focusClaude(); setState({ chatHistoryOpen: true }); } },
   { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => claudeMod.cycleClaudeMode() },
-  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+.", run: () => fixAtCursor(), when: hasText },
+  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+Alt+.", run: () => fixAtCursor(), when: hasText },
   { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => claudeMod.explainSelection(), when: hasText },
   { id: "claudeTerm", label: tl("Agen AI di terminal"), group: tl("Agen AI"), run: () => openAgentInteractive() },
   { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => claudeMod.newConversation() },
@@ -530,6 +541,8 @@ export function handleGlobalKey(e: KeyboardEvent) {
   const list = byKeys.get(combo);
   const cmd = list?.find((c) => c.when && c.when()) ?? list?.find((c) => !c.when);
   if (!cmd) return;
+  // F2 di pohon berkas berarti ganti nama berkas/folder, bukan ganti nama simbol di editor.
+  if (cmd.id === "rename" && el?.closest?.(".tree")) return;
   if (inTerminal && !TERMINAL_SAFE.has(cmd.id)) return;
   // Di kolom input, biarkan ⌘A/⌘C dsb. Hanya perintah global yang ditangkap.
   const inField = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !inTerminal;

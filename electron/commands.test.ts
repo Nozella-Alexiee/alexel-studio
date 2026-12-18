@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
     withGitAuthEnv: vi.fn((_ctx: unknown, fn: (env: NodeJS.ProcessEnv) => unknown) => fn({})),
     ghAuthStatus: vi.fn(),
     ghLoginWeb: vi.fn(),
+    ghCancelWebLogin: vi.fn(() => true),
     ghLoginToken: vi.fn(),
     ghLogout: vi.fn(),
     ghReposList: vi.fn(),

@@ -446,6 +446,21 @@ export default function SettingsView() {
             onChange={(v) => set({ ghostComplete: v } as Partial<Settings>)}
           />
         </Row>
+        <Row label={tl("Inlay hints")} hint={tl("Tampilkan tipe variabel dan nama parameter dari server bahasa langsung di dalam kode.")}>
+          <Toggle label={tl("Inlay hints")} value={s.inlayHints !== false} onChange={(v) => set({ inlayHints: v })} />
+        </Row>
+        <Row label={tl("Sorot kemunculan simbol")} hint={tl("Sorot semua kemunculan simbol yang sama dengan posisi kursor.")}>
+          <Toggle label={tl("Sorot kemunculan simbol")} value={s.occurrencesHighlight !== false} onChange={(v) => set({ occurrencesHighlight: v })} />
+        </Row>
+        <Row label={tl("Tampilkan spasi")} hint={tl("Tampilkan spasi dan tab sebagai titik dan panah samar.")}>
+          <Toggle label={tl("Tampilkan spasi")} value={s.showWhitespace === true} onChange={(v) => set({ showWhitespace: v })} />
+        </Row>
+        <Row label={tl("Semantic highlighting")} hint={tl("Warnai token (fungsi, parameter, properti, tipe) memakai data semantik dari server bahasa.")}>
+          <Toggle label={tl("Semantic highlighting")} value={s.semanticHighlighting !== false} onChange={(v) => set({ semanticHighlighting: v })} />
+        </Row>
+        <Row label="CodeLens" hint={tl("Tampilkan tautan aksi dari server bahasa di atas simbol (mis. jumlah referensi).")}>
+          <Toggle label="CodeLens" value={s.codeLens !== false} onChange={(v) => set({ codeLens: v })} />
+        </Row>
         <Row label={tl("Bungkus baris panjang")}>
           <Toggle label={tl("Bungkus baris")} value={s.wordWrap} onChange={(v) => set({ wordWrap: v })} />
         </Row>
@@ -716,8 +731,40 @@ function SyncAndGitHubSettings() {
     }
   };
 
+  const ghLoginPat = async () => {
+    if (ghBusy || !pat.trim()) return;
+    setGhBusy(true);
+    try {
+      await api.ghLoginToken(pat.trim());
+      if (!aliveRef.current) return;
+      setPat("");
+      await refreshGh();
+      window.dispatchEvent(new Event("alexel:gh-auth"));
+      toast(tl("Berhasil masuk ke GitHub."), "success");
+    } catch (e) {
+      if (aliveRef.current) toast(errMsg(e), "error");
+    } finally {
+      if (aliveRef.current) setGhBusy(false);
+    }
+  };
+
+  const cancelRef = useRef(false);
+
+  const cancelGhLogin = async () => {
+    cancelRef.current = true;
+    try {
+      await api.ghLoginCancel();
+    } catch {
+      /* abaikan */
+    }
+    if (!aliveRef.current) return;
+    setDeviceCode(null);
+    setGhBusy(false);
+  };
+
   const ghLoginWeb = async () => {
     if (ghBusy) return;
+    cancelRef.current = false;
     setGhBusy(true);
     try {
       const st = await api.ghLoginWeb();
@@ -729,9 +776,10 @@ function SyncAndGitHubSettings() {
     } catch (e) {
       if (aliveRef.current) {
         setDeviceCode(null);
-        toast(errMsg(e), "error");
+        if (!cancelRef.current) toast(errMsg(e), "error");
       }
     } finally {
+      cancelRef.current = false;
       if (aliveRef.current) setGhBusy(false);
     }
   };
@@ -753,6 +801,11 @@ function SyncAndGitHubSettings() {
               <button type="button" className="btn btn-sm btn-primary" disabled={ghBusy} onClick={() => void ghLoginWeb()}>
                 {ghBusy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
               </button>
+              {ghBusy && (
+                <button type="button" className="btn btn-sm" onClick={() => void cancelGhLogin()}>
+                  {tl("Batal")}
+                </button>
+              )}
               <input
                 type="password"
                 className="input"
@@ -766,17 +819,7 @@ function SyncAndGitHubSettings() {
                 type="button"
                 className="btn btn-sm"
                 disabled={ghBusy || !pat.trim()}
-                onClick={() => {
-                  if (!pat.trim()) return;
-                  void api
-                    .ghLoginToken(pat.trim())
-                    .then(async () => {
-                      setPat("");
-                      await refreshGh();
-                      window.dispatchEvent(new Event("alexel:gh-auth"));
-                    })
-                    .catch((e) => toast(errMsg(e), "error"));
-                }}
+                onClick={() => void ghLoginPat()}
               >
                 {tl("Simpan PAT")}
               </button>

@@ -1499,6 +1499,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     arena_list: () => [],
     gh_status: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
     gh_login_web: () => ({ authenticated: true, method: "gh", ghInstalled: true, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
+    gh_login_cancel: () => true,
     gh_login_token: () => ({ authenticated: true, method: "token", ghInstalled: false, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
     gh_logout: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
     gh_repos_list: () => [],

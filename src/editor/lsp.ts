@@ -3,8 +3,8 @@
 // format (⇧⌥F), dan diagnostik asli yang masuk ke panel Masalah.
 
 import { LSPClient, LSPPlugin, Workspace, jumpToDefinition, languageServerExtensions, type Transport, type WorkspaceFile } from "@codemirror/lsp-client";
-import type { Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Prec, type Text } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
 import DOMPurify from "dompurify";
 import * as A from "../app/actions";
 import * as docs from "./documents";
@@ -13,6 +13,47 @@ import { extname, isInside } from "../lib/paths";
 import { getState, setProblemsFrom, type Problem } from "../state/store";
 import { tl } from "../i18n";
 import { answerServerRequest } from "./lspShim";
+import { SEMANTIC_TOKEN_TYPES } from "./semanticTokens";
+
+// Kapabilitas klien tambahan yang tidak dikirim @codemirror/lsp-client secara bawaan.
+// Tanpa ini server seperti typescript-language-server tidak membuat provider CodeLens,
+// inlay hint, document highlight, semantic tokens, atau code action.
+const EXTRA_CLIENT_CAPABILITIES = {
+  workspace: {
+    configuration: true,
+    workspaceFolders: true,
+    didChangeConfiguration: { dynamicRegistration: false },
+    codeLens: { refreshSupport: true },
+    inlayHint: { refreshSupport: true },
+    semanticTokens: { refreshSupport: true },
+    workspaceEdit: { documentChanges: true },
+  },
+  textDocument: {
+    codeLens: { dynamicRegistration: false },
+    inlayHint: { dynamicRegistration: false },
+    documentHighlight: { dynamicRegistration: false },
+    semanticTokens: {
+      dynamicRegistration: false,
+      requests: { full: true, range: false },
+      tokenTypes: [...SEMANTIC_TOKEN_TYPES],
+      tokenModifiers: ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary", "local"],
+      formats: ["relative"],
+      overlappingTokenSupport: false,
+      multilineTokenSupport: false,
+    },
+    codeAction: {
+      dynamicRegistration: false,
+      codeActionLiteralSupport: {
+        codeActionKind: {
+          valueSet: ["quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"],
+        },
+      },
+      isPreferredSupport: true,
+      dataSupport: true,
+      resolveSupport: { properties: ["edit"] },
+    },
+  },
+};
 
 export interface ServerStatus {
   id: string;
@@ -223,7 +264,7 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
           timeout: 8000,
           workspace: (c) => new NozelWorkspace(c),
           sanitizeHTML: (html) => DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "iframe"], FORBID_ATTR: ["style"] }),
-          extensions: languageServerExtensions(),
+          extensions: [...languageServerExtensions(), { clientCapabilities: EXTRA_CLIENT_CAPABILITIES }],
           notificationHandlers: {
             "textDocument/publishDiagnostics": (_c, params: { uri: string; diagnostics: { range: { start: { line: number; character: number } }; severity?: number; message: string; source?: string }[] }) => {
               setProblems(
@@ -235,6 +276,18 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
           },
         });
         client.connect(transport);
+        if (settings) {
+          // Kirim konfigurasi workspace setelah inisialisasi (mis. CodeLens & inlay hints TypeScript).
+          void client.initializing
+            .then(() => {
+              try {
+                client.notification("workspace/didChangeConfiguration", { settings });
+              } catch {
+                /* server sudah berhenti */
+              }
+            })
+            .catch(() => {});
+        }
         return client;
       } catch (e) {
         console.warn("LSP gagal dimulai", serverId, e);
@@ -282,7 +335,20 @@ export async function lspFor(path: string, langId: string) {
   if (!st) return null;
   const client = await getClient(st.id, matchedRoot);
   if (!client) return null;
-  return { client, server: st, extension: [client.plugin(fileUri(path), languageIdFor(path, langId)), cmdClickDefinition] };
+  // F2 memakai ganti nama dengan pratinjau (menimpa renameKeymap bawaan LSP client).
+  const renamePreviewKey = Prec.highest(
+    keymap.of([
+      {
+        key: "F2",
+        preventDefault: true,
+        run: (view) => {
+          void import("../app/editorCommands").then((m) => m.startRename(view));
+          return true;
+        },
+      },
+    ])
+  );
+  return { client, server: st, extension: [client.plugin(fileUri(path), languageIdFor(path, langId)), cmdClickDefinition, renamePreviewKey] };
 }
 
 /** Tutup dokumen di semua klien LSP aktif (dipanggil saat berkas benar-benar ditutup dari semua grup). */

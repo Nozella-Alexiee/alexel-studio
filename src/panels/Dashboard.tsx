@@ -49,7 +49,20 @@ function ProjectPicker() {
     <section className="card project-card">
       <div className="project-head">
         <h2 className="card-title">Project</h2>
-        <input className="input project-filter" placeholder={tl("Cari project…")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tl("Cari project")} autoFocus />
+        <input
+          className="input project-filter"
+          placeholder={tl("Cari project…")}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && shown[0]) {
+              e.preventDefault();
+              void A.openProject(shown[0].path);
+            }
+          }}
+          aria-label={tl("Cari project")}
+          autoFocus
+        />
       </div>
       {found === null && !recents.length ? (
         <div className="pad">

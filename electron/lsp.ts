@@ -26,6 +26,31 @@ export const SERVERS: ServerDef[] = [
   { id: "c", name: "C/C++ (clangd)", langs: ["c", "cpp"], bin: "clangd", args: [], install: process.platform === "darwin" ? "xcode-select --install" : process.platform === "win32" ? "winget install LLVM.LLVM" : "sudo apt install clangd (atau dnf/pacman)" },
 ];
 
+// Preferensi TypeScript yang membuat inlay hints dan CodeLens benar-benar aktif.
+// Tanpa ini typescript-language-server memakai bawaan (inlay hints mati, CodeLens butuh konfigurasi).
+const TS_INLAY_HINTS = {
+  includeInlayParameterNameHints: "literals",
+  includeInlayParameterNameHintsWhenArgumentMatchesName: false,
+  includeInlayVariableTypeHints: true,
+  includeInlayVariableTypeHintsWhenTypeMatchesName: false,
+  includeInlayFunctionParameterTypeHints: true,
+  includeInlayFunctionLikeReturnTypeHints: true,
+  includeInlayPropertyDeclarationTypeHints: true,
+  includeInlayEnumMemberValueHints: true,
+};
+const TS_WORKSPACE_SETTINGS = {
+  typescript: {
+    inlayHints: TS_INLAY_HINTS,
+    referencesCodeLens: { enabled: true, showOnAllFunctions: false },
+    implementationsCodeLens: { enabled: true },
+  },
+  javascript: {
+    inlayHints: TS_INLAY_HINTS,
+    referencesCodeLens: { enabled: true, showOnAllFunctions: false },
+    implementationsCodeLens: { enabled: true },
+  },
+};
+
 const whichBin = (bin: string) => findExecutable(bin);
 
 /** Path modul yang dibundel; di aplikasi terpaket, modul ada di app.asar.unpacked. */
@@ -136,7 +161,7 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
   if (!root || !isTrustedWorkspace(ctx, root)) {
     throw new Error("Workspace belum dipercaya. Percayai folder terlebih dahulu untuk menjalankan language server.");
   }
-  const settings = managed?.settings ?? tool?.settings ?? null;
+  let settings = managed?.settings ?? tool?.settings ?? null;
   const winId = ctx.windowId ?? 0;
   const key = winId > 0 ? `${serverId}::${root}::w${winId}` : `${serverId}::${root}`;
   let initializationOptions: unknown = undefined;
@@ -145,8 +170,13 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
     const bundledTs = bundledPath("bundled-typescript/lib/tsserver.js");
     initializationOptions = {
       tsserver: isTrustedWorkspace(ctx, root) ? { fallbackPath: bundledTs } : { path: bundledTs },
-      preferences: { includeCompletionsForModuleExports: true, includeCompletionsWithInsertText: true },
+      preferences: {
+        includeCompletionsForModuleExports: true,
+        includeCompletionsWithInsertText: true,
+        ...TS_INLAY_HINTS,
+      },
     };
+    settings = TS_WORKSPACE_SETTINGS;
   }
   const existing = running.get(key);
   if (existing && existing.proc.exitCode === null && !existing.proc.killed) {

@@ -311,10 +311,12 @@ function QuickPickSessionOverlay({ session }: { session: QuickPickSessionState }
             autoComplete="off"
             role="combobox"
             aria-expanded="true"
+            aria-controls="qp-s-list"
+            aria-activedescendant={rows[selRow] && !rows[selRow].it.separator ? `qp-s-${rows[selRow].i}` : undefined}
             aria-label={session.title ?? session.placeHolder ?? tl("Pilih")}
           />
         </div>
-        <div className="pal-list" role="listbox" ref={listRef}>
+        <div className="pal-list" id="qp-s-list" role="listbox" ref={listRef}>
           {rows.map((r, i) =>
             r.it.separator ? (
               <div key={r.i} className="pal-sep">
@@ -323,6 +325,7 @@ function QuickPickSessionOverlay({ session }: { session: QuickPickSessionState }
             ) : (
               <div
                 key={r.i}
+                id={`qp-s-${r.i}`}
                 role="option"
                 aria-selected={i === selRow}
                 className={`pal-item ${i === selRow ? "is-sel" : ""}`}
@@ -453,16 +456,30 @@ export function QuickPickHost() {
         <div className="palette" ref={boxRef} role="dialog" aria-modal="true" aria-label={qp.title ?? qp.placeHolder ?? tl("Pilih")}>
           <div className="pal-input-row">
             {qp.title && <span className="pal-mode">{qp.title}</span>}
-            <input ref={input} className="pal-input" value={value} placeholder={qp.placeHolder ?? tl("Ketik untuk menyaring…")} onChange={(e) => setValue(e.target.value)} onKeyDown={onKey} spellCheck={false} autoComplete="off" role="combobox" aria-expanded="true" aria-label={qp.title ?? qp.placeHolder ?? tl("Pilih")} />
+            <input
+              ref={input}
+              className="pal-input"
+              value={value}
+              placeholder={qp.placeHolder ?? tl("Ketik untuk menyaring…")}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={onKey}
+              spellCheck={false}
+              autoComplete="off"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls="qp-list"
+              aria-activedescendant={rows[sel] && !rows[sel].it.separator ? `qp-${rows[sel].i}` : undefined}
+              aria-label={qp.title ?? qp.placeHolder ?? tl("Pilih")}
+            />
           </div>
-          <div className="pal-list" role="listbox" ref={list}>
+          <div className="pal-list" id="qp-list" role="listbox" ref={list}>
             {rows.map((r, i) =>
               r.it.separator ? (
                 <div key={r.i} className="pal-sep">
                   {r.it.label}
                 </div>
               ) : (
-                <div key={r.i} role="option" aria-selected={i === sel} className={`pal-item ${i === sel ? "is-sel" : ""}`} onMouseMove={() => setSel(i)} onMouseDown={(e) => (e.preventDefault(), choose(i))}>
+                <div key={r.i} id={`qp-${r.i}`} role="option" aria-selected={i === sel} className={`pal-item ${i === sel ? "is-sel" : ""}`} onMouseMove={() => setSel(i)} onMouseDown={(e) => (e.preventDefault(), choose(i))}>
                   {qp.canPickMany && <span className={`pal-check ${picked.has(r.i) ? "is-on" : ""}`}>{picked.has(r.i) && <Check size={11} aria-hidden />}</span>}
                   <span className="pal-label">{r.positions ? <Highlighted text={r.it.label} positions={r.positions} /> : r.it.label}</span>
                   {r.it.description && <span className="pal-detail">{r.it.description}</span>}

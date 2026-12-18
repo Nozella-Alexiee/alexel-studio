@@ -398,9 +398,19 @@ export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAut
       }
     }
     throw new Error("Waktu login GitHub habis. Silakan coba lagi.");
+  } catch (err) {
+    if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.");
+    throw err;
   } finally {
     if (activeWebLoginAbort === ac) activeWebLoginAbort = null;
   }
+}
+
+/** Batalkan login browser GitHub yang sedang menunggu otorisasi. */
+export function ghCancelWebLogin(): boolean {
+  if (!activeWebLoginAbort) return false;
+  activeWebLoginAbort.abort();
+  return true;
 }
 
 export async function ghLogout(ctx: Ctx): Promise<GitHubAuthStatus> {

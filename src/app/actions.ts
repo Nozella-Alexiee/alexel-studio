@@ -902,20 +902,40 @@ function retargetTabs(oldPath: string, newPath: string) {
   }
 }
 
-export async function renamePath(path: string) {
+/** Ganti nama berkas/folder tanpa dialog (dipakai inline rename di Explorer). Kembalikan pesan galat, atau null bila berhasil. */
+export async function renamePathTo(path: string, rawName: string): Promise<string | null> {
   const old = basename(path);
-  const name = await promptDialog(tl("Ganti nama"), { defaultValue: old, validate: validateName, okLabel: tl("Ganti") });
-  if (!name || name === old) return;
-  const np = join(dirname(path), name.trim());
+  const name = rawName.trim();
+  if (!name || name === old) return null;
+  const invalid = validateName(name);
+  if (invalid) return invalid;
+  const np = join(dirname(path), name);
   try {
     await api.rename(path, np);
     retargetTabs(path, np);
     pruneDirTree(path);
+    setState((s) => ({
+      selectedTreePath:
+        s.selectedTreePath === path
+          ? np
+          : s.selectedTreePath && s.selectedTreePath.startsWith(path + "/")
+            ? np + s.selectedTreePath.slice(path.length)
+            : s.selectedTreePath,
+    }));
     await loadDir(dirname(path));
     persistSession();
+    return null;
   } catch (e) {
-    toast(errMsg(e), "error");
+    return errMsg(e);
   }
+}
+
+export async function renamePath(path: string) {
+  const old = basename(path);
+  const name = await promptDialog(tl("Ganti nama"), { defaultValue: old, validate: validateName, okLabel: tl("Ganti") });
+  if (!name || name === old) return;
+  const err = await renamePathTo(path, name);
+  if (err) toast(err, "error");
 }
 
 export async function movePath(path: string, toDir: string) {
@@ -1125,7 +1145,7 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   if (patch.design !== undefined || "extTheme" in patch) void applySavedTheme();
   if ("iconTheme" in patch) void applySavedIconTheme();
   if ("disabledExts" in patch) void reapplyExtensions();
-  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
+  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete", "inlayHints", "occurrencesHighlight", "showWhitespace", "semanticHighlighting", "codeLens"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
   if ("keybindings" in patch) applyKeybindings(next.keybindings);
   const trustFoldersChanged = "trustedFolders" in patch;
   const trustedExtsChanged = "trustedExts" in patch;

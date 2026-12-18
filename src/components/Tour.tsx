@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { prettyKeys } from "../app/commands";
-import { useStore } from "../state/store";
+import { activeTab, useStore } from "../state/store";
 import { useFocusTrap } from "./Overlays";
 import { PenguinMascot, usePenguinVariant } from "./PenguinMascot";
 import { ActiveAgentIcon } from "./AgentIcon";
@@ -68,11 +68,32 @@ export function TourHost() {
   const [rect, setRect] = useState<DOMRect | null>(null);
 
   // Pertama kali: tunggu sampai ada project & berkas terbuka (bukan saat user sedang di Arena/Review/Settings atau Explorer tertutup).
+  // Tunggu sampai pengguna berhenti berinteraksi, dan jangan pernah merebut fokus saat dia mengetik di editor/kolom teks.
   useEffect(() => {
-    if (root && activeTabKind === "text" && sidebarOpen && !seen() && useTour.getState().step < 0) {
-      const t = setTimeout(() => useTour.setState({ step: 0 }), 900);
-      return () => clearTimeout(t);
-    }
+    if (!root || activeTabKind !== "text" || !sidebarOpen || seen() || useTour.getState().step >= 0) return;
+    let timer = 0;
+    const canShow = () => {
+      const el = document.activeElement as HTMLElement | null;
+      return !(el && el.closest && el.closest(".cm-editor, input, textarea, select, [contenteditable='true']"));
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (seen() || useTour.getState().step >= 0 || !canShow()) return;
+        const s = useStore.getState();
+        const tab = activeTab(s);
+        if (!s.root || !s.layouts[s.settings.design]?.sidebar || tab?.kind !== "text") return;
+        useTour.setState({ step: 0 });
+      }, 1200);
+    };
+    schedule();
+    window.addEventListener("keydown", schedule, true);
+    window.addEventListener("pointerdown", schedule, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", schedule, true);
+      window.removeEventListener("pointerdown", schedule, true);
+    };
   }, [root, activeTabKind, sidebarOpen]);
 
   useLayoutEffect(() => {

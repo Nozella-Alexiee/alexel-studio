@@ -16,6 +16,7 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
+  highlightWhitespace,
   keymap,
   lineNumbers,
   rectangularSelection,
@@ -52,6 +53,12 @@ import { testGutter } from "./testGutter";
 import { languageFor } from "./languages";
 import { closeLspDocument, lspFor, setDocOpenChecker } from "./lsp";
 import { inlineClaude } from "./inlineClaude";
+import { codeActionsExtension } from "./codeActions";
+import { lspInlayHints } from "./inlayHints";
+import { occurrencesHighlight } from "./occurrences";
+import { semanticTokensExtension } from "./semanticTokens";
+import { lspCodeLens } from "./codeLens";
+import { peekDefinitionExtension } from "./peekDefinition";
 import { mergeConflictExtension } from "./mergeConflict";
 import { detectIndent, minimalChange, stripFences } from "../lib/text";
 import { nozelLinter } from "./lint";
@@ -172,6 +179,8 @@ function settingsExt(s: Settings, saver: boolean): Extension {
   if (s.bracketColors) ext.push(bracketColors);
   if (s.colorSwatches) ext.push(colorSwatches);
   if (s.stickyScroll) ext.push(stickyScroll);
+  if (s.showWhitespace) ext.push(highlightWhitespace());
+  if (s.occurrencesHighlight !== false) ext.push(occurrencesHighlight());
   return ext;
 }
 
@@ -256,6 +265,11 @@ function baseExtensions(doc: Doc, group: number): Extension {
     bracketMatching(),
     closeBrackets(),
     autocompletion({ maxRenderedOptions: 40, icons: true }),
+    codeActionsExtension(),
+    lspInlayHints(),
+    semanticTokensExtension(),
+    lspCodeLens(),
+    peekDefinitionExtension(),
     rectangularSelection(),
     crosshairCursor(),
     highlightActiveLine(),

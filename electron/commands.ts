@@ -257,6 +257,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     test_last_failures: (a) => TR.getLastTestFailures(String(a.root ?? "")),
     gh_status: (a, w) => GH.ghAuthStatus(ctxOf(w), typeof a.dir === "string" ? a.dir : null),
     gh_login_web: (a, w) => GH.ghLoginWeb(ctxOf(w), typeof a.clientId === "string" ? a.clientId : undefined),
+    gh_login_cancel: () => GH.ghCancelWebLogin(),
     gh_login_token: (a, w) => GH.ghLoginToken(ctxOf(w), String(a.token ?? "")),
     gh_logout: (_a, w) => GH.ghLogout(ctxOf(w)),
     gh_repos_list: (a, w) => GH.ghReposList(ctxOf(w), typeof a.query === "string" ? a.query : undefined),

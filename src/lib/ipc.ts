@@ -285,6 +285,7 @@ export const api = {
       repo: { nameWithOwner: string; url: string; defaultBranch: string } | null;
     }>("gh_status", { dir: dir ?? null }),
   ghLoginWeb: (clientId?: string) => call<{ authenticated: boolean; method: "gh" | "token" | null; ghInstalled: boolean; user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null; repo: null }>("gh_login_web", { clientId: clientId ?? null }),
+  ghLoginCancel: () => call<boolean>("gh_login_cancel"),
   ghLoginToken: (token: string) => call<{ authenticated: boolean; method: "gh" | "token" | null; ghInstalled: boolean; user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null; repo: null }>("gh_login_token", { token }),
   ghLogout: () => call<{ authenticated: boolean; method: null; ghInstalled: boolean; user: null; repo: null }>("gh_logout"),
   ghReposList: (query?: string) =>

@@ -400,7 +400,12 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
           )}
         </button>
       )}
-      <button className={`status-item ${errors ? "tone-danger-fg" : ""}`} onClick={() => A.togglePanel("problems")} title={tl("Masalah")}>
+      <button
+        className={`status-item ${errors ? "tone-danger-fg" : ""}`}
+        onClick={() => A.togglePanel("problems")}
+        title={tl("Masalah")}
+        aria-label={tl("Masalah: {e} error, {w} peringatan", { e: errors, w: warnings })}
+      >
         <AlertCircle size={12} aria-hidden /> {errors}
         {!zen && (
           <>

@@ -1,4 +1,4 @@
-import { CaseSensitive, ChevronDown, ChevronRight, FileText, Regex, Replace, WholeWord } from "lucide-react";
+import { CaseSensitive, ChevronDown, ChevronRight, FileText, ListCollapse, Regex, Replace, WholeWord } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { FileIcon } from "../components/FileIcon";
@@ -200,6 +200,8 @@ export default function SearchPanel() {
   const [opts, setOpts] = useKept("opts", { isRegex: false, caseSensitive: false, wholeWord: false });
   const [include, setInclude] = useKept("include", "");
   const [openOnly, setOpenOnly] = useKept("openOnly", false);
+  // Tanpa folder project (dan tanpa Remote SSH), satu-satunya yang bisa dicari adalah berkas yang terbuka.
+  const onlyOpen = openOnly || (!root && !activeRemote);
   const [docTick, setDocTick] = useState(0);
   const mountId = useRef(0);
   if (!mountId.current) mountId.current = Date.now() + Math.random();
@@ -230,17 +232,17 @@ export default function SearchPanel() {
   }, [root]);
 
   useEffect(() => {
-    if (!openOnly) return;
+    if (!onlyOpen) return;
     const off = docs.onDocTextChange(() => setDocTick((n) => n + 1));
     return () => {
       off();
     };
-  }, [openOnly]);
+  }, [onlyOpen]);
 
   useEffect(() => {
-    const canSearch = !!q && (!!root || !!activeRemote || (openOnly && !!openTabSig));
+    const canSearch = !!q && (!!root || !!activeRemote || (onlyOpen && !!openTabSig));
     // Kembali ke panel dengan pencarian yang sama (mode project): pakai cache. Mode openOnly selalu segar per mount/edit.
-    const key = JSON.stringify([root, extraRoots, activeRemote?.target, activeRemote?.root, q, opts, include, openOnly, openOnly ? openTabSig : "", openOnly ? docTick : 0, openOnly ? mountId.current : 0]);
+    const key = JSON.stringify([root, extraRoots, activeRemote?.target, activeRemote?.root, q, opts, include, onlyOpen, onlyOpen ? openTabSig : "", onlyOpen ? docTick : 0, onlyOpen ? mountId.current : 0]);
     if (key === lastKey.current && res) return;
     lastKey.current = key;
     kept.set("key", key);
@@ -255,7 +257,7 @@ export default function SearchPanel() {
     const t = setTimeout(async () => {
       setBusy(true);
       try {
-        const r = openOnly
+        const r = onlyOpen
           ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include })
           : !root && activeRemote
             ? await api.remoteSearch(activeRemote.target, activeRemote.root, q, { caseSensitive: opts.caseSensitive, regex: opts.isRegex })
@@ -272,12 +274,12 @@ export default function SearchPanel() {
       } finally {
         if (id === seq.current) setBusy(false);
       }
-    }, openOnly ? 120 : 280);
+    }, onlyOpen ? 120 : 280);
     return () => clearTimeout(t);
     // Hanya masukan pencarian yang memicu ulang. `res` cuma dibaca untuk cache, setter useKept
     // tidak dijamin stabil, dan `seq` adalah ref modul; memasukkannya akan mengulang pencarian tiap render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, extraRoots, activeRemote?.target, activeRemote?.root, q, opts, include, openOnly, openTabSig, docTick]);
+  }, [root, extraRoots, activeRemote?.target, activeRemote?.root, q, opts, include, onlyOpen, openTabSig, docTick]);
 
   const byFile = useMemo(() => {
     const m = new Map<string, SearchMatch[]>();
@@ -285,7 +287,7 @@ export default function SearchPanel() {
     return [...m];
   }, [res]);
 
-  const isRemoteOnly = !root && !!activeRemote && !openOnly;
+  const isRemoteOnly = !root && !!activeRemote && !onlyOpen;
   const remoteReplaceHint =
     lang === "en"
       ? "Replace All is unavailable in Remote SSH mode."
@@ -297,7 +299,7 @@ export default function SearchPanel() {
       toast(remoteReplaceHint, "info");
       return;
     }
-    if (!root && !openOnly) return;
+    if (!root && !onlyOpen) return;
     const files = byFile.map(([p]) => p);
     if (!(await confirmDialog(tl("Ganti {n} kecocokan di {files} berkas?", { n: res.matches.length, files: files.length }), tl("Berkas yang sedang terbuka akan dimuat ulang. Versi lama tersimpan di time-travel."), tl("Ganti semua"), true))) return;
     if (replacingRef.current) return;
@@ -324,7 +326,7 @@ export default function SearchPanel() {
             .map((f) => docs.reloadFromDisk(f).catch(() => {}))
         );
         try {
-          setRes(openOnly ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include }));
+          setRes(onlyOpen ? searchOpenEditorTexts(await openEditorItems(), q, { ...opts, include }) : await searchAll(q, { ...opts, include }));
         } catch {
           /* ignore refresh failure */
         }
@@ -338,6 +340,11 @@ export default function SearchPanel() {
   if (!root && !activeRemote && !openTabSig) return <Empty title={tl("Buka folder dulu")}>{tl("Pencarian berjalan di seluruh project.")}</Empty>;
 
   const toggle = (k: keyof typeof opts) => setOpts((o) => ({ ...o, [k]: !o[k] }));
+  const allCollapsed = byFile.length > 0 && byFile.every(([path]) => collapsed[path]);
+  const toggleAllCollapsed = () => {
+    if (allCollapsed) setCollapsed({});
+    else setCollapsed(Object.fromEntries(byFile.map(([path]) => [path, true])));
+  };
   return (
     <div className="search-panel">
       <div className="search-form">
@@ -374,7 +381,7 @@ export default function SearchPanel() {
         )}
         <div className="search-row indent">
           <input className="input input-sm" placeholder={tl("Sertakan / kecualikan (mis. *.tsx, !dist/**)")} value={include} onChange={(e) => setInclude(e.target.value)} aria-label={tl("Filter berkas")} spellCheck={false} />
-          <IconButton label={tl("Cari hanya di berkas terbuka")} active={openOnly} onClick={() => setOpenOnly((v) => !v)}>
+          <IconButton label={tl("Cari hanya di berkas terbuka")} active={onlyOpen} disabled={!root && !activeRemote} onClick={() => setOpenOnly((v) => !v)}>
             <FileText size={14} />
           </IconButton>
         </div>
@@ -382,6 +389,19 @@ export default function SearchPanel() {
       <div className="search-meta">
         {busy && <Spinner size={12} />}
         {err ? <span className="tone-danger-fg">{err}</span> : res && q ? <span>{tl("{n} hasil di {files} berkas", { n: `${res.matches.length}${res.truncated ? "+" : ""}`, files: byFile.length })}</span> : null}
+        {byFile.length > 0 && (
+          <>
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              className="link"
+              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+              onClick={toggleAllCollapsed}
+            >
+              <ListCollapse size={12} aria-hidden /> {allCollapsed ? tl("Bentangkan semua hasil") : tl("Ciutkan semua hasil")}
+            </button>
+          </>
+        )}
       </div>
       <div className="search-results" role="tree" aria-label={tl("Hasil pencarian")} aria-busy={busy}>
         {busy && !res && (

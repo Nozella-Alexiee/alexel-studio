@@ -35,6 +35,7 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
   const [issueErr, setIssueErr] = useState<string | null>(null);
   const [repoErr, setRepoErr] = useState<string | null>(null);
   const aliveRef = useRef(true);
+  const cancelRef = useRef(false);
   const refreshSeq = useRef(0);
   const repoSeq = useRef(0);
 
@@ -136,8 +137,21 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
     };
   }, []);
 
+  const cancelLogin = async () => {
+    cancelRef.current = true;
+    try {
+      await api.ghLoginCancel();
+    } catch {
+      /* abaikan */
+    }
+    if (!aliveRef.current) return;
+    setDeviceCode(null);
+    setBusy(false);
+  };
+
   const loginWeb = async () => {
     if (busy) return;
+    cancelRef.current = false;
     setBusy(true);
     try {
       const st = await api.ghLoginWeb();
@@ -150,9 +164,11 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
     } catch (e) {
       if (!aliveRef.current) return;
       setDeviceCode(null);
+      if (cancelRef.current) return;
       toast(errMsg(e), "error");
       setShowPat(true);
     } finally {
+      cancelRef.current = false;
       if (aliveRef.current) setBusy(false);
     }
   };
@@ -263,6 +279,11 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
                 <button type="button" className="btn btn-xs btn-claude" disabled={busy} onClick={() => void loginWeb()}>
                   <LogIn size={11} aria-hidden /> {busy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
                 </button>
+                {busy && (
+                  <button type="button" className="btn btn-xs" onClick={() => void cancelLogin()}>
+                    {tl("Batal")}
+                  </button>
+                )}
                 <IconButton label={tl("Masuk dengan Personal Access Token")} onClick={() => setShowPat((v) => !v)}>
                   <KeyRound size={12} />
                 </IconButton>

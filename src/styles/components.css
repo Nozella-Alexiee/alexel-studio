@@ -119,6 +119,22 @@
   text-overflow: ellipsis;
   flex: 1;
 }
+.tree-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--input-bg);
+  color: var(--fg-strong);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.tree-rename-input.has-error {
+  border-color: var(--danger);
+}
 .tree-row.git-M .tree-name {
   color: var(--git-mod);
 }

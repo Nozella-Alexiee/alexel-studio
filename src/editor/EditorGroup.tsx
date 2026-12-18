@@ -164,6 +164,30 @@ export function TabStrip({ group, extra }: { group: number; extra?: React.ReactN
     const el = ref.current;
     if (el) setEdge({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
   };
+  const onTabsKeyDown = (e: React.KeyboardEvent) => {
+    if (!g || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const target = e.target as HTMLElement;
+    if (target.closest(".tab-close")) return;
+    const el = target.closest<HTMLElement>(".tab[data-tab]");
+    if (!el || !ref.current?.contains(el)) return;
+    const order = g.tabs.filter((id) => tabs[id]);
+    if (!order.length) return;
+    const cur = order.indexOf(el.dataset.tab ?? "");
+    const idx = cur < 0 ? order.findIndex((id) => id === g.active) : cur;
+    let next = idx < 0 ? 0 : idx;
+    if (e.key === "ArrowLeft") next = (next - 1 + order.length) % order.length;
+    else if (e.key === "ArrowRight") next = (next + 1) % order.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = order.length - 1;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = order[next];
+    A.activateTab(id, group);
+    requestAnimationFrame(() => {
+      const nextEl = [...(ref.current?.querySelectorAll<HTMLElement>(".tab[data-tab]") ?? [])].find((n) => n.dataset.tab === id);
+      nextEl?.focus();
+    });
+  };
   // Tab aktif selalu terlihat; roda mouse vertikal menggulir tab ke samping (seperti VS Code).
   useEffect(() => {
     const el = ref.current;
@@ -196,6 +220,7 @@ export function TabStrip({ group, extra }: { group: number; extra?: React.ReactN
         aria-label={tl("Berkas terbuka")}
         ref={ref}
         onScroll={measure}
+        onKeyDown={onTabsKeyDown}
         onDragOver={onTabsDragOver}
         onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropAt(null)}
         onDrop={onTabsDrop}

@@ -62,7 +62,23 @@ function backgroundDropRoot(from: string | null, primaryRoot: string): string {
   return roots.find((r) => isInside(r, from)) ?? primaryRoot;
 }
 
-function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boolean; focused: boolean; onFocusRow: () => void }) {
+function TreeRow({
+  row,
+  active,
+  focused,
+  onFocusRow,
+  renaming,
+  onStartRename,
+  onEndRename,
+}: {
+  row: Row;
+  active: boolean;
+  focused: boolean;
+  onFocusRow: () => void;
+  renaming: boolean;
+  onStartRename: () => void;
+  onEndRename: () => void;
+}) {
   const { entry, depth } = row;
   const isMainRoot = useStore((s) => row.root && s.root === entry.path);
   const open = useStore((s) => !!s.expanded[entry.path]);
@@ -73,6 +89,53 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
   const decoVer = useExtHost((s) => s.fileDecorationsVersion);
   const hasDecoProviders = useExtHost((s) => s.running && Object.values(s.providers).some((p) => p.kind === "fileDecoration"));
   const [dropOver, setDropOver] = useState(false);
+
+  // Inline rename: input langsung di baris pohon, Enter simpan, Escape batal, blur simpan.
+  const [renameValue, setRenameValue] = useState(entry.name);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const renameDone = useRef(false);
+  const renameBusy = useRef(false);
+  const renameInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!renaming) return;
+    renameDone.current = false;
+    renameBusy.current = false;
+    setRenameValue(entry.name);
+    setRenameError(null);
+    requestAnimationFrame(() => {
+      const el = renameInput.current;
+      if (!el) return;
+      el.focus();
+      const dot = entry.is_dir ? -1 : entry.name.lastIndexOf(".");
+      el.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
+    });
+  }, [renaming, entry.name, entry.is_dir]);
+
+  const commitRename = async (fromBlur = false) => {
+    if (renameDone.current || renameBusy.current) return;
+    const next = renameValue.trim();
+    if (!next || next === entry.name) {
+      renameDone.current = true;
+      onEndRename();
+      return;
+    }
+    renameBusy.current = true;
+    const err = await A.renamePathTo(entry.path, next);
+    renameBusy.current = false;
+    if (err) {
+      setRenameError(err);
+      if (fromBlur) requestAnimationFrame(() => renameInput.current?.focus());
+      return;
+    }
+    renameDone.current = true;
+    onEndRename();
+  };
+
+  const cancelRename = () => {
+    renameDone.current = true;
+    onEndRename();
+  };
 
   useEffect(() => {
     if (!hasDecoProviders || deco !== undefined) return;
@@ -93,6 +156,7 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
   }, [entry.path, hasDecoProviders, decoVer, deco]);
 
   const activate = () => {
+    if (renaming) return;
     onFocusRow();
     setState({ selectedTreePath: entry.path });
     if (entry.is_dir) void A.toggleDir(entry.path);
@@ -129,7 +193,7 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
             ...(/\.code-workspace$/i.test(entry.name) ? [{ label: tl("Buka sebagai workspace"), run: () => void A.openWorkspaceFile(entry.path) }] : []),
             { separator: true, label: "" },
           ]),
-      { label: tl("Ganti nama…"), keys: isMac ? "↵" : "F2", run: () => void A.renamePath(entry.path) },
+      { label: tl("Ganti nama…"), keys: "F2", run: onStartRename },
       { label: tl("Duplikat"), run: () => void A.duplicatePath(entry.path) },
       { label: tl("Salin path"), run: () => void A.copyPath(entry.path) },
       { label: tl("Salin path relatif"), run: () => void A.copyPath(entry.path, true) },
@@ -148,13 +212,13 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
       aria-selected={active}
       tabIndex={focused ? 0 : -1}
       data-path={entry.path}
-      className={`tree-row ${row.root ? "is-root" : ""} ${active ? "is-active" : ""} ${dropOver ? "is-drop" : ""} ${mark ? `git-${mark}` : ""} ${errors ? "has-errors" : ""}`}
+      className={`tree-row ${row.root ? "is-root" : ""} ${active ? "is-active" : ""} ${dropOver ? "is-drop" : ""} ${mark ? `git-${mark}` : ""} ${errors ? "has-errors" : ""} ${renaming ? "is-renaming" : ""}`}
       style={{ paddingLeft: 8 + depth * 14 }}
       onClick={activate}
       onContextMenu={menu}
       draggable={!row.root}
       onDragStart={(e) => {
-        if (row.root) {
+        if (row.root || renaming) {
           e.preventDefault();
           return;
         }
@@ -190,7 +254,38 @@ function TreeRow({ row, active, focused, onFocusRow }: { row: Row; active: boole
     >
       {entry.is_dir ? <ChevronRight size={13} className={`tree-chev ${open ? "is-open" : ""}`} aria-hidden /> : <span className="tree-chev-space" />}
       {entry.is_dir ? <FolderIcon name={entry.name} open={open} /> : <FileIcon filename={entry.name} size={15} />}
-      <span className="tree-name">{entry.name}</span>
+      {renaming ? (
+        <input
+          ref={renameInput}
+          className={`tree-rename-input ${renameError ? "has-error" : ""}`}
+          value={renameValue}
+          aria-label={tl("Ganti nama")}
+          aria-invalid={!!renameError}
+          title={renameError ?? undefined}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => {
+            setRenameValue(e.target.value);
+            if (renameError) setRenameError(null);
+          }}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onBlur={() => void commitRename(true)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void commitRename();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              cancelRename();
+            }
+          }}
+        />
+      ) : (
+        <span className="tree-name">{entry.name}</span>
+      )}
       {errors > 0 && <span className="tree-badge tone-danger-fg">{errors}</span>}
       {deco?.badge && (
         <span className="tree-git" title={deco.tooltip}>
@@ -213,7 +308,12 @@ export function FileTree() {
   const active = useStore((s) => activeTabId(s));
   const selectedTreePath = useStore((s) => s.selectedTreePath);
   const [focusIdx, setFocusIdx] = useState(0);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (renamingPath && !rows.some((r) => r.entry.path === renamingPath)) setRenamingPath(null);
+  }, [rows, renamingPath]);
 
   const selectedIdx = selectedTreePath ? rows.findIndex((r) => r.entry.path === selectedTreePath) : -1;
   const effectiveIdx = rows.length ? (selectedIdx >= 0 ? selectedIdx : Math.min(focusIdx, rows.length - 1)) : -1;
@@ -248,11 +348,12 @@ export function FileTree() {
           const pi = rows.findIndex((r) => r.entry.path === parent);
           if (pi >= 0) move(pi);
         }
-      } else if (e.key === "Enter" || (!isMac && e.key === "F2")) {
+      } else if (e.key === "F2") {
         e.preventDefault();
+        e.stopPropagation();
         if (row.root) return;
-        void A.renamePath(row.entry.path);
-      } else if (e.key === " ") {
+        setRenamingPath(row.entry.path);
+      } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         if (row.entry.is_dir) void A.toggleDir(row.entry.path);
         else void A.openFile(row.entry.path);
@@ -313,7 +414,19 @@ export function FileTree() {
       }}
     >
       {rows.map((r, i) => (
-        <TreeRow key={r.entry.path} row={r} active={r.entry.path === (selectedTreePath ?? active)} focused={i === effectiveIdx} onFocusRow={() => { setFocusIdx(i); setState({ selectedTreePath: r.entry.path }); }} />
+        <TreeRow
+          key={r.entry.path}
+          row={r}
+          active={r.entry.path === (selectedTreePath ?? active)}
+          focused={i === effectiveIdx}
+          onFocusRow={() => {
+            setFocusIdx(i);
+            setState({ selectedTreePath: r.entry.path });
+          }}
+          renaming={renamingPath === r.entry.path}
+          onStartRename={() => setRenamingPath(r.entry.path)}
+          onEndRename={() => setRenamingPath((p) => (p === r.entry.path ? null : p))}
+        />
       ))}
       {rows.length === 0 && <div className="empty-body pad">{tl("Folder ini kosong.")}</div>}
     </div>

@@ -35,7 +35,8 @@ export function openEditorMenu(e: MouseEvent): boolean {
   const has = (kind: string) => !!path && hostProviders(kind, path).length > 0;
   const fixable = problemsAtCursor(view).length > 0;
   const items: MenuItem[] = [
-    ...(fixable ? [{ label: tl("Perbaiki dengan AI"), keys: prettyKeys("Mod+."), run: () => void fixAtCursor() }] : []),
+    { label: tl("Aksi cepat / perbaikan"), keys: prettyKeys("Mod+."), run: () => void import("../app/editorCommands").then((m) => m.quickFix()) },
+    ...(fixable ? [{ label: tl("Perbaiki dengan AI"), keys: prettyKeys("Mod+Alt+."), run: () => void fixAtCursor() }] : []),
     { label: hasSel ? tl("Ubah seleksi dengan AI…") : tl("Ubah baris ini dengan AI…"), keys: prettyKeys("Mod+K"), run: () => void openInline(view) },
     { label: hasSel ? tl("Tanya agen AI tentang seleksi") : tl("Tanya agen AI tentang berkas ini"), keys: prettyKeys("Mod+L"), run: () => void explainSelection() },
     { label: "", separator: true },

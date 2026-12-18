@@ -214,6 +214,10 @@ export function OverflowTabs<T extends string = string>({
                   onClick={() => {
                     setOpen(false);
                     onChange(it.id);
+                    requestAnimationFrame(() => {
+                      if (moreRef.current) moreRef.current.focus();
+                      else hostRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+                    });
                   }}
                 >
                   <span className="overflow-pop-ico">{it.icon ?? null}</span>
