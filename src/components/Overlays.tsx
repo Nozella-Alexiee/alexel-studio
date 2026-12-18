@@ -210,18 +210,22 @@ export function Toasts() {
       {toasts.map((t) => (
         <div key={t.id} className={`toast toast-${t.kind}`}>
           {t.kind === "success" ? <CheckCircle2 size={15} aria-hidden /> : t.kind === "error" ? <AlertTriangle size={15} aria-hidden /> : <Info size={15} aria-hidden />}
-          <span className="toast-text">{t.text}</span>
-          {t.action && (
-            <button
-              className="btn btn-sm"
-              onClick={() => {
-                t.action!.run();
-                setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }));
-              }}
-            >
-              {t.action.label}
-            </button>
-          )}
+          <div className="toast-body">
+            <span className="toast-text" title={t.text}>{t.text}</span>
+            {t.action && (
+              <div className="toast-actions">
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    t.action!.run();
+                    setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }));
+                  }}
+                >
+                  {t.action.label}
+                </button>
+              </div>
+            )}
+          </div>
           <button className="toast-x" aria-label={tl("Tutup notifikasi")} onClick={() => setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }))}>
             <X size={13} />
           </button>

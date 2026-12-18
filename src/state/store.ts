@@ -574,11 +574,42 @@ export function isSaver(s: State = getState()): boolean {
 export const useSaver = () => useStore((s) => isSaver(s));
 
 let toastId = 1;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+/** Ringkas pesan toast: potong stack trace mentah (tetap tercatat penuh di Output) & rapikan spasi. */
+function formatToastText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  // Buang baris stack trace (`\n    at ...` atau inline ` at fn (/path:line:col)`).
+  let cleaned = trimmed.replace(/\r?\n\s+at\s+[\s\S]*$/, "");
+  cleaned = cleaned.replace(/\s+at\s+(?:[^\s()]+\s+\([^)]+:\d+:\d+\)|[^\s()]+:\d+:\d+)[\s\S]*$/, "");
+  cleaned = cleaned.replace(/\s*\r?\n\s*/g, " — ").trim();
+  if (!cleaned) cleaned = trimmed.split(/\r?\n/)[0].trim();
+  if (cleaned.length > 240) cleaned = `${cleaned.slice(0, 239).trimEnd()}…`;
+  return cleaned;
+}
+
 export function toast(text: string, kind: Toast["kind"] = "info", action?: Toast["action"]) {
-  const id = toastId++;
   if (kind === "error") void import("../app/output").then((m) => m.logOutput("Alexel Studio", text));
-  setState((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text, action }] }));
-  setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), action ? 9000 : kind === "error" ? 7000 : 4000);
+  const display = formatToastText(text);
+  const id = toastId++;
+  setState((s) => {
+    const existing = s.toasts.find((t) => t.kind === kind && t.text === display);
+    if (existing) {
+      const prevTimer = toastTimers.get(existing.id);
+      if (prevTimer) {
+        clearTimeout(prevTimer);
+        toastTimers.delete(existing.id);
+      }
+    }
+    const rest = s.toasts.filter((t) => !(t.kind === kind && t.text === display));
+    return { toasts: [...rest.slice(-3), { id, kind, text: display, action }] };
+  });
+  const timer = setTimeout(() => {
+    toastTimers.delete(id);
+    setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  }, action ? 9000 : kind === "error" ? 7000 : 4000);
+  toastTimers.set(id, timer);
 }
 
 /**
@@ -595,7 +626,8 @@ export function toastOnError<T>(p: Promise<T>, message: (error: string) => strin
 /** Toast yang tetap tampil sampai fungsi yang dikembalikan dipanggil (untuk proses panjang). */
 export function stickyToast(text: string): () => void {
   const id = toastId++;
-  setState((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind: "info", text }] }));
+  const display = formatToastText(text);
+  setState((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind: "info", text: display }] }));
   return () => setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
 }
 

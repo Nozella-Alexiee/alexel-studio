@@ -387,27 +387,37 @@
 
 .toasts {
   position: fixed;
-  left: 60px;
+  right: 16px;
   bottom: calc(var(--status-h) + 14px);
   z-index: 120;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
-  max-width: min(420px, calc(100vw - 76px));
-  max-height: 45vh;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(45vh, 360px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 2px;
 }
 .toast {
   pointer-events: auto;
+  flex: 0 0 auto;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 8px 8px 12px;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 10px 10px 12px;
   border-radius: var(--radius);
   background: var(--surface-popover);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-pop);
   animation: pop 160ms var(--ease);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.toast > svg {
+  flex: none;
+  margin-top: 2px;
 }
 .toast-success > svg {
   color: var(--success);
@@ -418,11 +428,37 @@
 .toast-info > svg {
   color: var(--accent-text, var(--accent));
 }
+.toast-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .toast-text {
-  flex: 1;
-  line-height: 1.4;
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.toast-actions .btn {
+  flex: none;
+  max-width: 100%;
+  white-space: nowrap;
 }
 .toast-x {
+  flex: none;
+  margin-top: -1px;
   color: var(--fg-subtle);
   display: inline-flex;
   padding: 3px;
