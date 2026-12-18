@@ -255,15 +255,13 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
 
     // fs.realpath.native (async callback variant) MUST enforce own-dir containment
     expect(() => sFs.realpath.native(secretFile, () => {})).toThrow(/lacks 'filesystem' capability/);
-    await new Promise<void>((resolve, reject) => {
+    const resolvedOwn = await new Promise<string>((resolve, reject) => {
       sFs.realpath.native(ownFile, (err, resolved) => {
         if (err) reject(err);
-        else {
-          expect(resolved).toBe(fs.realpathSync(ownFile));
-          resolve();
-        }
+        else resolve(resolved);
       });
     });
+    expect(resolvedOwn).toBe(fs.realpathSync.native(ownFile));
 
     // Granted capabilities allow legitimate util.promisify(cp.exec/execFile), util.promisify(fs.exists), and fs.realpath.native
     const { hc: hcOk, ext: extOk } = makeHostAndExt(["filesystem", "terminal"]);
@@ -274,15 +272,13 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
     const execFileRes = await util.promisify(sCpOk.execFile)(process.execPath, ["-e", "console.log('EXECFILE_OK')"]);
     expect(execFileRes.stdout.trim()).toBe("EXECFILE_OK");
     await expect(util.promisify(sFsOk.exists)(secretFile)).resolves.toBe(true);
-    await new Promise<void>((resolve, reject) => {
+    const resolvedSecret = await new Promise<string>((resolve, reject) => {
       sFsOk.realpath.native(secretFile, (err, resolved) => {
         if (err) reject(err);
-        else {
-          expect(resolved).toBe(fs.realpathSync(secretFile));
-          resolve();
-        }
+        else resolve(resolved);
       });
     });
+    expect(resolvedSecret).toBe(fs.realpathSync.native(secretFile));
 
     // node:module internals & createRequire outside extDir MUST be blocked
     const modProxy = sModule as unknown as {
@@ -296,7 +292,7 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
     // Even createRequire inside extDir still sandboxes loaded built-ins
     const localReq = modProxy.createRequire(path.join(extDir, "package.json"));
     expect(() => (localReq("node:fs") as typeof fs).readFileSync(secretFile, "utf8")).toThrow(/lacks 'filesystem' capability/);
-  }, 120_000);
+  }, 30_000);
 
   it("BE-B5-003: enforces capability, explicit user consent, scope, and provider isolation on vscode.authentication", async () => {
     showMessageBoxMock.mockReset();
