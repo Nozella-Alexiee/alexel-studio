@@ -178,8 +178,29 @@ export function normalizeBuiltin(request: string): string {
   return clean.startsWith("node:") ? clean.slice(5) : clean;
 }
 
-export function isBlockedBuiltin(request: string): boolean {
-  return BLOCKED_MODULES.has(normalizeBuiltin(request));
+/**
+ * Extensions with all four capabilities and no network allowlist restriction already hold
+ * full process/network/fs/env access, so allowing `node:worker_threads` introduces no
+ * privilege escalation while unblocking extensions (e.g. Cline, pino/thread-stream, LSP workers).
+ * Restricted, untrusted, or allowlist-constrained extensions remain strictly blocked.
+ */
+export function canLoadWorkerThreads(hc: HostCtx, ext: LoadedExt | null): boolean {
+  if (!ext) return true;
+  if (ext.id === "<unattributed>") return false;
+  const allowlist = hc.networkAllowlist?.get(ext.id.toLowerCase());
+  if (allowlist && allowlist.length > 0) return false;
+  if (!hc.capabilities) return true;
+  const caps = hc.capabilities.get(ext.id.toLowerCase());
+  if (!caps) return false;
+  return caps.has("filesystem") && caps.has("network") && caps.has("terminal") && caps.has("env");
+}
+
+export function isBlockedBuiltin(request: string, hc?: HostCtx, ext?: LoadedExt | null): boolean {
+  const norm = normalizeBuiltin(request);
+  if (norm === "worker_threads" && hc && ext && canLoadWorkerThreads(hc, ext)) {
+    return false;
+  }
+  return BLOCKED_MODULES.has(norm);
 }
 
 export function isGatedBuiltin(request: string): boolean {
@@ -676,6 +697,155 @@ function wrapNetworkModule<T extends object>(hc: HostCtx, ext: LoadedExt, modNam
   });
 }
 
+const INITIAL_HOST_PATH = process.env.PATH || process.env.Path || "";
+let cachedSystemNode: string | null | undefined;
+
+/**
+ * Locate a standalone system `node` binary (distinct from Electron's `process.execPath`)
+ * so `child_process.fork()` works inside packaged Electron builds where the `RunAsNode` fuse is disabled.
+ */
+export function findSystemNodeBinary(pathEnv: string = INITIAL_HOST_PATH): string | null {
+  const sep = IS_WIN ? ";" : ":";
+  const candidates = IS_WIN ? ["node.exe"] : ["node"];
+  const extraDirs = IS_WIN
+    ? [path.join(process.env.ProgramFiles ?? "C:\\Program Files", "nodejs")]
+    : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+  const dirs = [...pathEnv.split(sep), ...extraDirs].filter(Boolean);
+  const seen = new Set<string>();
+  let realSelf: string | null = null;
+  try {
+    realSelf = fs.realpathSync(process.execPath);
+  } catch {
+    realSelf = process.execPath;
+  }
+  for (const dir of dirs) {
+    const key = normCase(dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const bin of candidates) {
+      const full = path.join(dir, bin);
+      try {
+        if (!fs.statSync(full).isFile()) continue;
+        if (!IS_WIN) fs.accessSync(full, fs.constants.X_OK);
+        const realFull = (() => {
+          try {
+            return fs.realpathSync(full);
+          } catch {
+            return full;
+          }
+        })();
+        if (realSelf && normCase(realFull) === normCase(realSelf)) continue;
+        return full;
+      } catch {
+        /* continue */
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Emulate `child_process.fork()` using `spawn(nodeBin, [...execArgv, modulePath, ...args], { ...opts, stdio })`
+ * with an IPC channel so extensions (e.g. ESLint / vscode-languageclient) work when Electron's `RunAsNode` fuse is off.
+ */
+export function forkViaSpawn(
+  rawSpawn: (...a: unknown[]) => unknown,
+  nodeBin: string,
+  modulePath: string | URL,
+  argsOrOpts?: readonly string[] | Record<string, unknown>,
+  maybeOpts?: Record<string, unknown>
+): unknown {
+  let args: string[];
+  let opts: Record<string, unknown>;
+  if (Array.isArray(argsOrOpts)) {
+    args = argsOrOpts.map(String);
+    opts = maybeOpts && typeof maybeOpts === "object" ? { ...maybeOpts } : {};
+  } else if (argsOrOpts && typeof argsOrOpts === "object") {
+    args = [];
+    opts = { ...argsOrOpts };
+  } else {
+    args = [];
+    opts = {};
+  }
+
+  const resolvedModule = modulePath instanceof URL ? fileURLToPath(modulePath) : String(modulePath);
+  const execArgv = Array.isArray(opts.execArgv) ? opts.execArgv.map(String) : [];
+  const silent = Boolean(opts.silent);
+
+  let stdio: unknown;
+  if (opts.stdio !== undefined) {
+    if (typeof opts.stdio === "string") {
+      stdio = [opts.stdio, opts.stdio, opts.stdio, "ipc"];
+    } else if (Array.isArray(opts.stdio)) {
+      const arr = [...opts.stdio];
+      if (!arr.includes("ipc")) arr.push("ipc");
+      stdio = arr;
+    } else {
+      stdio = opts.stdio;
+    }
+  } else if (silent) {
+    stdio = ["pipe", "pipe", "pipe", "ipc"];
+  } else {
+    stdio = ["inherit", "inherit", "inherit", "ipc"];
+  }
+
+  const spawnOpts: Record<string, unknown> = { ...opts, stdio };
+  delete spawnOpts.execPath;
+  delete spawnOpts.execArgv;
+  delete spawnOpts.silent;
+  if (IS_WIN && spawnOpts.windowsHide === undefined) {
+    spawnOpts.windowsHide = true;
+  }
+  if (spawnOpts.env && typeof spawnOpts.env === "object") {
+    const cleanEnv: Record<string, unknown> = { ...(spawnOpts.env as Record<string, unknown>) };
+    delete cleanEnv.ELECTRON_RUN_AS_NODE;
+    spawnOpts.env = cleanEnv;
+  }
+
+  return rawSpawn(nodeBin, [...execArgv, resolvedModule, ...args], spawnOpts);
+}
+
+function wrapChildProcessModule<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod: T): T {
+  const fnCache = new Map<string, unknown>();
+  const rawSpawn = Reflect.get(rawMod, "spawn") as ((...a: unknown[]) => unknown) | undefined;
+  return new Proxy(rawMod, {
+    get(target, prop, receiver) {
+      const val = Reflect.get(target, prop, receiver);
+      if (typeof prop !== "string" || typeof val !== "function") return val;
+      if (!CHILD_PROCESS_PROPS.has(prop)) return val;
+      const cached = fnCache.get(prop);
+      if (cached) return cached;
+      if (prop === "fork" && typeof rawSpawn === "function") {
+        const wrappedFork = wrapCallable(
+          ((modulePath: unknown, argsOrOpts?: unknown, maybeOpts?: unknown) => {
+            const opts = Array.isArray(argsOrOpts) ? (maybeOpts as Record<string, unknown> | undefined) : (argsOrOpts as Record<string, unknown> | undefined);
+            const explicitExec = typeof opts?.execPath === "string" && opts.execPath ? opts.execPath : undefined;
+            const isElectronDefault = Boolean(process.versions?.electron) && (!explicitExec || explicitExec === process.execPath);
+            if (isElectronDefault) {
+              if (cachedSystemNode === undefined) cachedSystemNode = findSystemNodeBinary();
+              if (!cachedSystemNode) {
+                throw new Error("Node.js runtime ('node') was not found in PATH. Install Node.js to run extensions that use child_process.fork().");
+              }
+              return forkViaSpawn(rawSpawn.bind(target), cachedSystemNode, modulePath as string | URL, argsOrOpts as readonly string[] | Record<string, unknown> | undefined, maybeOpts as Record<string, unknown> | undefined);
+            }
+            return (val as (...a: unknown[]) => unknown).call(target, modulePath, argsOrOpts, maybeOpts);
+          }) as (...a: unknown[]) => unknown,
+          () => {
+            enforce(hc, ext, "terminal", "child_process", "fork");
+          }
+        );
+        fnCache.set(prop, wrappedFork);
+        return wrappedFork;
+      }
+      const wrapped = wrapCallable(val as (...a: unknown[]) => unknown, () => {
+        enforce(hc, ext, "terminal", "child_process", prop);
+      });
+      fnCache.set(prop, wrapped);
+      return wrapped;
+    },
+  });
+}
+
 function wrapAllFunctions<T extends object>(
   hc: HostCtx,
   ext: LoadedExt,
@@ -740,7 +910,7 @@ function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod
       }
       const rawReq = origCreateRequire.call(rawMod, filename);
       const wrappedReq = ((id: string) => {
-        if (isBlockedBuiltin(id)) {
+        if (isBlockedBuiltin(id, hc, ext)) {
           throw new Error(`Permission denied: extension '${ext.id}' cannot load restricted module '${id}'.`);
         }
         const loaded = rawReq(id);
@@ -770,7 +940,7 @@ const sandboxCache = new WeakMap<LoadedExt, Map<string, unknown>>();
 export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null, request: string, rawMod: T): T {
   if (!ext || !rawMod || (typeof rawMod !== "object" && typeof rawMod !== "function")) return rawMod;
   const norm = normalizeBuiltin(request);
-  if (BLOCKED_MODULES.has(norm)) {
+  if (isBlockedBuiltin(request, hc, ext)) {
     throw new Error(`Permission denied: extension '${ext.id}' cannot load restricted module '${request}'.`);
   }
 
@@ -785,7 +955,7 @@ export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null
   if (norm === "fs" || norm === "fs/promises") {
     wrapped = wrapFsModule(hc, ext, norm, rawMod as object);
   } else if (norm === "child_process") {
-    wrapped = wrapAllFunctions(hc, ext, "terminal", "child_process", rawMod as object, CHILD_PROCESS_PROPS);
+    wrapped = wrapChildProcessModule(hc, ext, rawMod as object);
   } else if (NETWORK_MODULES.has(norm)) {
     wrapped = wrapNetworkModule(hc, ext, norm, rawMod as object);
   } else if (norm === "os") {
@@ -1000,15 +1170,33 @@ export function installProcessSandbox(
 
   if (typeof targetProc.chdir === "function") {
     const origChdir = targetProc.chdir.bind(targetProc);
-    function hardenedProcessChdir(directory: string): void {
-      const { ext, hasHostFrame } = resolveCaller();
-      if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
-        throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.chdir'.`);
+    const makeHardenedChdir = (impl: (directory: string) => void) => {
+      function hardenedProcessChdir(directory: string): void {
+        const { ext, hasHostFrame } = resolveCaller();
+        if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
+          throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.chdir'.`);
+        }
+        return impl.call(targetProc, directory);
       }
-      return origChdir(directory);
-    }
-    registerWrapperName(hardenedProcessChdir.name);
-    lockProp(targetProc, "chdir", hardenedProcessChdir);
+      registerWrapperName(hardenedProcessChdir.name);
+      return hardenedProcessChdir;
+    };
+    // Non-configurable accessor: still blocks every extension call to `process.chdir()`,
+    // while letting libraries like `graceful-fs` wrap `process.chdir` + `Object.setPrototypeOf(process.chdir, prev)`
+    // without hitting `TypeError: Cyclic __proto__ value` from a silent failed write on a frozen property.
+    let currentChdir = makeHardenedChdir(origChdir);
+    Object.defineProperty(targetProc, "chdir", {
+      get() {
+        return currentChdir;
+      },
+      set(next: unknown) {
+        if (typeof next === "function") {
+          currentChdir = makeHardenedChdir(next as (directory: string) => void);
+        }
+      },
+      configurable: false,
+      enumerable: true,
+    });
   }
 
   return { origExit };

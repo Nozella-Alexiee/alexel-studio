@@ -13,7 +13,7 @@ import { setSecret } from "../secrets";
 import { buildApi, buildContext, clearHostApis } from "./api";
 import { newEvents, type HostCtx, type LoadedExt } from "./context";
 import { Rpc } from "./rpc";
-import { wrapNodeModuleForExtension } from "./sandbox";
+import { forkViaSpawn, installProcessSandbox, wrapNodeModuleForExtension } from "./sandbox";
 import * as T from "./types";
 import { Uri } from "./uri";
 
@@ -532,5 +532,62 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
     expect(selCalls).toEqual([["Beta"], ["Gamma"]]);
     expect(acceptCount).toBe(2);
     qp.dispose();
+  });
+
+  it("unblocks graceful-fs process.chdir patching, forkViaSpawn IPC, and worker_threads for full-trust extensions without weakening sandbox", async () => {
+    // 1. graceful-fs style process.chdir monkey-patch must NOT throw `Cyclic __proto__ value` and must STILL block extension calls
+    const { hc, ext } = makeHostAndExt([]);
+    const fakeProc = {
+      env: { PATH: "/usr/bin" },
+      exit: (() => undefined) as unknown as (code?: number) => never,
+      kill: () => true,
+      chdir: () => {},
+    } as unknown as NodeJS.Process;
+    installProcessSandbox(
+      hc,
+      ext,
+      () => ({ ext, hasHostFrame: false }),
+      () => {},
+      (obj, prop, value) => {
+        Object.defineProperty(obj, prop, { value, writable: false, configurable: false, enumerable: true });
+      },
+      fakeProc
+    );
+
+    const prevChdir = fakeProc.chdir;
+    fakeProc.chdir = function (d: string) {
+      prevChdir.call(fakeProc, d);
+    };
+    expect(() => Object.setPrototypeOf(fakeProc.chdir, prevChdir)).not.toThrow();
+    expect(() => fakeProc.chdir("/tmp")).toThrow(/cannot call 'process\.chdir'/);
+
+    // 2. forkViaSpawn delivers a real IPC child process
+    const tmpDir = makeTemp("alexel-fork-shim-");
+    const ipcScript = path.join(tmpDir, "echo-ipc.cjs");
+    fs.writeFileSync(ipcScript, "process.on('message', (m) => { process.send({ pong: m.ping }); process.exit(0); });", "utf8");
+    const child = forkViaSpawn(
+      childProcess.spawn as (...a: unknown[]) => unknown,
+      process.execPath,
+      ipcScript,
+      [],
+      { silent: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }
+    ) as childProcess.ChildProcess;
+    const reply = await new Promise<unknown>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("message", resolve);
+      child.send({ ping: "eslint-ok" });
+    });
+    expect(reply).toEqual({ pong: "eslint-ok" });
+
+    // 3. worker_threads: allowed ONLY for full-trust extensions with no networkAllowlist; blocked for partial or allowlist-restricted
+    const wtStub = { Worker: function FakeWorker() {} };
+    const { hc: hcFull, ext: extFull } = makeHostAndExt(["filesystem", "network", "terminal", "env"]);
+    expect(wrapNodeModuleForExtension(hcFull, extFull, "node:worker_threads", wtStub)).toBe(wtStub);
+
+    const { hc: hcPartial, ext: extPartial } = makeHostAndExt(["filesystem", "network", "terminal"]);
+    expect(() => wrapNodeModuleForExtension(hcPartial, extPartial, "node:worker_threads", wtStub)).toThrow(/cannot load restricted module/);
+
+    hcFull.networkAllowlist = new Map([[extFull.id.toLowerCase(), ["api.example.com"]]]);
+    expect(() => wrapNodeModuleForExtension(hcFull, extFull, "node:worker_threads", wtStub)).toThrow(/cannot load restricted module/);
   });
 });

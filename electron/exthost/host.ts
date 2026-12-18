@@ -258,7 +258,7 @@ function hardenedLoad(this: unknown, request: string, parent: { filename?: strin
     }
     return buildApi(hc, callerExt);
   }
-  if (callerExt && isBlockedBuiltin(request)) {
+  if (callerExt && isBlockedBuiltin(request, hc, callerExt)) {
     throw new Error(`Permission denied: extension '${callerExt.id}' cannot load restricted module '${request}'.`);
   }
   const loaded = origLoad.call(this, request, parent, isMain);
@@ -277,7 +277,7 @@ function hardenedCreateRequire(filename: string | URL): NodeRequire {
     const rawReq = origCreateRequire.call(M, filename);
     const wrappedReq = ((id: string) => {
       if (id === "vscode") return buildApi(hc, effExt);
-      if (isBlockedBuiltin(id)) {
+      if (isBlockedBuiltin(id, hc, effExt)) {
         throw new Error(`Permission denied: extension '${effExt.id}' cannot load restricted module '${id}'.`);
       }
       return wrapNodeModuleForExtension(hc, effExt, id, rawReq(id));
@@ -369,7 +369,7 @@ if (origRegisterHooks) {
           (typeof M.isBuiltin === "function" ? M.isBuiltin(spec) : (M.builtinModules ?? []).includes(normalizeBuiltin(spec)));
         if (isNodeBuiltin) {
           const norm = normalizeBuiltin(spec);
-          if (isBlockedBuiltin(norm)) {
+          if (isBlockedBuiltin(norm, hc, effExt)) {
             throw new Error(`Permission denied: extension '${effExt.id}' cannot import restricted module '${spec}'.`);
           }
           if (isGatedBuiltin(norm)) {
@@ -430,7 +430,7 @@ if (typeof proc.getBuiltinModule === "function") {
     const { ext, hasHostFrame } = resolveCallerExt();
     const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
     if (effExt) {
-      if (isBlockedBuiltin(id)) {
+      if (isBlockedBuiltin(id, hc, effExt)) {
         throw new Error(`Permission denied: extension '${effExt.id}' cannot load restricted module '${id}'.`);
       }
       const mod = origGetBuiltinModule(id);
