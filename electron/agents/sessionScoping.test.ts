@@ -73,7 +73,7 @@ afterEach(() => {
 afterAll(async () => {
   killAllAgents();
   await new Promise<void>((resolve) => mockServer.close(() => resolve()));
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
 });
 
 describe("V4-BE-001: window-scoped agent sessions (windowId >= 1)", () => {
@@ -88,7 +88,7 @@ describe("V4-BE-001: window-scoped agent sessions (windowId >= 1)", () => {
     const w1 = makeCtx(userData, 1);
     const w2 = makeCtx(userData, 2);
 
-    saveByokConfig(w1.ctx, {
+    await saveByokConfig(w1.ctx, {
       activeProfileId: "local-test",
       profiles: [{ id: "local-test", name: "Local Test", provider: "openai", baseUrl, model: "mock-model", requiresKey: false }],
     });
@@ -151,7 +151,7 @@ describe("V4-BE-001: window-scoped agent sessions (windowId >= 1)", () => {
     fs.writeFileSync(fileA, "original-a");
 
     const w1 = makeCtx(userData, 1);
-    saveByokConfig(w1.ctx, {
+    await saveByokConfig(w1.ctx, {
       activeProfileId: "local-test",
       profiles: [{ id: "local-test", name: "Local Test", provider: "openai", baseUrl, model: "mock-model", requiresKey: false }],
     });

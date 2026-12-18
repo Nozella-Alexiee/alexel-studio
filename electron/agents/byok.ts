@@ -262,7 +262,7 @@ export async function saveByokConfig(ctx: Ctx, raw: Partial<ByokConfig>): Promis
   const activeProfileId = finalProfiles.some((p) => p.id === raw.activeProfileId) ? raw.activeProfileId! : finalProfiles[0].id;
   const next: ByokConfig = { activeProfileId, profiles: finalProfiles };
   await fsp.mkdir(ctx.userData, { recursive: true });
-  const tmp = `${byokConfigPath(ctx)}.tmp-${process.pid}-${Date.now()}`;
+  const tmp = `${byokConfigPath(ctx)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   await fsp.writeFile(tmp, JSON.stringify(next, null, 2) + "\n");
   await fsp.rename(tmp, byokConfigPath(ctx));
   return next;

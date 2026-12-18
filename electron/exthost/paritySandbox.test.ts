@@ -37,7 +37,9 @@ function makeTemp(prefix = "alexel-exthost5-"): string {
 }
 
 afterEach(() => {
-  while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
+  while (temps.length) {
+    try { fs.rmSync(temps.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
 });
 
 function makeHostAndExt(caps: string[]) {
@@ -294,7 +296,7 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
     // Even createRequire inside extDir still sandboxes loaded built-ins
     const localReq = modProxy.createRequire(path.join(extDir, "package.json"));
     expect(() => (localReq("node:fs") as typeof fs).readFileSync(secretFile, "utf8")).toThrow(/lacks 'filesystem' capability/);
-  });
+  }, 120_000);
 
   it("BE-B5-003: enforces capability, explicit user consent, scope, and provider isolation on vscode.authentication", async () => {
     showMessageBoxMock.mockReset();

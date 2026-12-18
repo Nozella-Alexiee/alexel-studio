@@ -218,7 +218,7 @@ describe("security audit regressions", () => {
     expect(postgresSslConfig({ ssl: true, sslVerify: false })).toEqual({ rejectUnauthorized: false });
 
     setSecret(ctx, "byok:openai", "sk-secret-value");
-    saveByokConfig(ctx, {
+    await saveByokConfig(ctx, {
       activeProfileId: "openai",
       profiles: [
         {

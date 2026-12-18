@@ -40,7 +40,9 @@ afterEach(() => {
   setCodebaseWorkerScript(null);
   setCodebaseUserData(null);
   stopCodebaseWorker();
-  while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
+  while (temps.length) {
+    try { fs.rmSync(temps.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
 });
 
 afterAll(() => {
