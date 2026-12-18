@@ -19,6 +19,7 @@
     for (const el of $$("[data-en]")) el.textContent = el.dataset[lang] ?? el.dataset.en;
     $("#h1").innerHTML = T(`The code editor that works <span class="squig">with${SQUIG}</span> you.`, `Editor kode yang bekerja <span class="squig">bersama${SQUIG}</span> Anda.`);
     for (const b of $$(".lang button")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
+    $(".lang").setAttribute("aria-label", T("Language", "Bahasa"));
     rerender.forEach((f) => f());
   }
   $$(".lang button").forEach((b) => b.addEventListener("click", () => { lang = b.dataset.lang; try { localStorage.setItem("alexel.lang", lang); } catch {} applyLang(); }));
@@ -48,15 +49,18 @@
     reveals.forEach((el) => io.observe(el));
   }
 
-  /* salju */
+  /* salju — berhenti saat kanvas di luar layar atau tab tersembunyi */
   const cv = $("#snow"), cx = cv.getContext("2d");
-  let flakes = [], W = 0, H = 0, running = !reduce && !document.hidden;
+  let flakes = [], W = 0, H = 0, onScreen = true, looping = false;
+  const canRun = () => !reduce && !document.hidden && onScreen;
+  let running = canRun();
   const dpr = Math.min(2, devicePixelRatio || 1);
   const size = () => { W = cv.width = document.documentElement.clientWidth * dpr; H = cv.height = innerHeight * dpr; };
   size(); addEventListener("resize", size);
   for (let i = 0; i < Math.min(70, Math.round(innerWidth / 18)); i++) flakes.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.6, s: 0.15 + Math.random() * 0.5, w: Math.random() * 6.28 });
   function snow() {
-    if (!running) return;
+    if (!running) { looping = false; return; }
+    looping = true;
     cx.clearRect(0, 0, W, H);
     for (const f of flakes) {
       f.y += f.s / 600; f.w += 0.01;
@@ -68,7 +72,11 @@
     flakes = flakes.filter((f) => !f.dead);
     requestAnimationFrame(snow);
   }
-  document.addEventListener("visibilitychange", () => { const was = running; running = !reduce && !document.hidden; if (running && !was) snow(); });
+  const syncSnow = () => { running = canRun(); if (running && !looping) snow(); };
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver((es) => { onScreen = es[0].isIntersecting; syncSnow(); }).observe(cv);
+  }
+  document.addEventListener("visibilitychange", syncSnow);
   if (running) snow();
 
   /* Pure Minimalist Code Editor Floating Vector Motion Engine */
@@ -170,12 +178,7 @@
 
   function resetHmCycle() {
     const m = HM_MODES[hmMode];
-    hmDots.forEach((d, i) => {
-      const active = i === hmMode;
-      d.setAttribute("aria-selected", String(active));
-      if (active) d.setAttribute("aria-current", "true");
-      else d.removeAttribute("aria-current");
-    });
+    hmDots.forEach((d, i) => d.setAttribute("aria-pressed", String(i === hmMode)));
     hmEdFile.textContent = m.file;
     hmEdTab2.textContent = m.tab2;
     hmEdPos.textContent = m.pos;
@@ -271,12 +274,12 @@
   resetHmCycle();
   if (!reduce) requestAnimationFrame(tickHm);
 
-  /* Apa yang baru di v5.0.1 */
+  /* Apa yang baru di v5.1.0 */
   const WHATS_NEW = [
     {
       tone: "mint",
       icon: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/>',
-      kind: ["v5.0.1 Mini Patch", "Perbaikan Mini v5.0.1"],
+      kind: ["Login & Security", "Login & Keamanan"],
       title: ["GitHub Browser Login, Tab Autocomplete & Security Hardening", "Login GitHub Browser, Tab Autocomplete & Penguatan Keamanan"],
       items: [
         ["Fixed GitHub 'Sign in via Browser' by calling GitHub's official OAuth Device Flow API directly with instant 8-character code display, automatic browser launch, OS Keychain storage, and Settings UI sync.", "Memperbaiki tombol 'Masuk via Browser' GitHub dengan memanggil GitHub OAuth Device Flow API secara langsung: kode 8 karakter langsung muncul, browser otomatis terbuka, token aman di OS Keychain, dan sinkron di Pengaturan."],
@@ -417,11 +420,21 @@
     { id: "ssh", title: "ssh deploy@kedai", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>', en: ["Remote v4", "SSH, WSL & Docker daemon with remote LSP, DAP & terminal."], idn: ["Remote v4", "Daemon SSH, WSL & Docker dengan remote LSP, DAP & terminal."] },
   ];
   const list = $("#toolList");
+  list.innerHTML = "";
   TOOLS.forEach((t, i) => {
     const b = document.createElement("button"); b.type = "button"; b.className = "tool-btn"; b.id = `tab-${t.id}`; b.setAttribute("role", "tab"); b.setAttribute("aria-controls", t.id === "docker" ? "dockerPanel" : `panel-${t.id}`); b.setAttribute("aria-selected", String(i === 0));
     b.innerHTML = `<span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t.icon}</svg></span><span><b></b><small></small></span>`;
     b.addEventListener("click", () => { $$(".tool-btn").forEach((x) => x.setAttribute("aria-selected", String(x === b))); $$(".demo-panel").forEach((p) => p.classList.toggle("on", p.dataset.panel === t.id)); $("#demoTitle").textContent = t.title; });
     list.append(b);
+  });
+  list.addEventListener("keydown", (e) => {
+    const keys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    const btns = $$(".tool-btn", list), i = btns.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const n = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (i + (e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length;
+    btns[n].focus(); btns[n].click();
   });
   $("#demoTitle").textContent = TOOLS[0].title;
   rerender.push(() => $$(".tool-btn").forEach((b, i) => { const [n, d] = TOOLS[i][lang === "id" ? "idn" : "en"]; $("b", b).textContent = n; $("small", b).textContent = d; }));
@@ -558,10 +571,10 @@
     n.onload = () => { img.src = src; img.classList.remove("swap"); };
   }
   const SHOTS = [
-    { img: "img/db.jpg", en: ["Database", "A .sql file run with Mod+Enter against PostgreSQL; results in the bottom panel."], id: ["Database", "Query dari berkas .sql dijalankan ke PostgreSQL dengan Mod+Enter; hasilnya tampil di panel bawah."] },
-    { img: "img/er.jpg", en: ["ER diagram", "Generated from the actual foreign keys and exportable as SVG."], id: ["Diagram ER", "Dibuat dari foreign key yang sebenarnya dan dapat diekspor sebagai SVG."] },
-    { img: "img/api.jpg", en: ["HTTP client", "Send right from an .http file; the response opens on the side."], id: ["Klien HTTP", "Request dikirim langsung dari berkas .http; respons terbuka di sisi kanan."] },
-    { img: "img/nb.jpg", en: ["Notebook", "Python kernel, outputs, plots, and errors — saved as a normal .ipynb."], id: ["Notebook", "Kernel Python, output, grafik, dan pesan error — tersimpan dalam format .ipynb standar."] },
+    { img: "img/db.webp", en: ["Database", "A .sql file run with Mod+Enter against PostgreSQL; results in the bottom panel."], id: ["Database", "Query dari berkas .sql dijalankan ke PostgreSQL dengan Mod+Enter; hasilnya tampil di panel bawah."] },
+    { img: "img/er.webp", en: ["ER diagram", "Generated from the actual foreign keys and exportable as SVG."], id: ["Diagram ER", "Dibuat dari foreign key yang sebenarnya dan dapat diekspor sebagai SVG."] },
+    { img: "img/api.webp", en: ["HTTP client", "Send right from an .http file; the response opens on the side."], id: ["Klien HTTP", "Request dikirim langsung dari berkas .http; respons terbuka di sisi kanan."] },
+    { img: "img/nb.webp", en: ["Notebook", "Python kernel, outputs, plots, and errors — saved as a normal .ipynb."], id: ["Notebook", "Kernel Python, output, grafik, dan pesan error — tersimpan dalam format .ipynb standar."] },
   ];
   let shot = 0;
   function renderShots() {
@@ -593,7 +606,7 @@
       b.setAttribute("aria-pressed", String(i === design));
       b.addEventListener("click", () => {
         design = i;
-        swap($("#designImg"), `img/designs/${id}.jpg`);
+        swap($("#designImg"), `img/designs/${id}.webp`);
         document.documentElement.dataset.accent = id;
         renderDesigns();
       });
@@ -605,20 +618,26 @@
     $("#designImg").alt = `${d[1]} — ${T(...d[2])}`;
   }
   rerender.push(renderDesigns);
-  (window.requestIdleCallback || ((fn) => setTimeout(fn, 900)))(() => {
-    SHOTS.forEach((s) => preload(s.img));
-    DESIGNS.forEach(([id]) => preload(`img/designs/${id}.jpg`));
-  });
+  const preloadGroup = (target, srcs) => {
+    const el = $(target);
+    if (!el || !("IntersectionObserver" in window)) return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) { srcs.forEach(preload); io.disconnect(); }
+    }, { rootMargin: "400px" });
+    io.observe(el);
+  };
+  preloadGroup("#real", SHOTS.map((s) => s.img));
+  preloadGroup("#designs", DESIGNS.map(([id]) => `img/designs/${id}.webp`));
 
   /* perbandingan jujur */
   const AHEAD = [
-    ["Zero-Lag CodeMirror 6 Editor & Real PTY Terminal: decoupled cursor micro-store, 10 incremental CM6 compartments, real node-pty/ConPTY split terminals, LSP diagnostics, and multi-language DAP debugger.", "Editor CodeMirror 6 Tanpa Lag & Terminal PTY Asli: micro-store kursor terpisah, 10 compartment CM6 inkremental, terminal split node-pty/ConPTY asli, diagnostik LSP, dan debugger DAP multi-bahasa."],
-    ["Built-in Local-First Dev Suite: 5-engine Database client (PostgreSQL, MySQL, SQLite, MongoDB 7.10, Redis) with streaming exports & ER diagrams, .http API client, Docker & .env masked editor, Jupyter notebooks, and isolated dev browser tab.", "Paket Dev Local-First Bawaan: klien Database 5 engine (PostgreSQL, MySQL, SQLite, MongoDB 7.10, Redis) dengan ekspor streaming & diagram ER, klien API .http, Docker & editor .env tersamar, notebook Jupyter, dan tab browser dev terisolasi."],
-    ["Worker-Isolated AST & Hybrid Codebase Search: persistent SQLite FTS5 + AST symbol call-graph in a dedicated utilityProcess worker, Cmd+T Workspace Symbols, Call Hierarchy, and offline Ollama/ONNX or BYOK embeddings.", "AST Worker & Pencarian Codebase Hybrid: SQLite FTS5 persisten + call-graph AST di worker utilityProcess terisolasi, Cmd+T Simbol Workspace, Call Hierarchy, dan embedding offline Ollama/ONNX atau BYOK."],
-    ["True Remote Server Architecture v4 (SSH / WSL / Devcontainer): per-window isolated remote daemon over SSH, wsl.exe, or docker exec running remote LSP, DAP, Extension Host, file watcher, and terminals natively on the target host.", "Arsitektur Remote Server v4 Penuh (SSH / WSL / Devcontainer): daemon remote terisolasi per jendela lewat SSH, wsl.exe, atau docker exec untuk menjalankan LSP, DAP, Extension Host, file watcher, dan terminal secara native di host tujuan."],
-    ["Connected Multi-Registry Open VSX, Direct .vsix & Expanded ExtHost Parity: public Open VSX + custom self-hosted mirrors, SHA-256 verified local/URL .vsix with dependency/pack resolution, stateful QuickPick/InputBox, CustomExecution Pseudoterminals, vscode.lm/chat/notebooks, tabGroups, alexel:// URI handlers, and per-extension network domain allowlists.", "Multi-Registry Open VSX Terhubung, .vsix Langsung & Paritas ExtHost Luas: Open VSX publik + mirror self-hosted kustom, .vsix lokal/URL berverifikasi SHA-256 dengan resolusi dependensi/pack, QuickPick/InputBox stateful, Pseudoterminal CustomExecution, vscode.lm/chat/notebooks, tabGroups, URI handler alexel://, serta allowlist domain jaringan per ekstensi."],
-    ["Unified @codemirror/merge Diff Review, Live Share & Security Center: Side-by-Side and Unified diffs across Review Mode & GitHub PRs, real-time CRDT Live Share (WebRTC P2P), Ed25519 + SHA-512 signed updates, and Electron Fuses.", "Review Diff @codemirror/merge Terpadu, Live Share & Pusat Keamanan: diff Side-by-Side dan Unified di Review Mode & PR GitHub, Live Share CRDT real-time (WebRTC P2P), pembaruan bertanda tangan Ed25519 + SHA-512, dan Electron Fuses."],
-    ["Live MCP Registry, OAuth 2.1, Unified Ecosystem Hub & Native CLI Agents: 4-in-1 Hub for Extensions, Live MCP Registry + Streamable HTTP/OAuth 2.1 (OS Keychain), agentskills.io Skills & marketplace.json Plugins, Git Worktree Orchestrator v2 with Test-Gate, and dynamic native / slash commands + opt-in context for Claude Code, Codex, Antigravity & ACP.", "Live MCP Registry, OAuth 2.1, Ecosystem Hub Terpadu & Agen CLI Native: Hub 4-in-1 untuk Ekstensi, Live MCP Registry + Streamable HTTP/OAuth 2.1 (Keychain OS), Skill agentskills.io & Plugin marketplace.json, Orchestrator v2 Git Worktree dengan Test-Gate, serta perintah slash / dinamis + konteks opt-in untuk Claude Code, Codex, Antigravity & ACP."],
+    ["Zero-Lag CodeMirror 6 Editor & Real PTY Terminal: decoupled cursor store, incremental CM6 compartments, real node-pty/ConPTY terminals, LSP diagnostics, and a multi-language DAP debugger.", "Editor CodeMirror 6 Tanpa Lag & Terminal PTY Asli: micro-store kursor terpisah, compartment CM6 inkremental, terminal node-pty/ConPTY asli, diagnostik LSP, dan debugger DAP multi-bahasa."],
+    ["Built-in Dev Suite: Database client (PostgreSQL, MySQL, SQLite, MongoDB, Redis) with exports & ER diagrams, .http API client, Docker & .env editor, Jupyter notebooks, and a dev browser tab.", "Paket Dev Bawaan: klien Database (PostgreSQL, MySQL, SQLite, MongoDB, Redis) dengan ekspor & diagram ER, klien API .http, Docker & editor .env, notebook Jupyter, dan tab browser dev."],
+    ["Codebase Search: persistent SQLite FTS5 + AST symbol call-graph in an isolated worker, Cmd+T Workspace Symbols, Call Hierarchy, and Ollama/ONNX or BYOK embeddings.", "Pencarian Codebase: SQLite FTS5 persisten + call-graph AST di worker terisolasi, Cmd+T Simbol Workspace, Call Hierarchy, dan embedding Ollama/ONNX atau BYOK."],
+    ["Remote Server v4 (SSH / WSL / Devcontainer): isolated remote daemon per window with remote LSP, DAP, Extension Host, file watcher, and terminals.", "Remote Server v4 (SSH / WSL / Devcontainer): daemon remote terisolasi per jendela dengan LSP, DAP, Extension Host, file watcher, dan terminal remote."],
+    ["Extensions: Open VSX + custom mirrors, SHA-256 verified local/URL .vsix, QuickPick/InputBox, CustomExecution tasks, vscode.lm/chat/notebooks, alexel:// handlers, and per-extension domain allowlists.", "Ekstensi: Open VSX + mirror kustom, .vsix lokal/URL berverifikasi SHA-256, QuickPick/InputBox, task CustomExecution, vscode.lm/chat/notebooks, handler alexel://, dan allowlist domain per ekstensi."],
+    ["Diff, Live Share & Security: Side-by-Side and Unified diffs across Review Mode & GitHub PRs, CRDT Live Share (WebRTC P2P), Ed25519 signed updates, and Electron Fuses.", "Diff, Live Share & Keamanan: diff Side-by-Side dan Unified di Review Mode & PR GitHub, Live Share CRDT (WebRTC P2P), pembaruan bertanda tangan Ed25519, dan Electron Fuses."],
+    ["MCP & Agents: 4-in-1 Ecosystem Hub, Live MCP Registry + Streamable HTTP/OAuth 2.1, agentskills.io Skills, marketplace.json Plugins, and native / commands for Claude Code, Codex, Antigravity & ACP.", "MCP & Agen: Ecosystem Hub 4-in-1, Live MCP Registry + Streamable HTTP/OAuth 2.1, Skill agentskills.io, Plugin marketplace.json, dan perintah / native untuk Claude Code, Codex, Antigravity & ACP."],
   ];
   const BEHIND = [
     ["Microsoft Marketplace proprietary extensions: under Microsoft Visual Studio Marketplace Terms of Use, Microsoft-only proprietary extensions (such as Pylance and C# Dev Kit) cannot be fetched from Microsoft's backend. Alexel Studio connects natively to Open VSX, custom self-hosted registries, direct .vsix packages, and broad VS Code Extension Host APIs.", "Ekstensi proprietary Microsoft Marketplace: sesuai Ketentuan Penggunaan (ToS) Microsoft Visual Studio Marketplace, ekstensi proprietary milik Microsoft (seperti Pylance dan C# Dev Kit) tidak dapat diakses dari backend Microsoft. Alexel Studio terhubung secara native ke Open VSX, registry self-hosted kustom, paket .vsix langsung, serta API Extension Host VS Code yang luas."],
@@ -630,7 +649,7 @@
   /* FAQ */
   const FAQ = [
     [["Is Alexel Studio free?", "Yes. It's open source (MIT), needs no account, has zero telemetry, and has no paid plan. Optional AI agents use your own subscription, API key, or local Ollama model."], ["Apakah Alexel Studio gratis?", "Ya. Alexel Studio bersifat open source (MIT), tanpa akun, tanpa telemetri, dan tanpa paket berbayar. Agen AI opsional menggunakan langganan, API key, atau model lokal Ollama Anda sendiri."]],
-    [["Do I have to use AI features?", "No. Alexel Studio v5.0.1 opens directly to a clean, fast code editor, terminal, debugger, Git, and built-in dev tools. AI panels stay closed by default until you open them."], ["Apakah saya wajib memakai fitur AI?", "Tidak. Alexel Studio v5.0.1 langsung terbuka ke editor kode yang bersih dan cepat, lengkap dengan terminal, debugger, Git, dan alat developer bawaan. Panel AI tertutup secara bawaan sampai Anda membukanya."]],
+    [["Do I have to use AI features?", "No. Alexel Studio v5.1.0 opens directly to a clean, fast code editor, terminal, debugger, Git, and built-in dev tools. AI panels stay closed by default until you open them."], ["Apakah saya wajib memakai fitur AI?", "Tidak. Alexel Studio v5.1.0 langsung terbuka ke editor kode yang bersih dan cepat, lengkap dengan terminal, debugger, Git, dan alat developer bawaan. Panel AI tertutup secara bawaan sampai Anda membukanya."]],
     [["Where are my database passwords stored?", "They're encrypted with your operating system's keychain (Keychain, DPAPI, or libsecret), never shown in the interface, and never sent to an AI agent. Stale credentials are also cleared automatically when a connection host changes."], ["Di mana password database saya disimpan?", "Password dienkripsi menggunakan keychain sistem operasi (Keychain, DPAPI, atau libsecret), tidak pernah ditampilkan di antarmuka, dan tidak pernah dikirim ke agen AI. Kredensial lama juga dibersihkan otomatis saat host koneksi berubah."]],
     [["Which AI agents are supported?", "Claude Code, Codex, Antigravity (agy), Gemini, any ACP agent, BYOK &amp; local LLMs (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) — with dynamic native / slash command discovery &amp; pass-through, opt-in file context, Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1 (stored in OS Keychain), agentskills.io Skills, and marketplace.json Agent Plugins."], ["Agen AI apa saja yang didukung?", "Claude Code, Codex, Antigravity (agy), Gemini, agen ACP apa pun, BYOK &amp; LLM lokal (Ollama, LM Studio, OpenRouter, OpenAI, Anthropic, Gemini API) — dilengkapi penemuan dinamis &amp; pass-through perintah slash / native, konteks berkas opt-in, Live MCP Registry, Remote MCP Streamable HTTP + OAuth 2.1 (tersimpan di Keychain OS), Skill agentskills.io, serta Plugin Agen marketplace.json."]],
     [["Can I install extensions?", "Yes — from public Open VSX, custom self-hosted or enterprise mirrors, or direct local/HTTPS .vsix packages with SHA-256 verification and automatic dependency/pack resolution. Themes, language packs, tree views, webviews, stateful QuickPick/InputBox wizards, CustomExecution tasks, notebooks, vscode.lm/chat, and alexel:// URI handlers run inside a capability-sandboxed Extension Host with per-extension network domain allowlists."], ["Apakah saya bisa memasang ekstensi?", "Bisa — dari Open VSX publik, mirror self-hosted atau enterprise kustom, maupun paket .vsix lokal/HTTPS langsung dengan verifikasi SHA-256 dan resolusi dependensi/pack otomatis. Tema, paket bahasa, tree view, webview, wizard stateful QuickPick/InputBox, task CustomExecution, notebook, vscode.lm/chat, dan URI handler alexel:// berjalan di Extension Host ber-sandbox kapabilitas lengkap dengan allowlist domain jaringan per ekstensi."]],
