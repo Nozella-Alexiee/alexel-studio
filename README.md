@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.1.0-38BDF8?style=flat" alt="Latest Release" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.5.1-38BDF8?style=flat" alt="Latest Release" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platforms" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="MIT License" /></a>
 </p>
@@ -30,13 +30,13 @@
   <img src="docs/screenshots/light.jpg" alt="Alexel Studio clean local-first code editor interface" width="100%" />
 </p>
 
-Alexel Studio **v5.1.0** is an Electron + CodeMirror 6 desktop code editor & IDE crafted to stay fast, minimalist, and local-first — putting your code, terminal, debugger, Git diffs, everyday dev tools, and a connected open ecosystem in one clean window without accounts, telemetry, or background network calls.
+Alexel Studio **v5.5.1** is an Electron + CodeMirror 6 desktop code editor & IDE crafted to stay fast, minimalist, and local-first — putting your code, terminal, debugger, Git diffs, everyday dev tools, and a connected open ecosystem in one clean window without accounts, telemetry, or background network calls.
 
 - **Zero-lag CodeMirror 6 editor**: Decoupled cursor micro-store, 10 incremental compartments, split editors, sticky scroll, indent guides, bracket pair colors, Emmet, minimap, and Prettier formatting.
 - **Real native PTY terminal, LSP & DAP**: Split `node-pty` / ConPTY terminals (`zsh`, `bash`, `powershell.exe`), bundled & one-click verified language servers, and a multi-language Debug Adapter Protocol debugger.
 - **Git & unified diff review**: Side-by-side and unified `@codemirror/merge` diffs across Review Mode, commit graph, gutter stage/revert, inline blame, stash/merge/rebase/cherry-pick, and GitHub PR review.
 - **Built-in dev tools in one window**: 5-engine Database client (with direct local SQL execution and streaming exports), `.http` API client, Docker & `.env` masked table editor, Jupyter notebooks, isolated dev-server browser tab, Remote Server v4 (SSH/WSL/Devcontainer), and CRDT Live Share.
-- **Connected Open Ecosystem (v5.1.0)**: Multi-registry Open VSX & self-hosted mirrors, direct local/HTTPS `.vsix` installs with SHA-256 verification & dependency/pack resolution, expanded VS Code ExtHost parity (`createQuickPick`/`createInputBox`, `CustomExecution`, `vscode.lm`/`chat`/`notebooks`, `tabGroups`, `alexel://`) inside a domain-allowlisted Node sandbox, Live MCP Registry + Remote MCP Streamable HTTP & OAuth 2.1, and a 4-in-1 Unified Ecosystem Hub (`agentskills.io` Skills + `marketplace.json` Plugins).
+- **Connected Open Ecosystem (v5.5.1)**: Multi-registry Open VSX & self-hosted mirrors, direct local/HTTPS `.vsix` installs with SHA-256 verification & dependency/pack resolution, expanded VS Code ExtHost parity (`createQuickPick`/`createInputBox`, `CustomExecution`, `vscode.lm`/`chat`/`notebooks`, `tabGroups`, `alexel://`) inside a domain-allowlisted Node sandbox, Live MCP Registry + Remote MCP Streamable HTTP & OAuth 2.1, and a 4-in-1 Unified Ecosystem Hub (`agentskills.io` Skills + `marketplace.json` Plugins).
 - **Optional native CLI AI agents**: Bring Claude Code, Codex, Gemini, Antigravity (`agy`), Ollama, BYOK, or any ACP agent whenever you choose — closed by default, with real dynamic `/` slash command pass-through, clean opt-in file context, line-by-line diff approval, and per-message checkpoints.
 - **Zero telemetry & zero background network**: No analytics, no crash reporting, no silent update polling, and no account required. Registries, remote MCP servers, and cloud agents only connect on demand.
 
@@ -73,7 +73,7 @@ Built on the **Debug Adapter Protocol** with conditional breakpoints, call stack
 - **Notebooks & In-App Browser**: Jupyter `.ipynb` with local kernel execution and an isolated dev-server browser tab (`WebContentsView`) with device presets and DevTools.
 - **Remote Server v4 & Live Share**: Multiplexed remote daemon over SSH, WSL, or Devcontainer (running remote LSP, DAP, file watcher, and terminals with per-window isolation) plus real-time CRDT Live Share over WebRTC P2P.
 
-### Connected Open Ecosystem (v5.1.0)
+### Connected Open Ecosystem (v5.5.1)
 
 <p align="center">
   <img src="docs/screenshots/ext.jpg" alt="Alexel Studio Unified Ecosystem Hub" width="90%" />

@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.5.1
+
+Release bump packaging the full Alexel Studio rebrand, AI Agent sign-out & lightbulb quick-fix improvements, security/backend hardening, and CodeMirror 6 Beyond-Monaco upgrades:
+
+- **AI Agent Sign Out & Quick Fix UX**: Fixed `agent_logout` across desktop CLI (`["auth", "logout"]` / `["logout"]` with `fallbackTerminal` fallback), renderer state cleanup (`warmed`, `modelsByAgent`, `byok` `profileId`, optimistic `loggedIn: false`), and browser preview mock (`demoLoggedIn`). Ensured clicking `💡` on a single AI fix action shows Quick Pick instead of jumping directly into the AI consent modal.
+- **Full Rebrand & Pre-Release Security Hardening**: Aligned custom schemes (`app://alexel`, `alexelext://`, `alexelweb://`, `alexelpreview://`), `CFBundleURLTypes` (`alexel://`), Live Share origin checks, Extension Host sandbox hardening, PTY cleanup, and updated website download links pointing to `releases/latest`.
+- **CodeMirror 6 Beyond-Monaco Parity**: Includes AST-aware sticky scroll, virtual-scroll minimap, multi-location Peek Definition, atomic Linked Editing, non-jitter lightbulb gutter, Type Hierarchy, User Snippet Manager, Screen Reader Mode, AST Smart Selection, and column rulers.
+
 ## 5.1.0
 
 Major stabilization, full Alexel Studio rebrand, security hardening, and CodeMirror 6 parity & Beyond-Monaco upgrade:

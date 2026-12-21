@@ -1907,7 +1907,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { pid: 5170, process: "php", port: 8000, address: "127.0.0.1", command: "php artisan serve" },
     ],
     kill_process: () => undefined,
-    app_info: () => ({ version: "5.1.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
+    app_info: () => ({ version: "5.5.1", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
     security_status: ({ root }) => {
       let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
@@ -1953,7 +1953,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     security_audit_clear: () => {
       securityAudit = [];
     },
-    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.1.0", latest: "5.1.0", url: null, newer: false }),
+    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.5.1", latest: "5.5.1", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),
     path_is_dir: ({ path }) => {
