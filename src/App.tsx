@@ -9,11 +9,11 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { designById } from "./design/designs";
 import { ContextMenuHost, DialogHost, Toasts } from "./components/Overlays";
 import { TourHost } from "./components/Tour";
-import { api, call, cancelWindowClose, confirmWindowClose, on, pathForFile } from "./lib/ipc";
+import { api, call, cancelWindowClose, confirmWindowClose, errMsg, on, pathForFile } from "./lib/ipc";
 import { afterFirstPaint, markFirstPaint } from "./lib/idle";
 import { CommandPalette } from "./panels/CommandPalette";
 import { QuickPickHost } from "./panels/QuickPick";
-import { ask, getState, isSaver, setState, useStore } from "./state/store";
+import { ask, getState, isSaver, setState, toast, useStore } from "./state/store";
 import { tl } from "./i18n";
 
 const AuroraShell = lazy(() => import("./shells/AuroraShell"));
@@ -26,6 +26,8 @@ const SnapshotDialog = lazy(() => import("./panels/SnapshotDialog").then((m) => 
 const SecurityCenter = lazy(() => import("./panels/SecurityCenter").then((m) => ({ default: m.SecurityCenter })));
 const LiveShareModal = lazy(() => import("./panels/LiveShareModal"));
 const IdeDiffHost = lazy(() => import("./panels/IdeDiff").then((m) => ({ default: m.IdeDiffHost })));
+const SnippetManagerModal = lazy(() => import("./panels/SnippetManagerModal").then((m) => ({ default: m.SnippetManagerModal })));
+const TypeHierarchyView = lazy(() => import("./panels/TypeHierarchyView").then((m) => ({ default: m.TypeHierarchyView })));
 
 let booted = false;
 let closingWindow = false;
@@ -117,7 +119,7 @@ function useBackgroundTasks() {
     // Cegah menu konteks bawaan WebKit (Reload, Inspect) di luar elemen yang punya menu sendiri.
     const onCtx = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
-      // Editor: menu Nozel sendiri. Kolom teks, terminal, pratinjau: menu bawaan dari main process.
+      // Editor: menu Alexel Studio sendiri. Kolom teks, terminal, pratinjau: menu bawaan dari main process.
       if (t.closest(".cm-editor")) {
         e.preventDefault();
         void import("./editor/editorMenu").then((m) => m.openEditorMenu(e));
@@ -201,7 +203,11 @@ function useBackgroundTasks() {
           await A.openProject(p);
           break;
         }
-        await A.openFile(p);
+        try {
+          await A.openFile(p);
+        } catch (err) {
+          toast(errMsg(err), "error");
+        }
       }
     };
     window.addEventListener("dragover", onDragOver);
@@ -254,14 +260,18 @@ export default function App() {
       )}
       <CommandPalette />
       <QuickPickHost />
-      <Suspense fallback={null}>
-        {ideDiff && <IdeDiffHost />}
-        {compare && <CompareModal />}
-        <CommitViewHost />
-        {snapshot && <SnapshotDialog />}
-        {securityCenter && <SecurityCenter />}
-        {liveShareOpen && <LiveShareModal />}
-      </Suspense>
+      <ErrorBoundary label={tl("Dialog mengalami error")}>
+        <Suspense fallback={null}>
+          {ideDiff && <IdeDiffHost />}
+          {compare && <CompareModal />}
+          <CommitViewHost />
+          {snapshot && <SnapshotDialog />}
+          {securityCenter && <SecurityCenter />}
+          {liveShareOpen && <LiveShareModal />}
+          <SnippetManagerModal />
+          <TypeHierarchyView />
+        </Suspense>
+      </ErrorBoundary>
       <DialogHost />
       <ContextMenuHost />
       <Toasts />

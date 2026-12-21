@@ -234,7 +234,7 @@ export function matchSearchGlob(relPath: string, parsed: { includes: string[]; e
 
 /** Lokasi biner `rg` bawaan (`vendor/ripgrep` saat dev/test, `resources/ripgrep` saat terpaket). */
 export function findRipgrep(): string | null {
-  if (!isAppPackaged() && process.env.NOZEL_RIPGREP && fs.existsSync(process.env.NOZEL_RIPGREP)) return process.env.NOZEL_RIPGREP;
+  if (!isAppPackaged() && process.env.ALEXEL_RIPGREP && fs.existsSync(process.env.ALEXEL_RIPGREP)) return process.env.ALEXEL_RIPGREP;
   const osName = process.platform === "darwin" ? "mac" : process.platform === "win32" ? "win" : "linux";
   const exe = process.platform === "win32" ? "rg.exe" : "rg";
   const relPath = path.join("vendor", "ripgrep", `${osName}-${process.arch}`, exe);

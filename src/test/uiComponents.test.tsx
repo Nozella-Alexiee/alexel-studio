@@ -136,7 +136,7 @@ describe("V4-FE-002: BrowserTab overlay detection & split-pane ownership", () =>
     });
 
     try {
-      const tabId = "nozel:browser:1";
+      const tabId = "alexel:browser:1";
       useBrowser.setState({
         tabs: {
           [tabId]: {

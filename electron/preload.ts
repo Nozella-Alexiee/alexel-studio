@@ -6,38 +6,38 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 type Reply = { ok: true; value: unknown } | { ok: false; error: string };
 
 const argv = typeof process !== "undefined" && Array.isArray(process.argv) ? process.argv : [];
-const winIdArg = argv.find((a) => a.startsWith("--nozel-win-id="));
-const parsedWinId = winIdArg ? Number(winIdArg.slice("--nozel-win-id=".length)) : 0;
+const winIdArg = argv.find((a) => a.startsWith("--alexel-win-id="));
+const parsedWinId = winIdArg ? Number(winIdArg.slice("--alexel-win-id=".length)) : 0;
 const windowId = Number.isInteger(parsedWinId) && parsedWinId > 0 ? parsedWinId : 0;
-const noRestore = argv.includes("--nozel-no-restore=1");
+const noRestore = argv.includes("--alexel-no-restore=1");
 
 const eventListeners = new Map<string, Set<(payload: unknown) => void>>();
 let eventListenerAttached = false;
 
-const dispatchNozelEvent = (_e: unknown, name: string, payload: unknown) => {
+const dispatchAlexelEvent = (_e: unknown, name: string, payload: unknown) => {
   const listeners = eventListeners.get(name);
   if (!listeners || listeners.size === 0) return;
   for (const cb of [...listeners]) {
     try {
       cb(payload);
     } catch (err) {
-      console.error(`[nozel:event] listener error for '${name}':`, err);
+      console.error(`[alexel:event] listener error for '${name}':`, err);
     }
   }
 };
 
-contextBridge.exposeInMainWorld("nozel", {
+contextBridge.exposeInMainWorld("alexel", {
   platform: process.platform,
   windowId,
   noRestore,
   invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
-    const r = (await ipcRenderer.invoke("nozel:invoke", cmd, args)) as Reply;
+    const r = (await ipcRenderer.invoke("alexel:invoke", cmd, args)) as Reply;
     if (!r.ok) throw new Error(r.error);
     return r.value;
   },
   on: (event: string, cb: (payload: unknown) => void) => {
     if (!eventListenerAttached) {
-      ipcRenderer.on("nozel:event", dispatchNozelEvent);
+      ipcRenderer.on("alexel:event", dispatchAlexelEvent);
       eventListenerAttached = true;
     }
     let set = eventListeners.get(event);

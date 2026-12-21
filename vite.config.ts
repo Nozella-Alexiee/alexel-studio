@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// Renderer Nozel Code. Di Electron produksi dilayani lewat protokol app://nozel
+// Renderer Alexel Studio. Di Electron produksi dilayani lewat protokol app://alexel
 // (lihat electron/main.ts); saat dev lewat http://localhost:1420.
 export default defineConfig(() => ({
   plugins: [react()],

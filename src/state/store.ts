@@ -13,7 +13,7 @@ import { tl } from "../i18n";
 let chatSeq = 0;
 /** Kunci proses percakapan baru (huruf, angka, "-"), unik lintas jendela. */
 export const newChatKey = () => {
-  const winId = (globalThis as unknown as { nozel?: { windowId?: number } }).nozel?.windowId ?? 0;
+  const winId = (globalThis as unknown as { alexel?: { windowId?: number } }).alexel?.windowId ?? 0;
   const rand = Math.random().toString(36).slice(2, 6);
   return `c-w${winId}-${Date.now().toString(36)}-${++chatSeq}-${rand}`;
 };
@@ -30,6 +30,14 @@ export interface McpRegistrySetting {
   name: string;
   baseUrl: string;
   enabled: boolean;
+}
+
+export interface UserSnippet {
+  id: string;
+  lang: string;
+  prefix: string;
+  body: string;
+  description?: string;
 }
 
 export interface Settings {
@@ -140,6 +148,18 @@ export interface Settings {
   semanticHighlighting: boolean;
   /** CodeLens dari server bahasa (tautan aksi di atas simbol). */
   codeLens: boolean;
+  /** Modifier klik untuk multi-cursor ("alt" atau "ctrlCmd"); klik-definisi memakai kebalikannya. */
+  multiCursorModifier: "alt" | "ctrlCmd";
+  /** Ubah tag pembuka/penutup HTML/JSX/XML/Vue secara sinkron. */
+  linkedEditing: boolean;
+  /** Tampilkan ikon lampu Aksi Cepat di baris kursor saat ada diagnostik/code action. */
+  quickFixLightbulb: boolean;
+  /** Mode pembaca layar (aria-live mengumumkan baris, diagnostik, seleksi, lipatan). */
+  screenReaderMode: boolean;
+  /** Garis kolom vertikal (mis. [80, 120]). */
+  rulers: number[];
+  /** Snippet kustom pengguna lintas bahasa. */
+  userSnippets: UserSnippet[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -200,6 +220,12 @@ export const DEFAULT_SETTINGS: Settings = {
   showWhitespace: false,
   semanticHighlighting: true,
   codeLens: true,
+  multiCursorModifier: "alt",
+  linkedEditing: true,
+  quickFixLightbulb: true,
+  screenReaderMode: false,
+  rulers: [],
+  userSnippets: [],
 };
 
 export interface Layout {
@@ -232,7 +258,7 @@ export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashbo
 export const isFileTab = (k: TabKind) => k === "text" || k === "image" || k === "pdf" || k === "binary";
 
 export interface Tab {
-  /** Path absolut, atau id khusus "nozel:settings". */
+  /** Path absolut, atau id khusus "alexel:settings". */
   id: string;
   name: string;
   kind: TabKind;

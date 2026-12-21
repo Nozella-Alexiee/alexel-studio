@@ -16,7 +16,7 @@ reply within a week.
   extension** (per extension, revocable in the Extensions panel). Like VS Code, that code runs with
   your user's permissions: it can read/write files and use the network. The renderer never gets Node
   access; the host talks to the editor only through a small RPC. Webviews run in sandboxed iframes on
-  a separate origin (`nozelweb://`) and can read local files only from folders the panel was allowed.
+  a separate origin (`alexelweb://`) and can read local files only from folders the panel was allowed.
   Packages are extracted path-safely, with file-count and size limits; SHA-256 from Open VSX is
   verified when published. There is no code signing, so only trust publishers you know.
 - **Workspace Trust**: a folder that contains run configuration (`.vscode/tasks.json`,

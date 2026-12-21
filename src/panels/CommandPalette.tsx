@@ -261,10 +261,10 @@ export function CommandPalette() {
         },
       ];
     }
-    // Berkas: tab terbuka dulu (urutan terbaru, tanpa tab virtual nozel:*), lalu seluruh project.
+    // Berkas: tab terbuka dulu (urutan terbaru, tanpa tab virtual alexel:*), lalu seluruh project.
     const openIds = s.groups
       .flatMap((g) => g.tabs)
-      .filter((id, i, a) => a.indexOf(id) === i && !id.startsWith("nozel:") && isFileTab(s.tabs[id]?.kind ?? "settings"));
+      .filter((id, i, a) => a.indexOf(id) === i && !id.startsWith("alexel:") && isFileTab(s.tabs[id]?.kind ?? "settings"));
     const rootDir = root ?? "";
     const rels = files.length ? files : openIds.map((p) => (rootDir ? relative(rootDir, p) : p));
     if (!query) {

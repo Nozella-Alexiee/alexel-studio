@@ -1,5 +1,5 @@
 // Tema ikon berkas VS Code (iconDefinitions + pemetaan nama/ekstensi/bahasa) → URL gambar.
-// Gambar disajikan main process lewat nozelext://icons/<id>/<path> dan dipakai sebagai <img>.
+// Gambar disajikan main process lewat alexelext://icons/<id>/<path> dan dipakai sebagai <img>.
 
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
@@ -180,7 +180,7 @@ export function resolveIconTheme(
     const rel = normalize(dir + def.iconPath);
     urls.set(
       id,
-      `nozelext://icons/${encodeURIComponent(extId)}/${rel.split("/").map(encodeURIComponent).join("/")}`,
+      `alexelext://icons/${encodeURIComponent(extId)}/${rel.split("/").map(encodeURIComponent).join("/")}`,
     );
   }
   return { urls, dark: lookup(theme), light: lookup(theme, theme.light) };

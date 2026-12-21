@@ -187,7 +187,7 @@ export const useHttp = create<HttpState>(() => ({ envs: {}, env: null, secrets: 
 const set = useHttp.setState;
 const get = useHttp.getState;
 
-export const RESPONSE_TAB = "nozel:http:response";
+export const RESPONSE_TAB = "alexel:http:response";
 
 export async function loadEnvs() {
   const root = appState().root;
@@ -229,7 +229,7 @@ function openResponse(key: string) {
   set({ current: key });
   if (!appState().tabs[RESPONSE_TAB]) appSet((s) => ({ tabs: { ...s.tabs, [RESPONSE_TAB]: { id: RESPONSE_TAB, name: tl("Respons"), kind: "http", dirty: false, lang: "", preview: "code" } } }));
   // Respons di sisi kanan (grup 2) seperti REST Client; dari builder, respons tampil di tab builder itu sendiri.
-  if (!key.startsWith("nozel:http:req:")) showTab(RESPONSE_TAB, 1);
+  if (!key.startsWith("alexel:http:req:")) showTab(RESPONSE_TAB, 1);
 }
 
 /** Nomor urut send() per key: respons dari pengiriman yang sudah digantikan diabaikan. */
@@ -295,7 +295,7 @@ export function clearHistory() {
 let seq = 0;
 /** Tab builder request baru (opsional terisi, mis. dari cURL atau riwayat). */
 export function openBuilder(req?: Partial<SimpleRequest>) {
-  const id = `nozel:http:req:${Date.now().toString(36)}${seq++}`;
+  const id = `alexel:http:req:${Date.now().toString(36)}${seq++}`;
   const draft: SimpleRequest = { method: req?.method ?? "GET", url: req?.url ?? "", headers: req?.headers ?? [], body: req?.body ?? null };
   set((s) => ({ drafts: { ...s.drafts, [id]: draft } }));
   const name = draft.url ? `${draft.method} ${draft.url.replace(/^https?:\/\//, "").slice(0, 30)}` : tl("Request baru");

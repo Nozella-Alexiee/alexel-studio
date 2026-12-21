@@ -25,7 +25,7 @@ export function PdfViewer({ path }: { path: string }) {
     return <Empty title={tl("Pratinjau browser")}>{tl("Hanya tersedia di aplikasi desktop.")}</Empty>;
   }
   const roots = root ? [root, ...extraRoots] : [];
-  // Dilayani nozelpreview:// (berkas di dalam folder workspace termasuk extraRoots).
+  // Dilayani alexelpreview:// (berkas di dalam folder workspace termasuk extraRoots).
   if (!roots.some((r) => isInside(r, path))) {
     return <Empty title={tl("PDF di luar folder project")} action={<OpenExternally path={path} />}>{tl("Pratinjau PDF hanya untuk berkas di dalam folder project.")}</Empty>;
   }

@@ -27,7 +27,7 @@ describe("tema ekstensi", () => {
     expect(scopeColor(THEME, "constant.language")).toBe("#bd93f9");
     expect(scopeColor(THEME, "variable")).toBeNull();
   });
-  it("menghasilkan variabel desain Nozel", () => {
+  it("menghasilkan variabel desain Alexel Studio", () => {
     const { vars, scheme } = themeToVars(THEME, "vs-dark");
     expect(scheme).toBe("dark");
     expect(vars["--ed-bg"]).toBe("#282a36");
@@ -104,7 +104,7 @@ describe("tema ikon berkas", () => {
     expect(iconIdFor(t.dark, "README", "file")).toBe("file");
     expect(iconIdFor(t.dark, "src", "folder", true)).toBe("srcOpen");
     expect(iconIdFor(t.dark, "lib", "folder")).toBe("folder");
-    expect(t.urls.get("ts")).toBe("nozelext://icons/PKief.material-icon-theme/icons/ts.svg");
+    expect(t.urls.get("ts")).toBe("alexelext://icons/PKief.material-icon-theme/icons/ts.svg");
   });
 });
 

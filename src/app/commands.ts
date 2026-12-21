@@ -14,7 +14,7 @@ import { fixAtCursor } from "../editor/fixWithAi";
 import { openInline } from "../editor/inlineClaude";
 import { isDebugging } from "../debug/state";
 import { openAgentInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
-import { lang, tl } from "../i18n";
+import { tl } from "../i18n";
 
 export interface Command {
   id: string;
@@ -178,7 +178,7 @@ export const COMMANDS: Command[] = [
   },
   {
     id: "ecosystem.hub",
-    label: lang === "en" ? `${tl("Ekosistem: Buka Hub")} (Ekosistem)` : tl("Ekosistem: Buka Hub"),
+    label: tl("Ekosistem: Buka Hub"),
     group: tl("Ekosistem"),
     keywords: ["ekosistem", "ecosystem"],
     run: () => {
@@ -215,6 +215,53 @@ export const COMMANDS: Command[] = [
     keys: "Shift+Alt+H",
     run: () => openCallHierarchyAtCursor(),
     when: hasRoot,
+  },
+  {
+    id: "typeHierarchy",
+    label: tl("Type Hierarchy: tampilkan supertypes & subtypes"),
+    group: tl("Pergi"),
+    keywords: ["type hierarchy", "extends", "implements"],
+    run: () => {
+      const v = docs.viewOf(getState().focusedGroup);
+      if (v) void import("../editor/typeHierarchy").then((m) => m.showTypeHierarchy(v));
+    },
+    when: hasText,
+  },
+  {
+    id: "editor.expandSelection",
+    label: tl("Perluas seleksi AST"),
+    group: tl("Seleksi"),
+    shownKeys: "Shift+Alt+Right",
+    run: () => {
+      const v = docs.viewOf(getState().focusedGroup);
+      if (v) void import("../editor/smartSelection").then((m) => m.expandSelection(v));
+    },
+    when: hasText,
+  },
+  {
+    id: "editor.shrinkSelection",
+    label: tl("Perkecil seleksi AST"),
+    group: tl("Seleksi"),
+    shownKeys: "Shift+Alt+Left",
+    run: () => {
+      const v = docs.viewOf(getState().focusedGroup);
+      if (v) void import("../editor/smartSelection").then((m) => m.shrinkSelection(v));
+    },
+    when: hasText,
+  },
+  {
+    id: "editor.manageSnippets",
+    label: tl("Kelola Snippet Pengguna"),
+    group: "Editor",
+    keywords: ["snippet", "snippets", "template"],
+    run: () => import("../panels/SnippetManagerModal").then((m) => m.openSnippetManager()),
+  },
+  {
+    id: "editor.toggleScreenReader",
+    label: tl("Mode pembaca layar (toggle)"),
+    group: "Editor",
+    keywords: ["accessibility", "screen reader", "aria"],
+    run: () => A.updateSettings({ screenReaderMode: !getState().settings.screenReaderMode }),
   },
   { id: "undo", label: tl("Urungkan"), group: "Edit", shownKeys: "Mod+Z", run: () => E.editAction("undo") },
   { id: "redo", label: tl("Ulangi"), group: "Edit", shownKeys: "Mod+Shift+Z", run: () => E.editAction("redo") },
@@ -519,7 +566,7 @@ export function handleGlobalKey(e: KeyboardEvent) {
   if (document.querySelector(".kbd.is-recording")) return;
   if (!(e.metaKey || e.ctrlKey || e.altKey || /^F\d{1,2}$/.test(e.key))) return;
   const s = getState();
-  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen || s.liveShareOpen) return; // dialog menangani tombolnya sendiri
+  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen || s.liveShareOpen || document.querySelector(".snippet-modal, .type-hierarchy-modal")) return; // dialog menangani tombolnya sendiri
   const combo = comboOf(e);
   const el = e.target as HTMLElement | null;
   const inTerminal = !!el?.closest?.(".xterm");

@@ -28,7 +28,7 @@ describe("Run di Windows (string PowerShell, dites di OS mana pun)", () => {
     const d = tmp();
     const c = commandForFile(put(d, "m.c"), d, "win32").command;
     expect(c).not.toContain("&&");
-    expect(c).toMatch(/; if \(\$\?\) \{ & .*nozel-run-m-\d+-\d+\.exe/);
+    expect(c).toMatch(/; if \(\$\?\) \{ & .*alexel-run-m-\d+-\d+\.exe/);
     const posix = commandForFile(put(d, "m2.c"), d, "linux").command;
     expect(posix).toContain(" && ");
     expect(posix).not.toMatch(/(^|[^&])& /);

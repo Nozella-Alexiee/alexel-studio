@@ -1,4 +1,4 @@
-// Iframe webview ekstensi (dipakai tab editor dan tampilan sidebar): sandbox, origin terpisah (nozelweb://).
+// Iframe webview ekstensi (dipakai tab editor dan tampilan sidebar): sandbox, origin terpisah (alexelweb://).
 
 import { useEffect, useRef, useState } from "react";
 import {

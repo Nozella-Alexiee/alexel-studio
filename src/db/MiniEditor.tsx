@@ -6,7 +6,7 @@ import { bracketMatching } from "@codemirror/language";
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, placeholder as ph } from "@codemirror/view";
 import { useEffect, useRef } from "react";
-import { nozelEditorTheme } from "../editor/theme";
+import { alexelEditorTheme } from "../editor/theme";
 
 export interface MiniEditorApi {
   view: EditorView;
@@ -39,7 +39,7 @@ export function MiniEditor({ initial, language, onRun, onRunNext, onChange, onFo
           autocompletion({ icons: true }),
           Prec.highest(keymap.of([{ key: "Mod-Enter", run: (x) => (run.current(x), true) }, { key: "Shift-Enter", run: (x) => ((next.current ?? run.current)(x), true) }])),
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, { key: "Tab", run: acceptCompletion }, ...completionKeymap, indentWithTab]),
-          nozelEditorTheme,
+          alexelEditorTheme,
           EditorView.lineWrapping,
           ph(placeholder ?? ""),
           lang.current.of(language),

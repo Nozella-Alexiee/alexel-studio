@@ -147,6 +147,7 @@ const CHILD_PROCESS_PROPS = new Set([
   "execFile",
   "execFileSync",
   "fork",
+  "ChildProcess",
 ]);
 
 const NETWORK_MODULES = new Set(["net", "tls", "http", "https", "http2", "dgram", "dns", "dns/promises"]);
@@ -589,6 +590,25 @@ function wrapNetworkModule<T extends object>(hc: HostCtx, ext: LoadedExt, modNam
             enforce(hc, ext, "network", modName, prop);
             return Reflect.apply(t as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
           },
+          get(t, p, r) {
+            if (p === "prototype") {
+              const proto = Reflect.get(t, p, r) as object;
+              return new Proxy(proto, {
+                get(pt, pp, pr) {
+                  const pv = Reflect.get(pt, pp, pr);
+                  if (pp === "connect" && typeof pv === "function") {
+                    return function (this: unknown, ...cArgs: unknown[]) {
+                      enforce(hc, ext, "network", modName, `${prop}.prototype.connect`);
+                      enforceNetworkAllowlistForCall(hc, ext, modName, "connect", cArgs);
+                      return (pv as (...a: unknown[]) => unknown).apply(this, cArgs);
+                    };
+                  }
+                  return pv;
+                },
+              });
+            }
+            return Reflect.get(t, p, r);
+          },
         });
         fnCache.set(prop, wrappedCtor);
         return wrappedCtor;
@@ -614,6 +634,25 @@ function wrapNetworkModule<T extends object>(hc: HostCtx, ext: LoadedExt, modNam
           apply(t, thisArg, argArray) {
             enforce(hc, ext, "network", modName, prop);
             return Reflect.apply(t as unknown as (...a: unknown[]) => unknown, thisArg, argArray);
+          },
+          get(t, p, r) {
+            if (p === "prototype") {
+              const proto = Reflect.get(t, p, r) as object;
+              return new Proxy(proto, {
+                get(pt, pp, pr) {
+                  const pv = Reflect.get(pt, pp, pr);
+                  if ((pp === "createConnection" || pp === "addRequest") && typeof pv === "function") {
+                    return function (this: unknown, ...cArgs: unknown[]) {
+                      enforce(hc, ext, "network", modName, `Agent.prototype.${String(pp)}`);
+                      if (pp === "createConnection") enforceNetworkAllowlistForCall(hc, ext, netMod, "createConnection", cArgs);
+                      return (pv as (...a: unknown[]) => unknown).apply(this, cArgs);
+                    };
+                  }
+                  return pv;
+                },
+              });
+            }
+            return Reflect.get(t, p, r);
           },
         });
         fnCache.set(prop, wrappedCtor);
@@ -712,7 +751,7 @@ export function findSystemNodeBinary(pathEnv: string = INITIAL_HOST_PATH): strin
     : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   const dirs = [...pathEnv.split(sep), ...extraDirs].filter(Boolean);
   const seen = new Set<string>();
-  let realSelf: string | null = null;
+  let realSelf: string;
   try {
     realSelf = fs.realpathSync(process.execPath);
   } catch {
@@ -815,6 +854,42 @@ function wrapChildProcessModule<T extends object>(hc: HostCtx, ext: LoadedExt, r
       if (!CHILD_PROCESS_PROPS.has(prop)) return val;
       const cached = fnCache.get(prop);
       if (cached) return cached;
+      if (prop === "ChildProcess") {
+        const CpCtor = val as new (...a: unknown[]) => { spawn?: (...a: unknown[]) => unknown };
+        const wrappedCp: typeof CpCtor = new Proxy(CpCtor, {
+          construct(t, argArray, newTarget) {
+            enforce(hc, ext, "terminal", "child_process", "ChildProcess");
+            const inst = Reflect.construct(t, argArray, newTarget === wrappedCp ? t : newTarget) as InstanceType<typeof CpCtor>;
+            if (inst && typeof inst.spawn === "function") {
+              const origSpawn = inst.spawn.bind(inst);
+              inst.spawn = (...sArgs: unknown[]) => {
+                enforce(hc, ext, "terminal", "child_process", "ChildProcess.spawn");
+                return origSpawn(...sArgs);
+              };
+            }
+            return inst;
+          },
+          get(t, p, r) {
+            if (p === "prototype") {
+              const proto = Reflect.get(t, p, r) as object;
+              return new Proxy(proto, {
+                get(pt, pp, pr) {
+                  const pv = Reflect.get(pt, pp, pr);
+                  if (pp === "spawn" && typeof pv === "function") {
+                    return wrapCallable(pv as (...a: unknown[]) => unknown, () => {
+                      enforce(hc, ext, "terminal", "child_process", "ChildProcess.prototype.spawn");
+                    });
+                  }
+                  return pv;
+                },
+              });
+            }
+            return Reflect.get(t, p, r);
+          },
+        });
+        fnCache.set(prop, wrappedCp);
+        return wrappedCp;
+      }
       if (prop === "fork" && typeof rawSpawn === "function") {
         const wrappedFork = wrapCallable(
           ((modulePath: unknown, argsOrOpts?: unknown, maybeOpts?: unknown) => {
@@ -972,7 +1047,7 @@ export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null
   return wrapped as T;
 }
 
-const HIDDEN_ENV_KEYS = new Set(["NOZEL_WEBVIEW_SECRET"]);
+const HIDDEN_ENV_KEYS = new Set(["ALEXEL_WEBVIEW_SECRET", "NOZEL_WEBVIEW_SECRET"]);
 
 /** Node runtime flags safe to expose read-only to non-inspect `node:` internal frames on behalf of extensions lacking `'env'`. */
 const NODE_RUNTIME_ENV_KEYS = new Set([
@@ -1007,7 +1082,7 @@ export interface CallerResolution {
 }
 
 /**
- * Wrap `process.env` with a Proxy enforcing `'env'` capability (and always hiding `NOZEL_WEBVIEW_SECRET`)
+ * Wrap `process.env` with a Proxy enforcing `'env'` capability (and always hiding `ALEXEL_WEBVIEW_SECRET` / `NOZEL_WEBVIEW_SECRET`)
  * and block `process.kill`, `process.exit`, `process.abort`, `process.chdir` from extension frames.
  */
 export function installProcessSandbox(

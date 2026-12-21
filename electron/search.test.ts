@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { findRipgrep, REPLACE_TIMEOUT_MSG, replaceInFiles, searchProject } from "./search";
 import type { Ctx } from "./util";
 
-const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `nozel-${name}-`)));
+const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `alexel-${name}-`)));
 const ctx = (dir: string): Ctx => ({ userData: dir, emit: () => {}, trash: async () => {}, reveal: () => {} });
 const plain = { isRegex: false, caseSensitive: true, wholeWord: false };
 const regex = { isRegex: true, caseSensitive: true, wholeWord: false };

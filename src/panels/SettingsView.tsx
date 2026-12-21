@@ -348,7 +348,7 @@ export default function SettingsView() {
         <button className="btn btn-sm" onClick={() => void A.openSettingsJson()} title={tl("Edit semua pengaturan sebagai JSON")}>
           {tl("Buka settings.json")}
         </button>
-        <IconButton label={tl("Tutup")} onClick={() => void A.closeTab("nozel:settings")}>
+        <IconButton label={tl("Tutup")} onClick={() => void A.closeTab("alexel:settings")}>
           <X size={15} />
         </IconButton>
       </div>
@@ -460,6 +460,43 @@ export default function SettingsView() {
         </Row>
         <Row label="CodeLens" hint={tl("Tampilkan tautan aksi dari server bahasa di atas simbol (mis. jumlah referensi).")}>
           <Toggle label="CodeLens" value={s.codeLens !== false} onChange={(v) => set({ codeLens: v })} />
+        </Row>
+        <Row label={tl("Linked editing (HTML/JSX)")} hint={tl("Ubah nama tag pembuka dan penutup HTML/JSX/XML/Vue secara bersamaan.")}>
+          <Toggle label={tl("Linked editing (HTML/JSX)")} value={s.linkedEditing !== false} onChange={(v) => set({ linkedEditing: v })} />
+        </Row>
+        <Row label={tl("Lampu Aksi Cepat (Lightbulb)")} hint={tl("Tampilkan tombol lampu di baris kursor saat ada perbaikan cepat atau diagnostik.")}>
+          <Toggle label={tl("Lampu Aksi Cepat (Lightbulb)")} value={s.quickFixLightbulb !== false} onChange={(v) => set({ quickFixLightbulb: v })} />
+        </Row>
+        <Row label={tl("Modifier multi-cursor")} hint={tl("Tombol klik untuk menambah kursor; tombol sebaliknya dipakai untuk klik-definisi.")}>
+          <Segmented
+            label={tl("Modifier multi-cursor")}
+            value={s.multiCursorModifier ?? "alt"}
+            onChange={(v) => set({ multiCursorModifier: v })}
+            options={[
+              { id: "alt", label: "Alt + Click" },
+              { id: "ctrlCmd", label: "Cmd/Ctrl + Click" },
+            ]}
+          />
+        </Row>
+        <Row label={tl("Garis kolom (Rulers)")} hint={tl("Tampilkan garis panduan vertikal pada kolom tertentu (mis. 80, 120).")}>
+          <Segmented
+            label={tl("Garis kolom (Rulers)")}
+            value={(s.rulers ?? []).join(",")}
+            onChange={(v) => set({ rulers: v ? v.split(",").map(Number).filter(Boolean) : [] })}
+            options={[
+              { id: "", label: tl("Mati") },
+              { id: "80", label: "80" },
+              { id: "80,120", label: "80, 120" },
+            ]}
+          />
+        </Row>
+        <Row label={tl("Mode pembaca layar")} hint={tl("Umumkan nomor baris, panjang seleksi, dan diagnostik lewat aria-live.")}>
+          <Toggle label={tl("Mode pembaca layar")} value={s.screenReaderMode === true} onChange={(v) => set({ screenReaderMode: v })} />
+        </Row>
+        <Row label={tl("Snippet kustom pengguna")} hint={tl("{n} snippet tersimpan lintas bahasa.", { n: (s.userSnippets ?? []).length })}>
+          <button className="btn btn-sm" onClick={() => void import("./SnippetManagerModal").then((m) => m.openSnippetManager())}>
+            {tl("Kelola Snippet Pengguna…")}
+          </button>
         </Row>
         <Row label={tl("Bungkus baris panjang")}>
           <Toggle label={tl("Bungkus baris")} value={s.wordWrap} onChange={(v) => set({ wordWrap: v })} />

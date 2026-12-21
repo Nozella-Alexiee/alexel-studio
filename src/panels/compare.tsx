@@ -9,7 +9,7 @@ import { useEffect, useRef } from "react";
 import { designById } from "../design/designs";
 import * as docs from "../editor/documents";
 import { languageFor } from "../editor/languages";
-import { nozelEditorThemeFor } from "../editor/theme";
+import { alexelEditorThemeFor } from "../editor/theme";
 import { api, errMsg } from "../lib/ipc";
 import { basename } from "../lib/paths";
 import { diffStats } from "../lib/diff";
@@ -56,7 +56,7 @@ export function CompareModal() {
     if (!req || !host.current) return;
     const langA = new Compartment();
     const langB = new Compartment();
-    const ro = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), nozelEditorThemeFor(isDark)];
+    const ro = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), alexelEditorThemeFor(isDark)];
     const mv = new MergeView({
       a: { doc: req.left, extensions: [ro, langA.of([])] },
       b: { doc: req.right, extensions: [ro, langB.of([])] },

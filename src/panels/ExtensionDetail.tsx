@@ -21,7 +21,7 @@ function formatDownloads(n: number): string {
 }
 import { CompatBadge, contribList } from "./CompatBadge";
 
-export const EXT_TAB_PREFIX = "nozel:ext:";
+export const EXT_TAB_PREFIX = "alexel:ext:";
 
 /** Parse id tab detail ekstensi: `"ns.name"`, `"ns.name@registryId"`, atau `"ns.name?registry=registryId"`. */
 export function parseExtensionTabId(raw: string): { id: string; namespace: string; name: string; registryId: string | null } {
@@ -44,7 +44,7 @@ export function parseExtensionTabId(raw: string): { id: string; namespace: strin
   return { id: extId, namespace: namespace ?? "", name: rest.join("."), registryId };
 }
 
-/** Bentuk id tab detail ekstensi yang membawa `registryId` opsional (`nozel:ext:ns.name@registryId`). */
+/** Bentuk id tab detail ekstensi yang membawa `registryId` opsional (`alexel:ext:ns.name@registryId`). */
 export function formatExtensionTabId(namespace: string, name: string, registryId?: string | null): string {
   const base = `${EXT_TAB_PREFIX}${namespace}.${name}`;
   return registryId ? `${base}@${registryId}` : base;

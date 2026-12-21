@@ -78,12 +78,28 @@ class LensWidget extends WidgetType {
 }
 
 const setLenses = StateEffect.define<CodeLensItem[]>();
+/** Effect to clear cached CodeLens items (used when toggling CodeLens off globally). */
+export const clearCodeLensEffect = () => setLenses.of([]);
 
 const lensesField = StateField.define<CodeLensItem[]>({
   create: () => [],
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setLenses)) return e.value;
-    if (tr.docChanged) return [];
+    if (tr.docChanged && v.length) {
+      const maxLen = tr.state.doc.length;
+      const seen = new Set<string>();
+      const mapped: CodeLensItem[] = [];
+      for (const l of v) {
+        const rawPos = Math.min(Math.max(0, tr.changes.mapPos(l.pos, 1)), maxLen);
+        // Snap block CodeLens widget to line start so edits never split a code line mid-statement.
+        const pos = tr.state.doc.lineAt(rawPos).from;
+        const key = `${pos}|${l.title}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        mapped.push(pos === l.pos ? l : { ...l, pos });
+      }
+      return mapped;
+    }
     return v;
   },
 });
@@ -177,7 +193,9 @@ const codeLensPlugin = ViewPlugin.fromClass(
     seq = 0;
     destroyed = false;
     wasEnabled = getState().settings.codeLens !== false;
+    hadLsp = false;
     constructor(readonly view: EditorView) {
+      this.hadLsp = !!LSPPlugin.get(view);
       if (this.wasEnabled) this.schedule(320);
     }
     update(u: ViewUpdate) {
@@ -197,6 +215,12 @@ const codeLensPlugin = ViewPlugin.fromClass(
       if (!this.wasEnabled) {
         this.wasEnabled = true;
         this.schedule(120);
+        return;
+      }
+      const hasLsp = !!LSPPlugin.get(u.view);
+      if (!this.hadLsp && hasLsp) {
+        this.hadLsp = true;
+        this.schedule(80);
         return;
       }
       if (u.docChanged) this.schedule(500);

@@ -1,5 +1,5 @@
 // Pratinjau Markdown (disanitasi DOMPurify, link dibuka di browser) dan HTML
-// (iframe ber-sandbox dari origin terpisah nozelpreview://, tanpa allow-same-origin).
+// (iframe ber-sandbox dari origin terpisah alexelpreview://, tanpa allow-same-origin).
 
 import DOMPurify from "dompurify";
 import { marked } from "marked";

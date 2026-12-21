@@ -5,7 +5,7 @@ import { Columns2, Rows2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { designById } from "../design/designs";
 import { languageFor } from "../editor/languages";
-import { nozelEditorThemeFor } from "../editor/theme";
+import { alexelEditorThemeFor } from "../editor/theme";
 import { tl } from "../i18n";
 import { useStore } from "../state/store";
 
@@ -146,7 +146,7 @@ export function CodeDiffView({
     el.innerHTML = "";
     const langA = new Compartment();
     const langB = new Compartment();
-    const baseExts = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), nozelEditorThemeFor(isDark)];
+    const baseExts = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), alexelEditorThemeFor(isDark)];
 
     let alive = true;
     let destroy: () => void;

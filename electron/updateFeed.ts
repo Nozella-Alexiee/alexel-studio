@@ -104,7 +104,17 @@ declare const __ALEXEL_UPDATE_PUBKEY__: string | undefined;
 
 export const updatePubKey = (): string => {
   const embedded = typeof __ALEXEL_UPDATE_PUBKEY__ === "string" ? __ALEXEL_UPDATE_PUBKEY__.trim() : "";
-  return embedded || process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
+  if (embedded) return embedded;
+  // Never allow env var override of update signing key in packaged production builds.
+  const isPackaged = (() => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return Boolean((require("electron") as typeof import("electron")).app?.isPackaged);
+    } catch {
+      return false;
+    }
+  })();
+  return isPackaged ? "" : process.env.ALEXEL_UPDATE_PUBKEY?.trim() || "";
 };
 
 /** Status verifikasi tanda tangan pembaruan (SHA-512 selalu aktif, Ed25519 bila kunci publik diset). */

@@ -1,4 +1,4 @@
-// Webview dari ekstensi: tab editor berisi iframe ber-sandbox (nozelweb://), pesan dua arah dengan host.
+// Webview dari ekstensi: tab editor berisi iframe ber-sandbox (alexelweb://), pesan dua arah dengan host.
 
 import * as A from "../app/actions";
 import { getState, setState, useStore } from "../state/store";

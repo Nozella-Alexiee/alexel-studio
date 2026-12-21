@@ -43,17 +43,17 @@ describe("multi-root rootForPath", () => {
   });
 });
 
-describe("NozelWorkspace split editor lifecycle", () => {
+describe("AlexelWorkspace split editor lifecycle", () => {
   it("prevents premature didClose when file remains open, syncs doc drift on reattach, and supports forceCloseUri", async () => {
-    const { NozelWorkspace, fileUri } = await import("../editor/lsp");
+    const { AlexelWorkspace, fileUri } = await import("../editor/lsp");
     const sent: string[] = [];
     let isOpen = true;
-    let workspace!: InstanceType<typeof NozelWorkspace>;
+    let workspace!: InstanceType<typeof AlexelWorkspace>;
 
     const client = new LSPClient({
       rootUri: "file:///ws",
       workspace: (c) => {
-        workspace = new NozelWorkspace(c, () => isOpen);
+        workspace = new AlexelWorkspace(c, () => isOpen);
         return workspace;
       },
     });

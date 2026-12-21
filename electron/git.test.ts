@@ -16,7 +16,7 @@ const hasGit = (() => {
 })();
 
 async function repo(name: string) {
-  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `nozel-${name}-`)));
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `alexel-${name}-`)));
   await G.git(d, ["init", "-q", "-b", "main"], "init");
   await G.git(d, ["config", "user.email", "t@t"], "cfg");
   await G.git(d, ["config", "user.name", "t"], "cfg");

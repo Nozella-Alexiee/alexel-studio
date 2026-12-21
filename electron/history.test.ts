@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { historyDir, historyList, snapshot, _test } from "./history";
 import type { Ctx } from "./util";
 
-const ctx = (): Ctx => ({ userData: fs.mkdtempSync(path.join(os.tmpdir(), "nozel-hist-")), emit: () => {}, trash: async () => {}, reveal: () => {} });
+const ctx = (): Ctx => ({ userData: fs.mkdtempSync(path.join(os.tmpdir(), "alexel-hist-")), emit: () => {}, trash: async () => {}, reveal: () => {} });
 const posix = process.platform === "win32" ? it.skip : it;
 
 describe("history: snapshot yang hilang bersamaan", () => {

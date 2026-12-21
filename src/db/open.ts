@@ -15,10 +15,10 @@ export interface DbTabRef {
 
 const enc = (s: string | null) => encodeURIComponent(s ?? "");
 
-export const dbTabId = (r: DbTabRef) => `nozel:db:${r.view}:${enc(r.conn)}:${r.schema === null ? "~" : enc(r.schema)}:${enc(r.table)}`;
+export const dbTabId = (r: DbTabRef) => `alexel:db:${r.view}:${enc(r.conn)}:${r.schema === null ? "~" : enc(r.schema)}:${enc(r.table)}`;
 
 export function parseDbTab(id: string): DbTabRef | null {
-  const m = /^nozel:db:(table|console|er):([^:]*):([^:]*):([^:]*)$/.exec(id);
+  const m = /^alexel:db:(table|console|er):([^:]*):([^:]*):([^:]*)$/.exec(id);
   if (!m) return null;
   return { view: m[1] as DbView, conn: decodeURIComponent(m[2]), schema: m[3] === "~" ? null : decodeURIComponent(m[3]), table: m[4] ? decodeURIComponent(m[4]) : null };
 }

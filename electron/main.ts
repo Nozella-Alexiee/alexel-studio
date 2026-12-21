@@ -32,7 +32,7 @@ import { unwatch, unwatchAll } from "./watcher";
 import { setCodebaseUserData, stopCodebaseWorker, syncEmbeddingConfigFromCtx } from "./codebaseIndex";
 
 const DEV_URL = !app.isPackaged ? process.env.VITE_DEV_SERVER_URL : undefined;
-const APP_ORIGIN = "app://nozel";
+const APP_ORIGIN = "app://alexel";
 const RENDERER_DIR = path.join(__dirname, "..", "dist");
 
 const CSP = [
@@ -41,10 +41,10 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   // Gambar https: untuk ikon katalog Open VSX (dialihkan ke openvsx.eclipsecontent.org) dan gambar README
   // ekstensi (GitHub, shields.io, …). Hanya gambar; skrip & koneksi tetap 'self'.
-  "img-src 'self' data: blob: nozelpreview: nozelext: https:",
+  "img-src 'self' data: blob: alexelpreview: alexelext: https:",
   "font-src 'self' data:",
   "connect-src 'self' ws: wss:",
-  "frame-src nozelpreview: nozelweb:",
+  "frame-src alexelpreview: alexelweb:",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
@@ -53,10 +53,12 @@ const CSP = [
 // Folder data terpisah (dipakai uji otomatis supaya tidak menyentuh data asli).
 // Hook uji otomatis hanya untuk build pengembangan; aplikasi terpaket mengabaikannya.
 const TEST = !app.isPackaged;
-const SMOKE = TEST ? process.env.NOZEL_SMOKE : undefined;
-if (TEST && process.env.NOZEL_USER_DATA) app.setPath("userData", process.env.NOZEL_USER_DATA);
-if (TEST && process.env.NOZEL_CDP_PORT) {
-  const rawCdpPort = process.env.NOZEL_CDP_PORT.trim();
+const SMOKE = TEST ? (process.env.ALEXEL_SMOKE ?? process.env.NOZEL_SMOKE) : undefined;
+const USER_DATA_ENV = process.env.ALEXEL_USER_DATA ?? process.env.NOZEL_USER_DATA;
+if (TEST && USER_DATA_ENV) app.setPath("userData", USER_DATA_ENV);
+const CDP_PORT_ENV = process.env.ALEXEL_CDP_PORT ?? process.env.NOZEL_CDP_PORT;
+if (TEST && CDP_PORT_ENV) {
+  const rawCdpPort = CDP_PORT_ENV.trim();
   if (/^\d{2,5}$/.test(rawCdpPort)) {
     const portNum = Number(rawCdpPort);
     if (portNum >= 1024 && portNum <= 65535) {
@@ -67,9 +69,9 @@ if (TEST && process.env.NOZEL_CDP_PORT) {
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
-  { scheme: "nozelpreview", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
-  { scheme: "nozelext", privileges: { standard: true, secure: true, corsEnabled: true } },
-  { scheme: "nozelweb", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  { scheme: "alexelpreview", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  { scheme: "alexelext", privileges: { standard: true, secure: true, corsEnabled: true } },
+  { scheme: "alexelweb", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -333,9 +335,10 @@ const commands = buildCommands(defaultCtx, {
   },
 });
 
-// Mode uji otomatis saja: skrip uji boleh minta screenshot berkali-kali ke folder NOZEL_SMOKE_SHOTS.
-if (SMOKE && process.env.NOZEL_SMOKE_SHOTS) {
-  const dir = process.env.NOZEL_SMOKE_SHOTS;
+// Mode uji otomatis saja: skrip uji boleh minta screenshot berkali-kali ke folder ALEXEL_SMOKE_SHOTS.
+const SMOKE_SHOTS_ENV = process.env.ALEXEL_SMOKE_SHOTS ?? process.env.NOZEL_SMOKE_SHOTS;
+if (SMOKE && SMOKE_SHOTS_ENV) {
+  const dir = SMOKE_SHOTS_ENV;
   commands.smoke_shot = async (a, w) => {
     const name = String(a.name ?? "shot").replace(/[^\w.-]/g, "_");
     if (!w) return null;
@@ -397,7 +400,7 @@ function isTrustedSender(url: string): boolean {
   }
 }
 
-ipcMain.handle("nozel:invoke", async (e, cmd: string, args: Record<string, unknown>) => {
+ipcMain.handle("alexel:invoke", async (e, cmd: string, args: Record<string, unknown>) => {
   if (!e.senderFrame || e.senderFrame !== e.sender.mainFrame || !isTrustedSender(e.senderFrame.url)) {
     return { ok: false, error: "Pengirim tidak dipercaya." };
   }
@@ -439,7 +442,7 @@ function serveApp() {
     return new Response(res.body, { status: res.status, headers });
   });
   // Ikon dari tema ikon ekstensi (gambar statis saja; dipakai lewat <img>, jadi SVG tidak bisa menjalankan skrip).
-  protocol.handle("nozelext", (req) => {
+  protocol.handle("alexelext", (req) => {
     let u: URL;
     try {
       u = new URL(req.url);
@@ -468,20 +471,21 @@ function serveApp() {
     });
   });
   // Webview ekstensi (iframe ber-sandbox); lihat exthost/webviews.ts.
-  protocol.handle("nozelweb", async (req) => {
-    const r = await resolveWebview(req.url);
-    if (process.env.NOZEL_WEB_DEBUG) console.log("nozelweb", r.status, req.url.slice(0, 200).replace(/\/private\/tmp[^ ]*\/ext\//, "<ext>/"));
+  const parentOrigin = DEV_URL ? new URL(DEV_URL).origin : APP_ORIGIN;
+  protocol.handle("alexelweb", async (req) => {
+    const r = await resolveWebview(req.url, parentOrigin);
+    if (process.env.ALEXEL_WEB_DEBUG ?? process.env.NOZEL_WEB_DEBUG) console.log("alexelweb", r.status, req.url.slice(0, 200).replace(/\/private\/tmp[^ ]*\/ext\//, "<ext>/"));
     return new Response(typeof r.body === "string" ? r.body : new Uint8Array(r.body), {
       status: r.status,
       headers: {
         "Content-Type": r.mime,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        ...(r.csp ? { "Content-Security-Policy": "default-src 'self' nozelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; object-src 'none'" } : {}),
+        ...(r.csp ? { "Content-Security-Policy": `default-src 'self' alexelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; object-src 'none'; frame-ancestors 'self' ${parentOrigin}` } : {}),
       },
     });
   });
-  protocol.handle("nozelpreview", async (req) => {
+  protocol.handle("alexelpreview", async (req) => {
     let u: URL;
     try {
       u = new URL(req.url);
@@ -600,20 +604,20 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     show: false,
     title: "Alexel Studio",
     backgroundColor: "#0e1016",
-    // Semua OS memakai title bar Nozel sendiri. macOS: lampu lalu lintas; Windows/Linux:
+    // Semua OS memakai title bar Alexel Studio sendiri. macOS: lampu lalu lintas; Windows/Linux:
     // tombol jendela OS ditumpangkan (overlay) di kanan title bar, warnanya mengikuti desain.
     titleBarStyle: "hidden",
     trafficLightPosition: { x: 16, y: 16 },
     ...(process.platform !== "darwin" ? { titleBarOverlay: { color: "#0b1220", symbolColor: "#d6e2f5", height: 44 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
-      additionalArguments: [`--nozel-win-id=${winId}`, ...(noRestore ? ["--nozel-no-restore=1"] : [])],
+      additionalArguments: [`--alexel-win-id=${winId}`, ...(noRestore ? ["--alexel-no-restore=1"] : [])],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
       webviewTag: false,
       spellcheck: false,
-      // Penampil PDF bawaan Chromium untuk tab PDF (iframe ke nozelpreview://, hanya berkas .pdf).
+      // Penampil PDF bawaan Chromium untuk tab PDF (iframe ke alexelpreview://, hanya berkas .pdf).
       plugins: true,
     },
   });
@@ -631,7 +635,7 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
       windowId: winId,
       emit: (event, payload) => {
         if (!w.isDestroyed()) {
-          w.webContents.send("nozel:event", event, RAW_EVENTS.has(event) ? payload : toUiPaths(payload));
+          w.webContents.send("alexel:event", event, RAW_EVENTS.has(event) ? payload : toUiPaths(payload));
         }
       },
       // Path dari UI memakai "/" juga di Windows; API shell Windows butuh "\\".
@@ -731,19 +735,20 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
   return wCtx;
 }
 
-/** Uji otomatis (hanya bila env NOZEL_SMOKE berisi path skrip): jalankan skrip di renderer,
+/** Uji otomatis (hanya bila env ALEXEL_SMOKE berisi path skrip): jalankan skrip di renderer,
  *  cetak hasilnya, simpan screenshot, lalu keluar. Tidak aktif dalam pemakaian normal. */
 function runSmoke(wCtx: WindowCtx, scriptPath: string) {
   const w = wCtx.win;
   w.webContents.on("console-message", (e) => {
-    if (e.level === "error" || e.level === "warning" || process.env.NOZEL_SMOKE_LOGS === "all") process.stdout.write(`SMOKE_CONSOLE ${e.level} ${e.message.slice(0, 400)}\n`);
+    const logsEnv = process.env.ALEXEL_SMOKE_LOGS ?? process.env.NOZEL_SMOKE_LOGS;
+    if (e.level === "error" || e.level === "warning" || logsEnv === "all") process.stdout.write(`SMOKE_CONSOLE ${e.level} ${e.message.slice(0, 400)}\n`);
   });
   w.webContents.once("did-finish-load", async () => {
     try {
       const code = fs.readFileSync(scriptPath, "utf8");
       const result = await w.webContents.executeJavaScript(`(async () => { ${code} })()`, true);
       process.stdout.write(`SMOKE_RESULT ${JSON.stringify(result)}\n`);
-      const shots = process.env.NOZEL_SMOKE_SHOT;
+      const shots = process.env.ALEXEL_SMOKE_SHOT ?? process.env.NOZEL_SMOKE_SHOT;
       if (shots) fs.writeFileSync(shots, (await w.webContents.capturePage()).toPNG());
     } catch (e) {
       process.stdout.write(`SMOKE_ERROR ${e instanceof Error ? e.stack ?? e.message : String(e)}\n`);
@@ -873,7 +878,7 @@ if (gotSingleInstanceLock) {
     setCodebaseUserData(defaultCtx.userData);
     void syncEmbeddingConfigFromCtx(defaultCtx).catch(() => {});
     warmPath();
-    if (!(TEST && process.env.NOZEL_USER_DATA)) migrateOldData(defaultCtx, app.getPath("appData"));
+    if (!(TEST && USER_DATA_ENV)) migrateOldData(defaultCtx, app.getPath("appData"));
     session.defaultSession.setPermissionRequestHandler((wc, permission, cb) =>
       cb(permission === "clipboard-sanitized-write" && isTrustedSender(wc?.getURL?.() || ""))
     );

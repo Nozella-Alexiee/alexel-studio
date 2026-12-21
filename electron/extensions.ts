@@ -88,7 +88,7 @@ export interface InstalledExt {
   installedAt: number;
   /** Paket kode ada di `<id>/ext` dan bisa dijalankan extension host (setelah dipercaya). */
   hasCode?: boolean;
-  /** Berkas ikon di folder ekstensi (png/svg), disajikan lewat nozelext://icons/<id>/<icon>. */
+  /** Berkas ikon di folder ekstensi (png/svg), disajikan lewat alexelext://icons/<id>/<icon>. */
   icon?: string;
   /** contributes dari package.json (pengaturan, tampilan, menu, …), dipakai UI tanpa membuka paketnya. */
   contributes?: Record<string, unknown>;
@@ -1400,7 +1400,7 @@ async function installBufferInto(dir: string, buf: Uint8Array, meta: InstallMeta
     filenames: l.filenames,
     configuration: typeof l.configuration === "string" && files[inPkg(l.configuration)] ? l.configuration.replace(/^\.\//, "") : undefined,
   }));
-  // Ikon ekstensi (png/svg) disalin supaya tampil di daftar terpasang lewat nozelext://.
+  // Ikon ekstensi (png/svg) disalin supaya tampil di daftar terpasang lewat alexelext://.
   let icon: string | undefined;
   if (typeof pkg.icon === "string" && /\.(png|svg)$/i.test(pkg.icon)) {
     const iconKey = path.posix.normalize(inPkg(pkg.icon));
@@ -1449,7 +1449,7 @@ async function installBufferInto(dir: string, buf: Uint8Array, meta: InstallMeta
     commands: Array.isArray(c.commands) ? c.commands.filter((x: { command?: string; title?: unknown }) => x?.command && typeof x.title === "string") : undefined,
     keybindings: Array.isArray(c.keybindings) ? c.keybindings.filter((x: { command?: string; key?: string }) => x?.command && x?.key) : undefined,
   };
-  fs.writeFileSync(path.join(dir, "nozel-manifest.json"), JSON.stringify(manifest, null, 2));
+  fs.writeFileSync(path.join(dir, "alexel-manifest.json"), JSON.stringify(manifest, null, 2));
   return manifest;
 }
 
@@ -1521,7 +1521,10 @@ export function extList(ctx: Ctx, lang = "en"): InstalledExt[] {
       continue;
     }
     try {
-      const m = JSON.parse(fs.readFileSync(path.join(root, n, "nozel-manifest.json"), "utf8")) as InstalledExt;
+      const primary = path.join(root, n, "alexel-manifest.json");
+      const legacy = path.join(root, n, "nozel-manifest.json");
+      const manifestPath = fs.existsSync(primary) ? primary : legacy;
+      const m = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as InstalledExt;
       m.iconThemes ??= []; // manifest lama (sebelum dukungan tema ikon)
       m.sourceKind ??= "registry"; // kompatibilitas mundur manifest v4
       if (m.sourceKind === "registry") m.registryId ??= DEFAULT_EXT_REGISTRY_ID;
@@ -1535,8 +1538,11 @@ export function extList(ctx: Ctx, lang = "en"): InstalledExt[] {
 
 export function extRemove(ctx: Ctx, id: string) {
   if (!validId(id)) throw new Error("ID ekstensi tidak valid.");
+  const root = extRoot(ctx);
+  const target = path.join(root, id);
+  if (fs.existsSync(target) && !isRealPathWithin(root, target, false)) throw new Error("Path ekstensi di luar folder ekstensi.");
   nlsCache.delete(id);
-  fs.rmSync(path.join(extRoot(ctx), id), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 /** Baca berkas data ekstensi (relatif terhadap folder ekstensi; tidak bisa keluar folder). */
@@ -1551,7 +1557,7 @@ export function extReadFile(ctx: Ctx, id: string, rel: string): string {
 
 const IMG_MIME: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png" };
 
-/** Sajikan gambar ikon untuk protokol nozelext://icons/<id>/<path>. Hanya svg/png di folder ekstensi. */
+/** Sajikan gambar ikon untuk protokol alexelext://icons/<id>/<path>. Hanya svg/png di folder ekstensi. */
 export function extAsset(ctx: Ctx, urlPath: string): { status: number; body: Buffer | string; mime: string } {
   let parts: string[];
   try {

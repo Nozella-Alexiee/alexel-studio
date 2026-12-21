@@ -16,7 +16,7 @@ import { ensureCleanPath, isWithin, psQuote, runCapture, shellQuote, type Ctx } 
 import { classify } from "./watcher";
 
 const tmp = (name: string) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), `nozel-${name}-`));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), `alexel-${name}-`));
   return fs.realpathSync.native(d);
 };
 const ctx = (dir: string): Ctx => ({ userData: dir, emit: () => {}, trash: async (p) => fs.rmSync(p, { recursive: true, force: true }), reveal: () => {} });
@@ -284,7 +284,7 @@ describe("system, watcher, preview, store", () => {
     expect(classify("/p/.git/index")).toEqual([true, true]);
     expect(classify("/p/.git/refs/heads/main")).toEqual([true, true]);
     expect(classify("/p/.git/objects/ab/cd")).toEqual([true, false]);
-    expect(classify("/p/.a.ts.nozel-tmp-12")).toEqual([true, false]);
+    expect(classify("/p/.a.ts.alexel-tmp-12")).toEqual([true, false]);
   });
   it("pratinjau hanya melayani folder project", async () => {
     const d = tmp("prev");
@@ -333,7 +333,7 @@ describe("lsp framing", async () => {
 describe("extensions: aset ikon", () => {
   it("hanya svg/png di dalam folder ekstensi", async () => {
     const { extAsset } = await import("./extensions");
-    const ud = fs.mkdtempSync(path.join(os.tmpdir(), "nozel-ext-"));
+    const ud = fs.mkdtempSync(path.join(os.tmpdir(), "alexel-ext-"));
     const dir = path.join(ud, "extensions", "a.icons", "icons");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "ts.svg"), "<svg/>");
@@ -343,7 +343,7 @@ describe("extensions: aset ikon", () => {
     expect(extAsset(ctx, "/a.icons/icons/ts.svg").mime).toBe("image/svg+xml");
     expect(extAsset(ctx, "/a.icons/../../secret.svg").status).toBe(403);
     expect(extAsset(ctx, "/a.icons/%2e%2e/%2e%2e/secret.svg").status).toBe(403);
-    expect(extAsset(ctx, "/a.icons/nozel-manifest.json").status).toBe(403);
+    expect(extAsset(ctx, "/a.icons/alexel-manifest.json").status).toBe(403);
     expect(extAsset(ctx, "/a.icons/icons/none.svg").status).toBe(404);
   });
 });

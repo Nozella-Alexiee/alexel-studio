@@ -657,13 +657,13 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
         get iconPath() {
           return icon;
         },
-        // Ikon tab: berkas di dalam paket ekstensi disajikan nozelext://icons/<id>/ext/<path>.
+        // Ikon tab: berkas di dalam paket ekstensi disajikan alexelext://icons/<id>/ext/<path>.
         set iconPath(v: unknown) {
           icon = v;
           const pick = (x: unknown): string | undefined => (x && typeof x === "object" && "fsPath" in x ? (x as { fsPath: string }).fsPath : undefined);
           const toUrl = (fsPath: string | undefined) => {
             const rel = fsPath && ext ? path.relative(ext.dir, fsPath) : "";
-            return rel && !rel.startsWith("..") && !path.isAbsolute(rel) && /\.(svg|png)$/i.test(rel) ? `nozelext://icons/${encodeURIComponent(ext!.id)}/ext/${rel.split(path.sep).map(encodeURIComponent).join("/")}` : null;
+            return rel && !rel.startsWith("..") && !path.isAbsolute(rel) && /\.(svg|png)$/i.test(rel) ? `alexelext://icons/${encodeURIComponent(ext!.id)}/ext/${rel.split(path.sep).map(encodeURIComponent).join("/")}` : null;
           };
           const o = v as { dark?: unknown; light?: unknown } | undefined;
           const dark = toUrl(pick(v) ?? pick(o?.dark) ?? pick(o?.light));
@@ -672,7 +672,7 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
         },
         webview: {
           options,
-          cspSource: "nozelweb:",
+          cspSource: "alexelweb:",
           get html() {
             return html;
           },
@@ -686,8 +686,8 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
             rpc.notify("ui/webview", { op: "post", id, message: m });
             return true;
           },
-          // nozelweb://r/<id>/<path absolut tanpa "/" awal>; tiap segmen di-encode oleh Uri.toString().
-          asWebviewUri: (u: Uri) => Uri.from({ scheme: "nozelweb", authority: ext?.webviewHost ?? hc.webviewHostFallback ?? "webview", path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
+          // alexelweb://r/<id>/<path absolut tanpa "/" awal>; tiap segmen di-encode oleh Uri.toString().
+          asWebviewUri: (u: Uri) => Uri.from({ scheme: "alexelweb", authority: ext?.webviewHost ?? hc.webviewHostFallback ?? "webview", path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
         },
         reveal: () => rpc.notify("ui/webview", { op: "reveal", id }),
         dispose: () => {

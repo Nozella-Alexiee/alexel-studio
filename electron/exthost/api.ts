@@ -103,12 +103,12 @@ export async function runCommand(hc: HostCtx, id: string, args: unknown[], calle
 
 /**
  * Beberapa ekstensi (Todo Tree, pencarian) mencari ripgrep di `appRoot/node_modules/@vscode/ripgrep/bin/rg`.
- * Alexel Studio membundel ripgrep (NOZEL_RIPGREP); bila tidak ada, dipakai `rg` di PATH. Tautan dibuat di folder palsu ini.
+ * Alexel Studio membundel ripgrep (ALEXEL_RIPGREP); bila tidak ada, dipakai `rg` di PATH. Tautan dibuat di folder palsu ini.
  */
 export function appRoot(hc: Pick<HostCtx, "userData">): string {
   const root = path.join(hc.userData, "exthost", "app");
   try {
-    const found = process.env.NOZEL_RIPGREP || findInPath(process.platform === "win32" ? "rg.exe" : "rg");
+    const found = process.env.ALEXEL_RIPGREP || findInPath(process.platform === "win32" ? "rg.exe" : "rg");
     if (found) {
       for (const base of ["node_modules", "node_modules.asar.unpacked"]) {
         const dir = path.join(root, base, "@vscode", "ripgrep", "bin");
@@ -127,7 +127,7 @@ export function appRoot(hc: Pick<HostCtx, "userData">): string {
   }
   // node-pty bawaan aplikasi (modul native untuk Electron ini), seperti VS Code yang menyediakannya di
   // appRoot/node_modules; dipakai ekstensi yang membuat terminal sendiri (mis. Gemini Code Assist).
-  const pty = process.env.NOZEL_NODE_PTY;
+  const pty = process.env.ALEXEL_NODE_PTY;
   if (pty) {
     for (const base of ["node_modules", "node_modules.asar.unpacked"]) {
       const link = path.join(root, base, "node-pty");

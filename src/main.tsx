@@ -30,7 +30,7 @@ syncFullscreen();
 
 // Set cached design attribute synchronously before async boot to prevent theme flash (FOUC).
 try {
-  const cached = JSON.parse(localStorage.getItem("nozel:design") || "null") as { id?: string } | null;
+  const cached = JSON.parse(localStorage.getItem("alexel:design") || localStorage.getItem("nozel:design") || "null") as { id?: string } | null;
   if (cached?.id) document.documentElement.dataset.design = cached.id;
 } catch {
   /* localStorage tidak tersedia */
@@ -50,7 +50,7 @@ void ensureI18n()
         import("@codemirror/autocomplete"),
         import("./terminal/terminals"),
       ]).then(([docs, actions, store, lspClient, autocomplete, terminals]) => {
-        (window as unknown as { __nozel: unknown }).__nozel = { docs, actions, store, lspClient, autocomplete, terminals };
+        (window as unknown as { __alexel: unknown }).__alexel = { docs, actions, store, lspClient, autocomplete, terminals };
       });
     }
     return Promise.all([import("./design/designs"), import("./App")]);

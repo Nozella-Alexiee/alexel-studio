@@ -10,7 +10,7 @@ const NOISY = ["/node_modules/", "/target/", "/.git/objects/", "/.git/logs/", "/
 /** [abaikan?, perubahan git?] */
 export function classify(p: string): [boolean, boolean] {
   const s = p.split(path.sep).join("/");
-  if (s.includes(".nozel-tmp-") || s.endsWith(".DS_Store")) return [true, false];
+  if (s.includes(".alexel-tmp-") || s.endsWith(".DS_Store")) return [true, false];
   if (s.includes("/.git/")) {
     const name = s.slice(s.lastIndexOf("/") + 1);
     return [true, name === "HEAD" || name === "index" || s.includes("/.git/refs/") || name === "MERGE_HEAD"];

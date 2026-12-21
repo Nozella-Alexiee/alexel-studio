@@ -1,4 +1,4 @@
-// Nozi, maskot Nozel. Tiga gaya (Antartika, Tuxedo, Kawanan) × empat ekspresi.
+// Nozi, maskot Alexel Studio. Tiga gaya (Antartika, Tuxedo, Kawanan) × empat ekspresi.
 // Digambar sebagai SVG supaya tajam di semua ukuran dan bisa dipakai untuk ikon app.
 
 import { memo, useEffect, useState } from "react";
@@ -255,10 +255,11 @@ export function NoziStatus() {
 }
 
 /** Nozi mengintip di bawah sidebar sambil memberi tips (Antartika). */
-const PEEK_KEY = "nozel.noziPeekHidden";
+const PEEK_KEY = "alexel.noziPeekHidden";
+const LEGACY_PEEK_KEY = "nozel.noziPeekHidden";
 const readHidden = () => {
   try {
-    return localStorage.getItem(PEEK_KEY) === "1";
+    return (localStorage.getItem(PEEK_KEY) ?? localStorage.getItem(LEGACY_PEEK_KEY)) === "1";
   } catch {
     return false;
   }
@@ -271,8 +272,8 @@ export function NoziPeek() {
   const [hidden, setHidden] = useState(readHidden);
   useEffect(() => {
     const show = () => setHidden(false);
-    window.addEventListener("nozel:peek-show", show);
-    return () => window.removeEventListener("nozel:peek-show", show);
+    window.addEventListener("alexel:peek-show", show);
+    return () => window.removeEventListener("alexel:peek-show", show);
   }, []);
   // Gelembung tampil sebentar saat tips/suasana berganti, lalu mengecil supaya Explorer lega.
   const [bubble, setBubble] = useState(true);
@@ -316,7 +317,7 @@ export function showNoziPeek() {
   } catch {
     /* abaikan */
   }
-  window.dispatchEvent(new Event("nozel:peek-show"));
+  window.dispatchEvent(new Event("alexel:peek-show"));
 }
 
 /** Nozi besar di beranda/dashboard. Kawanan menampilkan tiga pinguin. */

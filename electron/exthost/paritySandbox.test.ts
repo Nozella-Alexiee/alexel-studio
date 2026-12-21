@@ -426,7 +426,7 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
 
   it("[V4-SEC-001][V4-SEC-003][V4-BE-006] strips host secrets from ExtHost allowlist env and clears apisByHost on re-init", () => {
     const env = buildExtHostEnv(
-      { NOZEL_WIN_ID: "3", NOZEL_WEBVIEW_SECRET: "injected-secret" },
+      { ALEXEL_WIN_ID: "3", NOZEL_WEBVIEW_SECRET: "injected-secret" },
       {
         PATH: "/usr/bin",
         HOME: "/home/dev",
@@ -439,7 +439,7 @@ describe("Phase 5: VS Code Extension Host Parity & Node-Level Capability Sandbox
     );
     expect(env.HOME).toBe("/home/dev");
     expect(env.LANG).toBe("en_US.UTF-8");
-    expect(env.NOZEL_WIN_ID).toBe("3");
+    expect(env.ALEXEL_WIN_ID).toBe("3");
     expect(env.PATH).toBeTruthy();
     expect(env.NOZEL_WEBVIEW_SECRET).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();

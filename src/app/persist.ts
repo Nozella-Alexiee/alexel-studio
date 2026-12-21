@@ -30,7 +30,7 @@ export function persistSession(immediate = false): Promise<void> {
     const file: SessionFile = {
       v: 1,
       root: s.root,
-      groups: s.groups.map((g) => ({ tabs: g.tabs.filter((t) => (s.tabs[t] && isFileTab(s.tabs[t].kind)) || t === "nozel:settings"), active: g.active })),
+      groups: s.groups.map((g) => ({ tabs: g.tabs.filter((t) => (s.tabs[t] && isFileTab(s.tabs[t].kind)) || t === "alexel:settings"), active: g.active })),
       focused: s.focusedGroup,
       layouts: s.layouts,
       pinned: Object.values(s.tabs).filter((t) => t.pinned).map((t) => t.id),
@@ -130,6 +130,41 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   s.emmet = s.emmet !== false;
   s.stickyScroll = s.stickyScroll !== false;
   s.ghostComplete = s.ghostComplete !== false;
+  s.inlayHints = s.inlayHints !== false;
+  s.occurrencesHighlight = s.occurrencesHighlight !== false;
+  s.showWhitespace = s.showWhitespace === true;
+  s.semanticHighlighting = s.semanticHighlighting !== false;
+  s.codeLens = s.codeLens !== false;
+  s.wordWrap = s.wordWrap === true;
+  s.minimap = s.minimap !== false;
+  s.multiCursorModifier = s.multiCursorModifier === "ctrlCmd" ? "ctrlCmd" : "alt";
+  s.linkedEditing = s.linkedEditing !== false;
+  s.quickFixLightbulb = s.quickFixLightbulb !== false;
+  s.screenReaderMode = s.screenReaderMode === true;
+  s.rulers = Array.isArray(s.rulers)
+    ? [...new Set(s.rulers.map((n) => Math.round(Number(n))).filter((n) => Number.isFinite(n) && n >= 20 && n <= 240))].sort((a, b) => a - b).slice(0, 8)
+    : [];
+  s.userSnippets = Array.isArray(s.userSnippets)
+    ? s.userSnippets
+        .filter(
+          (x): x is NonNullable<Settings["userSnippets"]>[number] =>
+            !!x &&
+            typeof x === "object" &&
+            typeof x.id === "string" &&
+            typeof x.lang === "string" &&
+            typeof x.prefix === "string" &&
+            x.prefix.trim().length > 0 &&
+            typeof x.body === "string"
+        )
+        .slice(0, 200)
+        .map((x) => ({
+          id: x.id,
+          lang: x.lang.trim().toLowerCase() || "*",
+          prefix: x.prefix.trim(),
+          body: x.body,
+          ...(typeof x.description === "string" && x.description.trim() ? { description: x.description.trim() } : {}),
+        }))
+    : [];
   if (!["auto", "id", "en"].includes(s.language)) s.language = "auto";
   if ((s.agent as string) === "gemini") s.agent = "antigravity";
   if (!["claude", "codex", "antigravity", "acp", "byok"].includes(s.agent)) s.agent = "claude";
@@ -291,11 +326,12 @@ export function restoreAll(): Promise<void> {
       if (typeof session?.root === "string" && session.root && !bridge?.noRestore) {
         try {
           // session.json bisa rusak/diedit tangan: tab yang bukan string dibuang supaya pemulihan tidak berhenti di tengah.
+          const normTab = (t: string) => (t.startsWith("nozel:") ? `alexel:${t.slice("nozel:".length)}` : t);
           const groups: Group[] = (Array.isArray(session.groups) ? session.groups : []).map((g) => ({
-            tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string") : [],
-            active: typeof g?.active === "string" ? g.active : null,
+            tabs: Array.isArray(g?.tabs) ? g.tabs.filter((t): t is string => typeof t === "string").map(normTab) : [],
+            active: typeof g?.active === "string" ? normTab(g.active) : null,
           }));
-          await A.openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string") : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
+          await A.openProject(session.root, { restoreTabs: { groups, focused: Number.isInteger(session.focused) ? session.focused : 0, pinned: Array.isArray(session.pinned) ? session.pinned.filter((x): x is string => typeof x === "string").map(normTab) : [] }, extraRoots: Array.isArray(session.extraRoots) ? session.extraRoots.filter((x): x is string => typeof x === "string") : [], workspaceFile: typeof session.workspaceFile === "string" ? session.workspaceFile : null });
         } catch {
           /* folder sudah tidak ada */
         }

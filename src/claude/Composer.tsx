@@ -674,8 +674,8 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes("Files") ||
-          e.dataTransfer.types.includes("text/x-nozel-path") ||
-          e.dataTransfer.types.includes("text/x-nozel-tab")
+          e.dataTransfer.types.includes("text/x-alexel-path") ||
+          e.dataTransfer.types.includes("text/x-alexel-tab")
         ) {
           e.preventDefault();
           setDragOver(true);
@@ -685,8 +685,8 @@ export function Composer({ onShowHistory }: { onShowHistory: () => void }) {
       onDrop={(e) => {
         setDragOver(false);
         const internal =
-          e.dataTransfer.getData("text/x-nozel-path") ||
-          e.dataTransfer.getData("text/x-nozel-tab");
+          e.dataTransfer.getData("text/x-alexel-path") ||
+          e.dataTransfer.getData("text/x-alexel-tab");
         if (internal) {
           e.preventDefault();
           const rel = root ? relative(root, internal) : internal;

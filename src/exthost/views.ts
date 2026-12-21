@@ -19,7 +19,7 @@ export interface ExtViewEntry {
 export interface ExtContainer {
   id: string;
   title: string;
-  /** URL ikon (nozelext://icons/...) bila ada. */
+  /** URL ikon (alexelext://icons/...) bila ada. */
   icon?: string;
   owner?: string;
   /** Lokasi asal di VS Code: activitybar (sidebar kiri) atau secondarySidebar/panel (kanan). */
@@ -62,7 +62,7 @@ export function useExtContainers(): ExtContainer[] {
     for (const [location, group] of Object.entries((c.viewsContainers ?? {}) as Record<string, ContainerDecl[]>)) {
       for (const k of Array.isArray(group) ? group : []) {
         if (!k?.id) continue;
-        const icon = typeof k.icon === "string" && /\.(svg|png)$/i.test(k.icon) ? `nozelext://icons/${encodeURIComponent(e.id)}/ext/${k.icon.replace(/^\.?\//, "")}` : undefined;
+        const icon = typeof k.icon === "string" && /\.(svg|png)$/i.test(k.icon) ? `alexelext://icons/${encodeURIComponent(e.id)}/ext/${k.icon.replace(/^\.?\//, "")}` : undefined;
         containers.set(k.id, { title: k.title || e.displayName, icon, when: k.when, ext: e.id, location });
       }
     }

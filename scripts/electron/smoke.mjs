@@ -9,12 +9,12 @@ import { buildAll } from "./build.mjs";
 const [script, shot] = process.argv.slice(2);
 await buildAll();
 // Port terpisah dari `npm run dev` (1420) supaya uji bisa jalan saat server dev aktif.
-const port = Number(process.env.NOZEL_SMOKE_PORT) || 1421;
+const port = Number(process.env.ALEXEL_SMOKE_PORT) || 1421;
 const server = await createServer({ server: { port, strictPort: true }, logLevel: "error" });
 await server.listen();
 const child = spawn(electronPath, ["."], {
   stdio: ["ignore", "pipe", "pipe"],
-  env: { ...process.env, VITE_DEV_SERVER_URL: `http://localhost:${port}`, NOZEL_SMOKE: path.resolve(script), NOZEL_SMOKE_SHOT: shot ? path.resolve(shot) : "" },
+  env: { ...process.env, VITE_DEV_SERVER_URL: `http://localhost:${port}`, ALEXEL_SMOKE: path.resolve(script), ALEXEL_SMOKE_SHOT: shot ? path.resolve(shot) : "" },
 });
 let stdoutBuf = "";
 let maxListenersWarned = false;
@@ -55,7 +55,7 @@ child.stderr.on("data", (d) => {
   if (/MaxListenersExceededWarning/.test(s)) maxListenersWarned = true;
   if (!/Autofill|DevTools|GPU process|ERROR:CONSOLE/.test(s)) process.stderr.write(s);
 });
-const timer = setTimeout(() => child.kill("SIGKILL"), Number(process.env.NOZEL_SMOKE_TIMEOUT) || 120000);
+const timer = setTimeout(() => child.kill("SIGKILL"), Number(process.env.ALEXEL_SMOKE_TIMEOUT) || 120000);
 child.on("exit", async (code) => {
   clearTimeout(timer);
   if (stdoutBuf.trim()) inspectSmokeLine(stdoutBuf.trim());

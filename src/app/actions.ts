@@ -40,7 +40,7 @@ import { checkFolderTrust, isFolderTrusted } from "./workspaceTrust";
 import { isMac, setTitlebarOverlay } from "../lib/ipc";
 import { tl } from "../i18n";
 
-export const SETTINGS_TAB = "nozel:settings";
+export const SETTINGS_TAB = "alexel:settings";
 
 // ---------------- Project & tree ----------------
 
@@ -399,7 +399,7 @@ export function showTab(id: string, group = getState().focusedGroup) {
 
 /** Halaman detail ekstensi sebagai tab (README, versi, kecocokan). */
 export function openExtension(namespace: string, name: string, displayName?: string, group = getState().focusedGroup) {
-  const id = `nozel:ext:${namespace}.${name}`;
+  const id = `alexel:ext:${namespace}.${name}`;
   if (!getState().tabs[id]) {
     setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: displayName ?? name, kind: "extension", dirty: false, lang: "", preview: "code" } } }));
   }
@@ -407,7 +407,7 @@ export function openExtension(namespace: string, name: string, displayName?: str
 }
 
 export function openAgentArena(group = getState().focusedGroup) {
-  const id = "nozel:arena";
+  const id = "alexel:arena";
   if (!getState().tabs[id]) {
     setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: tl("Agent Arena"), kind: "arena", dirty: false, lang: "", preview: "code" } } }));
   }
@@ -419,14 +419,14 @@ export function openReviewMode(
   prReview: { number: number; title: string; diffText: string; repo?: string } | null = null
 ) {
   setState({ prReview });
-  const id = "nozel:review";
+  const id = "alexel:review";
   if (!getState().tabs[id]) {
     setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: tl("Review Mode"), kind: "review", dirty: false, lang: "", preview: "code" } } }));
   }
   addTabToGroup(id, ensureGroup(group));
 }
 
-export const WELCOME_TAB = "nozel:welcome";
+export const WELCOME_TAB = "alexel:welcome";
 
 /** Halaman Selamat datang sebagai tab (seperti Help → Welcome di VS Code). */
 export function showWelcome(group = getState().focusedGroup) {
@@ -445,6 +445,11 @@ export async function openSettingsJson() {
   const p = await api.settingsPath().catch(() => null);
   if (!p) return toast(tl("settings.json tidak ditemukan."), "error");
   await flushPersist();
+  try {
+    await api.mtime(p);
+  } catch {
+    await api.writeText(p, JSON.stringify(getState().settings, null, 2) + "\n").catch(() => {});
+  }
   await openFile(p);
 }
 
@@ -486,7 +491,7 @@ function removeFromGroup(id: string, g: number) {
   if (!getState().groups.some((grp) => grp.tabs.includes(id))) {
     docs.closeDocument(id);
     tabSavers.delete(id);
-    if (id.startsWith("nozel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
+    if (id.startsWith("alexel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
   }
 }
 
@@ -639,7 +644,7 @@ export async function closeAllTabs(): Promise<boolean> {
       closeTabEverywhere(id);
     } else docs.closeDocument(id);
     tabSavers.delete(id);
-    if (id.startsWith("nozel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
+    if (id.startsWith("alexel:env:")) void import("../env/EnvTab").then((m) => m.discardEnvDraft(id));
   }
   setState({ tabs: {}, groups: [{ tabs: [], active: null }], focusedGroup: 0 });
   persistSession();
@@ -691,7 +696,7 @@ export function registerTabSaver(id: string, saver: (opts?: { quiet?: boolean })
 export async function saveTabById(id: string, opts?: { quiet?: boolean }): Promise<boolean> {
   const custom = tabSavers.get(id);
   if (custom) return custom(opts);
-  if (id.startsWith("nozel:env:")) {
+  if (id.startsWith("alexel:env:")) {
     const m = await import("../env/EnvTab");
     return m.saveEnvTab(id, opts);
   }
@@ -702,7 +707,7 @@ export async function saveActive() {
   const s = getState();
   const id = s.groups[s.focusedGroup]?.active;
   if (!id) return;
-  if (tabSavers.has(id) || id.startsWith("nozel:env:")) {
+  if (tabSavers.has(id) || id.startsWith("alexel:env:")) {
     await saveTabById(id);
     return;
   }
@@ -822,7 +827,7 @@ export async function newFolder(inPath?: string | null) {
   }
 }
 
-const ENV_TAB_PREFIX = "nozel:env:";
+const ENV_TAB_PREFIX = "alexel:env:";
 
 /** Dokumen terbuka + tab berkas non-teks (gambar, PDF, biner, .env) yang ada di `path` atau di dalam foldernya. */
 export function openPathsUnder(path: string): string[] {
@@ -1145,7 +1150,7 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   if (patch.design !== undefined || "extTheme" in patch) void applySavedTheme();
   if ("iconTheme" in patch) void applySavedIconTheme();
   if ("disabledExts" in patch) void reapplyExtensions();
-  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete", "inlayHints", "occurrencesHighlight", "showWhitespace", "semanticHighlighting", "codeLens"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
+  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete", "inlayHints", "occurrencesHighlight", "showWhitespace", "semanticHighlighting", "codeLens", "rulers", "quickFixLightbulb", "screenReaderMode", "linkedEditing", "multiCursorModifier"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
   if ("keybindings" in patch) applyKeybindings(next.keybindings);
   const trustFoldersChanged = "trustedFolders" in patch;
   const trustedExtsChanged = "trustedExts" in patch;

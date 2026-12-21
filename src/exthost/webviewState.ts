@@ -4,7 +4,7 @@
 
 import { create } from "zustand";
 
-export const WEBVIEW_PREFIX = "nozel:webview:";
+export const WEBVIEW_PREFIX = "alexel:webview:";
 
 export interface WebviewPanelMeta {
   title: string;
@@ -23,12 +23,12 @@ export const useWebviews = create<{
 
 export function webviewOrigin(id: number): string | null {
   const host = useWebviews.getState().panels[id]?.host;
-  return host ? `nozelweb://${host}` : null;
+  return host ? `alexelweb://${host}` : null;
 }
 
 export const webviewSrc = (id: number, _owner: string | undefined, host?: string, rev?: number) => {
   if (!host) return "";
-  return `nozelweb://${host}/v/${id}/index.html${rev ? `?rev=${rev}` : ""}`;
+  return `alexelweb://${host}/v/${id}/index.html${rev ? `?rev=${rev}` : ""}`;
 };
 
 export const webviewTabId = (id: number) => `${WEBVIEW_PREFIX}${id}`;

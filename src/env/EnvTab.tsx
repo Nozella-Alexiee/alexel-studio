@@ -12,7 +12,7 @@ import { confirmDialog, getState, setState, toast, useStore } from "../state/sto
 import { tl } from "../i18n";
 import { envKeys, exampleFrom, looksSecret, parseEnvLines, serializeEnv, setEnvValue, type EnvLine } from "./parse";
 
-export const ENV_PREFIX = "nozel:env:";
+export const ENV_PREFIX = "alexel:env:";
 export const isEnvFile = (p: string) => /(^|[\\/])\.env(\.[\w.-]+)?$/.test(p) && !/\.(example|sample|template|dist)$/i.test(p);
 
 const envDrafts = new Map<string, EnvLine[]>();

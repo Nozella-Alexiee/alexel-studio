@@ -9,7 +9,7 @@ interface FileIconProps {
   className?: string;
 }
 
-/** Ikon berkas: dari tema ikon ekstensi bila aktif, selain itu ikon bawaan Nozel. */
+/** Ikon berkas: dari tema ikon ekstensi bila aktif, selain itu ikon bawaan Alexel Studio. */
 export const FileIcon: React.FC<FileIconProps> = (props) => {
   const url = useIconUrl(props.filename ?? "", "file");
   const size = props.size ?? 14;
@@ -17,7 +17,7 @@ export const FileIcon: React.FC<FileIconProps> = (props) => {
   return <BuiltinFileIcon {...props} />;
 };
 
-/** Ikon folder: dari tema ikon ekstensi bila aktif (mis. folder "src" khusus), selain itu ikon Nozel. */
+/** Ikon folder: dari tema ikon ekstensi bila aktif (mis. folder "src" khusus), selain itu ikon Alexel Studio. */
 export function FolderIcon({ name, open, size = 15 }: { name: string; open: boolean; size?: number }) {
   const url = useIconUrl(name, "folder", open);
   if (url) return <img src={url} width={size} height={size} alt="" draggable={false} className="file-icon-img" />;

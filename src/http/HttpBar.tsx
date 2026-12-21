@@ -70,7 +70,7 @@ export function HttpBar({ path, group }: { path: string; group: number }) {
       <button className="btn btn-sm" onClick={() => !sendAtCursor(path, group) && toast(tl("Letakkan kursor di dalam sebuah request."))} title={tl("Kirim request di kursor (Mod+Enter)")}>
         <Send size={11} /> {tl("Kirim")}
       </button>
-      <span className="hint db-sqlbar-hint">{tl("### memisahkan request · {{variabel}} · {{$secret NAMA}}")}</span>
+      <span className="hint db-sqlbar-hint" title={tl("### memisahkan request · {{variabel}} · {{$secret NAMA}}")}>{tl("### memisahkan request · {{variabel}} · {{$secret NAMA}}")}</span>
     </div>
   );
 }

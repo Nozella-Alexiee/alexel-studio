@@ -53,7 +53,8 @@ export function buildExtHostEnv(extra: Record<string, string> = {}, sourceEnv: N
   }
   out.PATH = augmentedPath();
   for (const [k, v] of Object.entries(extra)) {
-    if (v !== undefined && k.toUpperCase() !== "NOZEL_WEBVIEW_SECRET") out[k] = v;
+    const up = k.toUpperCase();
+    if (v !== undefined && up !== "ALEXEL_WEBVIEW_SECRET" && up !== "NOZEL_WEBVIEW_SECRET") out[k] = v;
   }
   return out;
 }
@@ -399,6 +400,14 @@ export const getRunningExtHostManager = (winId?: number): ExtHostManager | null 
   }
   return null;
 };
+export const stopAllExtHostsAndWait = async (timeoutMs = 1500): Promise<void> => {
+  const running = [...managers.values()].filter((m) => m.running);
+  if (!running.length) return;
+  await Promise.race([
+    Promise.all(running.map((m) => m.stop(true).catch(() => {}))),
+    new Promise<void>((res) => setTimeout(res, timeoutMs)),
+  ]);
+};
 export const stopExtHost = (winId?: number, forceImmediate = false) => {
   if (winId === undefined) {
     for (const m of managers.values()) void m.stop(forceImmediate);
@@ -458,9 +467,9 @@ export class ExtHostManager {
     this.stopping = false;
     const child = forkIpcWorker(this.script, [], {
       env: buildExtHostEnv({
-        ...(this.winId > 0 ? { NOZEL_WIN_ID: String(this.winId) } : {}),
-        ...(bundledRipgrep() ? { NOZEL_RIPGREP: bundledRipgrep()! } : {}),
-        ...(bundledNodePty() ? { NOZEL_NODE_PTY: bundledNodePty()! } : {}),
+        ...(this.winId > 0 ? { ALEXEL_WIN_ID: String(this.winId) } : {}),
+        ...(bundledRipgrep() ? { ALEXEL_RIPGREP: bundledRipgrep()! } : {}),
+        ...(bundledNodePty() ? { ALEXEL_NODE_PTY: bundledNodePty()! } : {}),
       }),
       replaceEnv: true,
       cwd: o.root && fs.existsSync(o.root) ? o.root : undefined,
@@ -614,13 +623,27 @@ export class ExtHostManager {
     this.extLmTools.clear();
     this.extMcpDefs.clear();
     this.chatParticipants.clear();
+    envCollectionsByWin.delete(this.winId);
     if (!child) return;
     // Handler "exit" mengabaikan host yang sudah bukan host aktif, jadi bersihkan di sini.
     webviewClear(this.winId);
     for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
     this.pending.clear();
     if (forceImmediate) {
+      const waitExit =
+        child.exitCode !== null || child.killed
+          ? Promise.resolve()
+          : new Promise<void>((res) => {
+              const t = setTimeout(res, 1200);
+              t.unref?.();
+              child.onceExit(() => {
+                clearTimeout(t);
+                res();
+              });
+            });
       forceKillWorkerTree(child);
+      await waitExit;
+      this.ctx.emit("exthost-exit", { code: null });
       return;
     }
     try {

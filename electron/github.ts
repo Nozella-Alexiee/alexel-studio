@@ -227,6 +227,7 @@ export async function ghLoginToken(ctx: Ctx, tokenRaw: string): Promise<GitHubAu
 // Client ID publik resmi OAuth App Alexel Studio untuk OAuth Device Flow (RFC 8628, tanpa client_secret).
 // Dapat dioverride lewat argumen clientId atau env ALEXEL_GITHUB_CLIENT_ID.
 const DEFAULT_GITHUB_DEVICE_CLIENT_ID = "Ov23liO5J2Q7DZIm2SWq";
+// eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
 let activeWebLoginAbort: AbortController | null = null;
 
@@ -349,7 +350,7 @@ export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAut
           throw new Error(devJson?.error_description || devJson?.error || "Respons GitHub Device Flow tidak lengkap.");
         }
       } catch (err) {
-        if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.");
+        if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.", { cause: err });
         deviceFlowErr = err instanceof Error ? err : new Error(String(err));
       }
     }
@@ -399,7 +400,7 @@ export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAut
     }
     throw new Error("Waktu login GitHub habis. Silakan coba lagi.");
   } catch (err) {
-    if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.");
+    if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.", { cause: err });
     throw err;
   } finally {
     if (activeWebLoginAbort === ac) activeWebLoginAbort = null;

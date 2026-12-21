@@ -48,7 +48,7 @@ describe("openPathsUnder: tab non-teks ikut di-rename/ditutup", () => {
         "/p/a/logo.png": { id: "/p/a/logo.png", name: "logo.png", kind: "image", dirty: false, lang: "Gambar", preview: "code" },
         "/p/a/doc.pdf": { id: "/p/a/doc.pdf", name: "doc.pdf", kind: "pdf", dirty: false, lang: "PDF", preview: "code" },
         "/p/ab/x.png": { id: "/p/ab/x.png", name: "x.png", kind: "image", dirty: false, lang: "Gambar", preview: "code" },
-        "nozel:settings": { id: "nozel:settings", name: "Pengaturan", kind: "settings", dirty: false, lang: "", preview: "code" },
+        "alexel:settings": { id: "alexel:settings", name: "Pengaturan", kind: "settings", dirty: false, lang: "", preview: "code" },
       },
     });
   });

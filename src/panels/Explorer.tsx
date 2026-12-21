@@ -223,7 +223,7 @@ function TreeRow({
           return;
         }
         draggingPath = entry.path;
-        e.dataTransfer.setData("text/x-nozel-path", entry.path);
+        e.dataTransfer.setData("text/x-alexel-path", entry.path);
         // copyMove: bisa dipindah ke folder lain di pohon, atau "disalin" ke editor (= dibuka).
         e.dataTransfer.effectAllowed = "copyMove";
       }}
@@ -232,7 +232,7 @@ function TreeRow({
         setDropOver(false);
       }}
       onDragOver={(e) => {
-        if (!entry.is_dir || !e.dataTransfer.types.includes("text/x-nozel-path") || !canDropInto(draggingPath, entry.path)) {
+        if (!entry.is_dir || !e.dataTransfer.types.includes("text/x-alexel-path") || !canDropInto(draggingPath, entry.path)) {
           if (dropOver) setDropOver(false);
           return;
         }
@@ -243,7 +243,7 @@ function TreeRow({
       onDragLeave={() => setDropOver(false)}
       onDrop={(e) => {
         setDropOver(false);
-        const from = e.dataTransfer.getData("text/x-nozel-path") || draggingPath;
+        const from = e.dataTransfer.getData("text/x-alexel-path") || draggingPath;
         draggingPath = null;
         if (from && entry.is_dir && canDropInto(from, entry.path)) {
           e.preventDefault();
@@ -395,14 +395,14 @@ export function FileTree() {
         ])
       }
       onDragOver={(e) => {
-        if (e.target !== e.currentTarget || !e.dataTransfer.types.includes("text/x-nozel-path")) return;
+        if (e.target !== e.currentTarget || !e.dataTransfer.types.includes("text/x-alexel-path")) return;
         const target = backgroundDropRoot(draggingPath, root);
         if (!canDropInto(draggingPath, target)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
       }}
       onDrop={(e) => {
-        const from = e.dataTransfer.getData("text/x-nozel-path") || draggingPath;
+        const from = e.dataTransfer.getData("text/x-alexel-path") || draggingPath;
         draggingPath = null;
         if (from && e.target === e.currentTarget) {
           const target = backgroundDropRoot(from, root);

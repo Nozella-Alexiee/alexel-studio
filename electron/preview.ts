@@ -1,4 +1,4 @@
-// Protokol nozelpreview:// untuk pratinjau HTML. Hanya berkas di dalam folder project jendela terkait
+// Protokol alexelpreview:// untuk pratinjau HTML. Hanya berkas di dalam folder project jendela terkait
 // yang dilayani; isi yang belum disimpan bisa ditimpa supaya pratinjau ikut ketikan.
 
 import fs from "node:fs";

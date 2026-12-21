@@ -6,7 +6,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 
-export const nozelHighlight = HighlightStyle.define([
+export const alexelHighlight = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.modifier, t.operatorKeyword], color: "var(--syn-keyword)" },
   { tag: [t.processingInstruction, t.tagName, t.angleBracket], color: "var(--syn-tag)" },
   { tag: [t.self, t.special(t.variableName)], color: "var(--syn-self)", fontStyle: "italic" },
@@ -36,7 +36,7 @@ export const nozelHighlight = HighlightStyle.define([
   { tag: t.invalid, color: "var(--danger)" },
 ]);
 
-export const nozelTheme = EditorView.theme({
+export const alexelTheme = EditorView.theme({
   "&": { color: "var(--ed-fg)", backgroundColor: "var(--ed-bg)", height: "100%" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "var(--code-line-height)" },
   ".cm-content": { caretColor: "var(--accent)", padding: "var(--code-pad-y) 0" },
@@ -75,9 +75,9 @@ export function isDarkScheme(): boolean {
   return typeof document !== "undefined" ? document.documentElement.dataset.scheme !== "light" : true;
 }
 
-export const nozelEditorTheme = [nozelTheme, syntaxHighlighting(nozelHighlight)];
+export const alexelEditorTheme = [alexelTheme, syntaxHighlighting(alexelHighlight)];
 
 /** Tema editor lengkap dengan polaritas dark/light yang tepat (termasuk untuk @codemirror/merge). */
-export function nozelEditorThemeFor(dark = isDarkScheme()) {
-  return [nozelTheme, syntaxHighlighting(nozelHighlight), EditorView.darkTheme.of(dark)];
+export function alexelEditorThemeFor(dark = isDarkScheme()) {
+  return [alexelTheme, syntaxHighlighting(alexelHighlight), EditorView.darkTheme.of(dark)];
 }

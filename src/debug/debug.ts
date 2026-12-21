@@ -497,12 +497,23 @@ export function removeAllBreakpoints() {
   for (const p of Object.keys(dbg().breakpoints)) setBreakpoints(p, []);
 }
 
-const BP_KEY = "nozel.breakpoints";
+const BP_KEY = "alexel.breakpoints";
+const LEGACY_BP_KEY = "nozel.breakpoints";
+function readAllBreakpoints(): Record<string, Record<string, { line: number; condition?: string }[]>> {
+  try {
+    const cur = localStorage.getItem(BP_KEY);
+    if (cur) return JSON.parse(cur) || {};
+    const leg = localStorage.getItem(LEGACY_BP_KEY);
+    return leg ? JSON.parse(leg) || {} : {};
+  } catch {
+    return {};
+  }
+}
 function persistBreakpoints() {
   try {
     const root = getState().root;
     if (!root) return;
-    const all = JSON.parse(localStorage.getItem(BP_KEY) || "{}");
+    const all = readAllBreakpoints();
     all[root] = Object.fromEntries(Object.entries(dbg().breakpoints).filter(([p, l]) => l.length && isInside(root, p)).map(([p, l]) => [p, l.map((b) => ({ line: b.line, condition: b.condition }))]));
     localStorage.setItem(BP_KEY, JSON.stringify(all));
   } catch {
@@ -513,7 +524,7 @@ function persistBreakpoints() {
 /** Muat breakpoint project saat folder dibuka. */
 export function loadBreakpoints(root: string) {
   try {
-    const all = JSON.parse(localStorage.getItem(BP_KEY) || "{}");
+    const all = readAllBreakpoints();
     setDbg({ breakpoints: all[root] ?? {} });
   } catch {
     setDbg({ breakpoints: {} });

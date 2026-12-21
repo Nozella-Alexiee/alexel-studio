@@ -227,8 +227,11 @@ export async function updateCheck(): Promise<UpdateOffer> {
   if (!app.isPackaged) return { version, kind: null, manualReason: "dev", url: rel.url };
   const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) return { version, kind: null, manualReason: "no-feed", url: rel.url };
+  const allowedPrefix = `https://github.com/${repo}/releases/download/`;
+  if (!feedAsset.url.startsWith(allowedPrefix)) return { version, kind: null, manualReason: "no-feed", url: rel.url };
   const sigAsset = rel.assets.find((a) => a.name === `${feedAsset.name}.sig`);
-  const feed = await fetchFeed(feedAsset.url, sigAsset?.url);
+  const validSigUrl = sigAsset && sigAsset.url.startsWith(allowedPrefix) ? sigAsset.url : undefined;
+  const feed = await fetchFeed(feedAsset.url, validSigUrl);
   const pick = pickInstaller(feed, { platform: process.platform, arch: process.arch, appImage: isAppImage() });
   if (!pick) return { version, kind: null, manualReason: process.platform === "linux" ? "linux-package" : "no-asset", url: rel.url };
   if (process.platform === "darwin" && !macBundle()) return { version, kind: null, manualReason: "dev", url: rel.url };
@@ -252,8 +255,11 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   const rel = await latestRelease(repo);
   const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) throw new Error("Feed pembaruan tidak ada di rilis.");
+  const allowedPrefix = `https://github.com/${repo}/releases/download/`;
+  if (!feedAsset.url.startsWith(allowedPrefix)) throw new Error("Feed pembaruan tidak valid.");
   const sigAsset = rel.assets.find((a) => a.name === `${feedAsset.name}.sig`);
-  const feed = await fetchFeed(feedAsset.url, sigAsset?.url);
+  const validSigUrl = sigAsset && sigAsset.url.startsWith(allowedPrefix) ? sigAsset.url : undefined;
+  const feed = await fetchFeed(feedAsset.url, validSigUrl);
   if (!newerThan(feed.version, app.getVersion())) throw new Error("Sudah versi terbaru.");
   const pick = pickInstaller(feed, { platform: process.platform, arch: process.arch, appImage: isAppImage() });
   const name = pick && safeName(pick.file.url);

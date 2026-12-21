@@ -98,7 +98,7 @@ describe("Beta Audit Fixes: CSS diff colors, universal !important invariants, re
 
     const componentsCss = readSrc("styles/components.css");
     expect(componentsCss).toContain("max-width: min(220px, 100%);");
-    expect(componentsCss).toMatch(/@media\s*\(max-width:\s*640px\)[\s\S]*\.cm-nozel-minimap\s*\{\s*display:\s*none;/);
+    expect(componentsCss).toMatch(/@media\s*\(max-width:\s*640px\)[\s\S]*\.cm-alexel-minimap\s*\{\s*display:\s*none;/);
 
     // Resizing from desktop (with right: false) down to 390px never unexpectedly opens the AI panel.
     const desktopLayout = { ...DEFAULT_LAYOUTS.zen, sidebar: true, right: false };

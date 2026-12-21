@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.1.0
+
+Major stabilization, full Alexel Studio rebrand, security hardening, and CodeMirror 6 parity & Beyond-Monaco upgrade:
+
+- **Full Internal Rebrand (`Alexel Studio`)**: Migrated custom schemes (`app://alexel`, `alexelext://`, `alexelweb://`, `alexelpreview://`), preload bridge (`window.alexel`), IPC channels (`alexel:invoke`/`alexel:event`), `alexel-manifest.json`, virtual tab IDs (`alexel:*`), CSS/DnD identifiers, and demo workspace (`/Users/demo/alexel-project`) while keeping backward-compatible data/extension migrations and mascot **Nozi**. Declared `build.protocols` (`alexel://`) for macOS/Linux deep-links.
+- **Security & Backend Fixes**: Fixed privileged scheme registration (`alexelpreview`/`alexelext`), fixed critical PTY zombie/orphan process leak on window close/quit/reload (`ptyKillWindow`, `killAllPtys`, `.unref()` timers, `SIGKILL` fallback), hardened Extension Host sandbox (`ChildProcess`, prototype network methods, deeper stack attribution), fixed Live Share origin gate for `app://alexel` (removed `"null"`), hardened `ext_remove` multi-window shutdown and `envCollectionsByWin` cleanup, injected authoritative `parentOrigin` + `frame-ancestors` in extension webviews, hardened updater URL/pubkey checks, and cleared all ESLint errors.
+- **CodeMirror 6 Parity & Beyond-Monaco Upgrades**: Fixed >80 KB `occurrences` re-entrancy crash, split-view `moveGroupState` / `setDocIndent` sync, LSP async attach refresh for CodeLens/InlayHints/SemanticTokens, virtual-scroll minimap with draggable slider, AST-aware sticky scroll, multi-location Peek Definition with per-state `Escape`, full multi-cursor parity (`Mod+D`, `Mod+Shift+L`, `Mod+Alt+Up/Down`, configurable modifier), atomic Linked Editing (HTML/JSX/XML/Vue), non-jitter gutter Quick Fix Lightbulb, Type Hierarchy (LSP + local fallback), User Snippet Manager UI, Screen Reader Mode (`aria-live` + `.sr-only`), AST Smart Expand/Shrink Selection, Active Scope Indent Guides, Column Rulers, and local JS/TS hover/definition fallback.
+
 ## 5.0.1
 
 Mini patch release focused on critical GitHub authentication, editor `Tab` autocomplete ergonomics, and deep security hardening:

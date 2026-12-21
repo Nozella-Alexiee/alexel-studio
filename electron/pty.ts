@@ -14,6 +14,9 @@ interface Session {
   pty: IPty;
   buf: string;
   timer: NodeJS.Timeout | null;
+  killTimer?: NodeJS.Timeout | null;
+  watchdogTimer?: NodeJS.Timeout | null;
+  killed?: boolean;
   started: number;
 }
 
@@ -114,12 +117,17 @@ export function ptySpawn(
   // Shell interaktif selalu mencetak prompt. Tidak ada keluaran sama sekali di Windows berarti ConPTY gagal start:
   // tampilkan petunjuk daripada tab kosong yang tampak "berjalan".
   if (isWin && !command?.trim()) {
-    setTimeout(() => {
-      if (!gotData && sessions.has(id)) ctx.emit("pty-data", { id, data: "\r\n\x1b[31m[Terminal tidak merespons. Coba tutup tab ini dan buka lagi; bila tetap kosong, jalankan Alexel Studio sebagai pengguna biasa (bukan administrator) dan laporkan di GitHub Issues.]\x1b[0m\r\n" });
+    s.watchdogTimer = setTimeout(() => {
+      if (!gotData && !s.killed && sessions.has(id)) ctx.emit("pty-data", { id, data: "\r\n\x1b[31m[Terminal tidak merespons. Coba tutup tab ini dan buka lagi; bila tetap kosong, jalankan Alexel Studio sebagai pengguna biasa (bukan administrator) dan laporkan di GitHub Issues.]\x1b[0m\r\n" });
     }, 6000);
+    s.watchdogTimer.unref?.();
   }
   const flush = () => {
     s.timer = null;
+    if (s.killed) {
+      s.buf = "";
+      return;
+    }
     if (s.buf) {
       ctx.emit("pty-data", { id, data: s.buf });
       s.buf = "";
@@ -127,13 +135,19 @@ export function ptySpawn(
   };
   p.onData((d) => {
     gotData = true;
+    if (s.killed) return;
     s.buf += d;
     if (s.buf.length > 64 * 1024) flush();
     else if (!s.timer) s.timer = setTimeout(flush, 8);
   });
   p.onExit(({ exitCode }) => {
     if (s.timer) clearTimeout(s.timer);
-    flush();
+    if (s.killTimer) clearTimeout(s.killTimer);
+    if (s.watchdogTimer) clearTimeout(s.watchdogTimer);
+    s.timer = null;
+    s.killTimer = null;
+    s.watchdogTimer = null;
+    if (!s.killed) flush();
     sessions.delete(id);
     // Windows: tanpa kill() worker conout, handle ConPTY dan conhost bocor satu set per Run.
     if (isWin) {
@@ -143,32 +157,39 @@ export function ptySpawn(
         /* sudah dilepas */
       }
     }
-    ctx.emit("pty-exit", { id, code: exitCode, elapsed_ms: Date.now() - s.started });
+    if (!s.killed) ctx.emit("pty-exit", { id, code: exitCode, elapsed_ms: Date.now() - s.started });
   });
   return id;
 }
 
 export function ptyWrite(id: number, data: string, winId?: number) {
   const s = sessions.get(id);
-  if (!s) throw new Error("Terminal sudah ditutup.");
+  if (!s || s.killed) throw new Error("Terminal sudah ditutup.");
   if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) throw new Error("Akses terminal lintas jendela ditolak.");
   s.pty.write(data);
 }
 
 export function ptyResize(id: number, cols: number, rows: number, winId?: number) {
   const s = sessions.get(id);
-  if (!s) return;
+  if (!s || s.killed) return;
   if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) return;
   const safeCols = Number.isFinite(cols) ? Math.max(10, Math.round(cols)) : 80;
   const safeRows = Number.isFinite(rows) ? Math.max(2, Math.round(rows)) : 24;
   s.pty.resize(safeCols, safeRows);
 }
 
-/** Hentikan sesi: SIGHUP ke seluruh grup proses, lalu SIGKILL kalau masih hidup. */
-export function ptyKill(id: number, winId?: number) {
-  const s = sessions.get(id);
-  if (!s) return;
-  if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) return;
+/** Internal kill implementation without ownership check (callers must verify ownership or be window/app teardown). */
+function killSession(id: number, s: Session, immediate = false) {
+  s.killed = true;
+  if (s.timer) {
+    clearTimeout(s.timer);
+    s.timer = null;
+  }
+  if (s.watchdogTimer) {
+    clearTimeout(s.watchdogTimer);
+    s.watchdogTimer = null;
+  }
+  s.buf = "";
   const pid = s.pty.pid;
   if (!Number.isInteger(pid) || pid <= 0) {
     try {
@@ -181,6 +202,13 @@ export function ptyKill(id: number, winId?: number) {
   if (isWin) {
     // Windows tidak punya sinyal/grup proses: hentikan seluruh pohon proses.
     spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {});
+    if (immediate) {
+      try {
+        s.pty.kill();
+      } catch {
+        /* sudah mati */
+      }
+    }
     return;
   }
   try {
@@ -192,22 +220,37 @@ export function ptyKill(id: number, winId?: number) {
       /* sudah mati */
     }
   }
-  setTimeout(() => {
+  if (s.killTimer) clearTimeout(s.killTimer);
+  s.killTimer = setTimeout(() => {
+    s.killTimer = null;
     if (sessions.has(id)) {
       try {
         process.kill(-pid, "SIGKILL");
+      } catch {
+        /* sudah mati atau bukan leader grup */
+      }
+      try {
         s.pty.kill("SIGKILL");
       } catch {
         /* sudah mati */
       }
     }
   }, 1500);
+  s.killTimer.unref?.();
+}
+
+/** Hentikan sesi: SIGHUP ke seluruh grup proses, lalu SIGKILL kalau masih hidup. */
+export function ptyKill(id: number, winId?: number) {
+  const s = sessions.get(id);
+  if (!s) return;
+  if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) return;
+  killSession(id, s);
 }
 
 export function ptyKillWindow(winId: number) {
-  for (const [id, s] of [...sessions.entries()]) if (s.winId === winId) ptyKill(id);
+  for (const [id, s] of [...sessions.entries()]) if (s.winId === winId) killSession(id, s);
 }
 
 export function killAllPtys() {
-  for (const id of [...sessions.keys()]) ptyKill(id);
+  for (const [id, s] of [...sessions.entries()]) killSession(id, s, true);
 }

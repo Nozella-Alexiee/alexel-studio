@@ -15,7 +15,7 @@ describe("webview: penyajian dokumen & sumber daya", () => {
   it("dokumen: skrip awal disisipkan setelah <head> sebelum skrip halaman; CSP dipasang", async () => {
     webviewCreate(7, [dir]);
     webviewHtml(7, "<html><head><title>t</title></head><body><script>boot()</script></body></html>");
-    const r = await resolveWebview(`nozelweb://${H}/v/7/index.html`);
+    const r = await resolveWebview(`alexelweb://${H}/v/7/index.html`);
     expect(r.status).toBe(200);
     expect(r.csp).toBe(true);
     const body = String(r.body);
@@ -26,28 +26,28 @@ describe("webview: penyajian dokumen & sumber daya", () => {
 
   it("HTML tanpa <head> tetap mendapat skrip awal; panel kosong dilayani halaman kosong", async () => {
     webviewCreate(8, [dir]);
-    expect(String((await resolveWebview(`nozelweb://${H}/v/8/index.html`)).body)).toContain("<body>");
+    expect(String((await resolveWebview(`alexelweb://${H}/v/8/index.html`)).body)).toContain("<body>");
     webviewHtml(8, "<p>halo</p>");
-    expect(String((await resolveWebview(`nozelweb://${H}/v/8/index.html`)).body)).toMatch(/^<style id="_defaultStyles">.*<\/style><script>.*<\/script><p>halo<\/p>$/s);
+    expect(String((await resolveWebview(`alexelweb://${H}/v/8/index.html`)).body)).toMatch(/^<style id="_defaultStyles">.*<\/style><script>.*<\/script><p>halo<\/p>$/s);
     webviewDispose(8);
   });
 
   it("sumber daya hanya dari folder yang diizinkan panel itu", async () => {
     webviewCreate(9, [dir]);
-    const ok = await resolveWebview(`nozelweb://${H}/r/9/${encodeURIComponent(path.join(dir, "a.css"))}`);
+    const ok = await resolveWebview(`alexelweb://${H}/r/9/${encodeURIComponent(path.join(dir, "a.css"))}`);
     expect(ok.status).toBe(200);
     expect(ok.mime).toBe("text/css");
-    expect((await resolveWebview(`nozelweb://${H}/r/9/${encodeURIComponent(path.join(other, "rahasia.txt"))}`)).status).toBe(403);
-    expect((await resolveWebview(`nozelweb://${H}/r/9/${encodeURIComponent(path.join(dir, "..", path.basename(other), "rahasia.txt"))}`)).status).toBe(403);
-    expect((await resolveWebview(`nozelweb://${H}/r/9/${encodeURIComponent(path.join(dir, "tidak-ada.js"))}`)).status).toBe(404);
+    expect((await resolveWebview(`alexelweb://${H}/r/9/${encodeURIComponent(path.join(other, "rahasia.txt"))}`)).status).toBe(403);
+    expect((await resolveWebview(`alexelweb://${H}/r/9/${encodeURIComponent(path.join(dir, "..", path.basename(other), "rahasia.txt"))}`)).status).toBe(403);
+    expect((await resolveWebview(`alexelweb://${H}/r/9/${encodeURIComponent(path.join(dir, "tidak-ada.js"))}`)).status).toBe(404);
     webviewDispose(9);
   });
 
   it("host (origin) lain ditolak walau id panel benar", async () => {
     webviewCreate(12, [dir], "ext.satu");
     webviewHtml(12, "<p>x</p>");
-    expect((await resolveWebview(`nozelweb://${ownerHost("ext.satu")}/v/12/index.html`)).status).toBe(200);
-    expect((await resolveWebview(`nozelweb://${ownerHost("ext.dua")}/v/12/index.html`)).status).toBe(404);
+    expect((await resolveWebview(`alexelweb://${ownerHost("ext.satu")}/v/12/index.html`)).status).toBe(200);
+    expect((await resolveWebview(`alexelweb://${ownerHost("ext.dua")}/v/12/index.html`)).status).toBe(404);
     expect(ownerHost("ext.satu")).not.toBe(ownerHost("ext.dua"));
     expect(ownerHost("ext.satu")).toMatch(/^w[0-9a-f]{32}$/);
     expect(ownerHost("ext.satu", 2)).toMatch(/^w[0-9a-f]{32}-2$/);
@@ -55,7 +55,7 @@ describe("webview: penyajian dokumen & sumber daya", () => {
   });
 
   it("panel yang sudah ditutup = 404", async () => {
-    expect((await resolveWebview(`nozelweb://${H}/v/9/index.html`)).status).toBe(404);
+    expect((await resolveWebview(`alexelweb://${H}/v/9/index.html`)).status).toBe(404);
   });
 });
 
@@ -65,7 +65,7 @@ describe("webview: bentuk URL sumber daya dari asWebviewUri", () => {
     fs.writeFileSync(path.join(d, "a b.js"), "1");
     webviewCreate(11, [d]);
     const segs = path.join(d, "a b.js").replace(/^\//, "").split("/").map(encodeURIComponent).join("/");
-    expect((await resolveWebview(`nozelweb://${H}/r/11/${segs}`)).status).toBe(200);
+    expect((await resolveWebview(`alexelweb://${H}/r/11/${segs}`)).status).toBe(200);
     webviewDispose(11);
   });
 });
@@ -91,7 +91,7 @@ describe.skipIf(process.platform === "win32")("webview: symlink dicek dengan pat
   fs.writeFileSync(path.join(extReal, "main.css"), "a{}");
   const extLink = path.join(base, "ext-link");
   fs.symlinkSync(extReal, extLink);
-  const url = (id: number, p: string) => `nozelweb://${H}/r/${id}/${encodeURIComponent(p)}`;
+  const url = (id: number, p: string) => `alexelweb://${H}/r/${id}/${encodeURIComponent(p)}`;
 
   it("symlink yang tetap di dalam root (pnpm) dilayani", async () => {
     webviewCreate(30, [proj]);
@@ -137,7 +137,7 @@ describe("webview: ekstraksi nonce CSP untuk bootstrap", () => {
       20,
       '<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-secret12345\';"><title>Ext</title></head><body><script nonce="secret12345">run()</script></body></html>'
     );
-    const r = await resolveWebview(`nozelweb://${H}/v/20/index.html`);
+    const r = await resolveWebview(`alexelweb://${H}/v/20/index.html`);
     expect(r.status).toBe(200);
     const body = String(r.body);
     expect(body).toContain('<script nonce="secret12345">');
@@ -148,7 +148,7 @@ describe("webview: ekstraksi nonce CSP untuk bootstrap", () => {
   it("mengekstraksi nonce dari atribut script jika meta CSP tidak ada", async () => {
     webviewCreate(21, []);
     webviewHtml(21, '<!DOCTYPE html><html><head><title>Ext</title></head><body><script nonce="abc999xyz">run()</script></body></html>');
-    const r = await resolveWebview(`nozelweb://${H}/v/21/index.html`);
+    const r = await resolveWebview(`alexelweb://${H}/v/21/index.html`);
     expect(r.status).toBe(200);
     const body = String(r.body);
     expect(body).toContain('<script nonce="abc999xyz">');
@@ -161,7 +161,7 @@ describe("webview: ekstraksi nonce CSP untuk bootstrap", () => {
       22,
       '<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'nonce-style111\'; script-src \'nonce-script222\';"><title>Ext</title></head><body><script nonce="script222">run()</script></body></html>'
     );
-    const r = await resolveWebview(`nozelweb://${H}/v/22/index.html`);
+    const r = await resolveWebview(`alexelweb://${H}/v/22/index.html`);
     expect(r.status).toBe(200);
     const body = String(r.body);
     expect(body).toContain('<script nonce="script222">');
@@ -173,9 +173,9 @@ describe("webview: ekstraksi nonce CSP untuk bootstrap", () => {
     webviewCreate(23, []);
     webviewHtml(
       23,
-      '<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src nozelweb:; style-src nozelweb: \'unsafe-inline\';"><title>Codex</title></head><body><script type="module" src="./assets/index.js"></script></body></html>'
+      '<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src alexelweb:; style-src alexelweb: \'unsafe-inline\';"><title>Codex</title></head><body><script type="module" src="./assets/index.js"></script></body></html>'
     );
-    const r = await resolveWebview(`nozelweb://${H}/v/23/index.html`);
+    const r = await resolveWebview(`alexelweb://${H}/v/23/index.html`);
     expect(r.status).toBe(200);
     const body = String(r.body);
     const scriptNonceMatch = body.match(/<script\s+nonce="([A-Za-z0-9+/=_-]+)">\(function/);
@@ -199,9 +199,9 @@ describe("prepareWebviewHtml tanpa <head>", () => {
 describe("CSP font webview", () => {
   it("menambah data: ke font-src saja, tidak menyentuh script-src", async () => {
     const { allowDataFonts } = await import("./webviews");
-    const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src nozelweb:; script-src 'nonce-x'">`;
+    const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src alexelweb:; script-src 'nonce-x'">`;
     const out = allowDataFonts(html);
-    expect(out).toContain("font-src nozelweb: data: ;");
+    expect(out).toContain("font-src alexelweb: data: ;");
     expect(out).toContain("script-src 'nonce-x'");
     expect(allowDataFonts(out)).toBe(out);
   });

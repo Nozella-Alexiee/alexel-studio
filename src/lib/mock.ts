@@ -144,7 +144,7 @@ const DEMO_EXTENSIONS = [
     categories: ["Keymaps"],
   },
 ];
-const ROOT = "/Users/demo/nozel-project";
+const ROOT = "/Users/demo/alexel-project";
 const DEMO_PROJECTS = [
   { path: ROOT, name: "alexel-demo", kind: "React / Vite", git: true },
   { path: "/Users/demo/Projects/toko-online", name: "toko-online", kind: "Laravel", git: true },
@@ -323,7 +323,7 @@ const DEMO_PNG =
   );
 
 export function createMockBackend(emit: (event: string, payload: unknown) => void) {
-  // Simpan berkas dengan kunci path relatif agar semua root proyek demo (nozel-project, toko-online, portofolio)
+  // Simpan berkas dengan kunci path relatif agar semua root proyek demo (alexel-project, toko-online, portofolio)
   // bekerja mulus tanpa mismatch path di Explorer, Search, Git, dan CLAUDE.md.
   let activeRoot = ROOT;
   const knownRoots = new Set<string>(DEMO_PROJECTS.map((p) => p.path));
@@ -636,6 +636,11 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     return out;
   };
 
+  const demoLoggedIn = new Map<string, boolean>([
+    ["claude", true],
+    ["codex", true],
+    ["antigravity", true],
+  ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock IPC untuk pratinjau browser; argumen tiap perintah berbeda
   const handlers: Record<string, (a: any) => unknown> = {
     list_dir: ({ dirPath }) => {
@@ -665,8 +670,21 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     read_file_text: ({ path }) => {
       adoptRoot(path);
       const r = toRel(path);
-      const c = files.get(r);
-      if (c === undefined) throw new Error(`Berkas tidak ditemukan: ${path}`);
+      let c = files.get(r);
+      if (c === undefined && r === "settings.json") {
+        try {
+          c = localStorage.getItem("alexel-demo:settings") || "{}";
+        } catch {
+          c = "{}";
+        }
+        try {
+          c = JSON.stringify(JSON.parse(c), null, 2) + "\n";
+        } catch {
+          /* keep raw */
+        }
+        files.set(r, c);
+      }
+      if (c === undefined) throw new Error(tl("Berkas tidak ditemukan: {path}", { path }));
       return { content: c, mtime_ms: mtimes.get(r) ?? 1, eol: "lf" };
     },
     read_file_head: ({ path, max = 4096 }) => {
@@ -1122,7 +1140,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       const id = ptyNext++;
       ptys.set(id, { cwd: activeRoot, line: "" });
       setTimeout(() => {
-        emit("pty-data", { id, data: "\x1b[2mMode pratinjau browser: terminal tiruan. Di aplikasi Alexel Studio ini shell zsh sungguhan.\x1b[0m" });
+        emit("pty-data", { id, data: `\x1b[2m${tl("Mode pratinjau browser: terminal tiruan. Di aplikasi Alexel Studio ini shell zsh sungguhan.")}\x1b[0m` });
         if (command) {
           emit("pty-data", { id, data: `\r\n\x1b[36m$ ${command}\x1b[0m\r\nVITE v8.0.16  ready in 312 ms\r\n➜  Local: http://localhost:1420/\r\n` });
           if (!/dev|serve|watch/.test(command)) {
@@ -1173,7 +1191,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       const ext = String(filePath).split(".").pop();
       const map: Record<string, string> = { py: "python3", ts: "npx tsx", tsx: "npx tsx", js: "node", rs: "cargo run", php: "php", html: "open" };
       const bin = map[ext ?? ""];
-      if (!bin) throw new Error(`Belum ada runner untuk berkas .${ext}.`);
+      if (!bin) throw new Error(tl("Belum ada runner untuk berkas .{ext}.", { ext: ext ?? "" }));
       return { id: "file", label: "Jalankan", command: bin === "cargo run" ? bin : `${bin} '${filePath}'`, cwd: activeRoot, kind: "file", detail: "" };
     },
     detect_run_targets: (): RunTarget[] => [
@@ -1452,9 +1470,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       stopDemoRun(key);
     },
     agent_status: ({ agent }) => {
-      if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: true, plan: "pro", source: "system" };
-      if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: true, plan: "plus", source: "system" };
-      if (agent === "antigravity") return { installed: true, path: "/opt/homebrew/bin/agy", version: "2.0.0", loggedIn: true, plan: "pro", source: "system" };
+      if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: demoLoggedIn.get("claude") !== false, plan: "pro", source: "system" };
+      if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: demoLoggedIn.get("codex") !== false, plan: "plus", source: "system" };
+      if (agent === "antigravity") return { installed: true, path: "/opt/homebrew/bin/agy", version: "2.0.0", loggedIn: demoLoggedIn.get("antigravity") !== false, plan: "pro", source: "system" };
       if (agent === "byok") {
         const active = byokState.profiles.find((p) => p.id === byokState.activeProfileId) ?? byokState.profiles[0];
         return { installed: true, path: active.baseUrl, version: active.model, loggedIn: !active.requiresKey || active.hasKey, plan: active.name, source: "byok" };
@@ -1462,8 +1480,21 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       return { installed: false, error: null };
     },
     agent_installed: () => null,
-    agent_login: () => "Mode pratinjau browser.",
-    agent_logout: ({ agent }) => ({ ok: true, message: `Keluar dari ${String(agent ?? "agen")} (mode pratinjau).` }),
+    agent_login: ({ agent }) => {
+      if (typeof agent === "string" && demoLoggedIn.has(agent)) demoLoggedIn.set(agent, true);
+      return "Mode pratinjau browser.";
+    },
+    agent_logout: ({ agent, cfg }) => {
+      const id = String(agent ?? "agen");
+      if (id === "byok") {
+        const targetId = (cfg as { profileId?: string } | undefined)?.profileId ?? byokState.activeProfileId;
+        const p = byokState.profiles.find((x) => x.id === targetId);
+        if (p && p.requiresKey) p.hasKey = false;
+      } else if (demoLoggedIn.has(id)) {
+        demoLoggedIn.set(id, false);
+      }
+      return { ok: true, message: tl("Berhasil keluar dari {name}.", { name: id }) };
+    },
     agent_skills_list: () => ({ items: [], projectTrusted: true }),
     agent_skill_save: ({ input }) => ({
       id: `project:${String((input as { kind?: string })?.kind ?? "command")}:${String((input as { name?: string })?.name ?? "custom")}`,
@@ -1876,12 +1907,12 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { pid: 5170, process: "php", port: 8000, address: "127.0.0.1", command: "php artisan serve" },
     ],
     kill_process: () => undefined,
-    app_info: () => ({ version: "3.1.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
+    app_info: () => ({ version: "5.1.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
     security_status: ({ root }) => {
       let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
       try {
-        settings = JSON.parse(localStorage.getItem("nozel-demo:settings") || "{}");
+        settings = JSON.parse(localStorage.getItem("alexel-demo:settings") || "{}");
       } catch {
         /* abaikan */
       }
@@ -1922,7 +1953,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     security_audit_clear: () => {
       securityAudit = [];
     },
-    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "3.1.0", latest: "3.1.0", url: null, newer: false }),
+    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.1.0", latest: "5.1.0", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),
     path_is_dir: ({ path }) => {
@@ -2000,16 +2031,23 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     ide_status: () => ({ running: false }),
     store_load: ({ key }) => {
       try {
-        return localStorage.getItem(`nozel-demo:${key}`);
+        return localStorage.getItem(`alexel-demo:${key}`);
       } catch {
         return null;
       }
     },
     store_save: ({ key, json }) => {
       try {
-        localStorage.setItem(`nozel-demo:${key}`, json);
+        localStorage.setItem(`alexel-demo:${key}`, json);
       } catch {
         /* abaikan saat storage penuh / diblokir */
+      }
+      if (key === "settings") {
+        try {
+          files.set("settings.json", JSON.stringify(JSON.parse(json), null, 2) + "\n");
+        } catch {
+          files.set("settings.json", String(json));
+        }
       }
     },
     watch_project: () => undefined,

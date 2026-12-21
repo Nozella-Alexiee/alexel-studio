@@ -744,7 +744,7 @@ describe("Phase 1: direct .vsix installer (local file & URL), SHA-256, zip-bomb/
       const mkExt = (id: string, manifest: Record<string, unknown>) => {
         const d = path.join(ud, "extensions", id);
         fs.mkdirSync(d, { recursive: true });
-        fs.writeFileSync(path.join(d, "nozel-manifest.json"), JSON.stringify({ id, displayName: id, description: "", themes: [], iconThemes: [], snippets: [], grammars: [], languages: [], installedAt: 1, ...manifest }));
+        fs.writeFileSync(path.join(d, "alexel-manifest.json"), JSON.stringify({ id, displayName: id, description: "", themes: [], iconThemes: [], snippets: [], grammars: [], languages: [], installedAt: 1, ...manifest }));
       };
 
       mkExt("corp.ext", { namespace: "corp", name: "ext", version: "1.0.0", sourceKind: "registry", registryId: "reg-a" });

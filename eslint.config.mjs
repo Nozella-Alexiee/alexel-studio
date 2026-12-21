@@ -30,7 +30,7 @@ export default defineConfig([
   },
   {
     // Main process, preload, extension host, dan skrip build: Node.
-    files: ["electron/**/*.ts", "scripts/**/*.{js,mjs,cjs}", "*.{js,mjs,cjs,ts}"],
+    files: ["electron/**/*.ts", "scripts/**/*.{js,mjs,cjs}", "tests/**/*.{js,mjs,cjs,ts}", "*.{js,mjs,cjs,ts}"],
     languageOptions: { globals: globals.node },
   },
 ]);

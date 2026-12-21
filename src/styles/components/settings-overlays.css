@@ -389,7 +389,7 @@
   position: fixed;
   right: 16px;
   bottom: calc(var(--status-h) + 14px);
-  z-index: 120;
+  z-index: 160;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -399,6 +399,9 @@
   overflow-y: auto;
   scrollbar-width: thin;
   padding: 2px;
+}
+[data-shell="zen"] .toasts {
+  bottom: calc(var(--status-h) + 64px);
 }
 .toast {
   pointer-events: auto;

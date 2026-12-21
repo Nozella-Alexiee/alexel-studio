@@ -136,7 +136,7 @@ export async function writeAtomic(p: string, data: string | Buffer) {
     .then((s) => s.mode)
     .catch(() => null);
   // Akhiran acak: dua simpan bersamaan pada milidetik yang sama tidak boleh berbagi berkas sementara.
-  const tmp = path.join(dir, `.${path.basename(target)}.nozel-tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const tmp = path.join(dir, `.${path.basename(target)}.alexel-tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const fh = await fsp.open(tmp, "w");
   try {
     await fh.writeFile(data);
@@ -264,7 +264,7 @@ export async function pruneUndo(ctx: Ctx) {
 
 /**
  * Pindahkan ke Trash/Recycle Bin. Bila kecil (≤ 50 MB), simpan salinan sementara dulu supaya
- * bisa diurungkan dari dalam Nozel (Trash sistem tidak bisa dipulihkan lewat API lintas OS).
+ * bisa diurungkan dari dalam Alexel Studio (Trash sistem tidak bisa dipulihkan lewat API lintas OS).
  * Mengembalikan token urungkan, atau null bila terlalu besar.
  */
 export async function deleteEntry(ctx: Ctx, p: string): Promise<string | null> {

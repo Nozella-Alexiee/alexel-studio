@@ -165,18 +165,30 @@
 .nozi-peek {
   position: relative;
   flex: none;
-  height: 52px;
+  min-height: 52px;
   margin: 4px 2px 0;
 }
-/* Gelembung melayang di atas daftar berkas hanya sebentar; tidak memakan tinggi sidebar. */
+/* Gelembung berada di alur bawah sidebar agar tidak menutupi item terakhir di pohon berkas. */
+.nozi-peek.has-bubble {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+}
 .nozi-peek .nozi-bubble {
-  bottom: 54px;
+  position: relative;
+  left: auto;
+  right: auto;
   top: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: 46px;
+  margin-bottom: 4px;
   box-shadow: var(--shadow-pop);
   z-index: 2;
 }
 .nozi-peek .nozi-peek-x {
-  bottom: 60px;
+  bottom: 44px;
   top: auto;
   right: 2px;
   z-index: 3;

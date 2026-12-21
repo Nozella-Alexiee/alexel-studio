@@ -117,6 +117,14 @@
     "appId": "dev.alexel.studio",
     "productName": "Alexel Studio",
     "copyright": "© Alexel Studio contributors",
+    "protocols": [
+      {
+        "name": "Alexel Studio",
+        "schemes": [
+          "alexel"
+        ]
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"

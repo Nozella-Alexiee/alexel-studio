@@ -1044,7 +1044,7 @@ export async function refreshByokSession(opts: { profileId?: string; resetModel?
 
 /** Perintah pemasangan resmi Claude Code untuk OS ini. */
 export function installCommand(): string {
-  const p = (window as unknown as { nozel?: { platform?: string } }).nozel?.platform;
+  const p = (window as unknown as { alexel?: { platform?: string } }).alexel?.platform;
   return p === "win32" ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash";
 }
 
@@ -1102,6 +1102,7 @@ export async function logoutAgent(targetAgent?: ActiveAgentId): Promise<boolean>
 
   const tabsForAgent = useAgentSessions.getState().tabs.filter((t) => t.agent === agent);
   for (const t of tabsForAgent) {
+    warmed.delete(t.key);
     if (t.chatRunning) {
       try {
         await api.agentClose(agent, t.key);
@@ -1112,18 +1113,41 @@ export async function logoutAgent(targetAgent?: ActiveAgentId): Promise<boolean>
   }
 
   try {
-    const cfg: Record<string, unknown> = agent === "acp" ? { command: getState().settings.acpCommand } : {};
+    const byokProfileId = activeSessionTab()?.byokProfileId ?? useAgentSessions.getState().byokProfileId;
+    const cfg: Record<string, unknown> =
+      agent === "acp"
+        ? { command: getState().settings.acpCommand }
+        : agent === "byok" && byokProfileId
+          ? { profileId: byokProfileId }
+          : {};
     const res = await api.agentLogout(agent, cfg);
     useAgentSessions.setState((st) => ({
       tabs: st.tabs.map((t) =>
         t.agent === agent ? { ...t, chatRunning: false, chatSession: null, claudeModels: [] } : t
       ),
+      modelsByAgent: { ...st.modelsByAgent, [agent]: [] },
     }));
+    if (res.ok) {
+      setState((s) => {
+        const prev = s.agentStatus[agent];
+        return {
+          agentStatus: prev ? { ...s.agentStatus, [agent]: { ...prev, loggedIn: false } } : s.agentStatus,
+          ...(agent === "claude" && s.claude ? { claude: { ...s.claude, loggedIn: false } } : {}),
+        };
+      });
+    }
     await detectAgent(agent);
     if (agent === "byok") await refreshByokMeta();
     if (!res.ok && res.fallbackTerminal) {
       toast(res.message, "info");
-      await runInTerminal(shellExe(res.fallbackTerminal), tl("Keluar dari {name}", { name: meta.short }));
+      const key = await runInTerminal(shellExe(res.fallbackTerminal), tl("Keluar dari {name}", { name: meta.short }));
+      const unsub = useStore.subscribe((s) => {
+        const t = s.terminals.find((x) => x.key === key);
+        if (!t || t.status === "exited") {
+          unsub();
+          void detectAgent(agent);
+        }
+      });
       return false;
     }
     toast(res.message || tl("Berhasil keluar dari {name}.", { name: meta.name }), res.ok ? "success" : "error");

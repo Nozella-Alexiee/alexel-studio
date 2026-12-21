@@ -31,7 +31,7 @@ export interface LoadedExt {
   context: unknown;
   subscriptions: { dispose(): unknown }[];
   mementos?: { flush(): void }[];
-  /** Precomputed `nozelweb://` authority host for this extension (computed only in main process). */
+  /** Precomputed `alexelweb://` authority host for this extension (computed only in main process). */
   webviewHost?: string;
 }
 
@@ -124,7 +124,7 @@ export interface HostCtx {
   customEditors: Map<string, { provider: Record<string, any>; ext: LoadedExt | null; make: (title: string, column: unknown) => Record<string, unknown> }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Panel webview yang hidup (id → penangan peristiwa dari renderer). */
   webviews: Map<number, { message: (m: unknown) => void; disposed: () => void; state: (s: { active: boolean; visible: boolean }) => void }>;
-  /** Fallback precomputed `nozelweb://` authority host for unowned webviews. */
+  /** Fallback precomputed `alexelweb://` authority host for unowned webviews. */
   webviewHostFallback?: string;
   /** Peta kapabilitas per ekstensi (lowercase id -> set kapabilitas). */
   capabilities?: Map<string, Set<string>>;

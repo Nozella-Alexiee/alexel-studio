@@ -10,7 +10,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; label?: stri
   }
 
   componentDidCatch(error: Error) {
-    console.error("Nozel UI error:", error);
+    console.error("Alexel Studio UI error:", error);
   }
 
   render() {

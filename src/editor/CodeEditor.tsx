@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { useEffect, useRef } from "react";
-import { setState } from "../state/store";
+import { errMsg } from "../lib/ipc";
+import { setState, toast } from "../state/store";
 import * as docs from "./documents";
 
 /** Satu EditorView per grup editor. Ganti berkas = setState, view tidak dibuat ulang. */
@@ -35,7 +36,10 @@ export function CodeEditor({ group, path, hidden }: { group: number; path: strin
     };
     // Dokumen biasanya sudah terbuka; kalau belum (mis. setelah pemulihan sesi), muat dulu.
     if (docs.getDoc(path)) show();
-    else void docs.openDocument(path).then(show, () => {});
+    else
+      void docs.openDocument(path).then(show, (err) => {
+        if (!cancelled) toast(errMsg(err), "error");
+      });
     return () => {
       cancelled = true;
     };

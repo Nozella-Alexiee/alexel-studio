@@ -54,18 +54,25 @@ import { languageFor } from "./languages";
 import { closeLspDocument, lspFor, setDocOpenChecker } from "./lsp";
 import { inlineClaude } from "./inlineClaude";
 import { codeActionsExtension } from "./codeActions";
-import { lspInlayHints } from "./inlayHints";
+import { lspInlayHints, clearInlayHintsEffect } from "./inlayHints";
 import { occurrencesHighlight } from "./occurrences";
-import { semanticTokensExtension } from "./semanticTokens";
-import { lspCodeLens } from "./codeLens";
+import { semanticTokensExtension, clearSemanticTokensEffect } from "./semanticTokens";
+import { lspCodeLens, clearCodeLensEffect } from "./codeLens";
 import { peekDefinitionExtension } from "./peekDefinition";
+import { multiCursorExtension } from "./multiCursor";
+import { linkedEditingExtension } from "./linkedEditing";
+import { quickFixLightbulbExtension } from "./lightbulb";
+import { screenReaderExtension } from "./screenReader";
+import { smartSelectionExtension } from "./smartSelection";
+import { rulersExtension } from "./rulers";
+import { localHoverExtension } from "./localSymbols";
 import { mergeConflictExtension } from "./mergeConflict";
 import { detectIndent, minimalChange, stripFences } from "../lib/text";
-import { nozelLinter } from "./lint";
+import { alexelLinter } from "./lint";
 import { hostFeatures } from "../exthost/features";
 import { minimap } from "./minimap";
 import { snippetExtension } from "./snippets";
-import { nozelEditorTheme } from "./theme";
+import { alexelEditorTheme } from "./theme";
 import { debugExtension } from "../debug/editor";
 import { dbg, setDbg } from "../debug/state";
 import { tl } from "../i18n";
@@ -119,6 +126,10 @@ export interface Doc {
   lspName?: string;
   /** Indentasi yang terdeteksi dari isi berkas ("\t" atau sejumlah spasi); null = ikut Pengaturan. */
   indent: string | null;
+  /** Ukuran tab per dokumen (dipakai saat user memilih ukuran lewat Status Bar). */
+  tabSize?: number;
+  /** True bila user mengatur indentasi dokumen secara manual lewat Status Bar. */
+  indentManual?: boolean;
 }
 
 const docs = new Map<string, Doc>();
@@ -126,6 +137,8 @@ const views: (EditorView | null)[] = [null, null];
 /** Path yang sedang ditampilkan tiap view. */
 const shown: (string | null)[] = [null, null];
 const langComp = new Compartment();
+const indentComp = new Compartment();
+const groupComp = new Compartment();
 const settingsComp = new Compartment();
 const lintComp = new Compartment();
 const lspComp = new Compartment();
@@ -181,6 +194,7 @@ function settingsExt(s: Settings, saver: boolean): Extension {
   if (s.stickyScroll) ext.push(stickyScroll);
   if (s.showWhitespace) ext.push(highlightWhitespace());
   if (s.occurrencesHighlight !== false) ext.push(occurrencesHighlight());
+  if (s.rulers?.length) ext.push(rulersExtension(s.rulers));
   return ext;
 }
 
@@ -252,12 +266,21 @@ function baseExtensions(doc: Doc, group: number): Extension {
       },
     }),
     debugComp.of(debugExtension(doc.path)),
-    ...(doc.indent ? [Prec.highest(indentUnit.of(doc.indent))] : []),
+    indentComp.of(doc.indent ? Prec.highest(indentUnit.of(doc.indent)) : []),
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
     history(),
-    foldGutter({ openText: "▾", closedText: "▸" }),
+    foldGutter({
+      markerDOM: (open) => {
+        const span = document.createElement("span");
+        span.className = "cm-fold-marker";
+        span.textContent = open ? "▾" : "▸";
+        span.setAttribute("role", "button");
+        span.setAttribute("aria-label", open ? tl("Lipat blok kode") : tl("Buka lipatan kode"));
+        return span;
+      },
+    }),
     drawSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
@@ -270,12 +293,17 @@ function baseExtensions(doc: Doc, group: number): Extension {
     semanticTokensExtension(),
     lspCodeLens(),
     peekDefinitionExtension(),
+    multiCursorExtension(),
+    smartSelectionExtension,
+    quickFixLightbulbExtension(),
+    screenReaderExtension,
+    localHoverExtension,
     rectangularSelection(),
     crosshairCursor(),
     highlightActiveLine(),
     highlightSelectionMatches(),
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
-    nozelEditorTheme,
+    alexelEditorTheme,
     editAidComp.of(editAidExtensions(doc)),
     lintGutter(),
     hostComp.of(hostFeatures(doc)),
@@ -296,12 +324,15 @@ function baseExtensions(doc: Doc, group: number): Extension {
     reviewComp.of(reviewExts.get(doc.path) ?? []),
     auxComp.of(auxExts.get(doc.path) ?? []),
     settingsComp.of(currentSettingsExt()),
-    EditorView.updateListener.of((u) => onUpdate(doc, group, u)),
+    groupComp.of(EditorView.updateListener.of((u) => {
+      const liveGroup = views[0] === u.view ? 0 : views[1] === u.view ? 1 : group;
+      onUpdate(doc, liveGroup, u);
+    })),
   ];
 }
 
 function editAidExtensions(doc: Doc): Extension {
-  return [emmetExtension(doc.path), snippetExtension(doc.langId)];
+  return [emmetExtension(doc.path), snippetExtension(doc.langId, doc.path), linkedEditingExtension(doc.langId)];
 }
 
 /**
@@ -321,7 +352,7 @@ function pathEffects(doc: Doc): StateEffect<unknown>[] {
 }
 
 function lezerLinter(doc: Doc, saver: boolean): Extension {
-  return nozelLinter(doc.langId, saver ? 1200 : 450, (d, state) => {
+  return alexelLinter(doc.langId, saver ? 1200 : 450, (d, state) => {
     setProblems(
       doc.path,
       d.map((x) => {
@@ -560,6 +591,53 @@ export function setDocLanguage(path: string, ext: string | null) {
   void attachLsp(doc);
 }
 
+/** Ganti indentasi aktif dokumen (dan opsional konversi isi tab ↔ spasi). */
+export function setDocIndent(path: string, tabSize: number, useSpaces: boolean, convert = false) {
+  const doc = docs.get(path);
+  if (!doc) return;
+  const safeSize = [2, 4, 8].includes(tabSize) ? tabSize : 2;
+  const unit = useSpaces ? " ".repeat(safeSize) : "\t";
+  doc.indent = unit;
+  doc.tabSize = safeSize;
+  doc.indentManual = true;
+  const eff = indentComp.reconfigure([Prec.highest(indentUnit.of(unit)), Prec.highest(EditorState.tabSize.of(safeSize))]);
+  let convertedAny = false;
+  for (let g = 0; g < doc.states.length; g++) {
+    const st = liveState(doc, g);
+    if (!st) continue;
+    const changes: { from: number; to: number; insert: string }[] = [];
+    if (convert) {
+      for (let ln = 1; ln <= st.doc.lines; ln++) {
+        const lineObj = st.doc.line(ln);
+        const m = /^[ \t]+/.exec(lineObj.text);
+        if (!m) continue;
+        const lead = m[0];
+        const nextLead = useSpaces
+          ? lead.replace(/\t/g, " ".repeat(safeSize))
+          : (() => {
+              const spaces = lead.replace(/\t/g, " ".repeat(safeSize));
+              return "\t".repeat(Math.floor(spaces.length / safeSize)) + " ".repeat(spaces.length % safeSize);
+            })();
+        if (nextLead !== lead) changes.push({ from: lineObj.from, to: lineObj.from + lead.length, insert: nextLead });
+      }
+      if (changes.length) convertedAny = true;
+    }
+    const spec = {
+      ...(changes.length ? { changes } : {}),
+      effects: eff,
+      annotations: [syncAnno.of(true)],
+    };
+    const v = views[g];
+    if (v && shown[g] === doc.path) v.dispatch(spec);
+    else if (doc.states[g]) doc.states[g] = doc.states[g]!.update(spec).state;
+  }
+  if (convertedAny) {
+    const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
+    if (latest) markDirty(doc, latest.doc);
+  }
+  bumpDocMeta();
+}
+
 /** Ganti akhir baris (LF/CRLF); berlaku saat berkas disimpan. */
 export function setDocEol(path: string, eol: "lf" | "crlf") {
   const doc = docs.get(path);
@@ -671,6 +749,7 @@ async function loadDocument(path: string, gen: number): Promise<Doc> {
   void loadHead(doc);
   void attachLsp(doc);
   emitDoc({ type: "open", doc });
+  bumpDocMeta();
   return doc;
 }
 
@@ -753,22 +832,28 @@ let lastBlameSetting = getState().settings.gitBlame;
 
 /** Terapkan pengaturan editor baru ke semua view dan state tersimpan. */
 export function applyEditorSettings() {
+  const s = getState().settings;
   const ext = currentSettingsExt();
-  const curBlame = getState().settings.gitBlame;
+  const curBlame = s.gitBlame;
   const blameChanged = curBlame !== lastBlameSetting;
   lastBlameSetting = curBlame;
+  const clearEffects: StateEffect<unknown>[] = [];
+  if (s.inlayHints === false) clearEffects.push(clearInlayHintsEffect());
+  if (s.codeLens === false) clearEffects.push(clearCodeLensEffect());
+  if (s.semanticHighlighting === false) clearEffects.push(clearSemanticTokensEffect());
   views.forEach((v) => {
     if (!v) return;
-    v.dispatch({ effects: settingsComp.reconfigure(ext) });
+    v.dispatch({ effects: [settingsComp.reconfigure(ext), ...clearEffects] });
     if (blameChanged) refreshBlame(v);
   });
   for (const d of docs.values()) {
     d.states = d.states.map((st, g) => {
       const v = views[g];
       if (!st || (v && v.state === st)) return st;
-      return st.update({ effects: settingsComp.reconfigure(ext) }).state;
+      return st.update({ effects: [settingsComp.reconfigure(ext), ...clearEffects] }).state;
     });
   }
+  bumpDocMeta();
 }
 
 function withEol(doc: Doc, text: string) {
@@ -1025,12 +1110,18 @@ export function moveGroupState(path: string, from: number, to: number) {
   const d = docs.get(path);
   if (!d || from === to) return;
   const v = views[from];
-  const st = v && shown[from] === path ? v.state : d.states[from];
+  const wasShown = !!(v && shown[from] === path);
+  const st = wasShown ? v!.state : d.states[from];
   let moved = false;
   if (st && !d.states[to]) {
     d.states[to] = st;
-    d.scroll[to] = d.scroll[from];
+    d.scroll[to] = wasShown ? v!.scrollDOM.scrollTop : d.scroll[from];
     moved = true;
+  }
+  if (wasShown) {
+    // Prevent detachFromView from resurrecting this state (and duplicate LSPPlugin) on group unmount.
+    shown[from] = null;
+    if (d.lsp) v!.dispatch({ effects: lspComp.reconfigure([]) });
   }
   d.states[from] = null;
   const prevLspGroup = d.lspGroup;
@@ -1040,6 +1131,17 @@ export function moveGroupState(path: string, from: number, to: number) {
     const tv = views[to];
     if (tv && shown[to] === path) tv.dispatch({ effects: eff });
     else if (d.states[to]) d.states[to] = d.states[to]!.update({ effects: eff }).state;
+  }
+  if (moved) {
+    const grpEff = groupComp.reconfigure(
+      EditorView.updateListener.of((u) => {
+        const liveGroup = views[0] === u.view ? 0 : views[1] === u.view ? 1 : to;
+        onUpdate(d, liveGroup, u);
+      })
+    );
+    const tv = views[to];
+    if (tv && shown[to] === path) tv.dispatch({ effects: grpEff });
+    else if (d.states[to]) d.states[to] = d.states[to]!.update({ effects: grpEff }).state;
   }
 }
 

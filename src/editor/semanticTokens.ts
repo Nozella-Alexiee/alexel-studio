@@ -76,12 +76,23 @@ export function decodeSemanticTokens(data: unknown, tokenTypes: string[], tokenM
 }
 
 const setTokens = StateEffect.define<SemanticToken[]>();
+/** Effect to clear cached semantic tokens (used when toggling semantic highlighting off globally). */
+export const clearSemanticTokensEffect = () => setTokens.of([]);
 
 const tokensField = StateField.define<SemanticToken[]>({
   create: () => [],
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setTokens)) return e.value;
-    if (tr.docChanged) return [];
+    if (tr.docChanged && v.length) {
+      const maxLen = tr.state.doc.length;
+      const mapped: SemanticToken[] = [];
+      for (const t of v) {
+        const from = Math.min(Math.max(0, tr.changes.mapPos(t.from, 1)), maxLen);
+        const to = Math.min(Math.max(0, tr.changes.mapPos(t.to, -1)), maxLen);
+        if (to > from) mapped.push(from === t.from && to === t.to ? t : { ...t, from, to });
+      }
+      return mapped;
+    }
     return v;
   },
 });
@@ -116,7 +127,9 @@ const semanticTokensPlugin = ViewPlugin.fromClass(
     seq = 0;
     destroyed = false;
     wasEnabled = getState().settings.semanticHighlighting !== false;
+    hadLsp = false;
     constructor(readonly view: EditorView) {
+      this.hadLsp = !!LSPPlugin.get(view);
       if (this.wasEnabled) this.schedule(300);
     }
     update(u: ViewUpdate) {
@@ -136,6 +149,12 @@ const semanticTokensPlugin = ViewPlugin.fromClass(
       if (!this.wasEnabled) {
         this.wasEnabled = true;
         this.schedule(120);
+        return;
+      }
+      const hasLsp = !!LSPPlugin.get(u.view);
+      if (!this.hadLsp && hasLsp) {
+        this.hadLsp = true;
+        this.schedule(80);
         return;
       }
       if (u.docChanged) this.schedule(450);

@@ -86,8 +86,8 @@ function shellPath(): string {
   if (isWin) return [windowsRegistryPath(), process.env.PATH ?? process.env.Path ?? ""].filter(Boolean).join(";");
   const shell = posixShell();
   try {
-    const r = spawnSync(shell, ["-ilc", 'printf "__NOZEL_PATH__%s__END__" "$PATH"'], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
-    const m = /__NOZEL_PATH__(.*)__END__/s.exec(r.stdout ?? "");
+    const r = spawnSync(shell, ["-ilc", 'printf "__ALEXEL_PATH__%s__END__" "$PATH"'], { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
+    const m = /__ALEXEL_PATH__(.*)__END__/s.exec(r.stdout ?? "");
     return m ? m[1] : "";
   } catch {
     return "";

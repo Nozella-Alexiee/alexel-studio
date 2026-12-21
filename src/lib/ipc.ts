@@ -1,4 +1,4 @@
-// Satu-satunya pintu ke backend (main process Electron, lewat preload `window.nozel`).
+// Satu-satunya pintu ke backend (main process Electron, lewat preload `window.alexel`).
 // Saat `npm run dev` dibuka di browser biasa, memakai backend tiruan (mock.ts)
 // supaya UI tetap bisa dicoba. Mode tiruan TIDAK pernah aktif di build produksi.
 
@@ -31,7 +31,7 @@ import type {
   TodoItem,
 } from "./types";
 
-interface NozelBridge {
+interface AlexelBridge {
   platform: string;
   windowId?: number;
   noRestore?: boolean;
@@ -40,18 +40,18 @@ interface NozelBridge {
   pathForFile: (file: File) => string;
 }
 
-export const bridge: NozelBridge | null = typeof window !== "undefined" ? ((window as unknown as { nozel?: NozelBridge }).nozel ?? null) : null;
+export const bridge: AlexelBridge | null = typeof window !== "undefined" ? ((window as unknown as { alexel?: AlexelBridge }).alexel ?? null) : null;
 /** Berjalan di aplikasi desktop (Electron). */
 export const isNative = !!bridge;
 /** Nama lama, dipertahankan untuk kode yang sudah ada. */
 export const isTauri = isNative;
 export const isDemo = !isNative && import.meta.env.DEV;
 /** OS tempat app berjalan ("darwin" | "win32" | "linux"); di browser ditebak dari userAgent. */
-/** Mode dev saja: localStorage "nozel.fakePlatform" meniru OS lain untuk menguji tampilan Windows/Linux. */
+/** Mode dev saja: localStorage "alexel.fakePlatform" meniru OS lain untuk menguji tampilan Windows/Linux. */
 const fakePlatform = (() => {
   if (!import.meta.env.DEV) return null;
   try {
-    const v = localStorage.getItem("nozel.fakePlatform");
+    const v = localStorage.getItem("alexel.fakePlatform") ?? localStorage.getItem("nozel.fakePlatform");
     return v === "win32" || v === "linux" || v === "darwin" ? v : null;
   } catch {
     return null;
@@ -585,7 +585,7 @@ export const api = {
 
 export async function pickFolder(): Promise<string | null> {
   if (bridge) return call<string | null>("dialog_open_folder");
-  return isDemo ? "/Users/demo/nozel-project" : null;
+  return isDemo ? "/Users/demo/alexel-project" : null;
 }
 
 export async function pickFile(filters?: { name: string; extensions: string[] }[]): Promise<string | null> {
@@ -604,11 +604,11 @@ export async function openExternal(url: string): Promise<void> {
   else window.open(url, "_blank", "noopener");
 }
 
-/** URL pratinjau untuk berkas lokal (dilayani protokol nozelpreview://). */
+/** URL pratinjau untuk berkas lokal (dilayani protokol alexelpreview://). */
 export function previewUrl(path: string): string {
   const encoded = path.split("/").map(encodeURIComponent).join("/");
   const host = bridge?.windowId && bridge.windowId > 0 ? `w${bridge.windowId}` : "localhost";
-  return `nozelpreview://${host}${encoded.startsWith("/") ? encoded : "/" + encoded}`;
+  return `alexelpreview://${host}${encoded.startsWith("/") ? encoded : "/" + encoded}`;
 }
 
 export const setWindowTitle = (title: string) => (bridge ? call("window_set_title", { title }).catch(() => {}) : Promise.resolve());

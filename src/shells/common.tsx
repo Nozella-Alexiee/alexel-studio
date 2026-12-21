@@ -286,6 +286,7 @@ export function DesignButton({ compact }: { compact?: boolean }) {
     <button
       className="status-item sb-design"
       title={tl("Ganti desain")}
+      aria-label={tl("Ganti desain")}
       onClick={(e) =>
         openMenu(
           e,
@@ -438,17 +439,31 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
       {tab?.kind === "text" && (
         <>
           <StatusCursor />
-          {!zen && (
-            <button
-              className="status-item sb-secondary"
-              title={tl("Ukuran indentasi")}
-              onClick={(e) => openMenu(e, [2, 4, 8].map((n) => ({ label: `${n === tabSize ? "✓ " : ""}${tl("Spasi: {n}", { n })}`, run: () => A.updateSettings({ tabSize: n }) })))}
-            >
-              {tl("Spasi: {n}", { n: tabSize })}
-            </button>
-          )}
-          {!zen && <span className="status-item sb-secondary" title={tl("Encoding berkas")}>UTF-8</span>}
-          {doc && (!zen || doc.eol === "crlf") && (
+          <button
+            className="status-item sb-secondary"
+            title={tl("Ukuran & jenis indentasi")}
+            onClick={(e) => {
+              const curTab = doc?.indent === "\t";
+              const curSize = doc?.tabSize ?? (doc?.indent && doc.indent !== "\t" ? doc.indent.length : tabSize);
+              openMenu(e, [
+                ...([2, 4, 8] as const).map((n) => ({
+                  label: `${!curTab && n === curSize ? "✓ " : ""}${tl("Spasi: {n}", { n })}`,
+                  run: () => docs.setDocIndent(tab.id, n, true, false),
+                })),
+                ...([2, 4, 8] as const).map((n) => ({
+                  label: `${curTab && n === curSize ? "✓ " : ""}${tl("Tab: {n}", { n })}`,
+                  run: () => docs.setDocIndent(tab.id, n, false, false),
+                })),
+                { label: "", separator: true },
+                { label: tl("Konversi indentasi ke Spasi"), run: () => docs.setDocIndent(tab.id, curSize, true, true) },
+                { label: tl("Konversi indentasi ke Tab"), run: () => docs.setDocIndent(tab.id, curSize, false, true) },
+              ]);
+            }}
+          >
+            {doc?.indent === "\t" ? tl("Tab: {n}", { n: doc?.tabSize ?? tabSize }) : tl("Spasi: {n}", { n: doc?.tabSize ?? (doc?.indent ? doc.indent.length : tabSize) })}
+          </button>
+          <span className="status-item sb-secondary" title={tl("Encoding berkas")}>UTF-8</span>
+          {doc && (
             <button
               className="status-item sb-secondary"
               title={tl("Akhir baris")}

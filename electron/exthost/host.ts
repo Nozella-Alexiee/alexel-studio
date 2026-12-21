@@ -148,7 +148,7 @@ function getStackScripts(): { fn: string; script: string }[] {
   const getCallSites = (nodeUtil as { getCallSites?: (frameCount?: number) => { functionName?: string; scriptName?: string }[] }).getCallSites;
   if (typeof getCallSites === "function") {
     try {
-      return getCallSites(32).map((c) => ({ fn: c.functionName || "", script: c.scriptName || "" }));
+      return getCallSites(64).map((c) => ({ fn: c.functionName || "", script: c.scriptName || "" }));
     } catch {
       /* fallback below */
     }
@@ -474,7 +474,7 @@ if (typeof proc.dlopen === "function") {
     const { ext, hasHostFrame } = resolveCallerExt();
     const effExt = ext ?? (hc.extensions.size > 0 && !hasHostFrame ? UNATTRIBUTED_EXT : null);
     if (effExt) {
-      const ptyDir = process.env.NOZEL_NODE_PTY;
+      const ptyDir = process.env.ALEXEL_NODE_PTY;
       const allowedPty =
         !!ptyDir &&
         isPathInsideDir(ptyDir, filename) &&

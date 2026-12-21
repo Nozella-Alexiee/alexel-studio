@@ -1,12 +1,15 @@
-// Intip definisi (Peek Definition): tampilkan potongan kode definisi di panel bawah
-// editor tanpa berpindah tab. Alt+F12 atau perintah "Intip definisi".
+// Intip definisi (Peek Definition): tampilkan potongan kode definisi di panel editor
+// tanpa berpindah tab. Alt+F12, Escape untuk menutup, dukungan multi-lokasi, dan fallback lokal.
 
+import { completionStatus } from "@codemirror/autocomplete";
 import { LSPPlugin } from "@codemirror/lsp-client";
-import { Compartment, Prec, type Extension } from "@codemirror/state";
+import { Compartment, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { EditorView, keymap, showPanel } from "@codemirror/view";
 import { tl } from "../i18n";
+import { basename } from "../lib/paths";
 import { toast } from "../state/store";
 import { fileUriToPath } from "./codeActions";
+import { findLocalDefinitions } from "./localSymbols";
 
 export interface PeekLocation {
   uri: string;
@@ -26,6 +29,12 @@ export interface PeekData {
   line: number;
   col: number;
   snippet: PeekSnippet;
+}
+
+export interface PeekMultiOptions {
+  locations: { path: string; line: number; col: number }[];
+  activeIndex: number;
+  onSelect: (index: number) => void;
 }
 
 /** Normalisasi hasil `textDocument/definition` (Location, Location[], LocationLink[]). */
@@ -71,15 +80,20 @@ export function peekSnippet(text: string, line1: number, radius = 4): PeekSnippe
   return { startLine: start, lines: out };
 }
 
-/** Bangun DOM panel intip definisi (dipisah supaya mudah dites). */
-export function buildPeekDom(data: PeekData, onOpen: () => void, onClose: () => void): HTMLElement {
+/** Bangun DOM panel intip definisi (optional multi-location picker). */
+export function buildPeekDom(
+  data: PeekData,
+  onOpen: () => void,
+  onClose: () => void,
+  multi?: PeekMultiOptions
+): HTMLElement {
   const root = document.createElement("div");
   root.className = "cm-peek-panel";
   const head = document.createElement("div");
   head.className = "cm-peek-head";
   const title = document.createElement("span");
   title.className = "cm-peek-title";
-  title.textContent = `${data.path}:${data.line}:${data.col}`;
+  title.textContent = `${data.path || tl("Berkas aktif")}:${data.line}:${data.col}`;
   const openBtn = document.createElement("button");
   openBtn.type = "button";
   openBtn.className = "btn btn-xs cm-peek-open";
@@ -92,6 +106,25 @@ export function buildPeekDom(data: PeekData, onOpen: () => void, onClose: () => 
   closeBtn.setAttribute("aria-label", tl("Tutup intip definisi"));
   closeBtn.onclick = onClose;
   head.append(title, openBtn, closeBtn);
+  root.append(head);
+
+  if (multi && multi.locations.length > 1) {
+    const picker = document.createElement("div");
+    picker.className = "cm-peek-picker";
+    picker.setAttribute("role", "tablist");
+    multi.locations.forEach((loc, idx) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.role = "tab";
+      tab.className = "cm-peek-loc" + (idx === multi.activeIndex ? " is-active" : "");
+      tab.setAttribute("aria-selected", String(idx === multi.activeIndex));
+      tab.textContent = `${loc.path ? basename(loc.path) : tl("Berkas aktif")}:${loc.line}`;
+      tab.onclick = () => multi.onSelect(idx);
+      picker.append(tab);
+    });
+    root.append(picker);
+  }
+
   const pre = document.createElement("pre");
   pre.className = "cm-peek-code";
   for (const l of data.snippet.lines) {
@@ -106,17 +139,25 @@ export function buildPeekDom(data: PeekData, onOpen: () => void, onClose: () => 
     row.append(num, code);
     pre.append(row);
   }
-  root.append(head, pre);
+  root.append(pre);
   return root;
 }
 
 const peekComp = new Compartment();
+const setPeekOpen = StateEffect.define<boolean>();
+const peekOpenField = StateField.define<boolean>({
+  create: () => false,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setPeekOpen)) return e.value;
+    return v;
+  },
+});
 
 const peekTheme = EditorView.theme({
   ".cm-peek-panel": {
     backgroundColor: "var(--surface-2)",
     borderTop: "1px solid var(--border)",
-    maxHeight: "240px",
+    maxHeight: "260px",
     overflow: "auto",
     fontFamily: "var(--font-mono)",
     fontSize: "0.92em",
@@ -132,6 +173,31 @@ const peekTheme = EditorView.theme({
     position: "sticky",
     top: "0",
     backgroundColor: "var(--surface-2)",
+    zIndex: "2",
+  },
+  ".cm-peek-picker": {
+    display: "flex",
+    gap: "4px",
+    padding: "4px 10px",
+    borderBottom: "1px solid var(--border)",
+    overflowX: "auto",
+    backgroundColor: "var(--surface-1)",
+    fontFamily: "var(--font-ui)",
+  },
+  ".cm-peek-loc": {
+    padding: "2px 8px",
+    borderRadius: "4px",
+    fontSize: "11px",
+    border: "1px solid var(--border)",
+    background: "transparent",
+    color: "var(--fg-muted)",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  },
+  ".cm-peek-loc.is-active, .cm-peek-loc:hover": {
+    color: "var(--fg-strong)",
+    background: "var(--accent-soft)",
+    borderColor: "var(--accent)",
   },
   ".cm-peek-title": { flex: "1", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--fg-muted)" },
   ".cm-peek-code": { margin: "0", padding: "6px 0", fontFamily: "inherit" },
@@ -141,57 +207,127 @@ const peekTheme = EditorView.theme({
   ".cm-peek-text": { whiteSpace: "pre", color: "var(--fg)" },
 });
 
-/** Buka panel intip definisi untuk simbol di posisi kursor. */
+/** Close an active peek panel on `view`. */
+export function closePeekDefinition(view: EditorView): boolean {
+  if (!view.state.field(peekOpenField, false)) return false;
+  view.dispatch({ effects: [peekComp.reconfigure([]), setPeekOpen.of(false)] });
+  view.focus();
+  return true;
+}
+
+async function readTextForPeek(path: string, fallbackText?: string): Promise<string> {
+  if (!path && fallbackText !== undefined) return fallbackText;
+  const docs = await import("./documents");
+  const cur = docs.currentText(path);
+  if (cur != null) return cur;
+  const { api } = await import("../lib/ipc");
+  const file = await api.readText(path);
+  return file.content;
+}
+
+/** Buka panel intip definisi untuk simbol di posisi kursor (LSP + fallback lokal). */
 export async function openPeekDefinition(view: EditorView): Promise<boolean> {
   const plugin = LSPPlugin.get(view);
   const caps = plugin?.client.serverCapabilities as Record<string, unknown> | null | undefined;
-  if (!plugin || (caps && !caps.definitionProvider)) {
-    toast(tl("Intip definisi butuh server bahasa untuk berkas ini."));
-    return false;
-  }
   const doc = view.state.doc;
   const head = view.state.selection.main.head;
-  try {
-    plugin.client.sync();
-    const res = await plugin.client.request<unknown, unknown>("textDocument/definition", {
-      textDocument: { uri: plugin.uri },
-      position: plugin.toPosition(head, doc),
-    });
-    if (view.state.doc !== doc) return false;
-    const locs = normalizeDefinitionLocations(res);
-    if (!locs.length) {
-      toast(tl("Definisi tidak ditemukan."));
+
+  let resolved: { path: string; line: number; col: number }[] = [];
+  let fallbackText: string | undefined;
+
+  if (plugin && (!caps || caps.definitionProvider)) {
+    try {
+      plugin.client.sync();
+      const res = await plugin.client.request<unknown, unknown>("textDocument/definition", {
+        textDocument: { uri: plugin.uri },
+        position: plugin.toPosition(head, doc),
+      });
+      if (!view.dom.isConnected || view.state.doc !== doc) return false;
+      resolved = normalizeDefinitionLocations(res).map((l) => ({
+        path: fileUriToPath(l.uri),
+        line: l.line,
+        col: l.col,
+      }));
+    } catch (e) {
+      toast(tl("Intip definisi gagal: {error}", { error: e instanceof Error ? e.message : String(e) }), "error");
       return false;
     }
-    const loc = locs[0];
-    const path = fileUriToPath(loc.uri);
-    const docs = await import("./documents");
-    let text = docs.currentText(path);
-    if (text == null) {
-      const { api } = await import("../lib/ipc");
-      const file = await api.readText(path);
-      text = file.content;
+  } else {
+    // Local fallback when LSP is unavailable (browser preview / offline files).
+    const localDefs = findLocalDefinitions(doc, head);
+    if (!localDefs.length) {
+      toast(tl("Intip definisi butuh server bahasa untuk berkas ini."));
+      return false;
     }
-    const data: PeekData = { path, line: loc.line, col: loc.col, snippet: peekSnippet(text, loc.line) };
+    fallbackText = doc.toString();
+    resolved = localDefs.map((d) => ({ path: "", line: d.line, col: d.col }));
+  }
+
+  if (!resolved.length) {
+    toast(tl("Definisi tidak ditemukan."));
+    return false;
+  }
+
+  const renderIndex = async (idx: number) => {
+    const loc = resolved[idx] ?? resolved[0];
+    let text: string;
+    try {
+      text = await readTextForPeek(loc.path, fallbackText);
+    } catch (e) {
+      toast(tl("Intip definisi gagal: {error}", { error: e instanceof Error ? e.message : String(e) }), "error");
+      return false;
+    }
+    // Re-check connectedness and document identity AFTER awaiting disk I/O.
+    if (!view.dom.isConnected || view.state.doc !== doc) return false;
+    const data: PeekData = { path: loc.path, line: loc.line, col: loc.col, snippet: peekSnippet(text, loc.line) };
     const close = () => {
-      view.dispatch({ effects: peekComp.reconfigure([]) });
-      view.focus();
+      closePeekDefinition(view);
     };
     const open = () => {
       close();
-      void import("../app/actions").then((A) => A.openFile(path, { line: loc.line, col: loc.col }));
+      if (loc.path) {
+        void import("../app/actions").then((A) => A.openFile(loc.path, { line: loc.line, col: loc.col }));
+      } else {
+        const clamped = Math.min(view.state.doc.lines, Math.max(1, loc.line));
+        const pos = view.state.doc.line(clamped).from + Math.max(0, loc.col - 1);
+        view.dispatch({
+          selection: { anchor: Math.min(pos, view.state.doc.length) },
+          effects: EditorView.scrollIntoView(Math.min(pos, view.state.doc.length), { y: "center" }),
+        });
+      }
     };
-    view.dispatch({ effects: peekComp.reconfigure(showPanel.of(() => ({ dom: buildPeekDom(data, open, close), top: true }))) });
+    view.dispatch({
+      effects: [
+        setPeekOpen.of(true),
+        peekComp.reconfigure(
+          showPanel.of(() => ({
+            dom: buildPeekDom(
+              data,
+              open,
+              close,
+              resolved.length > 1
+                ? {
+                    locations: resolved,
+                    activeIndex: idx,
+                    onSelect: (nextIdx) => void renderIndex(nextIdx),
+                  }
+                : undefined
+            ),
+            top: true,
+          }))
+        ),
+      ],
+    });
     return true;
-  } catch (e) {
-    toast(tl("Intip definisi gagal: {error}", { error: e instanceof Error ? e.message : String(e) }), "error");
-    return false;
-  }
+  };
+
+  return await renderIndex(0);
 }
 
-/** Ekstensi intip definisi: panel + shortcut Alt+F12. */
+/** Ekstensi intip definisi: panel + shortcut Alt+F12 + Escape untuk menutup (per EditorState). */
 export function peekDefinitionExtension(): Extension {
   return [
+    peekOpenField,
     peekComp.of([]),
     Prec.high(
       keymap.of([
@@ -205,6 +341,12 @@ export function peekDefinitionExtension(): Extension {
         },
       ])
     ),
+    keymap.of([
+      {
+        key: "Escape",
+        run: (view) => (completionStatus(view.state) === "active" ? false : closePeekDefinition(view)),
+      },
+    ]),
     peekTheme,
   ];
 }

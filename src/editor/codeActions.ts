@@ -261,7 +261,12 @@ export async function openCodeActions(view: EditorView): Promise<"opened" | "app
     toast(tl("Tidak ada aksi cepat di posisi ini."));
     return "none";
   }
-  if (items.length === 1) {
+  // Always present Quick Pick for the AI fix action so clicking the lightbulb never hijacks straight into AI consent.
+  const isSingleAiFix =
+    items.length === 1 &&
+    Boolean(items[0].local) &&
+    (items[0].title === tl("Perbaiki dengan AI") || items[0].title === "Perbaiki dengan AI" || items[0].title === "Fix with AI");
+  if (items.length === 1 && !isSingleAiFix) {
     await applyCodeAction(view, items[0]);
     return "applied";
   }

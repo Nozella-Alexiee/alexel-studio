@@ -4,8 +4,8 @@
 import { addCursorAbove, addCursorBelow, copyLineDown, copyLineUp, moveLineDown, moveLineUp, redo, selectAll, selectLine, selectParentSyntax, toggleComment, undo } from "@codemirror/commands";
 import { foldAll, unfoldAll } from "@codemirror/language";
 import { findReferences, formatDocument, jumpToDefinition, LSPPlugin, showSignatureHelp } from "@codemirror/lsp-client";
-import { openSearchPanel, selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
-import type { Command, EditorView } from "@codemirror/view";
+import { openSearchPanel, selectNextOccurrence } from "@codemirror/search";
+import { EditorView, type Command } from "@codemirror/view";
 import * as A from "./actions";
 import * as docs from "../editor/documents";
 import { uriToPath } from "../editor/lsp";
@@ -14,6 +14,7 @@ import { call } from "../lib/ipc";
 import { prettierParser, formatWithPrettier, projectPrettierOptions } from "../editor/prettierFormat";
 import { openCodeActions, organizeImports as runOrganizeImports, workspaceEditToEdits } from "../editor/codeActions";
 import { renamePreviewItems, renamePreviewTitle } from "../editor/renamePreview";
+import { selectAllOccurrences } from "../editor/multiCursor";
 import { openPeekDefinition } from "../editor/peekDefinition";
 import { activeTab, getState, promptDialog, setState, toast } from "../state/store";
 import { tl } from "../i18n";
@@ -163,7 +164,42 @@ const lspOrHost = (what: string, lsp: (v: EditorView) => boolean | void, host: (
   toast(tl("{what} butuh server bahasa untuk berkas ini. Lihat Pengaturan → Server bahasa.", { what: tl(what) }));
 };
 
-export const definition = lspOrHost("Ke definisi", (v) => jumpToDefinition(v), async (path, v) => hostFeatures.hostDefinition(path, v));
+export const definition = () => {
+  const v = view();
+  const tab = activeTab();
+  if (!v) return;
+  if (LSPPlugin.get(v)) {
+    v.focus();
+    jumpToDefinition(v);
+    return;
+  }
+  const jumpLocal = () => {
+    void import("../editor/localSymbols").then(({ findLocalDefinitions }) => {
+      const defs = findLocalDefinitions(v.state.doc, v.state.selection.main.head);
+      if (defs.length) {
+        const d = defs[0];
+        const clamped = Math.min(v.state.doc.lines, Math.max(1, d.line));
+        const pos = v.state.doc.line(clamped).from + Math.max(0, d.col - 1);
+        v.dispatch({
+          selection: { anchor: Math.min(pos, v.state.doc.length) },
+          effects: EditorView.scrollIntoView(Math.min(pos, v.state.doc.length), { y: "center" }),
+        });
+        v.focus();
+      } else {
+        toast(tl("{what} butuh server bahasa untuk berkas ini. Lihat Pengaturan → Server bahasa.", { what: tl("Ke definisi") }));
+      }
+    });
+  };
+  if (tab?.kind === "text") {
+    v.focus();
+    void hostFeatures
+      .hostDefinition(tab.id, v)
+      .catch(() => false)
+      .then((done) => !done && jumpLocal());
+    return;
+  }
+  jumpLocal();
+};
 export const references = lspOrHost("Cari referensi", (v) => findReferences(v), async (path, v) => {
   const list = await hostFeatures.hostReferences(path, v);
   if (list === null) return false;
@@ -280,6 +316,6 @@ export const moveUp = onEditor(moveLineUp);
 export const cursorAbove = onEditor(addCursorAbove);
 export const cursorBelow = onEditor(addCursorBelow);
 export const nextOccurrence = onEditor(selectNextOccurrence);
-export const allOccurrences = onEditor(selectSelectionMatches);
+export const allOccurrences = onEditor(selectAllOccurrences);
 export const expandSelection = onEditor(selectParentSyntax);
 export const selectCurrentLine = onEditor(selectLine);

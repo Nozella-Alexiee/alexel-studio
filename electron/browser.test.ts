@@ -190,12 +190,12 @@ describe("telemetri browser, inspect element & capture (@browser)", () => {
   };
 
   it("merekam ring-buffer console & network error maksimal 50 entri dan bisa dibersihkan", () => {
-    setupTab(20, 201, "nozel:browser:t20");
+    setupTab(20, 201, "alexel:browser:t20");
     for (let i = 0; i < 60; i++) {
       recordConsoleEntry(20, { level: "error", message: `err-${i}`, ts: i });
       recordNetworkFailure(20, { url: `http://localhost/api/${i}`, status: 500, method: "GET", ts: i });
     }
-    const tel = browserTelemetry("nozel:browser:t20");
+    const tel = browserTelemetry("alexel:browser:t20");
     expect(tel.url).toBe("http://localhost:5173/dashboard");
     expect(tel.title).toBe("Dashboard App");
     expect(tel.console).toHaveLength(50);
@@ -215,7 +215,7 @@ describe("telemetri browser, inspect element & capture (@browser)", () => {
   });
 
   it("mode inspect memvalidasi token nonce sebelum menyimpan elemen hasil inspect", async () => {
-    const { events, executeJavaScript } = setupTab(21, 202, "nozel:browser:t21");
+    const { events, executeJavaScript } = setupTab(21, 202, "alexel:browser:t21");
     const res = await browserInspectMode("21", true);
     expect(res).toEqual({ ok: true });
     expect(executeJavaScript).toHaveBeenCalledTimes(1);
@@ -245,8 +245,8 @@ describe("telemetri browser, inspect element & capture (@browser)", () => {
   });
 
   it("browserCapture & captureActiveBrowser mengembalikan dataUrl dan dimensi viewport", async () => {
-    setupTab(22, 203, "nozel:browser:t22");
-    const cap = await browserCapture("nozel:browser:t22");
+    setupTab(22, 203, "alexel:browser:t22");
+    const cap = await browserCapture("alexel:browser:t22");
     expect(cap).toEqual({ dataUrl: "data:image/png;base64,AAAA", width: 1280, height: 800 });
     const activeCap = await captureActiveBrowser();
     expect(activeCap).toEqual({
@@ -260,7 +260,7 @@ describe("telemetri browser, inspect element & capture (@browser)", () => {
   });
 
   it("[BE-B4-012] cancelling inspect emits null (not stale inspected) and enforces winId ownership", async () => {
-    const { events } = setupTab(23, 204, "nozel:browser:t23");
+    const { events } = setupTab(23, 204, "alexel:browser:t23");
     const tab = _test.views.get(23)!;
     tab.ctx = { windowId: 7, emit: (event: string, payload: unknown) => events.push({ event, payload }) } as never;
 

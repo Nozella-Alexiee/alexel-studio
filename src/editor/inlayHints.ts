@@ -2,7 +2,7 @@
 // yang tampil samar di dalam teks. Bisa dimatikan lewat Pengaturan → Editor → Inlay hints.
 
 import { LSPPlugin } from "@codemirror/lsp-client";
-import { StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
+import { MapMode, StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { getState } from "../state/store";
 import { lspPositionToOffset } from "./occurrences";
@@ -65,12 +65,28 @@ class HintWidget extends WidgetType {
 }
 
 const setHints = StateEffect.define<InlayHintItem[]>();
+/** Effect to clear cached inlay hints (used when toggling inlay hints off globally). */
+export const clearInlayHintsEffect = () => setHints.of([]);
 
 const hintsField = StateField.define<InlayHintItem[]>({
   create: () => [],
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setHints)) return e.value;
-    if (tr.docChanged) return [];
+    if (tr.docChanged && v.length) {
+      const maxLen = tr.state.doc.length;
+      const seen = new Set<string>();
+      const mapped: InlayHintItem[] = [];
+      for (const h of v) {
+        const nextPos = tr.changes.mapPos(h.pos, 1, MapMode.TrackDel);
+        if (nextPos === null) continue;
+        const pos = Math.min(Math.max(0, nextPos), maxLen);
+        const key = `${pos}|${h.label}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        mapped.push(pos === h.pos ? h : { ...h, pos });
+      }
+      return mapped;
+    }
     return v;
   },
 });
@@ -89,13 +105,17 @@ const inlayHintsPlugin = ViewPlugin.fromClass(
     seq = 0;
     destroyed = false;
     wasEnabled = getState().settings.inlayHints !== false;
+    hadLsp = false;
+    fetchedRange: { fromLine: number; toLine: number } | null = null;
     constructor(readonly view: EditorView) {
+      this.hadLsp = !!LSPPlugin.get(view);
       if (this.wasEnabled) this.schedule(220);
     }
     update(u: ViewUpdate) {
       const enabled = getState().settings.inlayHints !== false;
       if (!enabled) {
         this.seq++;
+        this.fetchedRange = null;
         clearTimeout(this.timer);
         if (this.wasEnabled) {
           this.wasEnabled = false;
@@ -108,10 +128,28 @@ const inlayHintsPlugin = ViewPlugin.fromClass(
       }
       if (!this.wasEnabled) {
         this.wasEnabled = true;
+        this.fetchedRange = null;
         this.schedule(100);
         return;
       }
-      if (u.docChanged) this.schedule(500);
+      const hasLsp = !!LSPPlugin.get(u.view);
+      if (!this.hadLsp && hasLsp) {
+        this.hadLsp = true;
+        this.fetchedRange = null;
+        this.schedule(80);
+        return;
+      }
+      if (u.docChanged) {
+        this.fetchedRange = null;
+        this.schedule(500);
+      } else if (u.viewportChanged) {
+        const vp = u.view.viewport;
+        const fromLine = u.view.state.doc.lineAt(vp.from).number;
+        const toLine = u.view.state.doc.lineAt(vp.to).number;
+        if (!this.fetchedRange || fromLine < this.fetchedRange.fromLine || toLine > this.fetchedRange.toLine) {
+          this.schedule(200);
+        }
+      }
     }
     schedule(ms: number) {
       clearTimeout(this.timer);
@@ -128,14 +166,22 @@ const inlayHintsPlugin = ViewPlugin.fromClass(
         return;
       }
       const doc = view.state.doc;
+      const vp = view.viewport;
+      const vpStart = doc.lineAt(Math.max(0, vp.from)).number;
+      const vpEnd = doc.lineAt(Math.min(doc.length, vp.to)).number;
+      const fromLine = Math.max(1, vpStart - 50);
+      const toLine = Math.min(doc.lines, vpEnd + 50);
+      const rangeFrom = doc.line(fromLine).from;
+      const rangeTo = doc.line(toLine).to;
       const mySeq = ++this.seq;
       try {
         plugin.client.sync();
         const res = await plugin.client.request<unknown, unknown>("textDocument/inlayHint", {
           textDocument: { uri: plugin.uri },
-          range: { start: plugin.toPosition(0, doc), end: plugin.toPosition(doc.length, doc) },
+          range: { start: plugin.toPosition(rangeFrom, doc), end: plugin.toPosition(rangeTo, doc) },
         });
         if (this.destroyed || mySeq !== this.seq || view.state.doc !== doc || getState().settings.inlayHints === false) return;
+        this.fetchedRange = { fromLine, toLine };
         view.dispatch({ effects: setHints.of(normalizeInlayHints(res, doc)) });
       } catch {
         /* server tidak mendukung inlay hints */

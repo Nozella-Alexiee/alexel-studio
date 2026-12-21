@@ -96,12 +96,13 @@ export async function answerDialog(e: DialogEvent, kind: string, message: string
   if (!owner) return reply(null);
   let host = "";
   try {
-    host = new URL(e.sender.getURL()).host;
+    const frameUrl = (e as unknown as { senderFrame?: { url?: string } }).senderFrame?.url || e.sender.getURL();
+    host = new URL(frameUrl).host;
   } catch {
     /* about:blank */
   }
   // Uji otomatis (hanya di mode dev/test, tidak di app terpaket): tanpa dialog, confirm dianggap OK.
-  if (process.env.NOZEL_SMOKE && !isAppPackaged()) {
+  if ((process.env.ALEXEL_SMOKE ?? process.env.NOZEL_SMOKE) && !isAppPackaged()) {
     console.log(`SMOKE_DIALOG ${kind}: ${message}`);
     return reply(kind === "confirm" ? true : null);
   }

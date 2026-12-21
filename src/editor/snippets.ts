@@ -4,6 +4,7 @@
 import { completeFromList, snippetCompletion, type Completion } from "@codemirror/autocomplete";
 import { EditorState, type Extension } from "@codemirror/state";
 import { extSnippetsFor } from "../extensions/registry";
+import { getState, type UserSnippet } from "../state/store";
 
 const JS_TS_SNIPPETS: Completion[] = [
   // React Snippets
@@ -238,14 +239,40 @@ export function snippetsFor(langId: string): Completion[] {
   return BY_LANG[langId] ?? [];
 }
 
-/** Snippet bawaan + snippet dari ekstensi. Daftar dibaca saat completion diminta, jadi
- *  ekstensi yang baru dipasang langsung berlaku tanpa membuka ulang berkas. */
-export function snippetExtension(langId: string): Extension {
-  let cached: { list: Completion[]; source: ReturnType<typeof completeFromList> } | null = null;
+export function userSnippetsFor(langId: string, userSnippets: UserSnippet[] = getState().settings.userSnippets ?? [], filePath?: string): Completion[] {
+  const norm = langId.toLowerCase();
+  const ext = filePath ? (filePath.split(".").pop() ?? "").toLowerCase() : "";
+  return userSnippets
+    .filter((s) => {
+      const target = s.lang.toLowerCase();
+      if (target === "*" || target === norm) return true;
+      if (ext && target === ext) return true;
+      if (norm === "ts" && target === "js") return true;
+      if (norm === "tsx" && (target === "ts" || target === "js")) return true;
+      if (norm === "jsx" && target === "js") return true;
+      return false;
+    })
+    .map((s) =>
+      snippetCompletion(s.body, {
+        label: s.prefix,
+        type: "snippet",
+        detail: s.description || "User snippet",
+        boost: 2,
+      })
+    );
+}
+
+/** Snippet bawaan + snippet ekstensi + snippet kustom pengguna (dibaca live). */
+export function snippetExtension(langId: string, filePath?: string): Extension {
+  let cached: { userRef: UserSnippet[] | undefined; extCount: number; source: ReturnType<typeof completeFromList> } | null = null;
   const source = (ctx: Parameters<ReturnType<typeof completeFromList>>[0]) => {
-    const list = [...snippetsFor(langId), ...extSnippetsFor(langId)];
-    if (!list.length) return null;
-    if (!cached || cached.list.length !== list.length) cached = { list, source: completeFromList(list) };
+    const userRef = getState().settings.userSnippets;
+    const extList = extSnippetsFor(langId);
+    if (!cached || cached.userRef !== userRef || cached.extCount !== extList.length) {
+      const list = [...userSnippetsFor(langId, userRef, filePath), ...snippetsFor(langId), ...extList];
+      if (!list.length) return null;
+      cached = { userRef, extCount: extList.length, source: completeFromList(list) };
+    }
     return cached.source(ctx);
   };
   return EditorState.languageData.of(() => [{ autocomplete: source }]);

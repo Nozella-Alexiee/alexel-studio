@@ -1,4 +1,4 @@
-// Ubah tema warna VS Code (colors + tokenColors) menjadi variabel desain Nozel.
+// Ubah tema warna VS Code (colors + tokenColors) menjadi variabel desain Alexel Studio.
 // Tema diterapkan DI ATAS desain aktif: tata letak & Nozi tetap, warnanya yang berganti.
 
 export interface VsTheme {
@@ -226,7 +226,7 @@ function fillGaps(v: Record<string, string | null>, fg: string, edBg: string, sc
   for (const [k, val] of Object.entries(def)) v[k] ??= val;
 }
 
-const STYLE_ID = "nozel-ext-theme";
+const STYLE_ID = "alexel-ext-theme";
 
 export function applyThemeVars(vars: Record<string, string> | null, scheme?: "dark" | "light") {
   const root = document.documentElement;

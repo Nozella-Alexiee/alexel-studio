@@ -130,7 +130,8 @@ export const ACCENTS: Record<DesignId, string[]> = {
   kawanan: ["#ff8a3d", "#3a7bd5", "#2f855a", "#7c3aed"],
 };
 
-const CACHE_KEY = "nozel:design";
+const CACHE_KEY = "alexel:design";
+const LEGACY_CACHE_KEY = "nozel:design";
 
 /** Hitung luminansi relatif WCAG (0..1) dari warna hex #rgb atau #rrggbb. */
 export function hexLuminance(hex: string): number | null {
@@ -193,7 +194,7 @@ export function applyDesign(id: DesignId, accent?: string | null) {
 
 export function cachedDesign(): { id: DesignId; accent: string | null } {
   try {
-    const v = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+    const v = JSON.parse(localStorage.getItem(CACHE_KEY) || localStorage.getItem(LEGACY_CACHE_KEY) || "null");
     if (v && DESIGNS.some((d) => d.id === v.id)) return v;
   } catch {
     /* abaikan */

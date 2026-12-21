@@ -42,7 +42,7 @@ export function findExtensionBundledClaude(ctx?: Ctx): string | null {
   // 1. Ekstensi di Alexel Studio (userData/extensions) — wajib lulus gerbang Extension Trust.
   const appDataDirs = [
     ctx?.userData || null,
-    !isAppPackaged() ? process.env.NOZEL_USER_DATA : null,
+    !isAppPackaged() ? (process.env.ALEXEL_USER_DATA ?? process.env.NOZEL_USER_DATA) : null,
     process.platform === "darwin" ? path.join(home, "Library", "Application Support", "alexel-studio") : null,
     process.platform === "win32" ? (process.env.APPDATA ? path.join(process.env.APPDATA, "alexel-studio") : null) : null,
     path.join(home, ".config", "alexel-studio"),
@@ -172,21 +172,25 @@ export async function claudeDetect(ctx?: Ctx) {
   }
 }
 
-export async function claudeLogout(): Promise<{ ok: boolean; message: string }> {
+export async function claudeLogout(): Promise<{ ok: boolean; message: string; fallbackTerminal?: string }> {
   killAllClaude();
   const p = findClaude();
   if (!p) return { ok: false, message: "Claude Code CLI belum terpasang." };
-  const r = await runCapture(p, ["auth", "logout"], { timeoutMs: 15_000 }).catch((e) => ({
-    success: false,
-    stdout: "",
-    stderr: (e as Error).message,
-    timedOut: false,
-  }));
-  const out = `${r.stdout}\n${r.stderr}`.trim();
-  if (r.success || /logged out|not logged in|signed out/i.test(out)) {
-    return { ok: true, message: out || "Berhasil keluar dari akun Claude Code." };
+  let lastOut = "";
+  for (const args of [["auth", "logout"], ["logout"]]) {
+    const r = await runCapture(p, args, { timeoutMs: 15_000 }).catch((e) => ({
+      success: false,
+      stdout: "",
+      stderr: (e as Error).message,
+      timedOut: false,
+    }));
+    const out = `${r.stdout}\n${r.stderr}`.trim();
+    if (out) lastOut = out;
+    if (r.success || /logged out|not logged in|signed out/i.test(out)) {
+      return { ok: true, message: out || "Berhasil keluar dari akun Claude Code." };
+    }
   }
-  return { ok: false, message: out || "Gagal keluar dari akun Claude Code." };
+  return { ok: false, fallbackTerminal: p, message: lastOut || "Gagal keluar dari akun Claude Code. Jalankan perintah logout di terminal." };
 }
 
 /**

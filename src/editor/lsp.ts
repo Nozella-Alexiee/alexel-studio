@@ -32,6 +32,7 @@ const EXTRA_CLIENT_CAPABILITIES = {
     codeLens: { dynamicRegistration: false },
     inlayHint: { dynamicRegistration: false },
     documentHighlight: { dynamicRegistration: false },
+    typeHierarchy: { dynamicRegistration: false },
     semanticTokens: {
       dynamicRegistration: false,
       requests: { full: true, range: false },
@@ -103,7 +104,7 @@ export function languageIdFor(path: string, langId: string): string {
 
 const SEVERITY: Record<number, Problem["severity"]> = { 1: "error", 2: "warning", 3: "info", 4: "info" };
 
-class NozelWorkspaceFile implements WorkspaceFile {
+class AlexelWorkspaceFile implements WorkspaceFile {
   constructor(
     public uri: string,
     public languageId: string,
@@ -123,9 +124,9 @@ export function setDocOpenChecker(fn: ((path: string) => boolean) | null) {
 
 /** Seperti workspace bawaan, tapi: tidak error kalau berkas tampil di dua grup, tidak
  *  mengirim didClose saat berpindah tab/menutup split selama berkas masih terbuka, dan
- *  "lompat ke definisi" membuka berkas lain sebagai tab Nozel. */
-export class NozelWorkspace extends Workspace {
-  files: NozelWorkspaceFile[] = [];
+ *  "lompat ke definisi" membuka berkas lain sebagai tab Alexel Studio. */
+export class AlexelWorkspace extends Workspace {
+  files: AlexelWorkspaceFile[] = [];
   private versions: Record<string, number> = Object.create(null);
   constructor(
     client: LSPClient,
@@ -166,7 +167,7 @@ export class NozelWorkspace extends Workspace {
       }
       return;
     }
-    const f = new NozelWorkspaceFile(uri, languageId, this.next(uri), view.state.doc, view);
+    const f = new AlexelWorkspaceFile(uri, languageId, this.next(uri), view.state.doc, view);
     this.files.push(f);
     this.client.didOpen(f);
   }
@@ -262,7 +263,7 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
           rootUri: fileUri(root),
           initializationOptions,
           timeout: 8000,
-          workspace: (c) => new NozelWorkspace(c),
+          workspace: (c) => new AlexelWorkspace(c),
           sanitizeHTML: (html) => DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "iframe"], FORBID_ATTR: ["style"] }),
           extensions: [...languageServerExtensions(), { clientCapabilities: EXTRA_CLIENT_CAPABILITIES }],
           notificationHandlers: {
@@ -303,10 +304,13 @@ async function getClient(serverId: string, root: string): Promise<LSPClient | nu
   return p;
 }
 
-/** ⌘+klik = lompat ke definisi. */
+/** Click + definition modifier (kebalikan dari `settings.multiCursorModifier`) = lompat ke definisi. */
 const cmdClickDefinition = EditorView.domEventHandlers({
   mousedown(e, view) {
-    if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+    if (e.button !== 0) return false;
+    const mod = getState().settings.multiCursorModifier ?? "alt";
+    const isDefClick = mod === "ctrlCmd" ? e.altKey && !(e.metaKey || e.ctrlKey) : (e.metaKey || e.ctrlKey) && !e.altKey;
+    if (!isDefClick) return false;
     const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
     if (pos == null) return false;
     e.preventDefault();
@@ -356,7 +360,7 @@ export async function closeLspDocument(path: string) {
   const uri = fileUri(path);
   for (const p of clients.values()) {
     const c = await p;
-    if (c && c.workspace instanceof NozelWorkspace) c.workspace.forceCloseUri(uri);
+    if (c && c.workspace instanceof AlexelWorkspace) c.workspace.forceCloseUri(uri);
   }
 }
 

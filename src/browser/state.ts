@@ -47,7 +47,7 @@ export interface BrowserInfo {
 export const useBrowser = create<{ tabs: Record<string, BrowserInfo> }>(() => ({ tabs: {} }));
 const set = useBrowser.setState;
 
-export const PREFIX = "nozel:browser:";
+export const PREFIX = "alexel:browser:";
 const byView = (view: number) => Object.entries(useBrowser.getState().tabs).find(([, b]) => b.view === view)?.[0];
 
 export function activeBrowserTabId(): string | null {

@@ -101,14 +101,14 @@ function privateTempDir(): string {
 let runSeq = 0;
 /** Biner sementara untuk C/C++/Rust. Nama unik per Run: di Windows .exe yang masih berjalan terkunci. */
 const tempBin = (stem: string, win: boolean) =>
-  path.join(privateTempDir(), `nozel-run-${stem.replace(/[^A-Za-z0-9_]/g, "")}-${process.pid}-${++runSeq}${win ? ".exe" : ""}`);
+  path.join(privateTempDir(), `alexel-run-${stem.replace(/[^A-Za-z0-9_]/g, "")}-${process.pid}-${++runSeq}${win ? ".exe" : ""}`);
 
 /** Hapus biner sementara lama (sisa Run sebelumnya). */
 export function cleanTempBins(maxAgeMs = 3600_000) {
   try {
     const dir = privateTempDir();
     for (const n of fs.readdirSync(dir)) {
-      if (!n.startsWith("nozel-run-")) continue;
+      if (!n.startsWith("alexel-run-")) continue;
       const f = path.join(dir, n);
       try {
         if (Date.now() - fs.statSync(f).mtimeMs > maxAgeMs) fs.rmSync(f, { force: true });

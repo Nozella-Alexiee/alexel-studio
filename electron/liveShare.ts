@@ -10,7 +10,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import type { Ctx } from "./util";
+import { isAppPackaged, type Ctx } from "./util";
 
 export interface LiveShareIceServer {
   urls: string | string[];
@@ -346,14 +346,13 @@ export class LiveShareRelayServer {
     ws.on("close", cleanupPeer);
 
     // Block cross-site WebSocket hijacking (CSWSH) from arbitrary web origins.
-    // Desktop Electron renderer uses absent/null/file:// origin (or local dev server origin).
+    // Packaged Electron renderer uses app://alexel; dev builds also allow VITE_DEV_SERVER_URL.
     const rawOrigin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
     if (rawOrigin) {
       const lowerOrigin = rawOrigin.toLowerCase();
-      const devUrl = (process.env.VITE_DEV_SERVER_URL ?? "").trim().toLowerCase().replace(/\/+$/, "");
+      const devUrl = !isAppPackaged() ? (process.env.VITE_DEV_SERVER_URL ?? "").trim().toLowerCase().replace(/\/+$/, "") : "";
       const isAllowedOrigin =
-        lowerOrigin === "null" ||
-        lowerOrigin === "file://" ||
+        lowerOrigin === "app://alexel" ||
         (devUrl !== "" && lowerOrigin === devUrl);
       if (!isAllowedOrigin) {
         ws.close(4003, "Origin not allowed");

@@ -131,7 +131,7 @@ function InstalledItem({ ext, update }: { ext: InstalledExt; update?: Update }) 
   return (
     <div className={`ext-item ext-installed ${disabled ? "is-disabled" : ""}`}>
       <div className="ext-head">
-        {ext.icon ? <img className="ext-icon" src={`nozelext://icons/${encodeURIComponent(ext.id)}/${ext.icon}`} alt="" /> : <div className="ext-icon ph"><Puzzle size={16} /></div>}
+        {ext.icon ? <img className="ext-icon" src={`alexelext://icons/${encodeURIComponent(ext.id)}/${ext.icon}`} alt="" /> : <div className="ext-icon ph"><Puzzle size={16} /></div>}
         <div className="ext-main">
           <div className="ext-name">
             <button

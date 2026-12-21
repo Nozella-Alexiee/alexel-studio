@@ -55,7 +55,7 @@ describe("kernel notebook", () => {
 describe("tab browser", () => {
   it("gagal membuat view: error tampil dan bisa dicoba lagi", async () => {
     const { ensureView, useBrowser } = await import("../browser/state");
-    const tab = "nozel:browser:test";
+    const tab = "alexel:browser:test";
     useBrowser.setState({ tabs: { [tab]: { view: null, url: "http://localhost:3000", title: "", loading: true, canGoBack: false, canGoForward: false, favicon: null, error: null, device: "responsive" } } });
     const create = vi.spyOn(api, "browserCreate").mockRejectedValueOnce(new Error("gagal")).mockResolvedValueOnce(7);
     await expect(ensureView(tab)).resolves.toBeNull();

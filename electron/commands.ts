@@ -2,7 +2,7 @@
 // (lihat src/lib/ipc.ts), jadi frontend tidak perlu berubah.
 
 import { ideServer, stopIde } from "./ide";
-import { hostManager, readExtNetworkAllowlist } from "./exthost/manager";
+import { hostManager, readExtNetworkAllowlist, stopAllExtHostsAndWait } from "./exthost/manager";
 import { managedInstall as installManaged, managedRemove } from "./managedServers";
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, powerMonitor, shell } from "electron";
 import fs from "node:fs";
@@ -631,7 +631,16 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         typeof a.registryId === "string" ? a.registryId : null
       ),
     ext_list: (a, w) => X.extList(ctxOf(w), typeof a.lang === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(a.lang) ? a.lang : "en"),
-    ext_remove: (a, w) => X.extRemove(ctxOf(w), a.id),
+    ext_remove: async (a, w) => {
+      const ctx = ctxOf(w);
+      const id = String(a.id ?? "");
+      const meta = X.extList(ctx).find((e) => e.id.toLowerCase() === id.toLowerCase());
+      const canonicalId = meta?.id ?? id;
+      if (meta?.hasCode) {
+        await stopAllExtHostsAndWait();
+      }
+      X.extRemove(ctx, canonicalId);
+    },
     ext_read_file: (a, w) => X.extReadFile(ctxOf(w), a.id, a.path),
 
     // Language server

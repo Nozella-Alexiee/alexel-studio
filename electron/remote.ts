@@ -50,7 +50,7 @@ export class RemoteConflictError extends Error {
 
 const MAX_FILE = 20 * 1024 * 1024;
 /** Hanya untuk uji otomatis (mode dev/test): config ssh terpisah supaya ~/.ssh milik pengguna tidak disentuh. */
-const testConfig = () => (!isAppPackaged() ? process.env.NOZEL_SSH_CONFIG || null : null);
+const testConfig = () => (!isAppPackaged() ? process.env.ALEXEL_SSH_CONFIG || null : null);
 
 /** Host dari ~/.ssh/config (tanpa pola wildcard). */
 export function parseSshConfig(text: string): RemoteHost[] {

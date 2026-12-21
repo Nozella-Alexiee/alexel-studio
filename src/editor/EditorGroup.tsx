@@ -78,7 +78,7 @@ function TabItem({ tab, group, active, drop }: { tab: Tab; group: number; active
       draggable
       onDragStart={(e) => {
         dragTab = { id: tab.id, group };
-        e.dataTransfer.setData("text/x-nozel-tab", tab.id);
+        e.dataTransfer.setData("text/x-alexel-tab", tab.id);
         e.dataTransfer.effectAllowed = "move";
         e.currentTarget.classList.add("is-dragging");
       }}
@@ -130,7 +130,7 @@ export function TabStrip({ group, extra }: { group: number; extra?: React.ReactN
   const [edge, setEdge] = useState({ l: false, r: false });
   const [dropAt, setDropAt] = useState<{ id: string; side: "before" | "after" } | null>(null);
   const onTabsDragOver = (e: React.DragEvent) => {
-    const isPath = e.dataTransfer.types.includes("text/x-nozel-path");
+    const isPath = e.dataTransfer.types.includes("text/x-alexel-path");
     if (!dragTab && !isPath) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = dragTab ? "move" : "copy";
@@ -153,7 +153,7 @@ export function TabStrip({ group, extra }: { group: number; extra?: React.ReactN
       dragTab = null;
       return;
     }
-    const p = e.dataTransfer.getData("text/x-nozel-path");
+    const p = e.dataTransfer.getData("text/x-alexel-path");
     if (p) {
       e.preventDefault();
       e.stopPropagation();
@@ -410,7 +410,7 @@ function MergeConflictNavBar({ path, group }: { path: string; group: number }) {
 /** Seret tab/berkas ke area editor: separuh kiri = buka di sini, tepi kanan (grup kiri) = belah ke kanan. */
 function useDropZone(group: number) {
   const [zone, setZone] = useState<null | "here" | "right">(null);
-  const accepts = (e: React.DragEvent) => !!dragTab || e.dataTransfer.types.includes("text/x-nozel-path");
+  const accepts = (e: React.DragEvent) => !!dragTab || e.dataTransfer.types.includes("text/x-alexel-path");
   const props = {
     onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
       if (!accepts(e)) return;
@@ -435,7 +435,7 @@ function useDropZone(group: number) {
         dragTab = null;
         return;
       }
-      const p = e.dataTransfer.getData("text/x-nozel-path");
+      const p = e.dataTransfer.getData("text/x-alexel-path");
       if (p) void A.openFile(p, { group: target });
     },
   };
@@ -603,7 +603,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     return (
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
-          <ExtensionDetail key={tab.id} id={tab.id.replace(/^nozel:ext:/, "")} />
+          <ExtensionDetail key={tab.id} id={tab.id.replace(/^alexel:ext:/, "")} />
         </Suspense>
         {drop.overlay}
       </div>

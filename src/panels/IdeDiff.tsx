@@ -6,7 +6,7 @@ import { EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import { Check, X } from "lucide-react";
 import { languageFor } from "../editor/languages";
-import { nozelEditorTheme } from "../editor/theme";
+import { alexelEditorTheme } from "../editor/theme";
 import { resolveIdeDiff } from "../ide/ide";
 import { basename } from "../lib/paths";
 import { useStore } from "../state/store";
@@ -28,7 +28,7 @@ export function IdeDiffHost() {
       .catch(() => [])
       .then((lang) => {
         if (dead || !host.current) return;
-        const ext = [lineNumbers(), nozelEditorTheme, EditorState.readOnly.of(true), EditorView.editable.of(false), lang];
+        const ext = [lineNumbers(), alexelEditorTheme, EditorState.readOnly.of(true), EditorView.editable.of(false), lang];
         view = new MergeView({ a: { doc: d.oldText, extensions: ext }, b: { doc: d.newText, extensions: ext }, parent: host.current, highlightChanges: true, gutter: true });
       });
     const onKey = (e: KeyboardEvent) => {

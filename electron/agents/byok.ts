@@ -1314,6 +1314,7 @@ const UNTRUSTED_OUTPUT_TOOLS = new Set(["Read", "Grep", "ReadSkill", "BrowserLog
 
 export function sanitizeUntrustedDescription(raw: string, maxChars = 400): string {
   return raw
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
     .replace(/<\/?(?:system|instructions?|untrusted_[a-z_]+)>/gi, "[tag]")
     .trim()

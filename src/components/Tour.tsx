@@ -10,7 +10,8 @@ import { PenguinMascot, usePenguinVariant } from "./PenguinMascot";
 import { ActiveAgentIcon } from "./AgentIcon";
 import { tl } from "../i18n";
 
-const DONE_KEY = "nozel.tourDone";
+const DONE_KEY = "alexel.tourDone";
+const LEGACY_DONE_KEY = "nozel.tourDone";
 
 interface Step {
   target: string;
@@ -41,7 +42,7 @@ function markDone() {
 
 function seen(): boolean {
   try {
-    return localStorage.getItem(DONE_KEY) === "1";
+    return (localStorage.getItem(DONE_KEY) ?? localStorage.getItem(LEGACY_DONE_KEY)) === "1";
   } catch {
     return true;
   }
