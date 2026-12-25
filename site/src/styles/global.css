@@ -876,7 +876,7 @@ img { display: block; max-width: 100%; }
 .stage-head { text-align: center; max-width: 680px; margin: 0 auto 42px; }
 .stage-sub { margin: 12px auto 0; }
 
-.stage-perspective { position: relative; perspective: 1400px; }
+.stage-perspective { position: relative; perspective: 1400px; max-width: 880px; margin: 0 auto; }
 .stage-halo {
   position: absolute;
   left: 50%;
