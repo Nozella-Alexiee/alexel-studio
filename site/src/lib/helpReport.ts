@@ -92,6 +92,7 @@ export async function submitBugReport(
       body: JSON.stringify({
         _subject: `[Alexel Studio · ${catLabel}] ${payload.summary.trim()}`,
         _replyto: payload.email.trim(),
+        _url: "https://alexel-studio.netlify.app/help",
         _template: "table",
         _captcha: "false",
         _honey: payload.honey ?? "",
