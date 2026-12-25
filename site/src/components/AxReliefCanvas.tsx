@@ -238,7 +238,16 @@ export function AxReliefCanvas() {
     const render = (now: number) => {
       mx += (tx - mx) * 0.045;
       my += (ty - my) * 0.045;
-      const scrollFade = Math.max(0.22, 1.0 - window.scrollY / Math.max(window.innerHeight * 1.35, 920));
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const scrollNorm = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+      const scrollFade = Math.max(0.24, 1.0 - window.scrollY / Math.max(window.innerHeight * 1.4, 960));
+
+      // Monumental GPU scroll zoom-in + subtle upward drift behind the entire journey
+      if (!reduced) {
+        const sc = 1.0 + scrollNorm * 0.24;
+        const ty = -scrollNorm * 36;
+        canvas.style.transform = `scale(${sc.toFixed(4)}) translate3d(0, ${ty.toFixed(1)}px, 0)`;
+      }
 
       gl.uniform2f(uRes, width, height);
       gl.uniform1f(uTime, reduced ? 1.2 : now * 0.001);

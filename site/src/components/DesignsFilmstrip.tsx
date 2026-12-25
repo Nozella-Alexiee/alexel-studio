@@ -41,18 +41,9 @@ export function DesignsFilmstrip() {
     return () => window.clearInterval(iv);
   }, [autoCycle, inView, lightboxOpen]);
 
-  const step = (delta: number, scrollThumb = false) => {
+  const step = (delta: number) => {
     setAutoCycle(false);
-    setIdx((prev) => {
-      const next = (prev + delta + DESIGN_THEMES.length) % DESIGN_THEMES.length;
-      if (scrollThumb) {
-        window.requestAnimationFrame(() => {
-          const thumb = railRef.current?.querySelectorAll<HTMLElement>(".film-thumb")[next];
-          thumb?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-        });
-      }
-      return next;
-    });
+    setIdx((prev) => (prev + delta + DESIGN_THEMES.length) % DESIGN_THEMES.length);
   };
 
   useEffect(() => {
@@ -94,46 +85,54 @@ export function DesignsFilmstrip() {
           </div>
         </button>
 
-        {/* Horizontal Thumbnail Filmstrip with edge-fade & Prev/Next controls */}
-        <div className="filmstrip-wrap">
+        {/* Scroll-Velocity Reactive Infinite Marquee Filmstrip */}
+        <div className="marquee-wrap">
           <button
             type="button"
             className="film-nav prev"
-            onClick={() => step(-1, true)}
+            onClick={() => step(-1)}
             aria-label="Previous theme"
           >
             <ChevronLeft size={16} />
           </button>
 
-          <div className="filmstrip-rail" ref={railRef} role="tablist" aria-label="Choose adaptive theme">
-            {DESIGN_THEMES.map((item, i) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={i === idx}
-                className={i === idx ? "film-thumb on" : "film-thumb"}
-                onClick={() => {
-                  setAutoCycle(false);
-                  setIdx(i);
-                }}
-              >
-                <img src={item.src} alt={item.label} loading="lazy" />
-                <span className="film-meta">
-                  <span className="film-swatch" data-swatch={item.swatch} />
-                  <span>{item.label}</span>
-                </span>
-                {i === idx && autoCycle && inView && !lightboxOpen && (
-                  <span key={idx} className="idle-bar" aria-hidden="true" />
-                )}
-              </button>
-            ))}
+          <div className="marquee-viewport" ref={railRef}>
+            <div className="marquee-track" role="tablist" aria-label="Choose adaptive theme">
+              {[...DESIGN_THEMES, ...DESIGN_THEMES].map((item, copyIdx) => {
+                const realIdx = copyIdx % DESIGN_THEMES.length;
+                const isDup = copyIdx >= DESIGN_THEMES.length;
+                return (
+                  <button
+                    key={`${item.id}-${copyIdx}`}
+                    type="button"
+                    role={isDup ? undefined : "tab"}
+                    tabIndex={isDup ? -1 : 0}
+                    aria-hidden={isDup ? "true" : undefined}
+                    aria-selected={isDup ? undefined : realIdx === idx}
+                    className={realIdx === idx ? "film-thumb on" : "film-thumb"}
+                    onClick={() => {
+                      setAutoCycle(false);
+                      setIdx(realIdx);
+                    }}
+                  >
+                    <img src={item.src} alt={isDup ? "" : item.label} loading="lazy" />
+                    <span className="film-meta">
+                      <span className="film-swatch" data-swatch={item.swatch} />
+                      <span>{item.label}</span>
+                    </span>
+                    {!isDup && realIdx === idx && autoCycle && inView && !lightboxOpen && (
+                      <span key={idx} className="idle-bar" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <button
             type="button"
             className="film-nav next"
-            onClick={() => step(1, true)}
+            onClick={() => step(1)}
             aria-label="Next theme"
           >
             <ChevronRight size={16} />

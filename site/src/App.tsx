@@ -11,6 +11,7 @@ import { EcosystemPage } from "./pages/EcosystemPage";
 import { ChangelogPage } from "./pages/ChangelogPage";
 import { DocsPage } from "./pages/DocsPage";
 import { HelpPage } from "./pages/HelpPage";
+import { useLenisScroll } from "./lib/useLenisScroll";
 
 function ScrollProgress() {
   const barRef = useRef<HTMLDivElement>(null);
@@ -46,6 +47,7 @@ function ScrollProgress() {
 
 function ActiveView() {
   const { route } = useRouter();
+  useLenisScroll(route);
   if (route === "/download") return <DownloadPage />;
   if (route === "/ecosystem") return <EcosystemPage />;
   if (route === "/changelog") return <ChangelogPage />;

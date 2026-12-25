@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowUp, GitBranch, History, Play, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { useApp } from "../lib/appContext";
+import { useSpringTabs } from "../lib/useSpringTabs";
 import {
   evaluateCartBuffer,
   INITIAL_WORKBENCH_CODE,
@@ -105,8 +106,14 @@ export function SpotlightBento() {
 
   const tokenLines = useMemo(() => tokenizeTs(code), [code]);
 
-  // Remote v4 & Live Share tabs
+  // Remote v4 & Live Share tabs + spring-sliding pill refs
   const [remoteMode, setRemoteMode] = useState<RemoteMode>("ssh");
+  const agentTabsRef = useRef<HTMLDivElement>(null);
+  const agentPillRef = useRef<HTMLSpanElement>(null);
+  const remoteTabsRef = useRef<HTMLDivElement>(null);
+  const remotePillRef = useRef<HTMLSpanElement>(null);
+  useSpringTabs(agentTabsRef, agentPillRef, agent);
+  useSpringTabs(remoteTabsRef, remotePillRef, remoteMode);
 
   // Pre-push Secret Guard interactive flow
   const [gitState, setGitState] = useState<"idle" | "composing" | "pushing" | "done">("idle");
@@ -244,7 +251,8 @@ export function SpotlightBento() {
               </div>
             </div>
 
-            <div className="sb-tabs mt-sm" role="tablist" aria-label="Active AI agents">
+            <div className="sb-tabs mt-sm" ref={agentTabsRef} role="tablist" aria-label="Active AI agents">
+              <span className="spring-pill" ref={agentPillRef} aria-hidden="true" />
               {ACTIVE_AGENTS.map((name) => (
                 <button
                   key={name}
@@ -434,7 +442,8 @@ export function SpotlightBento() {
             <h3 className="sb-title">{t("bento.remote.title")}</h3>
             <p className="small-copy mt-xs">{t("bento.remote.sub")}</p>
 
-            <div className="sb-tabs mt-sm" role="tablist" aria-label="Remote connection modes">
+            <div className="sb-tabs mt-sm" ref={remoteTabsRef} role="tablist" aria-label="Remote connection modes">
+              <span className="spring-pill" ref={remotePillRef} aria-hidden="true" />
               {(["ssh", "wsl", "docker", "webrtc"] as const).map((m) => (
                 <button
                   key={m}

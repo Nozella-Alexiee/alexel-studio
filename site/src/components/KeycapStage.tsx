@@ -19,7 +19,9 @@ export function KeycapStage() {
   const [inView, setInView] = useState(false);
 
   const stageRef = useRef<HTMLElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const bezelRef = useRef<HTMLDivElement>(null);
+  const haloRef = useRef<HTMLDivElement>(null);
 
   // Sync external Command Palette jumps cleanly
   useEffect(() => {
@@ -60,11 +62,13 @@ export function KeycapStage() {
     return () => window.clearInterval(iv);
   }, [autoCycle, inView, lightboxOpen]);
 
-  // Smooth 60fps 3D scroll-tilt on desktop window bezel
+  // Apple Pro 165vh pinned 3D scroll-scrub: starts recessed/tilted (scale 0.80, rotateX 18deg, rx 28px)
+  // and unfolds flat into a full crisp cockpit locked at viewport center as you scroll.
   useEffect(() => {
-    const stage = stageRef.current;
+    const track = trackRef.current;
     const bezel = bezelRef.current;
-    if (!stage || !bezel) return;
+    const halo = haloRef.current;
+    if (!track || !bezel) return;
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) return;
@@ -72,16 +76,37 @@ export function KeycapStage() {
     let rafId = 0;
     const update = () => {
       rafId = 0;
-      const rect = stage.getBoundingClientRect();
+      const isDesktop = window.innerWidth >= 1024;
+      if (!isDesktop) {
+        bezel.style.transform = "";
+        bezel.style.borderRadius = "";
+        if (halo) {
+          halo.style.opacity = "";
+          halo.style.transform = "";
+        }
+        return;
+      }
+
+      const rect = track.getBoundingClientRect();
       const vh = Math.max(window.innerHeight, 640);
-      // 0 when far below viewport -> 1 when comfortably in view
-      const raw = (vh - rect.top) / (vh * 0.72);
-      const p = Math.max(0, Math.min(1, raw));
+      const travel = Math.max(1, rect.height - vh);
+      // Starts unfolding slightly before track top hits viewport top -> locks flat at 68% travel
+      const raw = (vh * 0.45 - rect.top) / (travel + vh * 0.25);
+      const p = Math.max(0, Math.min(1, raw / 0.72));
       const eased = 1 - Math.pow(1 - p, 3);
-      const rx = (1 - eased) * 8.5;
-      const ty = (1 - eased) * 20;
-      const sc = 0.968 + eased * 0.032;
+
+      const rx = (1 - eased) * 18;
+      const ty = (1 - eased) * 38;
+      const sc = 0.8 + eased * 0.2;
+      const br = 28 - eased * 12;
+
       bezel.style.transform = `perspective(1400px) rotateX(${rx.toFixed(2)}deg) translate3d(0, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+      bezel.style.borderRadius = `${br.toFixed(1)}px`;
+
+      if (halo) {
+        halo.style.opacity = (0.28 + eased * 0.72).toFixed(3);
+        halo.style.transform = `translate3d(-50%, -50%, 0) scale(${(0.84 + eased * 0.3).toFixed(3)})`;
+      }
     };
 
     const onScroll = () => {
@@ -162,84 +187,89 @@ export function KeycapStage() {
           <p className="body-copy stage-sub">{t("stage.sub")}</p>
         </div>
 
-        {/* 3D Scroll-Tilting Machined Glass Window Frame */}
-        <div className="stage-perspective">
-          <div className="stage-halo" aria-hidden="true" />
-          <div className="stage-bezel" ref={bezelRef}>
-            <div className="bezel-topbar">
-              <div className="bezel-dots" aria-hidden="true">
-                <span />
-                <span />
-                <span />
+        {/* 165vh Desktop Pinned Scroll-Scrub Track */}
+        <div className="stage-scrub-track" ref={trackRef}>
+          <div className="stage-sticky">
+            {/* 3D Scroll-Tilting Machined Glass Window Frame */}
+            <div className="stage-perspective">
+              <div className="stage-halo" ref={haloRef} aria-hidden="true" />
+              <div className="stage-bezel" ref={bezelRef}>
+                <div className="bezel-topbar">
+                  <div className="bezel-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                  <div className="bezel-pill">
+                    <span className="bezel-pill-key">{active.keycap}</span>
+                    <span>{label}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-ctrl"
+                    onClick={() => setLightboxOpen(true)}
+                    aria-label={t("stage.zoom")}
+                    title={t("stage.zoom")}
+                  >
+                    <Maximize2 size={14} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="bezel-screen"
+                  onClick={() => setLightboxOpen(true)}
+                  aria-label={`Inspect ${label}`}
+                >
+                  <img
+                    key={active.id}
+                    className="bezel-img"
+                    src={active.src}
+                    alt={active.alt}
+                  />
+                </button>
+
+                <div className="bezel-foot">
+                  <span className="small-copy">{desc}</span>
+                  <span className="xs-copy">
+                    {t("stage.keysHint")} · {active.keycap} · Alexel Studio v5.5.1
+                  </span>
+                </div>
               </div>
-              <div className="bezel-pill">
-                <span className="bezel-pill-key">{active.keycap}</span>
-                <span>{label}</span>
-              </div>
-              <button
-                type="button"
-                className="icon-ctrl"
-                onClick={() => setLightboxOpen(true)}
-                aria-label={t("stage.zoom")}
-                title={t("stage.zoom")}
-              >
-                <Maximize2 size={14} />
-              </button>
             </div>
 
-            <button
-              type="button"
-              className="bezel-screen"
-              onClick={() => setLightboxOpen(true)}
-              aria-label={`Inspect ${label}`}
-            >
-              <img
-                key={active.id}
-                className="bezel-img"
-                src={active.src}
-                alt={active.alt}
-              />
-            </button>
-
-            <div className="bezel-foot">
-              <span className="small-copy">{desc}</span>
-              <span className="xs-copy">
-                {t("stage.keysHint")} · {active.keycap} · Alexel Studio v5.5.1
-              </span>
+            {/* Tactile 3D Obsidian-Aluminum Mechanical Keycap Dock */}
+            <div className="keycap-dock" role="tablist" aria-label="Interactive feature keycaps">
+              {KEYCAP_SLIDES.map((slide, i) => {
+                const isActive = slide.id === active.id;
+                const isPressed = pressedId === slide.id;
+                return (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`keycap${isActive ? " on" : ""}${isPressed ? " pressed" : ""}`}
+                    onClick={() => selectSlide(slide.id)}
+                  >
+                    <span className="keycap-num" aria-hidden="true">
+                      {i + 1}
+                    </span>
+                    <span className="keycap-top">
+                      <span className="keycap-glyph">{slide.keycap}</span>
+                    </span>
+                    <span className="keycap-led" aria-hidden="true" />
+                    <span className="keycap-label">
+                      {lang === "en" ? slide.labelEn : slide.labelId}
+                    </span>
+                    {isActive && autoCycle && inView && !lightboxOpen && (
+                      <span key={active.id} className="idle-bar" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        </div>
-
-        {/* Tactile 3D Obsidian-Aluminum Mechanical Keycap Dock */}
-        <div className="keycap-dock" role="tablist" aria-label="Interactive feature keycaps">
-          {KEYCAP_SLIDES.map((slide, i) => {
-            const isActive = slide.id === active.id;
-            const isPressed = pressedId === slide.id;
-            return (
-              <button
-                key={slide.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                className={`keycap${isActive ? " on" : ""}${isPressed ? " pressed" : ""}`}
-                onClick={() => selectSlide(slide.id)}
-              >
-                <span className="keycap-num" aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span className="keycap-top">
-                  <span className="keycap-glyph">{slide.keycap}</span>
-                </span>
-                <span className="keycap-led" aria-hidden="true" />
-                <span className="keycap-label">
-                  {lang === "en" ? slide.labelEn : slide.labelId}
-                </span>
-                {isActive && autoCycle && inView && !lightboxOpen && (
-                  <span key={active.id} className="idle-bar" aria-hidden="true" />
-                )}
-              </button>
-            );
-          })}
         </div>
       </div>
 

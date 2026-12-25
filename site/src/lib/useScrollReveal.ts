@@ -27,7 +27,7 @@ export function useScrollReveal(rootRef: RefObject<HTMLElement | null>) {
           }
         }
       },
-      { threshold: 0.1, rootMargin: "0px 0px -40px 0px" }
+      { threshold: 0.01, rootMargin: "0px 0px -24px 0px" }
     );
 
     nodes.forEach((el) => observer.observe(el));
