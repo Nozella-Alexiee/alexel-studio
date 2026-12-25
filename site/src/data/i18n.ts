@@ -88,7 +88,7 @@ const EN = {
   "priv.c3.d": "Editor, terminal, Git, databases, Docker, notebooks, and Ollama work offline.",
   "priv.c4.t": "MIT licensed",
   "priv.c4.d": "Every line of Electron main code, sandbox policy, and CI workflow is public.",
-  "status.now": "Available in v5.5.1",
+  "status.now": "Available in v5.5.2",
   "status.wip": "Known limitations",
 
   // Founder
@@ -144,7 +144,7 @@ const EN = {
   "help.label": "Help Center",
   "help.title": "Guides, feature walkthroughs & bug reports",
   "help.sub":
-    "Learn how to get the most out of Alexel Studio v5.5.1 or report a bug directly to the developer.",
+    "Learn how to get the most out of Alexel Studio v5.5.2 or report a bug directly to the developer.",
   "help.jumpReport": "Report a bug",
   "help.openDocs": "Technical docs",
   "help.searchPlaceholder": "Search guides, shortcuts, Antigravity, MCP, or fixes…",
@@ -277,7 +277,7 @@ const ID: Record<TranslationKey, string> = {
   "priv.c3.d": "Editor, terminal, Git, database, Docker, notebook, dan Ollama berjalan offline.",
   "priv.c4.t": "Lisensi MIT",
   "priv.c4.d": "Seluruh kode Electron, aturan sandbox, dan workflow rilis terbuka di GitHub.",
-  "status.now": "Tersedia di v5.5.1",
+  "status.now": "Tersedia di v5.5.2",
   "status.wip": "Keterbatasan saat ini",
 
   // Founder
@@ -333,7 +333,7 @@ const ID: Record<TranslationKey, string> = {
   "help.label": "Pusat Bantuan",
   "help.title": "Panduan lengkap, cara pakai fitur & lapor kendala",
   "help.sub":
-    "Pelajari cara memakai seluruh fitur Alexel Studio v5.5.1 atau laporkan bug dan kendala langsung ke pengembang.",
+    "Pelajari cara memakai seluruh fitur Alexel Studio v5.5.2 atau laporkan bug dan kendala langsung ke pengembang.",
   "help.jumpReport": "Lapor bug / kendala",
   "help.openDocs": "Dokumentasi teknis",
   "help.searchPlaceholder": "Cari panduan, pintasan, Antigravity, MCP, atau solusi…",

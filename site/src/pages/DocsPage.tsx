@@ -160,7 +160,7 @@ export function DocsPage() {
                     onClick={() => navigate("/download")}
                   >
                     <span className="xs-copy">{t("docs.next")} →</span>
-                    <span className="cap-title">{t("nav.download")} v5.5.1</span>
+                    <span className="cap-title">{t("nav.download")} v5.5.2</span>
                   </button>
                 )}
               </div>

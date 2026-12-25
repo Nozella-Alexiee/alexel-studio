@@ -14,10 +14,28 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    version: "v5.5.2",
+    dateEn: "Dec 26, 2026",
+    dateId: "26 Des 2026",
+    latest: true,
+    tags: ["editor", "security"],
+    titleEn: "AX Shared-Spine Identity & Cross-Platform Icon Rollout",
+    titleId: "Identitas Monogram AX & Rilis Ikon Lintas Platform",
+    itemsEn: [
+      "Shipped the official Electric Sapphire AX shared-spine monogram across macOS (.dmg / .zip), Windows (.exe), and Linux (.deb / .AppImage / .rpm) installers.",
+      "Replaced the legacy Nozi penguin mascot SVG across workspace shells, title bars, and status bars with the crisp geometric AX mark.",
+      "Removed the legacy mascot banner from the Dashboard and defaulted Welcome views to the new AX app icon.",
+    ],
+    itemsId: [
+      "Menyematkan monogram AX Electric Sapphire resmi pada seluruh installer macOS (.dmg / .zip), Windows (.exe), dan Linux (.deb / .AppImage / .rpm).",
+      "Mengganti SVG maskot pinguin Nozi di seluruh shell workspace, title bar, dan status bar dengan monogram geometris AX.",
+      "Menghapus banner maskot lama di Dashboard dan menjadikan ikon AX baru sebagai tampilan default halaman Welcome.",
+    ],
+  },
+  {
     version: "v5.5.1",
     dateEn: "Dec 21, 2026",
     dateId: "21 Des 2026",
-    latest: true,
     tags: ["editor", "security", "ai"],
     titleEn: "Beyond-Monaco CM6, AI Logout Fix & Security Hardening",
     titleId: "Beyond-Monaco CM6, Perbaikan Logout AI & Pengerasan Keamanan",

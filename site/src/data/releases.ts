@@ -19,9 +19,9 @@ export interface PlatformGroup {
   readonly assets: readonly ReleaseAsset[];
 }
 
-export const RELEASE_VERSION = "v5.5.1";
-export const RELEASE_DATE_EN = "December 21, 2026";
-export const RELEASE_DATE_ID = "21 Desember 2026";
+export const RELEASE_VERSION = "v5.5.2";
+export const RELEASE_DATE_EN = "December 26, 2026";
+export const RELEASE_DATE_ID = "26 Desember 2026";
 export const REPO_URL = "https://github.com/Nozella-Alexiee/alexel-studio";
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const RELEASE_TAG_URL = `${REPO_URL}/releases/tag/${RELEASE_VERSION}`;
@@ -39,9 +39,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Apple Silicon (M1–M4)",
         arch: "arm64",
         filename: "Alexel-Studio-mac-arm64.dmg",
-        sizeBytes: 129_284_103,
-        sizeLabel: "123.3 MB",
-        sha256: "ec7f13e4b3b930482392e56544f00525dfce7c912068b6cefa1052b85b10880f",
+        sizeBytes: 130_089_287,
+        sizeLabel: "124.1 MB",
+        sha256: "9a477e3a053bac311b8655ccfcd1040d92e49e176a4bf80c56b5530388dbeedd",
         verifyCmd: "shasum -a 256 ~/Downloads/Alexel-Studio-mac-arm64.dmg",
       },
       {
@@ -49,9 +49,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Intel (x64)",
         arch: "x64",
         filename: "Alexel-Studio-mac-x64.dmg",
-        sizeBytes: 136_391_152,
-        sizeLabel: "130.1 MB",
-        sha256: "3f693094b3f940192960802bdc7273f0f6c8ca0bc7fa41bb4d39b96d7226bec8",
+        sizeBytes: 137_189_219,
+        sizeLabel: "130.8 MB",
+        sha256: "2133a1dc01e8016549f3f39080f83dfa3a60977598c7bee3688db81c12a17407",
         verifyCmd: "shasum -a 256 ~/Downloads/Alexel-Studio-mac-x64.dmg",
       },
     ],
@@ -67,9 +67,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Windows x64",
         arch: "x64",
         filename: "Alexel-Studio-win-x64.exe",
-        sizeBytes: 124_687_358,
-        sizeLabel: "118.9 MB",
-        sha256: "165fd2318a3680c33dae86f04bb438c6282c9632148bfad8a2985667716369a9",
+        sizeBytes: 124_765_426,
+        sizeLabel: "119.0 MB",
+        sha256: "f3ee1f8e7a8c35e3e309092339c3a88bc9c473b9bc4cc3e34333ecbc291eb8dd",
         verifyCmd: "Get-FileHash .\\Alexel-Studio-win-x64.exe -Algorithm SHA256",
       },
       {
@@ -77,9 +77,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Windows ARM64",
         arch: "arm64",
         filename: "Alexel-Studio-win-arm64.exe",
-        sizeBytes: 118_868_499,
+        sizeBytes: 118_946_386,
         sizeLabel: "113.4 MB",
-        sha256: "dcfc8f8f0fd9e24a5484595337a39f0ffdec98c97b36fc0e003a9bde292d4ae8",
+        sha256: "c32c6d767e2eb26386975ed97df4218dfb84a3e0d620e91c52f708cf6305b2c3",
         verifyCmd: "Get-FileHash .\\Alexel-Studio-win-arm64.exe -Algorithm SHA256",
       },
     ],
@@ -95,9 +95,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Debian / Ubuntu (.deb)",
         arch: "amd64",
         filename: "Alexel-Studio-linux-amd64.deb",
-        sizeBytes: 107_631_428,
-        sizeLabel: "102.6 MB",
-        sha256: "abdedb35aa954bbc8c75927587789d5ad96019fd5ae074cd7d06736831d6e213",
+        sizeBytes: 108_256_008,
+        sizeLabel: "103.2 MB",
+        sha256: "34d87b3a36c80cdc80a5d98fd15f87a48fc0a5dcc3b2142457b963db16458d57",
         verifyCmd: "sha256sum ./Alexel-Studio-linux-amd64.deb",
       },
       {
@@ -105,9 +105,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Universal (.AppImage)",
         arch: "x86_64",
         filename: "Alexel-Studio-linux-x86_64.AppImage",
-        sizeBytes: 136_105_468,
-        sizeLabel: "129.8 MB",
-        sha256: "dd7968d32e2174b0c15931a8210ce2995e2f9d106fd305bfa933e4fea463cf5f",
+        sizeBytes: 136_339_179,
+        sizeLabel: "130.0 MB",
+        sha256: "a75975a5a9619e734584263599d3f317dc39b8e8107e1c25a678917bac0f65d5",
         verifyCmd: "sha256sum ./Alexel-Studio-linux-x86_64.AppImage",
       },
       {
@@ -115,9 +115,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Fedora / RHEL (.rpm)",
         arch: "x86_64",
         filename: "Alexel-Studio-linux-x86_64.rpm",
-        sizeBytes: 94_875_554,
-        sizeLabel: "90.5 MB",
-        sha256: "3e565c80c223c0477737beaa5b59b4b730cbaa1e81b6deb1f30c073376634ef2",
+        sizeBytes: 95_110_150,
+        sizeLabel: "90.7 MB",
+        sha256: "7a4308ecbf6195d117fc4de8436fd5b01aae510ec4a6c6f997d42cbef9d1c74f",
         verifyCmd: "sha256sum ./Alexel-Studio-linux-x86_64.rpm",
       },
     ],

@@ -34,8 +34,8 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     group: "start",
     titleEn: "Quickstart",
     titleId: "Mulai cepat",
-    summaryEn: "Install Alexel Studio v5.5.1, verify checksums, and open your first project locally.",
-    summaryId: "Pasang Alexel Studio v5.5.1, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
+    summaryEn: "Install Alexel Studio v5.5.2, verify checksums, and open your first project locally.",
+    summaryId: "Pasang Alexel Studio v5.5.2, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
     sections: [
       {
         id: "install",

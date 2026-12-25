@@ -99,7 +99,7 @@ export function CommandPalette() {
       },
       {
         id: "go-changelog",
-        label: "Changelog (v5.5.1 → v1.2.0)",
+        label: "Changelog (v5.5.2 → v1.2.0)",
         badge: "Page",
         keywords: "changelog updates release notes",
         run: () => navigate("/changelog"),
