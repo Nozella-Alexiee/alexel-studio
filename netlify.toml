@@ -1,8 +1,14 @@
-# Halaman unduh Alexel Studio di Netlify: folder site/ diterbitkan apa adanya (tanpa build).
-# Berkas installer tetap di GitHub Releases; halaman ini hanya menautkannya.
+# Alexel Studio website on Netlify: Vite + React + TypeScript built from site/
+# Release binaries remain hosted on GitHub Releases; this site links directly to them.
 [build]
-  publish = "site"
-  command = ""
+  base = "site"
+  command = "npm run build"
+  publish = "dist"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
 
 [[headers]]
   for = "/*"
@@ -12,7 +18,12 @@
     Referrer-Policy = "no-referrer"
     Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://formsubmit.co; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
 
 [[headers]]
   for = "/img/*"

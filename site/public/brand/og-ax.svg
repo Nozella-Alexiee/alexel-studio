@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#0A0A0A"/>
+  <defs>
+    <radialGradient id="rimBlue" cx="0.76" cy="0.38" r="0.62">
+      <stop offset="0%" stop-color="#4EA8FF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0A0A0A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#rimBlue)"/>
+  <g transform="translate(88 108) scale(0.95)" fill="#EDEDED">
+    <polygon points="38,16 51,16 23,80 10,80"/>
+    <polygon points="32.6,58 47.2,58 41.3,67 28.7,67"/>
+    <polygon points="38,16 51,16 93,80 80,80"/>
+    <polygon points="80,16 93,16 74.25,44.57 67.75,34.67"/>
+    <polygon points="56.75,51.43 63.25,61.33 51,80 38,80"/>
+  </g>
+  <text x="88" y="318" fill="#EDEDED" font-family="-apple-system, BlinkMacSystemFont, Helvetica, sans-serif" font-size="64" font-weight="500" letter-spacing="-2.4">Alexel Studio</text>
+  <text x="88" y="382" fill="#A1A1A1" font-family="-apple-system, BlinkMacSystemFont, Helvetica, sans-serif" font-size="28" font-weight="400">A local-first desktop coding workspace.</text>
+  <text x="88" y="534" fill="#71717A" font-family="ui-monospace, Menlo, monospace" font-size="18">v5.5.1 · macOS, Windows, Linux · Zero telemetry · MIT</text>
+  <g transform="translate(760 120) scale(3.6)" fill="#0E0E10" stroke="#4EA8FF" stroke-opacity="0.28" stroke-width="0.65">
+    <polygon points="38,16 51,16 23,80 10,80"/>
+    <polygon points="32.6,58 47.2,58 41.3,67 28.7,67"/>
+    <polygon points="38,16 51,16 93,80 80,80"/>
+    <polygon points="80,16 93,16 74.25,44.57 67.75,34.67"/>
+    <polygon points="56.75,51.43 63.25,61.33 51,80 38,80"/>
+  </g>
+</svg>

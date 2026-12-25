@@ -1,7 +1,7 @@
-name: Halaman unduh
+name: Alexel Studio Website (Pages Fallback)
 
-# Netlify (netlify.toml -> https://alexel-studio.netlify.app/) adalah deploy otomatis utama untuk folder site/.
-# Workflow GitHub Pages ini dipertahankan hanya sebagai fallback manual (workflow_dispatch) agar tidak memicu kegagalan deploy di push main.
+# Netlify (netlify.toml -> https://alexel-studio.netlify.app/) is the primary auto-deploy.
+# This GitHub Pages workflow remains a manual fallback (workflow_dispatch).
 on:
   workflow_dispatch:
 
@@ -22,11 +22,17 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Isi alamat repo di halaman
-        run: sed -i "s#\[GITHUB-USER\]/alexel-studio#${GITHUB_REPOSITORY}#g" site/index.html
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Install & build site
+        working-directory: site
+        run: npm ci && npm run build && cp dist/index.html dist/404.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: site/dist
       - id: deployment
         uses: actions/deploy-pages@v4

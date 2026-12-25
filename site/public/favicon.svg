@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Alexel Studio Favicon — Electric Sapphire Blue AX -->
+  <rect width="512" height="512" rx="112" fill="#09090B"/>
+  <rect x="4" y="4" width="504" height="504" rx="108" stroke="#27272A" stroke-width="8"/>
+  <g transform="translate(256 256) scale(4.2) translate(-51.5 -48)" fill="#529EFF">
+    <polygon points="38,16 51,16 23,80 10,80"/>
+    <polygon points="32.6,58 47.2,58 41.3,67 28.7,67"/>
+    <polygon points="38,16 51,16 93,80 80,80"/>
+    <polygon points="80,16 93,16 74.25,44.57 67.75,34.67"/>
+    <polygon points="56.75,51.43 63.25,61.33 51,80 38,80"/>
+  </g>
+</svg>

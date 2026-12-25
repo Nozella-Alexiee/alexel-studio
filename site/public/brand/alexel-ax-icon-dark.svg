@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Alexel Studio Official App Icon — Dark Swiss Monochrome -->
+  <rect width="512" height="512" rx="112" fill="#09090B"/>
+  <rect x="2" y="2" width="508" height="508" rx="110" stroke="#27272A" stroke-width="4"/>
+  <g transform="translate(64 80) scale(3.62)" fill="#FAFAFA">
+    <polygon points="38,16 51,16 23,80 10,80"/>
+    <polygon points="32.6,58 47.2,58 41.3,67 28.7,67"/>
+    <polygon points="38,16 51,16 93,80 80,80"/>
+    <polygon points="80,16 93,16 74.25,44.57 67.75,34.67"/>
+    <polygon points="56.75,51.43 63.25,61.33 51,80 38,80"/>
+  </g>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96" fill="none">
+  <!-- Alexel Studio Official Horizontal Lockup — Light on Dark -->
+  <g fill="#FAFAFA">
+    <polygon points="38,16 51,16 23,80 10,80"/>
+    <polygon points="32.6,58 47.2,58 41.3,67 28.7,67"/>
+    <polygon points="38,16 51,16 93,80 80,80"/>
+    <polygon points="80,16 93,16 74.25,44.57 67.75,34.67"/>
+    <polygon points="56.75,51.43 63.25,61.33 51,80 38,80"/>
+  </g>
+  <text x="118" y="64" fill="#FAFAFA" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue', sans-serif" font-size="42" letter-spacing="-1.2">
+    <tspan font-weight="500">Alexel </tspan><tspan font-weight="800">Studio</tspan>
+  </text>
+</svg>
