@@ -2541,4 +2541,7 @@ export const EN: Record<string, string> = {
   "Intip definisi butuh server bahasa untuk berkas ini.": "Peek definition needs a language server for this file.",
   "Definisi tidak ditemukan.": "Definition not found.",
   "Intip definisi gagal: {error}": "Peek definition failed: {error}",
+  "Proses sedang berjalan. Kamu tetap bisa mengedit berkas.": "A process is running. You can keep editing files.",
+  "Tips diperbarui.": "Tip updated.",
+  "Alur kerja aktif dan siap.": "Workspace active and ready.",
 };

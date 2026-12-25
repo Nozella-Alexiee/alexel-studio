@@ -5,7 +5,6 @@ import { openPalette } from "../app/commands";
 import * as A from "../app/actions";
 import { openShell } from "../app/run";
 import { runTarget } from "../app/run";
-import { NoziHero, moodLine, usePenguinMood, usePenguinVariant } from "../components/PenguinMascot";
 import { IconButton, Kbd, Spinner } from "../components/ui";
 import { DESIGNS } from "../design/designs";
 import { api, isDemo } from "../lib/ipc";
@@ -98,11 +97,10 @@ function ProjectPicker() {
 /** Halaman Selamat datang ala VS Code: Mulai, Terbaru, dan Panduan. */
 export function Welcome() {
   const design = useStore((s) => s.settings.design);
-  const penguin = usePenguinVariant();
   return (
     <div className="welcome welcome-v2">
       <header className="welcome-head">
-        {penguin ? <NoziHero size={76} /> : <img className="welcome-logo" src="./icon.png" alt="" aria-hidden onError={(e) => (e.currentTarget.style.display = "none")} />}
+        <img className="welcome-logo" src="./icon.png" alt="Alexel Studio" onError={(e) => (e.currentTarget.style.display = "none")} />
         <div>
           <h1>Alexel Studio</h1>
           <p className="hint">{tl("Editor kode open source untuk macOS, Windows, dan Linux.")}</p>
@@ -193,8 +191,6 @@ export default function Dashboard() {
   const targets = useStore((s) => s.runTargets);
   const todos = useStore((s) => s.todos);
   const [ov, setOv] = useState<ProjectOverview | null>(null);
-  const penguin = usePenguinVariant();
-  const mood = usePenguinMood();
 
   useEffect(() => {
     if (!root) return;
@@ -215,15 +211,6 @@ export default function Dashboard() {
   const tagCount = (t: string) => todos?.filter((x) => x.tag === t).length ?? 0;
   return (
     <div className="dashboard">
-      {penguin && (
-        <section className={`nozi-banner pb-${penguin}`}>
-          <NoziHero size={penguin === "kawanan" ? 150 : 132} />
-          <div>
-            <h2>{mood === "sukses" ? tl("Mantap, semua beres!") : mood === "error" ? tl("Ada yang perlu dibenahi") : mood === "sibuk" ? tl("Nozi lagi kerja…") : tl("Halo lagi! Nozi siap ngoding.")}</h2>
-            <p className="hint">{moodLine(mood)}</p>
-          </div>
-        </section>
-      )}
       <header className="dash-head">
         <div>
           <h1>{basename(root)}</h1>
