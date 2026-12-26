@@ -1,8 +1,7 @@
 // Desain A — Aurora Glass: gelap macOS, sidebar kaca dengan kartu workspace,
 // palette di title bar, agen Claude di kanan, dock terminal melayang.
 
-import { Boxes, Database, Files, FlaskConical, ListTodo, PanelLeft, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
-import { ActiveAgentIcon } from "../components/AgentIcon";
+import { Boxes, Database, Files, FlaskConical, ListTodo, PanelLeft, PanelRight, Send, Server, Layers, Bug, Columns2, GitBranch, ListTree, PanelBottom, Play, Puzzle, Search, Settings } from "lucide-react";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
 import { runActiveFile } from "../app/run";
@@ -82,8 +81,8 @@ export default function AuroraShell() {
           <IconButton label={tl("Pengaturan")} keys="Mod+," onClick={() => A.openSettings()}>
             <Settings size={15} />
           </IconButton>
-          <IconButton label={tl("Panel agen AI")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight("claude")}>
-            <ActiveAgentIcon size={18} />
+          <IconButton label={tl("Panel kanan")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight("extviews")}>
+            <PanelRight size={16} />
           </IconButton>
         </div>
       </header>
@@ -145,7 +144,6 @@ export default function AuroraShell() {
                   value={l.rightView === "extviews" ? `ext:${activeContainer?.id ?? ""}` : l.rightView}
                   onChange={(v) => (v.startsWith("ext:") ? setLayout({ rightView: "extviews", extContainer: v.slice(4) }) : setLayout({ rightView: v as typeof l.rightView }))}
                   options={[
-                    { id: "claude", label: <><ActiveAgentIcon size={14} /> <span>AI</span></> },
                     { id: "git", label: <><GitBranch size={12} /> Git</> },
                     ...rightContainers.map((c) => ({ id: `ext:${c.id}`, label: <><Layers size={12} /> {c.title}</> })),
                   ]}

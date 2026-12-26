@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../lib/appContext";
 import { useRouter } from "../lib/router";
-import { downloadUrlFor, RELEASE_VERSION } from "../data/releases";
+import { RELEASE_VERSION } from "../data/releases";
 
 export interface PaletteCommand {
   readonly id: string;
@@ -23,8 +23,7 @@ export function filterCommands(commands: readonly PaletteCommand[], query: strin
 }
 
 export function CommandPalette() {
-  const { cmdOpen, setCmdOpen, platform, copyText, lang, t, setWorkbenchTab } =
-    useApp();
+  const { cmdOpen, setCmdOpen, platform, copyText, t, setWorkbenchTab } = useApp();
   const { navigate } = useRouter();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -34,114 +33,119 @@ export function CommandPalette() {
     () => [
       {
         id: "go-home",
-        label: lang === "en" ? "Overview" : "Ikhtisar",
+        label: "Overview",
         badge: "Page",
         keywords: "home overview start",
         run: () => navigate("/"),
       },
       {
         id: "go-download",
-        label:
-          lang === "en"
-            ? `Download (${RELEASE_VERSION}) & SHA-256 checksums`
-            : `Unduh (${RELEASE_VERSION}) & checksum SHA-256`,
+        label: `Download ${RELEASE_VERSION}`,
         badge: "Page",
-        keywords: "download macos windows linux dmg exe deb appimage rpm",
+        keywords: "download macos windows linux dmg exe deb appimage rpm sha256",
         run: () => navigate("/download"),
       },
       {
         id: "go-ecosystem",
-        label:
-          lang === "en"
-            ? "Ecosystem (Open VSX, MCP, Antigravity & Agents)"
-            : "Ekosistem (Open VSX, MCP, Antigravity & Agen)",
+        label: "Ecosystem (Open VSX, .vsix & MCP)",
         badge: "Page",
-        keywords: "ecosystem extensions mcp antigravity claude codex acp ollama",
+        keywords: "ecosystem extensions openvsx vsix mcp bridge claude ide",
         run: () => navigate("/ecosystem"),
       },
       {
-        id: "go-docs-quickstart",
-        label: lang === "en" ? "Docs: Quickstart & Install" : "Dok: Mulai cepat & Instalasi",
-        badge: "Docs",
-        keywords: "docs documentation guide quickstart install",
-        run: () => navigate("/docs", "#quickstart"),
-      },
-      {
-        id: "go-docs-shortcuts",
-        label: lang === "en" ? "Docs: Keyboard shortcuts" : "Dok: Pintasan papan ketik",
-        badge: "Docs",
-        keywords: "docs shortcuts keys cmd ctrl multi-cursor",
-        run: () => navigate("/docs", "#shortcuts"),
-      },
-      {
-        id: "go-docs-mcp",
-        label: lang === "en" ? "Docs: MCP & active AI agents" : "Dok: MCP & agen AI aktif",
-        badge: "Docs",
-        keywords: "docs mcp json agents antigravity ollama claude codex",
-        run: () => navigate("/docs", "#mcp-agents"),
-      },
-      {
-        id: "go-help",
-        label: lang === "en" ? "Help Center: Guides & How-To" : "Bantuan: Panduan & Cara Pakai",
+        id: "go-docs",
+        label: "Documentation",
         badge: "Page",
-        keywords: "help bantuan guide panduan support faq",
-        run: () => navigate("/help"),
-      },
-      {
-        id: "go-bug-report",
-        label:
-          lang === "en"
-            ? "Report a Bug / Issue (nongzel52@gmail.com)"
-            : "Lapor Bug / Kendala (nongzel52@gmail.com)",
-        badge: "Support",
-        keywords: "bug report lapor kendala email support nongzel52",
-        run: () => navigate("/help", "#report-bug"),
+        keywords: "docs guide quickstart shortcuts security",
+        run: () => navigate("/docs"),
       },
       {
         id: "go-changelog",
-        label: "Changelog (v5.5.2 → v1.2.0)",
+        label: "Changelog",
         badge: "Page",
-        keywords: "changelog updates release notes",
+        keywords: "changelog updates releases v5.6.0",
         run: () => navigate("/changelog"),
       },
       {
-        id: "dl-direct",
-        label: `${t("hero.downloadFor")} ${platform.osName} (${platform.asset.arch}) · ${platform.asset.sizeLabel}`,
-        badge: "Direct",
-        keywords: "install download binary direct",
+        id: "go-help",
+        label: "Help Center",
+        badge: "Page",
+        keywords: "help guides support troubleshoot bug report",
+        run: () => navigate("/help"),
+      },
+      {
+        id: "wb-editor",
+        label: "Try Editor & Peek demo",
+        badge: "Workbench",
+        keywords: "editor peek linked rename cm6",
         run: () => {
-          window.open(downloadUrlFor(platform.asset), "_blank", "noopener,noreferrer");
+          setWorkbenchTab("editor");
+          navigate("/", "#sec-wb");
         },
+      },
+      {
+        id: "wb-merge",
+        label: "Try 3-Way Git Merge demo",
+        badge: "Workbench",
+        keywords: "git merge conflict accept current incoming both",
+        run: () => {
+          setWorkbenchTab("merge");
+          navigate("/", "#sec-wb");
+        },
+      },
+      {
+        id: "wb-term",
+        label: "Try Local Terminal",
+        badge: "Workbench",
+        keywords: "terminal zsh pty shell",
+        run: () => {
+          setWorkbenchTab("term");
+          navigate("/", "#sec-wb");
+        },
+      },
+      {
+        id: "wb-db",
+        label: "Try SQLite & Keychain HTTP",
+        badge: "Workbench",
+        keywords: "sql sqlite http api keychain secret",
+        run: () => {
+          setWorkbenchTab("db");
+          navigate("/", "#sec-wb");
+        },
+      },
+      {
+        id: "wb-ext",
+        label: "Inspect Open VSX, MCP & 8 Shells",
+        badge: "Workbench",
+        keywords: "openvsx vsix mcp probe shells themes",
+        run: () => {
+          setWorkbenchTab("ext");
+          navigate("/", "#sec-wb");
+        },
+      },
+      {
+        id: "sec-guard",
+        label: "Pre-push secret guard",
+        badge: "Section",
+        keywords: "security secret guard remote ssh wsl docker",
+        run: () => navigate("/", "#sec-security"),
       },
       {
         id: "copy-sha",
         label: `Copy SHA-256 (${platform.asset.filename})`,
-        badge: "Verify",
-        keywords: "sha256 hash checksum verify integrity",
+        badge: "Action",
+        keywords: "sha256 hash checksum verify",
         run: () => copyText(platform.asset.sha256, "SHA-256 copied"),
       },
       {
-        id: "stage-ai",
-        label: "Stage: Antigravity & Multi-Agent AI",
-        badge: "Stage",
-        keywords: "keycap stage antigravity ai claude codex",
-        run: () => {
-          setWorkbenchTab("ai");
-          navigate("/", "#stage");
-        },
-      },
-      {
-        id: "stage-db",
-        label: "Stage: Database & SQL Client",
-        badge: "Stage",
-        keywords: "keycap stage database sql postgres mysql sqlite",
-        run: () => {
-          setWorkbenchTab("db");
-          navigate("/", "#stage");
-        },
+        id: "copy-xattr",
+        label: "Copy macOS xattr fix",
+        badge: "Action",
+        keywords: "macos gatekeeper xattr unsigned",
+        run: () => copyText('xattr -cr "/Applications/Alexel Studio.app"', "Copied command"),
       },
     ],
-    [copyText, lang, navigate, platform, setWorkbenchTab, t]
+    [copyText, navigate, platform, setWorkbenchTab]
   );
 
   const filtered = useMemo(() => filterCommands(commands, query), [commands, query]);
@@ -150,7 +154,7 @@ export function CommandPalette() {
     if (cmdOpen) {
       setQuery("");
       setSelectedIdx(0);
-      window.setTimeout(() => inputRef.current?.focus(), 10);
+      window.setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [cmdOpen]);
 
@@ -162,10 +166,10 @@ export function CommandPalette() {
         setCmdOpen(false);
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+        setSelectedIdx((i) => (filtered.length ? Math.min(filtered.length - 1, i + 1) : 0));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIdx((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
+        setSelectedIdx((i) => (filtered.length ? Math.max(0, i - 1) : 0));
       } else if (e.key === "Enter" && filtered[selectedIdx]) {
         e.preventDefault();
         filtered[selectedIdx].run();
@@ -180,36 +184,29 @@ export function CommandPalette() {
 
   return (
     <div
-      className="modal-backdrop"
+      className="ov"
       role="dialog"
       aria-modal="true"
-      aria-label="Command Palette"
+      aria-label="Command palette"
       onClick={(e) => {
         if (e.target === e.currentTarget) setCmdOpen(false);
       }}
     >
-      <div className="cmd-dialog">
-        <div className="cmd-input-wrap">
-          <span className="txt-blue">⌘K</span>
-          <input
-            ref={inputRef}
-            className="cmd-input"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedIdx(0);
-            }}
-            placeholder={t("cmd.placeholder")}
-            autoComplete="off"
-          />
-          <button type="button" className="copy-inline" onClick={() => setCmdOpen(false)}>
-            ESC
-          </button>
-        </div>
-
-        <div className="cmd-list" role="listbox">
+      <div className="pal">
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setSelectedIdx(0);
+          }}
+          placeholder={t("cmd.placeholder")}
+          autoComplete="off"
+        />
+        <div className="pal-list" role="listbox">
           {filtered.length === 0 ? (
-            <div className="small-copy mt-xs">{t("cmd.empty")}</div>
+            <div className="pal-empty">{t("cmd.empty")}</div>
           ) : (
             filtered.map((cmd, i) => (
               <button
@@ -217,15 +214,15 @@ export function CommandPalette() {
                 type="button"
                 role="option"
                 aria-selected={i === selectedIdx}
-                className={i === selectedIdx ? "cmd-item selected" : "cmd-item"}
+                className={i === selectedIdx ? "pal-row on" : "pal-row"}
                 onMouseEnter={() => setSelectedIdx(i)}
                 onClick={() => {
                   cmd.run();
                   setCmdOpen(false);
                 }}
               >
-                <span>{cmd.label}</span>
-                <span className="cmd-badge">{cmd.badge}</span>
+                {cmd.label}
+                <span>{cmd.badge}</span>
               </button>
             ))
           )}

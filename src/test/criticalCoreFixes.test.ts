@@ -177,7 +177,7 @@ describe("[FE-F1a-002] Boot deadlock recovery on corrupted recents/session", () 
     const persist = await import("../app/persist");
 
     vi.spyOn(ipc.api, "storeLoad").mockImplementation(async (key) => {
-      if (key === "settings") return JSON.stringify({ language: "auto", claudeConsent: true });
+      if (key === "settings") return JSON.stringify({ language: "auto" });
       if (key === "recents") return JSON.stringify({ broken: true });
       if (key === "session") return JSON.stringify({ v: 1, root: 12345, layouts: { studio: "not-an-object" }, groups: [] });
       return null;
@@ -314,22 +314,6 @@ describe("[FE-F1a-003] Window-close order, DialogHost layering, and unmounted En
     expect(storeSaveSpy).toHaveBeenCalledWith("session", expect.any(String));
     expect(storeSaveSpy).toHaveBeenCalledWith("settings", expect.any(String));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("[FE-F3-001] BYOK /compact contract", () => {
-  it("passes a single opts object { key, cwd } to api.byokCompact instead of positional args", async () => {
-    const ipc = await import("../lib/ipc");
-    const agentIpc = await import("../claude/agentIpc");
-
-    const spy = vi.spyOn(ipc.api, "byokCompact").mockResolvedValue({ ok: true, summary: "ringkas" });
-
-    const r1 = await agentIpc.byokCompact("c-123", "/repo");
-    expect(r1).toEqual({ ok: true, summary: "ringkas" });
-    expect(spy).toHaveBeenNthCalledWith(1, { key: "c-123", cwd: "/repo" });
-
-    await agentIpc.byokCompact("c-456", null);
-    expect(spy).toHaveBeenNthCalledWith(2, { key: "c-456" });
   });
 });
 

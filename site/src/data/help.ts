@@ -6,7 +6,7 @@ export type HelpCategory =
   | "start"
   | "editor"
   | "tools"
-  | "ai"
+  | "mcp"
   | "remote"
   | "troubleshoot";
 
@@ -21,7 +21,7 @@ export const HELP_CATEGORIES: readonly HelpCategoryMeta[] = [
   { id: "start", labelEn: "Getting started", labelId: "Mulai cepat" },
   { id: "editor", labelEn: "Editor & designs", labelId: "Editor & desain" },
   { id: "tools", labelEn: "Built-in tools", labelId: "Alat bawaan" },
-  { id: "ai", labelEn: "AI & MCP", labelId: "AI & MCP" },
+  { id: "mcp", labelEn: "Open VSX & MCP", labelId: "Open VSX & MCP" },
   { id: "remote", labelEn: "Remote & Share", labelId: "Remote & Share" },
   { id: "troubleshoot", labelEn: "Troubleshooting", labelId: "Solusi kendala" },
 ];
@@ -54,13 +54,13 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       "Open the Download page and choose the installer matching your OS and CPU architecture (arm64 / x64).",
       "Expand Verify SHA-256 to compare the published 64-character checksum against your downloaded file.",
       "On macOS community builds, clear the quarantine attribute once after dragging Alexel Studio to Applications.",
-      "Open any project folder and accept Workspace Trust before LSP servers, Git hooks, or MCP tools run.",
+      "Open any project folder and accept Workspace Trust before LSP servers, Git hooks, extensions, or MCP tools run.",
     ],
     stepsId: [
       "Buka halaman Unduh lalu pilih installer sesuai sistem operasi dan arsitektur CPU Anda (arm64 / x64).",
       "Buka panel Verifikasi SHA-256 untuk mencocokkan checksum 64 karakter resmi dengan berkas yang diunduh.",
       "Pada build komunitas macOS, jalankan perintah penghapus karantina sekali setelah memindahkan aplikasi ke Applications.",
-      "Buka folder proyek lalu konfirmasi Workspace Trust sebelum server LSP, Git hook, atau tool MCP dijalankan.",
+      "Buka folder proyek lalu konfirmasi Workspace Trust sebelum server LSP, Git hook, ekstensi, atau tool MCP dijalankan.",
     ],
     command: 'xattr -cr "/Applications/Alexel Studio.app"',
     docHash: "#quickstart",
@@ -68,17 +68,17 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
   {
     id: "editor-navigation",
     category: "editor",
-    titleEn: "Master the Beyond-Monaco CM6 editor",
-    titleId: "Kuasai editor Beyond-Monaco CM6",
+    titleEn: "Master the Beyond-Monaco CM6 editor & 3-way merge",
+    titleId: "Kuasai editor Beyond-Monaco CM6 & merge 3-arah",
     summaryEn:
-      "Move faster with AST sticky scroll, virtual minimap, Peek Definition, multi-cursor, and 3-way merge.",
+      "Move faster with AST sticky scroll, virtual minimap, Peek Definition, multi-cursor, and side-by-side Git merge.",
     summaryId:
-      "Bekerja lebih cepat memakai AST sticky scroll, minimap virtual, Peek Definition, multi-cursor, dan merge 3-arah.",
+      "Bekerja lebih cepat memakai AST sticky scroll, minimap virtual, Peek Definition, multi-cursor, dan merge Git 3-arah.",
     stepsEn: [
       "Press Alt+F12 (Option+F12 on macOS) on any symbol to inspect or edit definitions inline across multiple files.",
       "Use Cmd+T / Ctrl+T to search AST + SQLite FTS5 workspace symbols off the main UI thread.",
       "Select a token and press Cmd+D (or Cmd+Shift+L) for multi-cursor edits; paired HTML/JSX tags rename automatically.",
-      "Open conflicted Git files to resolve hunks side-by-side inside the built-in 3-way merge view.",
+      "Open conflicted Git files to resolve hunks side-by-side inside the built-in 3-way merge view (Accept Current, Incoming, or Both).",
     ],
     stepsId: [
       "Tekan Alt+F12 (Option+F12 di macOS) pada simbol mana pun untuk melihat atau mengedit definisi lintas berkas secara inline.",
@@ -86,7 +86,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       "Blok sebuah kata lalu tekan Cmd+D (atau Cmd+Shift+L) untuk multi-cursor; tag HTML/JSX berpasangan berubah otomatis.",
       "Buka berkas konflik Git untuk menyelesaikan perbedaan berdampingan di tampilan merge 3-arah bawaan.",
     ],
-    shortcut: "⌥F12 · ⌘T · ⌘D",
+    shortcut: "⌥F12 · ⌘T · ⌘G",
     docHash: "#shortcuts",
   },
   {
@@ -114,54 +114,52 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     docHash: "#tools",
   },
   {
-    id: "ai-agents",
-    category: "ai",
-    titleEn: "Set up Antigravity, Claude Code, Codex, ACP & Ollama",
-    titleId: "Konfigurasi Antigravity, Claude Code, Codex, ACP & Ollama",
+    id: "openvsx-extensions",
+    category: "mcp",
+    titleEn: "Install sandboxed Open VSX & offline .vsix extensions",
+    titleId: "Pasang ekstensi Open VSX & .vsix offline ter-sandbox",
     summaryEn:
-      "Orchestrate local CLI agents or offline Ollama models inside isolated Git worktrees with live diff approval.",
+      "Use official marketplace extensions with native vscode.diff, window.terminals, and ExtContainerTabs.",
     summaryId:
-      "Kelola agen CLI lokal atau model Ollama offline di dalam Git worktree terisolasi lengkap dengan diff approval.",
+      "Gunakan ekstensi marketplace resmi lengkap dengan vscode.diff, window.terminals, dan ExtContainerTabs.",
     stepsEn: [
-      "Open the right AI panel and click the agent selector dropdown to switch between Antigravity (agy), Claude Code, OpenAI Codex, ACP, or BYOK · Ollama Local.",
-      "Reference active code with @file or live console/DOM context from the integrated preview using @browser.",
-      "Let the agent propose changes inside an isolated Git worktree and pass the automated Worktree Test-Gate before merging.",
-      "For 100% offline coding and FIM ghost-text Tab autocomplete, pull a local model via Ollama and pick it in BYOK settings.",
+      "Open Ecosystem Hub → Extensions to browse Open VSX or drop a local .vsix package for offline installation.",
+      "Grant Workspace Trust only to packages you trust; filesystem, process, and network APIs remain capability-guarded.",
+      "Extensions with sidebar views appear directly in ExtContainerTabs, and diffs open inside vscode.diff.",
+      "Per-extension secrets in context.secrets stay isolated inside your OS Keychain.",
     ],
     stepsId: [
-      "Buka panel AI di sebelah kanan lalu klik pemilih agen untuk berpindah antara Antigravity (agy), Claude Code, OpenAI Codex, ACP, atau BYOK · Ollama Local.",
-      "Sertakan konteks berkas dengan @file atau log console/DOM langsung dari pratinjau internal memakai @browser.",
-      "Biarkan agen bekerja di Git worktree terisolasi dan lolos Worktree Test-Gate otomatis sebelum perubahan diterapkan.",
-      "Untuk koding 100% offline dan autocomplete ghost-text Tab, unduh model lokal lewat Ollama lalu aktifkan di menu BYOK.",
+      "Buka Ecosystem Hub → Extensions untuk menelusuri Open VSX atau memasang paket .vsix lokal secara offline.",
+      "Aktifkan Workspace Trust hanya untuk paket tepercaya; akses berkas, proses, dan jaringan tetap dijaga sandbox.",
+      "Ekstensi dengan panel sidebar tampil langsung di ExtContainerTabs, sedangkan diff terbuka lewat vscode.diff.",
+      "Rahasia per ekstensi di context.secrets tetap terisolasi di OS Keychain Anda.",
     ],
-    command: "ollama pull qwen2.5-coder:7b",
-    shortcut: "⌘K",
-    docHash: "#mcp-agents",
+    shortcut: "⌘,",
+    docHash: "#mcp-extensions",
   },
   {
-    id: "mcp-extensions",
-    category: "ai",
-    titleEn: "Configure MCP servers & sandboxed extensions",
-    titleId: "Atur server MCP & ekstensi ter-sandbox",
+    id: "mcp-bridge",
+    category: "mcp",
+    titleEn: "Configure the decoupled MCP Hub & ~/.claude/ide bridge",
+    titleId: "Konfigurasi MCP Hub terpisah & jembatan ~/.claude/ide",
     summaryEn:
-      "Add stdio or Streamable HTTP MCP servers in .alexel/mcp.json and install Open VSX or offline .vsix packages.",
+      "Expose live LSP diagnostics and AST context over loopback JSON-RPC 2.0 or test .alexel/mcp.json schemas visually.",
     summaryId:
-      "Tambahkan server MCP stdio atau Streamable HTTP di .alexel/mcp.json serta pasang paket Open VSX atau .vsix offline.",
+      "Bagikan diagnostik LSP dan konteks AST via JSON-RPC 2.0 loopback atau uji skema .alexel/mcp.json secara visual.",
     stepsEn: [
-      "Open Ecosystem Hub → MCP Servers to inspect the built-in IDE MCP Server or register project tools in .alexel/mcp.json.",
-      "Click Test & View Tools to probe JSON schemas, authenticate OAuth 2.1 endpoints, and inspect MCP Resources & Prompts.",
-      "Install VS Code-compatible themes, icons, and grammars from Open VSX or drag-and-drop local .vsix packages offline.",
-      "Extensions run inside a hardened Node capability sandbox guarding fs, child_process, and network access.",
+      "Open Ecosystem Hub → MCP Servers to inspect the Built-in IDE MCP Server or register project tools in .alexel/mcp.json.",
+      "Click Test & View Tools to probe JSON schemas, authenticate OAuth 2.1 endpoints, and inspect Resources & Prompts.",
+      "Toggle the optional ~/.claude/ide WebSocket bridge so external CLI tools can read active selections and diagnostics.",
+      "Everything binds strictly to 127.0.0.1 with zero bundled LLM runtime or background cloud telemetry.",
     ],
     stepsId: [
       "Buka Ecosystem Hub → MCP Servers untuk memeriksa Built-in IDE MCP Server atau mendaftarkan tool di .alexel/mcp.json.",
-      "Klik Test & View Tools untuk menguji skema JSON, autentikasi OAuth 2.1, serta melihat MCP Resources & Prompts.",
-      "Pasang tema, ikon, dan grammar kompatibel VS Code dari Open VSX atau gunakan berkas .vsix lokal secara offline.",
-      "Seluruh ekstensi berjalan di sandbox kapabilitas Node yang membatasi akses fs, child_process, dan jaringan.",
+      "Klik Test & View Tools untuk menguji skema JSON, autentikasi OAuth 2.1, serta melihat Resources & Prompts.",
+      "Aktifkan jembatan WebSocket ~/.claude/ide opsional agar CLI eksternal bisa membaca seleksi aktif dan diagnostik.",
+      "Seluruh koneksi terikat ketat ke 127.0.0.1 tanpa runtime LLM bawaan atau telemetri cloud.",
     ],
-    command: "code --list-extensions",
-    shortcut: "⌘,",
-    docHash: "#mcp-agents",
+    command: "ls ~/.claude/ide",
+    docHash: "#mcp-extensions",
   },
   {
     id: "remote-liveshare",
@@ -173,13 +171,13 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     summaryId:
       "Edit server jarak jauh lewat multiplexed RPC dan berkolaborasi peer-to-peer memakai kursor CRDT WebRTC.",
     stepsEn: [
-      "Launch Remote v4 from the Command Palette and choose SSH, WSL2, or a running Docker devcontainer.",
+      "Launch Remote v4 from the Command Palette and choose SSH, WSL 2, or a running Docker devcontainer.",
       "Wait for alexel-daemon to sync remote file watching (@parcel/watcher), LSP servers, and forwarded localhost ports.",
       "For pair programming, start Live Share to create a direct WebRTC P2P CRDT session with shared terminals and follow-mode.",
       "Revoke or stop sessions anytime from the status bar — zero source code is stored on relay servers.",
     ],
     stepsId: [
-      "Buka Remote v4 dari Command Palette lalu pilih SSH, WSL2, atau devcontainer Docker yang sedang berjalan.",
+      "Buka Remote v4 dari Command Palette lalu pilih SSH, WSL 2, atau devcontainer Docker yang sedang berjalan.",
       "Tunggu alexel-daemon menyambungkan watcher berkas (@parcel/watcher), server LSP, dan forwarding port localhost.",
       "Untuk pair programming, jalankan Live Share agar terhubung langsung lewat sesi WebRTC P2P CRDT lengkap dengan terminal bersama.",
       "Hentikan sesi kapan saja dari status bar — kode sumber tidak disimpan pada server relay.",
@@ -216,22 +214,22 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     titleEn: "Common issues & quick fixes",
     titleId: "Masalah umum & solusi cepat",
     summaryEn:
-      "Resolve unsigned installer prompts, missing CLI agent paths, refused database connections, or frozen extensions.",
+      "Resolve unsigned installer prompts, blocked loopback bridges, refused database connections, or frozen extensions.",
     summaryId:
-      "Atasi peringatan installer belum bertanda tangan, agen CLI tidak terdeteksi di PATH, koneksi DB ditolak, atau ekstensi macet.",
+      "Atasi peringatan installer belum bertanda tangan, jembatan loopback terblokir, koneksi DB ditolak, atau ekstensi macet.",
     stepsEn: [
       "macOS Gatekeeper / Windows SmartScreen warning: verify the SHA-256 digest on /download, then use xattr -cr (macOS) or 'More info → Run anyway' (Windows).",
-      "CLI agent missing: confirm `agy`, `claude`, or `codex` runs in your login shell (`which agy`), then reopen Alexel Studio.",
+      "Loopback MCP bridge unreachable: confirm Workspace Trust is accepted and inspect active lockfiles under ~/.claude/ide.",
       "Database refused connection: confirm the server port is reachable locally or forward it first through Remote v4.",
       "Extension misbehaving: open Ecosystem Hub to disable or uninstall it cleanly without touching your project files. Still stuck? Send a report below.",
     ],
     stepsId: [
       "Peringatan Gatekeeper macOS / SmartScreen Windows: cocokkan SHA-256 di /download, lalu jalankan xattr -cr (macOS) atau 'More info → Run anyway' (Windows).",
-      "Agen CLI tidak muncul: pastikan perintah `agy`, `claude`, atau `codex` dikenali shell login (`which agy`), lalu buka ulang aplikasi.",
+      "Jembatan MCP loopback tidak terjangkau: pastikan Workspace Trust sudah disetujui dan cek lockfile aktif di ~/.claude/ide.",
       "Koneksi database ditolak: pastikan port server aktif secara lokal atau gunakan port-forwarding melalui Remote v4.",
       "Ekstensi bermasalah: matikan atau hapus dari Ecosystem Hub tanpa memengaruhi berkas proyek. Masih terkendala? Kirim laporan di bawah.",
     ],
-    command: "which agy claude codex ollama",
+    command: "ls -la ~/.claude/ide",
     docHash: "#security",
   },
 ];

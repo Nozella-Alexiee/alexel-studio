@@ -1,18 +1,16 @@
-// Tab database: grid tabel (paginasi, urut, filter, edit sel, tambah/hapus baris), konsol query (dengan
-// "Tanya data" AI, Jelaskan, Optimalkan, riwayat), dan diagram ER.
+// Tab database: grid tabel (paginasi, urut, filter, edit sel, tambah/hapus baris), konsol query, dan diagram ER.
 
 import type { EditorView } from "@codemirror/view";
-import { ChevronLeft, ChevronRight, Download, History, Lightbulb, Network, Play, Plus, RefreshCw, Sparkles, Square, Wand2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, History, Network, Play, Plus, RefreshCw, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DbSchema, QueryResult } from "../../electron/db/types";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import { api, errMsg, pickSavePath } from "../lib/ipc";
 import { confirmDialog, toast, toastOnError } from "../state/store";
 import { lang as appLang, tl } from "../i18n";
-import { askData, cancelAi, explainQuery, extractCode, optimizeQuery } from "./ai";
 import { ER, erLayout } from "./er";
 import { MiniEditor, type MiniEditorApi } from "./MiniEditor";
-import { parseDbTab, pendingAi, type DbTabRef } from "./open";
+import { parseDbTab, type DbTabRef } from "./open";
 import { ResultGrid, showCell } from "./ResultGrid";
 import { ResultActions, ResultSummary } from "./ResultsPanel";
 import { queryLanguage, statementAt } from "./sqlText";
@@ -239,16 +237,12 @@ const STARTER: Record<string, string> = {
   redis: "INFO server\n",
 };
 
-function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
+function ConsoleView({ r }: { r: DbTabRef; tabId: string }) {
   const conn = useConn(r.conn);
   const schemas = useDb((s) => s.schemas[r.conn]);
   const results = useDb((s) => s.results);
   const [lang, setLang] = useState<Awaited<ReturnType<typeof queryLanguage>>>([]);
   const [resKey, setResKey] = useState<number | null>(null);
-  const [aiOpen, setAiOpen] = useState(() => pendingAi.delete(tabId));
-  const [question, setQuestion] = useState("");
-  const [aiBusy, setAiBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
   const [hist, setHist] = useState<{ text: string; at: number; ok: boolean }[] | null>(null);
   const ed = useRef<MiniEditorApi | null>(null);
   const storeKey = `alexel.db.console.${r.conn}`;
@@ -286,38 +280,11 @@ function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
     if (!view) return;
     const q = current(view).trim();
     if (!q) return;
-    setNote(null);
     const before = useDb.getState().results[0]?.key;
     const p = runQuery(conn.id, q, { showPanel: false });
     const k = useDb.getState().results[0]?.key;
     if (k !== before) setResKey(k ?? null);
     await p;
-  };
-  const ai = async () => {
-    if (!question.trim()) return;
-    setAiBusy(true);
-    try {
-      const q = await askData(conn.id, question);
-      if (q) {
-        replace(q);
-        setNote(tl("Query dari AI ditambahkan di bawah. Periksa dulu, lalu tekan Jalankan."));
-      }
-    } finally {
-      setAiBusy(false);
-    }
-  };
-  const explain = async (opt: boolean) => {
-    const v = ed.current?.view;
-    if (!v) return;
-    const q = current(v).trim();
-    if (!q) return toast(tl("Tulis atau pilih query dulu."));
-    setAiBusy(true);
-    try {
-      const out = opt ? await optimizeQuery(conn.id, q) : await explainQuery(conn.id, q);
-      if (out) setNote(out);
-    } finally {
-      setAiBusy(false);
-    }
   };
   const e: ResultEntry | undefined = results.find((x) => x.key === resKey);
 
@@ -337,15 +304,6 @@ function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
             <Square size={12} />
           </IconButton>
         )}
-        <IconButton label={tl("Tanya data dengan AI")} onClick={() => setAiOpen((o) => !o)}>
-          <Sparkles size={13} />
-        </IconButton>
-        <IconButton label={tl("Jelaskan query (AI)")} onClick={() => void explain(false)} disabled={aiBusy}>
-          <Lightbulb size={13} />
-        </IconButton>
-        <IconButton label={tl("Optimalkan query (AI)")} onClick={() => void explain(true)} disabled={aiBusy}>
-          <Wand2 size={13} />
-        </IconButton>
         <IconButton label={tl("Riwayat query")} onClick={() =>
             hist
               ? setHist(null)
@@ -354,26 +312,6 @@ function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
           <History size={13} />
         </IconButton>
       </div>
-      {aiOpen && (
-        <div className="db-ai">
-          <Sparkles size={13} className="db-ai-ico" />
-          <input className="input" autoFocus value={question} onChange={(ev) => setQuestion(ev.target.value)} onKeyDown={(ev) => ev.key === "Enter" && void ai()} placeholder={tl("Tanya data, mis. “10 pelanggan dengan total belanja terbesar bulan ini”")} aria-label={tl("Pertanyaan untuk AI")} />
-          {aiBusy ? (
-            <IconButton label={tl("Batalkan")} onClick={() => (cancelAi(), setAiBusy(false))}>
-              <X size={13} />
-            </IconButton>
-          ) : (
-            <button className="btn btn-sm" onClick={() => void ai()} disabled={!question.trim()}>
-              {tl("Buat query")}
-            </button>
-          )}
-        </div>
-      )}
-      {aiBusy && !aiOpen && (
-        <div className="db-note">
-          <Spinner size={11} /> {tl("Agen AI sedang bekerja…")}
-        </div>
-      )}
       {hist && (
         <div className="db-history">
           {hist.length ? (
@@ -402,23 +340,6 @@ function ConsoleView({ r, tabId }: { r: DbTabRef; tabId: string }) {
             }
           }}
         />
-        {note && (
-          <div className="db-ai-note">
-            <div className="db-ai-note-head">
-              <Sparkles size={12} /> {tl("Catatan AI")}
-              <span className="spacer" />
-              {/```/.test(note) && (
-                <button className="btn btn-sm" onClick={() => replace(extractCode(note))}>
-                  {tl("Sisipkan query")}
-                </button>
-              )}
-              <IconButton label={tl("Tutup")} onClick={() => setNote(null)}>
-                <X size={12} />
-              </IconButton>
-            </div>
-            <pre>{note}</pre>
-          </div>
-        )}
         <div className="db-console-result">
           {e ? (
             <>

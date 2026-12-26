@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.6.0 — 2026-12-27
+
+Major simplification, Extension Host upgrade for official AI extensions, and full website redesign:
+
+- **Removed Built-in Custom AI Agents (~30k LOC slim-down)**: Deleted the custom built-in AI panel (`ClaudePanel`), CLI drivers (Claude Code, Codex, Antigravity, ACP), BYOK chat loop, Ollama FIM ghost-text autocomplete, `Cmd+K` inline AI edit, Fix-with-AI helper, AI commit-message generator, SQL/HTTP AI helpers, Arena, Orchestrator, checkpoints, and custom skills/plugins/memory/queue modules. Use official UI extensions from Open VSX / `.vsix` or run any CLI agent inside the native terminal instead.
+- **Kept & Decoupled MCP Hub + `~/.claude/ide` Bridge**: Extracted `electron/workspaceDiagnostics.ts` and moved `McpManager` to `src/panels/McpManager.tsx` (`src/lib/mcpIpc.ts`, `src/lib/mcpGallery.ts`). The built-in IDE MCP Server, Live MCP Registry, OAuth 2.1, Tool Playground, and standalone `~/.claude/ide` WebSocket bridge remain available for external CLIs and extensions. Inlined `extractTar` into `electron/dap.ts` so the JS debugger remains independent.
+- **Extension Host Upgrades for Official AI Extensions**:
+  - Un-hid `anthropic.claude-code` and `openai.chatgpt` in `ExtContainerTabs.tsx` and removed the 6 native-AI-panel `ALTERNATIVES` redirects from `electron/extCompat.ts` (including Copilot, Continue, and Cline).
+  - Implemented built-in `vscode.diff` command in both host (`electron/exthost/api.ts`, resolving open documents, `TextDocumentContentProvider` virtual URIs, and capability-checked `file:` URIs) and renderer (`src/exthost/handlers.ts` → `CompareModal`).
+  - Wired `pty_pid` IPC and live `host/terminalsChanged` sync exposing `window.terminals`, `window.activeTerminal`, `onDidOpenTerminal`, `onDidCloseTerminal`, `onDidChangeActiveTerminal`, and deferred `terminal.processId`.
+- **Cleaner Right Sidebar Default**: Narrowed `RightView` to `"extviews" | "git"` and collapsed the right sidebar by default across all 8 designs, with a crisp empty-state CTA to install extensions from Open VSX or `.vsix`. Legacy persisted `"claude"` layouts migrate cleanly to `"extviews"`.
+- **Website Redesign (`site/`)**: Ported the Geist Obsidian Precision Instrument redesign with self-hosted `Geist` & `Geist Mono`, zero-seam unified-SDF backlit `AX` WebGL hero (auto-pauses past hero, DPR 1.0), zero `backdrop-filter` / `filter: blur` / Lenis, interactive 3-Way Git Merge & Open VSX/MCP workbench, and updated author credit (`Built by Alexander`).
+
 ## 5.5.1
 
 Release bump packaging the full Alexel Studio rebrand, AI Agent sign-out & lightbulb quick-fix improvements, security/backend hardening, and CodeMirror 6 Beyond-Monaco upgrades:

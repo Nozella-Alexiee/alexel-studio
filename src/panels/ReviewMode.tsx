@@ -1,10 +1,9 @@
-import { ArrowDown, ArrowLeft, ArrowUp, CheckSquare, FileDiff, Send, Sparkles, Square } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, CheckSquare, FileDiff, Send, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { setTabDraft, useAgentSessions } from "../claude/claude";
 import { CodeDiffView, parseUnifiedDiff, type DiffFile } from "../components/CodeDiffView";
 import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
-import { setLayout, setState, toast, useStore } from "../state/store";
+import { setState, toast, useStore } from "../state/store";
 
 export default function ReviewMode() {
   const root = useStore((s) => s.root);
@@ -113,19 +112,6 @@ export default function ReviewMode() {
   const doneCount = files.filter((f) => reviewed[f.path]).length;
   const effectiveBase = prReview ? `PR #${prReview.number}` : baseRef || "main";
 
-  const askAiReview = () => {
-    if (!active) return;
-    const key = useAgentSessions.getState().activeTabKey;
-    setTabDraft(key, {
-      draftText: tl("Tolong review perubahan di berkas `{file}` terhadap `{base}`:\n```diff\n{patch}\n```", {
-        file: active.path,
-        base: effectiveBase,
-        patch: active.patch.slice(0, 8000),
-      }),
-    });
-    setLayout({ right: true, rightView: "claude" });
-  };
-
   const submitPrComment = async () => {
     if (!prReview || !root || !commentText.trim()) return;
     setCommentBusy(true);
@@ -225,9 +211,6 @@ export default function ReviewMode() {
                   </button>
                   <button type="button" className="btn btn-xs" disabled={activeIdx >= files.length - 1} aria-label={tl("Berkas berikutnya")} onClick={() => setActiveIdx((i) => Math.min(files.length - 1, i + 1))}>
                     <ArrowDown size={11} />
-                  </button>
-                  <button type="button" className="btn btn-xs btn-claude" onClick={askAiReview}>
-                    <Sparkles size={11} aria-hidden /> {tl("Tinjau dengan AI")}
                   </button>
                 </div>
                 <CodeDiffView filePath={active.path} patch={active.patch} />

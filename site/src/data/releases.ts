@@ -19,14 +19,15 @@ export interface PlatformGroup {
   readonly assets: readonly ReleaseAsset[];
 }
 
-export const RELEASE_VERSION = "v5.5.2";
-export const RELEASE_DATE_EN = "December 26, 2026";
-export const RELEASE_DATE_ID = "26 Desember 2026";
+export const RELEASE_VERSION = "v5.6.0";
+export const RELEASE_DATE_EN = "December 27, 2026";
+export const RELEASE_DATE_ID = "27 Desember 2026";
 export const REPO_URL = "https://github.com/Nozella-Alexiee/alexel-studio";
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const RELEASE_TAG_URL = `${REPO_URL}/releases/tag/${RELEASE_VERSION}`;
 export const BASE_DOWNLOAD_URL = `${REPO_URL}/releases/download/${RELEASE_VERSION}/`;
 
+// NOTE: Sync SHA-256 digests immediately after CI publishes the v5.6.0 release binaries.
 export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
   {
     id: "mac",

@@ -1,15 +1,12 @@
-// Menu klik kanan di editor: aksi Claude, aksi LSP, lalu potong/salin/tempel.
+// Editor context menu: quick fixes, LSP navigation/refactoring, and clipboard actions.
 
 import { LSPPlugin } from "@codemirror/lsp-client";
 import type { EditorView } from "@codemirror/view";
 import { prettyKeys } from "../app/commands";
-import { explainSelection } from "../claude/claude";
 import { openMenu, type MenuItem } from "../components/Overlays";
 import { call } from "../lib/ipc";
 import { viewOf } from "./documents";
 import { tl } from "../i18n";
-import { fixAtCursor, problemsAtCursor } from "./fixWithAi";
-import { openInline } from "./inlineClaude";
 import { prettierParser } from "./prettierFormat";
 import { hostProviders } from "../exthost/features";
 import { activeTab } from "../state/store";
@@ -33,12 +30,8 @@ export function openEditorMenu(e: MouseEvent): boolean {
   };
   const path = activeTab()?.kind === "text" ? activeTab()!.id : null;
   const has = (kind: string) => !!path && hostProviders(kind, path).length > 0;
-  const fixable = problemsAtCursor(view).length > 0;
   const items: MenuItem[] = [
     { label: tl("Aksi cepat / perbaikan"), keys: prettyKeys("Mod+."), run: () => void import("../app/editorCommands").then((m) => m.quickFix()) },
-    ...(fixable ? [{ label: tl("Perbaiki dengan AI"), keys: prettyKeys("Mod+Alt+."), run: () => void fixAtCursor() }] : []),
-    { label: hasSel ? tl("Ubah seleksi dengan AI…") : tl("Ubah baris ini dengan AI…"), keys: prettyKeys("Mod+K"), run: () => void openInline(view) },
-    { label: hasSel ? tl("Tanya agen AI tentang seleksi") : tl("Tanya agen AI tentang berkas ini"), keys: prettyKeys("Mod+L"), run: () => void explainSelection() },
     { label: "", separator: true },
     { label: tl("Ke definisi"), keys: "F12", disabled: !path, run: () => void import("../app/editorCommands").then((m) => m.definition()) },
     { label: tl("Intip definisi"), keys: prettyKeys("Alt+F12"), disabled: !path, run: () => void import("../app/editorCommands").then((m) => m.peekDefinition()) },

@@ -2,13 +2,11 @@
 // oleh WebContentsView di main process yang ditempel tepat di area ini. View disembunyikan saat tab
 // tidak terlihat atau ada dialog/menu/palette/popover terbuka (view native selalu berada di atas HTML).
 
-import { AlertTriangle, ArrowLeft, ArrowRight, Bug, Camera, ExternalLink, Globe, Loader2, MousePointerClick, RotateCw, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Bug, Camera, ExternalLink, Globe, Loader2, MousePointerClick, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { insertIntoComposer } from "../claude/claude";
-import { focusComposer } from "../claude/Composer";
 import { IconButton } from "../components/ui";
 import { api, errMsg, openExternal } from "../lib/ipc";
-import { getState, setLayout, toast, useStore } from "../state/store";
+import { getState, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
 import { browserClearTelemetryCall, browserInspectModeCall, ensureView, useBrowser } from "./state";
 
@@ -131,11 +129,6 @@ export default function BrowserTab({ tabId, group }: { tabId: string; group?: nu
       toast(errMsg(e), "error");
     }
   };
-  const sendToAi = async () => {
-    setLayout({ right: true, rightView: "claude" });
-    insertIntoComposer("@browser ");
-    requestAnimationFrame(() => focusComposer());
-  };
   const clearTelemetry = async () => {
     if (view !== null) void browserClearTelemetryCall(String(view)).catch(() => {});
     useBrowser.setState((s) => ({ tabs: { ...s.tabs, [tabId]: { ...s.tabs[tabId], errorCount: 0, inspected: null } } }));
@@ -197,8 +190,8 @@ export default function BrowserTab({ tabId, group }: { tabId: string; group?: nu
             type="button"
             className="btn btn-sm"
             style={{ color: "var(--danger)", gap: 4, padding: "2px 6px" }}
-            title={tl("{n} error console/jaringan terdeteksi — klik untuk kirim ke AI (@browser)", { n: b.errorCount ?? 0 })}
-            onClick={() => void sendToAi()}
+            title={tl("{n} error console/jaringan terdeteksi", { n: b.errorCount ?? 0 })}
+            onClick={() => void clearTelemetry()}
           >
             <AlertTriangle size={12} aria-hidden />
             <span>{b.errorCount}</span>
@@ -232,9 +225,6 @@ export default function BrowserTab({ tabId, group }: { tabId: string; group?: nu
           </code>
           {b.inspected.text && <span className="hint ellipsis" style={{ maxWidth: 200 }}>{b.inspected.text}</span>}
           <span className="spacer" />
-          <button className="btn btn-sm btn-primary" onClick={() => void sendToAi()}>
-            <Sparkles size={12} aria-hidden /> {tl("Kirim ke AI (@browser)")}
-          </button>
           <IconButton label={tl("Bersihkan elemen inspect")} onClick={() => void clearTelemetry()}>
             <X size={12} />
           </IconButton>

@@ -4,13 +4,14 @@
 import { ChevronDown, ChevronRight, File, Folder, Layers } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Empty, Spinner } from "../components/ui";
+import * as A from "../app/actions";
 import { hostCall } from "../exthost/client";
 import { useExtHost } from "../exthost/state";
 import { useActiveContainer } from "./ExtContainerTabs";
 import { useExtContainers } from "../exthost/views";
 import { useWebviews } from "../exthost/webviewState";
 import WebviewFrame from "./WebviewFrame";
-import { toast } from "../state/store";
+import { toast, setState } from "../state/store";
 import { tl } from "../i18n";
 
 interface Node {
@@ -93,7 +94,16 @@ export default function ExtViewsPanel({ containerId, all = false }: { containerI
   const container = containerId ? containers.find((c) => c.id === containerId) ?? null : active;
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const views = useExtHost((s) => s.treeViews);
-  if (!container) return <Empty icon={<Layers size={24} />} title={tl("Tampilan ekstensi")}>{tl("Belum ada tampilan dari ekstensi. Pasang dan percayai ekstensi seperti Claude Code, Codex, atau Todo Tree.")}</Empty>;
+  if (!container) {
+    return (
+      <Empty icon={<Layers size={24} />} title={tl("Tampilan ekstensi")}>
+        <p>{tl("Belum ada tampilan dari ekstensi. Pasang ekstensi dari Open VSX atau .vsix.")}</p>
+        <button type="button" className="btn btn-sm" onClick={() => { setState({ ecosystemTab: "extensions" }); A.toggleSidebar("ext"); }}>
+          {tl("Install extensions from Open VSX or .vsix")}
+        </button>
+      </Empty>
+    );
+  }
   const entries = container.views;
   // Satu tampilan saja (Claude Code, Codex): isi penuh tanpa judul bagian, seperti di VS Code.
   if (entries.length === 1) {

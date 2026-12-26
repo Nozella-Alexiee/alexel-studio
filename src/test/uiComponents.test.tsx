@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_LAYOUTS, DEFAULT_SETTINGS, getState, setState } from "../state/store";
+import { DEFAULT_LAYOUTS, DEFAULT_SETTINGS, setState } from "../state/store";
 
 const mocks = vi.hoisted(() => ({
   stopHost: vi.fn(async () => {}),
@@ -190,56 +190,6 @@ describe("V4-FE-002: BrowserTab overlay detection & split-pane ownership", () =>
       if (origOffsetParent) Object.defineProperty(HTMLElement.prototype, "offsetParent", origOffsetParent);
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetParent;
     }
-  });
-});
-
-describe("V4-FE-003: AgentArena merge conflict lock", () => {
-  it("disables all contender winner buttons when arenaPickWinner reports conflicts", async () => {
-    const { api } = await import("../lib/ipc");
-    const { default: AgentArena } = await import("../panels/AgentArena");
-
-    vi.spyOn(api, "orchestratorList").mockResolvedValue([]);
-    vi.spyOn(api, "arenaList").mockResolvedValue([
-      {
-        id: "run-conflict-1",
-        repoDir: "/ws/app",
-        prompt: "Refactor parser",
-        createdAt: Date.now(),
-        winner: null,
-        contenders: [
-          { agent: "claude", branch: "arena/claude", status: "done", output: "Done A" },
-          { agent: "codex", branch: "arena/codex", status: "done", output: "Done B" },
-        ],
-      },
-    ] as never);
-    const pickSpy = vi.spyOn(api, "arenaPickWinner").mockResolvedValue({
-      ok: false,
-      conflicts: true,
-      output: "CONFLICT (content): Merge conflict in src/app.ts",
-    } as never);
-
-    render(<AgentArena />);
-
-    // Both winner buttons start enabled
-    const winnerButtons = await screen.findAllByRole("button", { name: /Pilih Pemenang|Pick Winner/i });
-    expect(winnerButtons).toHaveLength(2);
-    expect((winnerButtons[0] as HTMLButtonElement).disabled).toBe(false);
-    expect((winnerButtons[1] as HTMLButtonElement).disabled).toBe(false);
-
-    // Click first contender's winner button and confirm dialog
-    fireEvent.click(winnerButtons[0]);
-    await waitFor(() => expect(getState().dialog).not.toBeNull());
-    getState().dialog!.resolve(true);
-    setState({ dialog: null });
-
-    await waitFor(() => expect(pickSpy).toHaveBeenCalledWith("run-conflict-1", "claude"));
-
-    // ALL contender winner buttons must now be disabled and conflict guidance alert shown
-    await waitFor(() => {
-      const btns = screen.getAllByRole("button", { name: /Pilih Pemenang|Pick Winner/i }) as HTMLButtonElement[];
-      expect(btns.every((b) => b.disabled)).toBe(true);
-    });
-    expect(screen.getByRole("alert")).toBeTruthy();
   });
 });
 

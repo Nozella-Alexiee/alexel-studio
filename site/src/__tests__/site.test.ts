@@ -5,12 +5,10 @@ import { detectPlatformFromUA, downloadUrlFor, PLATFORM_GROUPS, RELEASE_VERSION 
 import { normalizeRoute } from "../lib/router";
 import { filterCommands, type PaletteCommand } from "../components/CommandPalette";
 import { DOCS_ARTICLES } from "../data/docs";
-import { ECOSYSTEM_ITEMS, KEYCAP_SLIDES } from "../data/ecosystem";
+import { DESIGN_THEMES, ECOSYSTEM_ITEMS, KEYCAP_SLIDES } from "../data/ecosystem";
 import { CHANGELOG_RELEASES } from "../data/changelog";
 import { HELP_GUIDES, SUPPORT_EMAIL } from "../data/help";
 import { buildBugReportMailto, validateBugReport } from "../lib/helpReport";
-import { TOUR_CHAPTERS } from "../components/LivingTour";
-import { KINETIC_FEATURES } from "../components/KineticEditorGrid";
 
 describe("safeSandbox zero-eval evaluator", () => {
   it("computes initial coffee shop cart totals accurately", () => {
@@ -75,11 +73,18 @@ describe("i18n EN / ID key parity", () => {
       expect(DICTIONARIES.id[k].trim().length).toBeGreaterThan(0);
     }
   });
+
+  it("credits Alexander verbatim in author metadata", () => {
+    expect(DICTIONARIES.en["author.credit"]).toBe("Built by Alexander");
+    expect(DICTIONARIES.id["author.credit"]).toBe("Built by Alexander");
+  });
 });
 
 describe("releases metadata & OS detection", () => {
-  it("contains valid 64-char SHA-256 hex digests for all 7 v5.5.2 installers", () => {
-    expect(RELEASE_VERSION).toBe("v5.5.2");
+  it("contains valid 64-char SHA-256 hex digests for all 7 v5.6.0 installers", () => {
+    expect(RELEASE_VERSION).toBe("v5.6.0");
+    expect(CHANGELOG_RELEASES[0].version).toBe("v5.6.0");
+    expect(CHANGELOG_RELEASES[0].latest).toBe(true);
     const allAssets = PLATFORM_GROUPS.flatMap((g) => g.assets);
     expect(allAssets.length).toBe(7);
     for (const asset of allAssets) {
@@ -103,7 +108,7 @@ describe("releases metadata & OS detection", () => {
   });
 });
 
-describe("router & command palette filtering", () => {
+describe("router, v5.6.0 ecosystem & command palette", () => {
   it("normalizes trailing slashes and unknown routes safely", () => {
     expect(normalizeRoute("/download/")).toBe("/download");
     expect(normalizeRoute("/ecosystem")).toBe("/ecosystem");
@@ -115,7 +120,7 @@ describe("router & command palette filtering", () => {
     expect(normalizeRoute("/unknown-path")).toBe("/");
   });
 
-  it("ships complete bilingual help guides without retired Gemini CLI references", () => {
+  it("ships complete bilingual help guides aligned with v5.6.0 Open VSX / MCP architecture", () => {
     const ids = new Set<string>();
     expect(HELP_GUIDES.length).toBeGreaterThanOrEqual(8);
     for (const g of HELP_GUIDES) {
@@ -126,7 +131,11 @@ describe("router & command palette filtering", () => {
       expect(g.stepsEn.length).toBeGreaterThanOrEqual(3);
       expect(g.stepsId.length).toBeGreaterThanOrEqual(3);
     }
-    expect(JSON.stringify(HELP_GUIDES).toLowerCase()).not.toContain("gemini cli");
+    const helpBlob = JSON.stringify(HELP_GUIDES).toLowerCase();
+    expect(helpBlob).not.toContain("gemini cli");
+    expect(helpBlob).not.toContain("antigravity");
+    expect(helpBlob).toContain("open vsx");
+    expect(helpBlob).toContain("~/.claude/ide");
   });
 
   it("validates bug reports and targets nongzel52@gmail.com mailto fallback", () => {
@@ -142,7 +151,7 @@ describe("router & command palette filtering", () => {
           name: "Alex",
           email: "user@example.com",
           category: "bug",
-          environment: "macOS arm64 · v5.5.2",
+          environment: "macOS arm64 · v5.6.0",
           summary: "Crash when opening diff",
           details: "1. Open repo 2. Click diff panel 3. Window freezes.",
         },
@@ -179,21 +188,26 @@ describe("router & command palette filtering", () => {
     }
   });
 
-  it("excludes retired Gemini CLI references from active ecosystem, docs, and copy", () => {
-    const activeAgents = ECOSYSTEM_ITEMS.filter((i) => i.category === "agent").map((i) => i.id);
-    expect(activeAgents).not.toContain("gemini-cli");
-    expect(activeAgents).toContain("antigravity");
+  it("reflects v5.6.0 pure local-first Open VSX / .vsix + decoupled MCP Hub without built-in AI agents", () => {
+    const ecoIds = ECOSYSTEM_ITEMS.map((i) => i.id);
+    expect(ecoIds).toContain("openvsx");
+    expect(ecoIds).toContain("vsix-offline");
+    expect(ecoIds).toContain("builtin-mcp");
+    expect(ecoIds).toContain("claude-ide-bridge");
+    expect(ecoIds).not.toContain("antigravity");
+    expect(ecoIds).not.toContain("byok-ollama");
     expect(KEYCAP_SLIDES.length).toBe(5);
-    expect(TOUR_CHAPTERS.length).toBe(6);
-    expect(KINETIC_FEATURES.length).toBe(9);
-    expect(JSON.stringify(TOUR_CHAPTERS).toLowerCase()).not.toContain("gemini cli");
-    expect(JSON.stringify(KINETIC_FEATURES).toLowerCase()).not.toContain("gemini cli");
+    expect(KEYCAP_SLIDES.some((s) => s.src.includes("v5-ai"))).toBe(false);
+    expect(DESIGN_THEMES.length).toBe(8);
+
     const docsBlob = JSON.stringify(DOCS_ARTICLES).toLowerCase();
     const clBlob = JSON.stringify(CHANGELOG_RELEASES).toLowerCase();
     const i18nBlob = JSON.stringify(DICTIONARIES).toLowerCase();
     expect(docsBlob).not.toContain("gemini cli");
+    expect(docsBlob).not.toContain("antigravity");
     expect(clBlob).not.toContain("gemini cli");
-    expect(i18nBlob).not.toContain("gemini cli");
+    expect(i18nBlob).not.toContain("antigravity");
+    expect(i18nBlob).not.toContain("ollama");
   });
 
   it("filters command palette items by label, badge, and keywords", () => {

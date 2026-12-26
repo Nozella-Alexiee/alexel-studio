@@ -23,8 +23,6 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import * as A from "../app/actions";
-import { agentOnceCall } from "../claude/agentIpc";
-import { activeSessionTab, agentNow, effectiveCwd, ensureConsent, useAgentSessions } from "../claude/claude";
 import {
   getLiveShareDoc,
   hasLiveShareDoc,
@@ -40,7 +38,6 @@ import { api, errMsg } from "../lib/ipc";
 import { basename, isInside, join, normalizePath, relative } from "../lib/paths";
 import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, toast, useStore, type Problem, type Settings } from "../state/store";
 import { setCursor } from "./cursorStore";
-import { ghostCompleteExtension } from "./ghostComplete";
 import { blameExtension, refreshBlame } from "./blame";
 import { bracketColors } from "./bracketColors";
 import { colorSwatches } from "./colorPicker";
@@ -52,7 +49,6 @@ import { gitGutter, refreshGitGutter } from "./gitGutter";
 import { testGutter } from "./testGutter";
 import { languageFor } from "./languages";
 import { closeLspDocument, lspFor, setDocOpenChecker } from "./lsp";
-import { inlineClaude } from "./inlineClaude";
 import { codeActionsExtension } from "./codeActions";
 import { lspInlayHints, clearInlayHintsEffect } from "./inlayHints";
 import { occurrencesHighlight } from "./occurrences";
@@ -67,7 +63,7 @@ import { smartSelectionExtension } from "./smartSelection";
 import { rulersExtension } from "./rulers";
 import { localHoverExtension } from "./localSymbols";
 import { mergeConflictExtension } from "./mergeConflict";
-import { detectIndent, minimalChange, stripFences } from "../lib/text";
+import { detectIndent, minimalChange } from "../lib/text";
 import { alexelLinter } from "./lint";
 import { hostFeatures } from "../exthost/features";
 import { minimap } from "./minimap";
@@ -76,7 +72,6 @@ import { alexelEditorTheme } from "./theme";
 import { debugExtension } from "../debug/editor";
 import { dbg, setDbg } from "../debug/state";
 import { tl } from "../i18n";
-import { fixAction } from "./fixWithAi";
 
 const syncAnno = Annotation.define<boolean>();
 const remoteCollabAnno = Annotation.define<boolean>();
@@ -210,60 +205,9 @@ function setProblems(path: string, list: Problem[]) {
 function baseExtensions(doc: Doc, group: number): Extension {
   const saver = isSaver();
   return [
-    inlineClaude(),
     Prec.high(keymap.of([{ key: "Tab", run: acceptCompletion }])),
-    ghostCompleteExtension({
-      isEnabled: () => getState().settings.ghostComplete !== false && !isSaver(),
-      getContext: () => {
-        const probs = getState().problems[doc.path] ?? [];
-        return {
-          filePath: doc.path,
-          language: doc.langId,
-          diagnostics: probs.slice(0, 6).map((p) => `L${p.line}: [${p.severity}] ${p.message}`),
-        };
-      },
-      requestCompletion: async (req) => {
-        try {
-          const r = await api.agentComplete(req);
-          if (!r || r.cancelled) return null;
-          return r.text ?? r.completion ?? null;
-        } catch {
-          return null;
-        }
-      },
-      cancelCompletion: (requestId) => {
-        void api.agentCompleteCancel(requestId).catch(() => {});
-      },
-    }),
     mergeConflictExtension({
       filePath: () => doc.path,
-      onResolveWithAi: async ({ block, filePath, documentText }) => {
-        if (!(await ensureConsent())) return null;
-        const activeAgent = agentNow();
-        const s = getState();
-        const cwd = effectiveCwd() || s.root || "";
-        const byokId = activeSessionTab()?.byokProfileId ?? useAgentSessions.getState().byokProfileId;
-        const cfg =
-          activeAgent === "claude"
-            ? { model: s.settings.claudeInlineModel }
-            : activeAgent === "acp"
-              ? { command: s.settings.acpCommand }
-              : activeAgent === "byok" && byokId
-                ? { profileId: byokId }
-                : undefined;
-        const snippet = documentText.slice(Math.max(0, block.from - 1200), Math.min(documentText.length, block.to + 1200));
-        const prompt = [
-          `Resolve the Git merge conflict in ${filePath || "(untitled)"}.`,
-          "Return ONLY the final resolved code to replace the conflict block — no explanation, no ``` fences, and no conflict markers (<<<<<<<, =======, >>>>>>>).",
-          `### Current (${block.currentLabel || "HEAD"})\n${block.currentText}`,
-          ...(block.baseText !== null ? [`### Base\n${block.baseText}`] : []),
-          `### Incoming (${block.incomingLabel || "incoming"})\n${block.incomingText}`,
-          `### Surrounding Context\n${snippet}`,
-        ].join("\n\n");
-        const runId = `conflict-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const raw = await agentOnceCall(activeAgent, runId, cwd, prompt, cfg);
-        return stripFences(raw);
-      },
     }),
     debugComp.of(debugExtension(doc.path)),
     indentComp.of(doc.indent ? Prec.highest(indentUnit.of(doc.indent)) : []),
@@ -360,7 +304,7 @@ function lezerLinter(doc: Doc, saver: boolean): Extension {
         return { line: line.number, col: x.from - line.from + 1, message: x.message, severity: x.severity as Problem["severity"], source: x.source };
       })
     );
-  }, () => [fixAction(doc.path)]);
+  }, () => []);
 }
 
 /** Sambungkan dokumen ke language server bila tersedia (async, tidak menahan pembukaan berkas). */

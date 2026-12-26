@@ -80,6 +80,26 @@ export function syncTabsToHost(force = false) {
   hostNotify("host/tabsChanged", payload);
 }
 
+let lastTerminalsSig = "";
+
+export function syncTerminalsToHost(force = false) {
+  if (!hostRunning()) return;
+  const s = getState();
+  const payload = {
+    terminals: s.terminals.map((t) => ({
+      key: t.key,
+      name: t.title,
+      pid: t.pid ?? undefined,
+      exitCode: t.status === "exited" ? (t.exitCode ?? undefined) : undefined,
+    })),
+    activeKey: s.activeTerminal,
+  };
+  const sig = JSON.stringify(payload);
+  if (!force && sig === lastTerminalsSig) return;
+  lastTerminalsSig = sig;
+  hostNotify("host/terminalsChanged", payload);
+}
+
 export function notifyNotebookOpen(path: string, cells: HostNbCell[], metadata: Record<string, unknown>, version = 1) {
   if (!hostRunning()) return;
   hostNotify("notebook/open", { uri: fileUri(path), notebookType: "jupyter-notebook", cells, metadata, version });
@@ -154,6 +174,7 @@ export async function startHost(): Promise<void> {
       useExtHost.setState({ running: true, count: r.count });
       startSync();
       syncTabsToHost(true);
+      syncTerminalsToHost(true);
       // Task dari ekstensi baru tersedia setelah ekstensinya aktif.
       setTimeout(() => {
         if (gen === hostGen) void A.refreshRunTargets();
@@ -238,5 +259,10 @@ export function watchHostInputs() {
   useStore.subscribe((s, prev) => {
     if (s.groups === prev.groups && s.focusedGroup === prev.focusedGroup && s.tabs === prev.tabs) return;
     syncTabsToHost();
+  });
+  // Sinkronisasi terminal ke `window.terminals` dan `window.activeTerminal`.
+  useStore.subscribe((s, prev) => {
+    if (s.terminals === prev.terminals && s.activeTerminal === prev.activeTerminal) return;
+    syncTerminalsToHost();
   });
 }

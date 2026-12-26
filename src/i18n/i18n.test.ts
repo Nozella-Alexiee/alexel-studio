@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { MCP_GALLERY } from "../agents/mcpGallery";
+import { MCP_GALLERY } from "../lib/mcpGallery";
 
 function walkTs(dir: string): string[] {
   const out: string[] = [];
@@ -34,14 +34,12 @@ describe("i18n parity & stale-agent quality guard", () => {
     expect(missing).toEqual([]);
   });
 
-  it("does not reference removed standalone Gemini CLI agent in Dashboard, registry, or README", () => {
+  it("does not reference removed built-in AI registry or standalone Gemini CLI agent", () => {
     const root = process.cwd();
     const dashboard = fs.readFileSync(path.join(root, "src/panels/Dashboard.tsx"), "utf8");
-    const registry = fs.readFileSync(path.join(root, "src/agents/registry.ts"), "utf8");
-    const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+    const registryPath = path.join(root, "src/agents/registry.ts");
 
     expect(dashboard).not.toContain("Claude Code, Codex, Gemini");
-    expect(registry).not.toMatch(/id:\s*"gemini"/);
-    expect(readme).not.toContain("Gemini CLI");
+    expect(fs.existsSync(registryPath)).toBe(false);
   });
 });

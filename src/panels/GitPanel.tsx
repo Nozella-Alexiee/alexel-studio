@@ -1,8 +1,7 @@
-import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GitBranch, Minus, MoreHorizontal, Plus, RefreshCw, Sparkles, Undo2 } from "lucide-react";
+import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, GitBranch, Minus, MoreHorizontal, Plus, RefreshCw, Undo2 } from "lucide-react";
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import * as G from "../app/gitOps";
-import { activeSessionTab, agentNow, ensureConsent, useAgentSessions } from "../claude/claude";
 import { layoutGraph, type GraphRow } from "../lib/gitGraph";
 import { openCommit } from "./CommitView";
 import { refreshHeads } from "../editor/documents";
@@ -15,7 +14,7 @@ import { api, call, errMsg } from "../lib/ipc";
 import { basename, join } from "../lib/paths";
 import { timeAgo } from "../lib/format";
 import type { Commit, GitFile, GitOp, GitStatus, StashEntry } from "../lib/types";
-import { ask, confirmDialog, getState, promptDialog, toast, toastOnError, useLayout, useStore } from "../state/store";
+import { confirmDialog, promptDialog, toast, useLayout, useStore } from "../state/store";
 import { prettyKeys, modKey } from "../lib/keys";
 import { tl } from "../i18n";
 
@@ -108,7 +107,6 @@ export default function GitPanel() {
   const [log, setLog] = useState<Commit[]>([]);
   const [hasHead, setHasHead] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(savedHistoryOpen);
-  const [writing, setWriting] = useState<string | null>(null);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
   const [op, setOp] = useState<{ op: GitOp | null; conflicts: number }>({ op: null, conflicts: 0 });
   const [rev, setRev] = useState(0);
@@ -121,43 +119,6 @@ export default function GitPanel() {
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
-
-  /** ✨ Tulis pesan commit dengan agen AI dari diff yang di-stage (atau semua perubahan). */
-  const writeMessage = async () => {
-    if (writing) {
-      void toastOnError(api.agentOnceCancel(writing), (error) => tl("Gagal membatalkan agen: {error}", { error }));
-      setWriting(null);
-      return;
-    }
-    if (!(await ensureConsent())) return;
-    const C = await import("../app/commitMessage");
-    const runId = `commit-${Date.now().toString(36)}`;
-    setWriting(runId);
-    try {
-      const ctx = await api.gitCommitContext(repo);
-      if (!ctx.diff.trim()) return toast(C.noChangesMessage());
-      const prompt = C.buildCommitPrompt(ctx, msg);
-      if (getState().settings.claudeConfirm && !(await ask({ kind: "confirm", title: tl("Kirim diff ke agen AI?"), message: tl("Diff berikut dikirim untuk menulis pesan commit."), detail: prompt, okLabel: tl("Kirim") }))) return;
-      const activeAgent = agentNow();
-      const s = getState();
-      const byokId = activeSessionTab()?.byokProfileId ?? useAgentSessions.getState().byokProfileId;
-      const cfg =
-        activeAgent === "claude"
-          ? { model: s.settings.claudeInlineModel }
-          : activeAgent === "acp"
-            ? { command: s.settings.acpCommand }
-            : activeAgent === "byok" && byokId
-              ? { profileId: byokId }
-              : undefined;
-      const text = C.cleanCommitMessage(await api.agentOnce(activeAgent, runId, repo, prompt, cfg));
-      if (text) setMsg(text);
-      else toast(tl("Agen tidak memberi pesan commit."), "info");
-    } catch (e) {
-      if (!/Dibatalkan/.test(errMsg(e))) toast(errMsg(e), "error");
-    } finally {
-      setWriting((w) => (w === runId ? null : w));
-    }
-  };
 
   const repo = git?.root || root || "";
   const isPanelActive = (layout.sidebar && layout.sideView === "git") || (layout.right && layout.rightView === "git");
@@ -649,15 +610,6 @@ export default function GitPanel() {
           }}
           aria-label={tl("Pesan commit")}
         />
-          <button
-            className={`git-ai-btn ${writing ? "is-busy" : ""}`}
-            onClick={() => void writeMessage()}
-            disabled={!git.files.length && !writing}
-            title={writing ? tl("Batalkan") : tl("Tulis pesan commit dengan AI")}
-            aria-label={writing ? tl("Batalkan") : tl("Tulis pesan commit dengan AI")}
-          >
-            {writing ? <Spinner size={12} /> : <Sparkles size={14} />}
-          </button>
         </div>
         <button className="btn btn-primary btn-block" onClick={() => void commit()} disabled={!!busy}>
           <Check size={14} /> Commit{staged.length ? ` ${tl("{n} berkas", { n: staged.length })}` : ""}

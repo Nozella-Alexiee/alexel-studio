@@ -8,7 +8,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadGlobalMcpServers, loadProjectMcpServers, type McpServerConfig } from "./agents/mcp";
 import { getMcpOAuthStatus } from "./agents/mcpOAuth";
-import { listInstalledPlugins } from "./agents/plugins";
 import { extList } from "./extensions";
 import { secretSummary } from "./secrets";
 import { updaterSecurityStatus } from "./updateFeed";
@@ -222,26 +221,13 @@ export function getSecurityStatus(ctx: Ctx, root?: string | null): SecurityStatu
     });
   }
 
-  const pluginList = listInstalledPlugins(ctx, currentRoot).items;
   const plugins: SecurityPluginsStatus = {
-    count: pluginList.length,
-    globalCount: pluginList.filter((p) => p.scope === "global").length,
-    projectCount: pluginList.filter((p) => p.scope === "project").length,
-    withScriptsCount: pluginList.filter((p) => p.hasScripts).length,
-    withHooksCount: pluginList.filter((p) => p.hasHooks).length,
-    items: pluginList.map((p) => ({
-      id: p.id,
-      name: p.name,
-      version: p.version,
-      scope: p.scope,
-      hasScripts: p.hasScripts,
-      scriptsApproved: p.scriptsApproved,
-      hasHooks: p.hasHooks,
-      hookCount: p.hookCount,
-      skillCount: p.skills.length,
-      commandCount: p.commands.length,
-      mcpCount: p.mcpServerIds.length,
-    })),
+    count: 0,
+    globalCount: 0,
+    projectCount: 0,
+    withScriptsCount: 0,
+    withHooksCount: 0,
+    items: [],
   };
 
   return {

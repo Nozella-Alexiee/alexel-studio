@@ -6,11 +6,11 @@
 
 <p align="center">
   Minimalist, fast, local-first open-source code editor &amp; IDE for macOS, Windows, and Linux.<br/>
-  Zero-lag CodeMirror 6 editor, real PTY terminal, LSP, DAP debugger, Git diff review, built-in dev tools, connected multi-registry Open VSX/.vsix &amp; Live MCP ecosystem, and optional native CLI agents.
+  Zero-lag CodeMirror 6 editor, real PTY terminal, LSP, DAP debugger, Git diff review, built-in dev tools, Open VSX/.vsix extension host, and decoupled Live MCP Hub.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.5.1-38BDF8?style=flat" alt="Latest Release" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.6.0-38BDF8?style=flat" alt="Latest Release" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platforms" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="MIT License" /></a>
 </p>
@@ -20,8 +20,7 @@
   <a href="README.id.md">Bahasa Indonesia</a> ·
   <a href="https://alexel-studio.netlify.app/">Website</a> ·
   <a href="#download">Download</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="docs/AGENTS.md">Agent Protocols</a>
+  <a href="#architecture">Architecture</a>
 </p>
 
 ---
@@ -30,15 +29,15 @@
   <img src="docs/screenshots/light.jpg" alt="Alexel Studio clean local-first code editor interface" width="100%" />
 </p>
 
-Alexel Studio **v5.5.1** is an Electron + CodeMirror 6 desktop code editor & IDE crafted to stay fast, minimalist, and local-first — putting your code, terminal, debugger, Git diffs, everyday dev tools, and a connected open ecosystem in one clean window without accounts, telemetry, or background network calls.
+Alexel Studio **v5.6.0** is an Electron + CodeMirror 6 desktop code editor & IDE built by **Alexander** to stay fast, minimalist, and local-first — putting your code, terminal, debugger, Git diffs, everyday dev tools, and an open extension + MCP ecosystem in one clean window without accounts, telemetry, or bloated built-in AI chat panels.
 
 - **Zero-lag CodeMirror 6 editor**: Decoupled cursor micro-store, 10 incremental compartments, split editors, sticky scroll, indent guides, bracket pair colors, Emmet, minimap, and Prettier formatting.
 - **Real native PTY terminal, LSP & DAP**: Split `node-pty` / ConPTY terminals (`zsh`, `bash`, `powershell.exe`), bundled & one-click verified language servers, and a multi-language Debug Adapter Protocol debugger.
 - **Git & unified diff review**: Side-by-side and unified `@codemirror/merge` diffs across Review Mode, commit graph, gutter stage/revert, inline blame, stash/merge/rebase/cherry-pick, and GitHub PR review.
 - **Built-in dev tools in one window**: 5-engine Database client (with direct local SQL execution and streaming exports), `.http` API client, Docker & `.env` masked table editor, Jupyter notebooks, isolated dev-server browser tab, Remote Server v4 (SSH/WSL/Devcontainer), and CRDT Live Share.
-- **Connected Open Ecosystem (v5.5.1)**: Multi-registry Open VSX & self-hosted mirrors, direct local/HTTPS `.vsix` installs with SHA-256 verification & dependency/pack resolution, expanded VS Code ExtHost parity (`createQuickPick`/`createInputBox`, `CustomExecution`, `vscode.lm`/`chat`/`notebooks`, `tabGroups`, `alexel://`) inside a domain-allowlisted Node sandbox, Live MCP Registry + Remote MCP Streamable HTTP & OAuth 2.1, and a 4-in-1 Unified Ecosystem Hub (`agentskills.io` Skills + `marketplace.json` Plugins).
-- **Optional native CLI AI agents**: Bring Claude Code, Codex, Gemini, Antigravity (`agy`), Ollama, BYOK, or any ACP agent whenever you choose — closed by default, with real dynamic `/` slash command pass-through, clean opt-in file context, line-by-line diff approval, and per-message checkpoints.
-- **Zero telemetry & zero background network**: No analytics, no crash reporting, no silent update polling, and no account required. Registries, remote MCP servers, and cloud agents only connect on demand.
+- **Open VSX / `.vsix` Extension Host (v5.6.0)**: Install official extensions directly from Open VSX or local `.vsix` packages — including Claude Code, Cline, Roo Code, Codex, and Continue — backed by `vscode.diff`, `window.terminals` tracking, `TextDocumentContentProvider`, SecretStorage Keychain isolation, and a capability-sandboxed Node host. Right sidebar starts collapsed and opens on demand for Extension Webviews or Git.
+- **Decoupled MCP Hub & `~/.claude/ide` Bridge**: Built-in IDE MCP Server, Live MCP Registry, OAuth 2.1, Tool Playground, and standalone `~/.claude/ide` WebSocket bridge remain ready whenever external CLI tools or extensions connect.
+- **Zero telemetry & zero background network**: No analytics, no crash reporting, no silent update polling, and no account required.
 
 ---
 

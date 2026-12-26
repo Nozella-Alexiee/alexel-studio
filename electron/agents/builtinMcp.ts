@@ -11,8 +11,8 @@ import {
   searchWorkspaceSymbols,
 } from "../codebaseIndex";
 import { detectTestFrameworks, getLastTestFailures, runBuiltInTests, type TestFramework } from "../testRunner";
-import type { Ctx } from "../util";
-import { getWorkspaceDiagnostics } from "./byok";
+import { isTrustedWorkspace, type Ctx } from "../util";
+import { getWorkspaceDiagnostics } from "../workspaceDiagnostics";
 import type {
   McpPromptDef,
   McpPromptMessage,
@@ -26,7 +26,6 @@ import {
   MCP_SUPPORTED_PROTOCOL_VERSIONS,
   readProjectRulesContext,
 } from "./mcp";
-import { isTrustedWorkspaceOrWorktree, trustedWorktreeParent } from "./worktree";
 
 export const BUILTIN_MCP_SERVER_ID = "alexel-builtin";
 export const BUILTIN_MCP_SERVER_NAME = "Alexel Studio IDE";
@@ -164,7 +163,7 @@ export async function callBuiltinMcpTool(
 ): Promise<McpToolCallResult> {
   const ws = root?.trim() || "";
   if (!ws) return jsonToolResult("No active workspace root is open.", true);
-  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, ws)) {
+  if (ctx && !isTrustedWorkspace(ctx, ws)) {
     return jsonToolResult("Workspace is not trusted. Trust the workspace folder first.", true);
   }
 
@@ -204,8 +203,7 @@ export async function callBuiltinMcpTool(
         const framework = typeof args.framework === "string" ? (args.framework as TestFramework) : undefined;
         const filePath = typeof args.filePath === "string" ? args.filePath : undefined;
         const testName = typeof args.testName === "string" ? args.testName : undefined;
-        const trustedParent = trustedWorktreeParent(ctx, ws) ?? undefined;
-        const res = await runBuiltInTests(ctx, ws, { framework, filePath, testName, trustedParent });
+        const res = await runBuiltInTests(ctx, ws, { framework, filePath, testName });
         return jsonToolResult({
           framework: res.framework,
           passed: res.passed,
@@ -229,7 +227,7 @@ export async function readBuiltinMcpResource(
   uri: string
 ): Promise<McpResourceContent[]> {
   const ws = root?.trim() || "";
-  if (ws && ctx && !isTrustedWorkspaceOrWorktree(ctx, ws)) {
+  if (ws && ctx && !isTrustedWorkspace(ctx, ws)) {
     throw new Error("Workspace is not trusted. Trust the workspace folder first.");
   }
   switch (uri) {
@@ -261,7 +259,7 @@ export async function getBuiltinMcpPrompt(
   args: Record<string, string> = {}
 ): Promise<{ description?: string; messages: McpPromptMessage[] }> {
   const ws = root?.trim() || "";
-  if (ws && ctx && !isTrustedWorkspaceOrWorktree(ctx, ws)) {
+  if (ws && ctx && !isTrustedWorkspace(ctx, ws)) {
     throw new Error("Workspace is not trusted. Trust the workspace folder first.");
   }
   if (name === "fix_diagnostics") {

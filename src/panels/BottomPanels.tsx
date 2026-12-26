@@ -1,30 +1,19 @@
 // Isi panel bawah: Masalah, Port & proses, Papan TODO.
 
-import { AlertCircle, AlertTriangle, ExternalLink, Globe, Info, RefreshCw, Square, Trash2, Unplug, Wand2, Zap } from "lucide-react";
-import { ActiveAgentIcon } from "../components/AgentIcon";
+import { AlertCircle, AlertTriangle, ExternalLink, Globe, Info, RefreshCw, Square, Trash2, Unplug, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../app/actions";
-import { explainProblem } from "../claude/claude";
-import * as docs from "../editor/documents";
-import { fixProblem } from "../editor/fixWithAi";
 import { FileIcon } from "../components/FileIcon";
 import { Empty, IconButton, Segmented, Spinner } from "../components/ui";
 import { api, call, errMsg, openExternal } from "../lib/ipc";
 import { relative } from "../lib/paths";
 import { openCopyMenu } from "../components/textMenu";
 import type { ListeningPort, TodoItem } from "../lib/types";
-import { confirmDialog, hasProblemsWithPrefix, isSaver, toast, useStore, type Problem } from "../state/store";
+import { confirmDialog, hasProblemsWithPrefix, isSaver, toast, useStore } from "../state/store";
 import { refreshTodos } from "./todoData";
 import { tl } from "../i18n";
 
 // ---------------- Masalah ----------------
-
-async function runProblemAi(path: string, p: Problem, fn: () => Promise<void>) {
-  if (!docs.currentText(path)) {
-    await A.openFile(path, { line: p.line, col: p.col, quiet: true }).catch(() => {});
-  }
-  await fn();
-}
 
 export function ProblemsPanel() {
   const problems = useStore((s) => s.problems);
@@ -58,12 +47,6 @@ export function ProblemsPanel() {
                 <span className="prob-loc">
                   {p.source} · {p.line}:{p.col}
                 </span>
-              </button>
-              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => explainProblem(path, p))} title={tl("Minta agen AI menjelaskan dan memperbaiki")}>
-                <ActiveAgentIcon size={14} /> {tl("Jelaskan")}
-              </button>
-              <button className="btn btn-sm btn-ghost prob-ask" onClick={() => void runProblemAi(path, p, () => fixProblem(path, p))} title={tl("Perbaiki dengan AI")}>
-                <Wand2 size={13} /> {tl("Perbaiki")}
               </button>
             </div>
           ))}

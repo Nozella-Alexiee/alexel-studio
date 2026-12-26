@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { writeAtomic } from "../fsOps";
 import { recordSecurityAudit } from "../security";
-import { childEnv, findExecutable, isRealPathWithin, isWithin, killTree, spawnable, type Ctx } from "../util";
+import { childEnv, findExecutable, isRealPathWithin, isTrustedWorkspace, isWithin, killTree, spawnable, type Ctx } from "../util";
 import {
   assertSafeRemoteMcpUrl,
   checkRemoteMcpUrl,
@@ -32,7 +32,6 @@ import {
 } from "./mcpConfig";
 import { getMcpOAuthAccessToken } from "./mcpOAuth";
 import { LineRpc } from "./rpc";
-import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
 export {
   assertSafeRemoteMcpUrl,
@@ -900,13 +899,13 @@ export async function probeMcpServer(raw: Partial<McpServerConfig>, cwd?: string
   const s = sanitizeMcpServer(raw, raw.scope ?? "global");
   if (!s) return { ok: false, tools: [], error: "Konfigurasi MCP tidak valid." };
   if (ctx) {
-    if (cwd && !isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+    if (cwd && !isTrustedWorkspace(ctx, cwd)) {
       return { ok: false, tools: [], error: "Folder workspace belum dipercaya untuk menguji server MCP." };
     }
-    if (s.scope === "project" && (!cwd || !isTrustedWorkspaceOrWorktree(ctx, cwd))) {
+    if (s.scope === "project" && (!cwd || !isTrustedWorkspace(ctx, cwd))) {
       return { ok: false, tools: [], error: "Folder workspace belum dipercaya untuk menguji server MCP proyek." };
     }
-    if (s.transport === "stdio" && s.cwd && !isTrustedWorkspaceOrWorktree(ctx, s.cwd)) {
+    if (s.transport === "stdio" && s.cwd && !isTrustedWorkspace(ctx, s.cwd)) {
       return { ok: false, tools: [], error: "Direktori kerja server MCP stdio belum dipercaya." };
     }
   }
@@ -1062,7 +1061,7 @@ export async function callMcpTool(ctx: Ctx, serverId: string, toolName: string, 
     const builtin = await import("./builtinMcp");
     return builtin.callBuiltinMcpTool(ctx, cwd, toolName, args);
   }
-  if (cwd && !isTrustedWorkspaceOrWorktree(ctx, cwd)) {
+  if (cwd && !isTrustedWorkspace(ctx, cwd)) {
     try {
       recordSecurityAudit(ctx, {
         category: "mcp",
@@ -1226,7 +1225,7 @@ const ALLOWED_RULE_REL = /^(CLAUDE\.md|AGENTS\.md|\.alexel\/rules(\.md|\/[\w.-]+
 
 export async function saveProjectRule(root: string, relPath: string, content: string, ctx?: Ctx): Promise<ProjectRuleFile> {
   if (!root || !fs.existsSync(root)) throw new Error("Folder project tidak ditemukan.");
-  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) {
+  if (ctx && !isTrustedWorkspace(ctx, root)) {
     try {
       recordSecurityAudit(ctx, { category: "mcp", action: "save_project_rule", target: root, decision: "denied", detail: "Workspace belum dipercaya" });
     } catch {
@@ -1255,7 +1254,7 @@ export async function saveProjectRule(root: string, relPath: string, content: st
 /** Gabungkan semua aturan project yang ada untuk disuntikkan ke prompt sistem agen BYOK. */
 export function readProjectRulesContext(root?: string | null, ctx?: Ctx): string {
   if (!root) return "";
-  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) return "";
+  if (ctx && !isTrustedWorkspace(ctx, root)) return "";
   const rules = listProjectRules(root).filter((r) => r.exists && r.content.trim());
   if (!rules.length) return "";
   let out = "";

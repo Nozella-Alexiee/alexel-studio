@@ -55,11 +55,6 @@ beforeEach(() => {
     gitMarks: {},
     gitDirs: {},
     problems: {},
-    chat: [],
-    chatSession: null,
-    chatRunning: null,
-    chatUsage: null,
-    chatHistoryOpen: false,
   });
 });
 
@@ -164,11 +159,10 @@ describe("enqueueGitAutoCommit serialization", () => {
 });
 
 describe("openProject and closeProject agent lifecycle", () => {
-  it("closes previous agent session, resets chat state, and rotates chatKey", async () => {
+  it("opens and closes project cleanly, stopping LSP and resetting problem matchers", async () => {
     const { api } = await import("../lib/ipc");
     const actions = await import("../app/actions");
 
-    const closeSpy = vi.spyOn(api, "agentClose").mockResolvedValue(null as never);
     vi.spyOn(api, "storeSave").mockResolvedValue(null as never);
     vi.spyOn(api, "listDir").mockResolvedValue([]);
     vi.spyOn(api, "previewRoot").mockResolvedValue(null as never);
@@ -178,41 +172,23 @@ describe("openProject and closeProject agent lifecycle", () => {
     vi.spyOn(api, "runTargets").mockResolvedValue([]);
     vi.spyOn(api, "readText").mockRejectedValue(new Error("ENOENT"));
 
-    setState((s) => ({
-      root: "/p1",
-      chatKey: "old-chat-key",
-      chatRunning: "run-123",
-      chatUsage: { input: 10, output: 20, cost: 0.01, context: 30, window: 200000 },
-      chatHistoryOpen: true,
-      settings: { ...s.settings, agent: "codex" },
-    }));
+    setState({ root: "/p1" });
 
     await actions.openProject("/p2");
 
-    expect(closeSpy).toHaveBeenCalledWith("codex", "old-chat-key");
     await vi.waitFor(() => {
       expect(sideEffects.stopAllLsp).toHaveBeenCalledTimes(1);
       expect(sideEffects.resetProblemMatchers).toHaveBeenCalledTimes(1);
     });
-    const afterOpen = getState();
-    expect(afterOpen.root).toBe("/p2");
-    expect(afterOpen.chatRunning).toBeNull();
-    expect(afterOpen.chatUsage).toBeNull();
-    expect(afterOpen.chatHistoryOpen).toBe(false);
-    expect(afterOpen.chatKey).not.toBe("old-chat-key");
+    expect(getState().root).toBe("/p2");
 
-    const keyDuringP2 = afterOpen.chatKey;
-    setState({ chatRunning: "run-456" });
     await actions.closeProject();
 
-    expect(closeSpy).toHaveBeenCalledWith("codex", keyDuringP2);
     await vi.waitFor(() => {
       expect(sideEffects.stopAllLsp).toHaveBeenCalledTimes(2);
       expect(sideEffects.resetProblemMatchers).toHaveBeenCalledTimes(2);
     });
     const afterClose = getState();
     expect(afterClose.root).toBeNull();
-    expect(afterClose.chatRunning).toBeNull();
-    expect(afterClose.chatKey).not.toBe(keyDuringP2);
   });
 });

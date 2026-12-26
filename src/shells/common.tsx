@@ -1,9 +1,6 @@
-import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, Sparkles, X } from "lucide-react";
-import { ActiveAgentIcon, useActiveAgentIdentity } from "../components/AgentIcon";
+import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { trustCurrentWorkspace } from "../app/workspaceTrust";
 import { useDebug } from "../debug/state";
-import { agentInfo } from "../agents/registry";
-import { useAgentSessions } from "../claude/claude";
 import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import * as A from "../app/actions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -18,13 +15,12 @@ import { api, isDemo } from "../lib/ipc";
 import { basename, dirname, shortenHome } from "../lib/paths";
 import type { Footprint } from "../lib/types";
 import { FileTree, ExplorerHeader } from "../panels/Explorer";
-import { activeTab, getState, isSaver, setLayout, setState, useLayout, useSaver, useStore, type Layout, type Settings } from "../state/store";
+import { activeTab, getState, isSaver, setLayout, setState, useLayout, useSaver, useStore, type Layout } from "../state/store";
 import { tl } from "../i18n";
 import { ExtStatusItems } from "../exthost/StatusItems";
 
 const SearchPanel = lazy(() => import("../panels/SearchPanel"));
 const GitPanel = lazy(() => import("../panels/GitPanel"));
-const ClaudePanel = lazy(() => import("../claude/ClaudePanel"));
 const ExtensionsPanel = lazy(() => import("../panels/ExtensionsPanel"));
 const ExtViewsPanel = lazy(() => import("../panels/ExtViews"));
 const TestsPanel = lazy(() => import("../panels/TestsPanel"));
@@ -110,7 +106,7 @@ export function RightContent({ allExt = false }: { allExt?: boolean }) {
   const layout = useLayout();
   return (
     <ErrorBoundary>
-      <Suspense fallback={<Loading />}>{layout.rightView === "claude" ? <ClaudePanel /> : layout.rightView === "extviews" ? <ExtViewsPanel all={allExt} /> : <GitPanel />}</Suspense>
+      <Suspense fallback={<Loading />}>{layout.rightView === "git" ? <GitPanel /> : <ExtViewsPanel all={allExt} />}</Suspense>
     </ErrorBoundary>
   );
 }
@@ -353,21 +349,12 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
   const [errors, warnings] = counts.split(":").map(Number);
   const saver = useSaver();
   const running = useStore((s) => s.terminals.filter((t) => t.kind !== "shell" && t.status === "running").length);
-  const claude = useStore((s) => s.claude);
-  const agentStatus = useStore((s) => s.agentStatus);
-  const { agent: activeAgent } = useActiveAgentIdentity();
-  const byokProfileName = useAgentSessions((s) => s.byokProfileName);
-  const ghostComplete = useStore((s) => (s.settings as Settings & { ghostComplete?: boolean }).ghostComplete ?? true);
   const showRes = useStore((s) => s.settings.showResources);
   const demoDismissed = useStore((s) => s.demoRibbonDismissed);
   const fp = useFootprint(showRes);
   useSyncExternalStore(docs.subscribeDocMeta, docs.getDocMetaVersion);
   const doc = tab?.kind === "text" ? docs.getDoc(tab.id) : null;
   const zen = variant === "zen";
-  const info = agentInfo(activeAgent);
-  const agentShort = activeAgent === "byok" && byokProfileName ? byokProfileName : info.short;
-  const agentFull = activeAgent === "byok" && byokProfileName ? `BYOK (${byokProfileName})` : info.name;
-  const activeInstalled = !!(agentStatus[activeAgent]?.installed ?? (activeAgent === "claude" ? claude?.installed : false));
 
   return (
     <footer className={`statusbar sb-${variant}`} role="contentinfo">
@@ -491,21 +478,6 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
         <span className="status-item sb-mem" title={`${tl("RAM total Alexel Studio {mb} MB", { mb: fp.core_mb })}${fp.processes ? ` ${tl("di {n} proses", { n: fp.processes })}` : ""}, CPU ${fp.cpu_percent}%.${isSaver() ? ` ${tl("(hemat daya)")}` : ""}`}>
           <Cpu size={12} aria-hidden /> {Math.round(fp.core_mb)} MB{!zen && ` · ${fp.cpu_percent}%`}
         </span>
-      )}
-      {tab?.kind === "text" && (
-        <button
-          className={`status-item sb-fim ${ghostComplete ? "is-on" : "is-off"}`}
-          onClick={() => A.updateSettings({ ghostComplete: !ghostComplete } as Partial<Settings>)}
-          title={ghostComplete ? tl("AI Ghost-Text aktif (klik untuk matikan)") : tl("AI Ghost-Text mati (klik untuk aktifkan)")}
-          aria-pressed={ghostComplete}
-        >
-          <Sparkles size={11} aria-hidden /> {!zen && "FIM"}
-        </button>
-      )}
-      {!zen && (
-        <button className={`status-item sb-claude ${activeInstalled ? "" : "is-off"}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")}: ${agentFull}`}>
-          <ActiveAgentIcon size={14} /> {agentShort}
-        </button>
       )}
       {isDemo && !demoDismissed && (
         <span className="demo-ribbon" role="status">

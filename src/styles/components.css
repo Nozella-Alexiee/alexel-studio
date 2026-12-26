@@ -1,5 +1,4 @@
 @import "./components/settings-overlays.css";
-@import "./components/agent-panels.css";
 @import "./components/database-client.css";
 
 /* Komponen bersama. Hanya memakai token, jadi berlaku untuk semua desain. */

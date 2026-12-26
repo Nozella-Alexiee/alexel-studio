@@ -1,9 +1,9 @@
 {
   "name": "alexel-studio",
   "private": true,
-  "version": "5.5.2",
+  "version": "5.6.0",
   "type": "module",
-  "description": "Alexel Studio: a minimalist, fast, local-first code editor & IDE with a real terminal, language servers, debugger, Git, built-in dev tools, connected Open VSX multi-registry/VSIX & live MCP ecosystem, and optional native CLI agents.",
+  "description": "Alexel Studio: a minimalist, fast, local-first code editor & IDE with a real terminal, language servers, debugger, Git, built-in dev tools, Open VSX/.vsix extension host with vscode.diff & terminal tracking, and decoupled MCP Hub.",
   "author": {
     "name": "Alexel Studio contributors"
   },

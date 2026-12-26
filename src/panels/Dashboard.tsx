@@ -1,5 +1,4 @@
 import { Command, FilePlus2, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, TerminalSquare, Clock, HardDrive, Files, X } from "lucide-react";
-import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useEffect, useState } from "react";
 import { openPalette } from "../app/commands";
 import * as A from "../app/actions";
@@ -152,15 +151,8 @@ export function Welcome() {
               <button className="walk-card" onClick={() => A.toggleSidebar("ext")}>
                 <Puzzle size={22} aria-hidden />
                 <span>
-                  <strong>{tl("Tema & ikon dari Open VSX")}</strong>
-                  <span className="hint">{tl("Pasang tema warna, tema ikon, snippet, dan dukungan bahasa favoritmu dari Open VSX.")}</span>
-                </span>
-              </button>
-              <button className="walk-card" onClick={() => setLayout({ right: true, rightView: "claude" })}>
-                <ActiveAgentIcon size={24} badge />
-                <span>
-                  <strong>{tl("Kerja bareng agen AI")}</strong>
-                  <span className="hint">{tl("Pakai Claude Code, Codex, Antigravity, atau agen lain dari panel di kanan. Kamu menyetujui setiap perubahan.")}</span>
+                  <strong>{tl("Tema & ekstensi dari Open VSX")}</strong>
+                  <span className="hint">{tl("Pasang ekstensi dari Open VSX atau berkas .vsix, termasuk ekstensi AI resmi seperti Claude Code, Codex, Cline, Roo Code, atau Continue.")}</span>
                 </span>
               </button>
             </div>
@@ -225,9 +217,6 @@ export default function Dashboard() {
           </button>
           <button className="btn" onClick={() => setLayout({ sidebar: true, sideView: "search" })}>
             <Search size={14} /> {tl("Cari")}
-          </button>
-          <button className="btn" onClick={() => setLayout({ right: true, rightView: "claude" })}>
-            <ActiveAgentIcon size={16} color="currentColor" /> {tl("Tanya agen AI")}
           </button>
         </div>
       </header>

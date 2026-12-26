@@ -5,12 +5,12 @@
 <h1 align="center">Alexel Studio</h1>
 
 <p align="center">
-  Code editor gratis dan open-source dengan Claude Code, Codex, Gemini, dan Antigravity bawaan.<br/>
-  Jalankan coding agent resmi berdampingan dengan terminal native, LSP, debugger DAP, dan review diff per baris.
+  Code editor gratis dan open-source berbasis lokal dengan terminal native, LSP, debugger DAP, Git diff, Open VSX/.vsix, dan MCP Hub.<br/>
+  Dibangun oleh Alexander — ringan, cepat, tanpa panel AI bawaan yang membengkak.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.5.1-38BDF8?style=flat" alt="Rilis Terbaru" /></a>
+  <a href="https://github.com/Nozella-Alexiee/alexel-studio/releases/latest"><img src="https://img.shields.io/badge/release-v5.6.0-38BDF8?style=flat" alt="Rilis Terbaru" /></a>
   <a href="#unduh"><img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0284C7?style=flat" alt="Platform" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10B981?style=flat" alt="Lisensi MIT" /></a>
 </p>
@@ -20,39 +20,21 @@
   <a href="README.id.md">Bahasa Indonesia</a> ·
   <a href="https://alexel-studio.netlify.app/">Website</a> ·
   <a href="#unduh">Unduh</a> ·
-  <a href="#arsitektur">Arsitektur</a> ·
-  <a href="docs/AGENTS.md">Protokol Agent</a>
+  <a href="#arsitektur">Arsitektur</a>
 </p>
 
 ---
 
 <p align="center">
-  <img src="docs/screenshots/agent.jpg" alt="Tampilan Alexel Studio dengan review diff agent" width="100%" />
+  <img src="docs/screenshots/light.jpg" alt="Tampilan Alexel Studio local-first code editor" width="100%" />
 </p>
 
-Alexel Studio adalah editor berbasis Electron + CodeMirror 6 untuk bekerja bersama coding agent otonom tanpa kehilangan kontrol atas working tree.
+Alexel Studio **v5.6.0** adalah editor berbasis Electron + CodeMirror 6 yang ramping dan local-first. Mulai v5.6.0, panel & driver AI bawaan dihapus supaya Anda bebas memakai ekstensi resmi dari Open VSX / `.vsix` (Claude Code, Cline, Roo Code, Codex, Continue) atau CLI langsung di terminal native.
 
-- **Pakai akun sendiri**: Login langsung dengan akun Claude, OpenAI, atau Google milik Anda. Tanpa markup API, tanpa proxy perantara.
-- **Review diff & perintah per blok**: Setiap perubahan file dan perintah shell ditampilkan sebagai kartu diff sebelum menyentuh disk. Terima atau tolak per bagian, atau izinkan perintah hanya untuk sesi aktif.
-- **Checkpoint per pesan**: Setiap prompt membuat snapshot working tree. Rollback ke kondisi sebelum pesan tertentu dengan satu klik; file baru yang dibuat agent di giliran itu dipindahkan ke Trash OS.
-- **Tool bawaan lengkap**: Terminal PTY native (`node-pty` / ConPTY), LSP, debugger DAP, ekstensi Open VSX, database & HTTP client, panel Docker, notebook Jupyter, dan Remote SSH.
-- **Tanpa telemetri**: Nol analitik, nol crash reporting, nol pelacakan. Koneksi jaringan langsung dari perangkat Anda ke penyedia AI pilihan.
-
----
-
-## AI Agent yang Didukung
-
-Driver native untuk coding agent utama serta bridge stdio untuk agent **Agent Client Protocol (ACP)** mana pun:
-
-| Agent | Penyedia | Akun / Auth | Protokol | Mode Izin |
-|---|---|---|---|---|
-| **Claude Code** | Anthropic | Claude Pro / Team / Max | Stream-JSON CLI | Tanya dulu, Edit otomatis, Plan |
-| **Codex** | OpenAI | ChatGPT Plus atau OpenAI Key | `codex app-server` (JSON-RPC) | Tanya dulu, Auto di folder, Read-only |
-| **Gemini** | Google | Akun Google atau Gemini Key | ACP (stdio) | Mengikuti mode agent |
-| **Antigravity** | Google | Akun Google | `agy` CLI Stream-JSON | Edit otomatis, Plan, Strict |
-| **Agent ACP Lain** | Komunitas | Sesuai penyedia | ACP (stdio) | Dapat diatur di Settings |
-
-Ketik `@problems`, `@terminal`, `@git-diff`, `@open-editors`, atau `@db` di prompt untuk melampirkan konteks IDE secara langsung. Slash command (`/compact`, dll.) diteruskan ke agent apa adanya.
+- **Extension Host Open VSX / `.vsix` yang ditingkatkan**: Mendukung `vscode.diff`, pelacakan `window.terminals`, `TextDocumentContentProvider`, Keychain `SecretStorage`, serta sidebar kanan collapsed by default (`extviews` | `git`) dengan ekstensi AI resmi yang tidak lagi disembunyikan.
+- **MCP Hub & Bridge `~/.claude/ide` terpisah**: Server MCP IDE bawaan, Live MCP Registry, OAuth 2.1, Tool Playground, dan WebSocket bridge `~/.claude/ide` tetap tersedia untuk CLI maupun ekstensi eksternal.
+- **Tool bawaan lengkap**: Terminal PTY native (`node-pty` / ConPTY), LSP, debugger DAP, 3-way Git merge, database & HTTP client, panel Docker, notebook Jupyter, dan Remote v4 (SSH/WSL/Docker).
+- **Tanpa telemetri**: Nol analitik, nol crash reporting, nol pelacakan, tanpa wajib akun.
 
 Opsi khusus model (seperti level effort dan Ultracode) menyesuaikan model yang dipilih, dan mode berisiko seperti *Skip all permissions* tetap tersembunyi sampai diaktifkan secara eksplisit di Settings.
 

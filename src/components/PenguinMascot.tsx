@@ -3,7 +3,6 @@
 
 import { memo, useEffect, useState } from "react";
 import { DESIGNS, designById } from "../design/designs";
-import { ActiveAgentIcon } from "./AgentIcon";
 import { getState, setState, toast, useStore } from "../state/store";
 import { prettyKeys, fileManagerName } from "../lib/keys";
 import { lang, tl } from "../i18n";
@@ -88,7 +87,7 @@ export function flashPenguin(mood: PenguinMood, ms = 6000) {
 
 export function usePenguinMood(): PenguinMood {
   const flash = useStore((s) => s.penguinFlash);
-  const busy = useStore((s) => !!s.chatRunning || s.terminals.some((t) => t.kind !== "shell" && t.status === "running"));
+  const busy = useStore((s) => s.terminals.some((t) => t.kind !== "shell" && t.status === "running"));
   const errors = useStore((s) => {
     const id = s.groups[s.focusedGroup]?.active;
     return id ? s.problems[id]?.some((p) => p.severity === "error") ?? false : false;
@@ -270,7 +269,6 @@ export function NoziHero({ size = 200 }: { size?: number }) {
 export function NoziProcesses() {
   const v = usePenguinVariant();
   const terms = useStore((s) => s.terminals);
-  const claudeBusy = useStore((s) => !!s.chatRunning);
   if (!v) return null;
   const items = terms.filter((t) => t.kind !== "shell").map((t) => ({ key: t.key, label: `${t.title}${t.status === "running" ? "" : ` · kode ${t.exitCode ?? "?"}`}`, mood: (t.status === "running" ? "sibuk" : t.exitCode === 0 ? "sukses" : "error") as PenguinMood }));
   return (
@@ -281,10 +279,6 @@ export function NoziProcesses() {
           <span>{it.label}</span>
         </li>
       ))}
-      <li key="claude">
-        <ActiveAgentIcon size={18} />
-        <span>{claudeBusy ? tl("Agen AI · bekerja") : tl("Agen AI · siap")}</span>
-      </li>
     </ul>
   );
 }

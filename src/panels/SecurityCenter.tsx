@@ -1,19 +1,14 @@
-import { Boxes, CheckCircle2, Code2, FolderCheck, Globe, KeyRound, Link2Off, Lock, Plus, RefreshCw, Server, Shield, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
+import { CheckCircle2, FolderCheck, Globe, KeyRound, Link2Off, Lock, Plus, RefreshCw, Server, Shield, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isFolderTrusted, trustFolders } from "../app/workspaceTrust";
 import * as A from "../app/actions";
 import { persistSettings } from "../app/persist";
 import {
-  agentPluginRemove,
-  agentPluginsList,
-  agentSkillsListDetailed,
   mcpOAuthDisconnect,
   mcpOAuthStatus,
-  type AgentSkillEntry,
-  type InstalledAgentPlugin,
   type McpOAuthStatus,
   type McpServerConfig,
-} from "../claude/agentIpc";
+} from "../lib/mcpIpc";
 import { useFocusTrap } from "../components/Overlays";
 import { tl } from "../i18n";
 import { api, errMsg, pickFolder, type SecurityAuditEntry, type SecurityStatus } from "../lib/ipc";
@@ -39,8 +34,6 @@ export function SecurityCenter() {
   const capBusyRef = useRef<Set<string>>(new Set());
   const [domainDraft, setDomainDraft] = useState<Record<string, string>>({});
   const [mcpOAuthList, setMcpOAuthList] = useState<{ server: McpServerConfig; status: McpOAuthStatus }[]>([]);
-  const [plugins, setPlugins] = useState<InstalledAgentPlugin[]>([]);
-  const [scriptSkills, setScriptSkills] = useState<AgentSkillEntry[]>([]);
   const [auditFilter, setAuditFilter] = useState<"all" | SecurityAuditEntry["category"]>("all");
   const box = useRef<HTMLDivElement>(null);
 
@@ -52,14 +45,8 @@ export function SecurityCenter() {
     try {
       await persistSettings(true);
       const curRoot = getState().root;
-      const [data, plugRes, skillsRes] = await Promise.all([
-        api.securityStatus(curRoot),
-        agentPluginsList(curRoot).catch(() => ({ items: [] as InstalledAgentPlugin[] })),
-        agentSkillsListDetailed(curRoot).catch(() => ({ items: [] as AgentSkillEntry[], projectTrusted: false })),
-      ]);
+      const data = await api.securityStatus(curRoot);
       setStatus(data);
-      setPlugins(plugRes.items);
-      setScriptSkills(skillsRes.items.filter((sk) => Boolean(sk.hasScripts || (sk.scripts && sk.scripts.length > 0))));
 
       // Periksa status OAuth 2.1 lokal (Keychain) untuk semua server MCP remote
       const allMcp: McpServerConfig[] = [
@@ -273,21 +260,6 @@ export function SecurityCenter() {
     }
   };
 
-  const removeInstalledPlugin = async (p: InstalledAgentPlugin) => {
-    try {
-      await agentPluginRemove(p.id, { scope: p.scope, root });
-      await api.securityAuditRecord({
-        category: "agent",
-        action: "remove_agent_plugin",
-        target: p.id,
-        decision: "revoked",
-      }).catch(() => {});
-      await refresh();
-    } catch (e) {
-      toast(errMsg(e), "error");
-    }
-  };
-
   const extraTrustedExts = trustedExts.filter((id) => !(status?.installedCodeExts ?? []).some((e) => e.id.toLowerCase() === id.toLowerCase()));
   const filteredAudit = (status?.auditLog ?? []).filter((e) => auditFilter === "all" || e.category === auditFilter);
 
@@ -466,48 +438,6 @@ export function SecurityCenter() {
                 ))}
                 {(status?.installedCodeExts.length ?? 0) === 0 && extraTrustedExts.length === 0 && (
                   <p className="hint">{tl("Tidak ada ekstensi berkode yang terpasang atau dipercaya.")}</p>
-                )}
-              </div>
-
-              <div className="security-subtitle">
-                <Boxes size={13} aria-hidden /> {tl("Agent Plugins & Status Persetujuan Skrip")}
-              </div>
-              <div className="security-list">
-                {plugins.length === 0 && scriptSkills.length === 0 ? (
-                  <p className="hint">{tl("Tidak ada Agent Plugin terpasang atau skill berskrip aktif.")}</p>
-                ) : (
-                  <>
-                    {plugins.map((p) => (
-                      <div key={`plg-${p.scope}-${p.id}`} className="security-row">
-                        <div>
-                          <div className="security-label">
-                            {p.name} <span className="ag-badge">{p.scope}</span>
-                          </div>
-                          <div className="hint small">
-                            {p.hasScripts
-                              ? tl("Memiliki skrip — memerlukan persetujuan per eksekusi")
-                              : tl("Hanya dokumen/konfigurasi (hooks non-eksekusi)")}
-                          </div>
-                        </div>
-                        <button type="button" className="btn btn-sm" onClick={() => void removeInstalledPlugin(p)}>
-                          {tl("Hapus")}
-                        </button>
-                      </div>
-                    ))}
-                    {scriptSkills.map((sk) => (
-                      <div key={`sk-${sk.id}`} className="security-row">
-                        <div>
-                          <div className="security-label">
-                            <Code2 size={12} aria-hidden /> /{sk.name} <span className="ag-badge">{sk.scope}</span>
-                          </div>
-                          <div className="hint small">
-                            {tl("Skrip dalam scripts/ selalu memerlukan persetujuan eksplisit sebelum dijalankan.")}
-                          </div>
-                        </div>
-                        <span className="security-badge is-warn">{tl("Persetujuan per eksekusi")}</span>
-                      </div>
-                    ))}
-                  </>
                 )}
               </div>
             </div>

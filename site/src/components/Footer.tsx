@@ -5,113 +5,66 @@ import { RELEASE_VERSION, RELEASES_URL, REPO_URL } from "../data/releases";
 
 export function Footer() {
   const { navigate } = useRouter();
-  const { lang, t, setCmdOpen } = useApp();
+  const { t, setCmdOpen } = useApp();
 
   return (
     <footer className="site-footer">
-      <div className="sec-beam footer-beam" aria-hidden="true" />
-      <div className="wrap">
-        <div className="footer-grid">
-          <div>
+      <div className="container">
+        <div className="fgrid">
+          <div className="fcol">
             <button type="button" className="brand" onClick={() => navigate("/")}>
-              <AxLogo />
-              <span className="brand-name">Alexel Studio</span>
+              <AxLogo className="" />
+              <span>Alexel Studio</span>
             </button>
-            <p className="small-copy mt-sm">{t("footer.desc")}</p>
+            <p className="fdesc">{t("footer.desc")}</p>
           </div>
 
-          <div className="footer-col">
-            <h4>{t("footer.platform")}</h4>
-            <ul>
-              <li>
-                <button type="button" onClick={() => navigate("/")}>
-                  {t("nav.overview")}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate("/download")}>
-                  {t("nav.download")} ({RELEASE_VERSION})
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate("/ecosystem")}>
-                  {t("nav.ecosystem")}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate("/changelog")}>
-                  {t("nav.changelog")}
-                </button>
-              </li>
-            </ul>
+          <div className="fcol">
+            <h4>{t("footer.product")}</h4>
+            <button type="button" onClick={() => navigate("/")}>
+              {t("nav.overview")}
+            </button>
+            <button type="button" onClick={() => navigate("/download")}>
+              {t("nav.download")} {RELEASE_VERSION}
+            </button>
+            <button type="button" onClick={() => navigate("/ecosystem")}>
+              {t("nav.ecosystem")}
+            </button>
+            <button type="button" onClick={() => navigate("/changelog")}>
+              {t("nav.changelog")}
+            </button>
           </div>
 
-          <div className="footer-col">
-            <h4>{t("footer.engineering")}</h4>
-            <ul>
-              <li>
-                <button type="button" onClick={() => navigate("/docs")}>
-                  {t("nav.docs")}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate("/help")}>
-                  {t("nav.help")}
-                </button>
-              </li>
-              <li>
-                <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
-                  GitHub
-                </a>
-              </li>
-              <li>
-                <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
-                  {lang === "en" ? "Releases" : "Rilis"}
-                </a>
-              </li>
-              <li>
-                <a href={`${REPO_URL}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">
-                  {lang === "en" ? "Security" : "Keamanan"}
-                </a>
-              </li>
-              <li>
-                <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">
-                  {lang === "en" ? "MIT License" : "Lisensi MIT"}
-                </a>
-              </li>
-            </ul>
+          <div className="fcol">
+            <h4>{t("footer.resources")}</h4>
+            <button type="button" onClick={() => navigate("/docs")}>
+              {t("nav.docs")}
+            </button>
+            <button type="button" onClick={() => navigate("/help")}>
+              {t("nav.help")}
+            </button>
+            <button type="button" onClick={() => setCmdOpen(true)}>
+              Command palette (⌘K)
+            </button>
           </div>
 
-          <div className="footer-col">
-            <h4>{t("footer.connect")}</h4>
-            <ul>
-              <li>
-                <a href="https://nozel.my.id" target="_blank" rel="noopener noreferrer">
-                  nozel.my.id
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/Nozella-Alexiee" target="_blank" rel="noopener noreferrer">
-                  @Nozella-Alexiee
-                </a>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate("/help", "#report-bug")}>
-                  {t("help.jumpReport")}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => setCmdOpen(true)}>
-                  Command Palette (⌘K)
-                </button>
-              </li>
-            </ul>
+          <div className="fcol">
+            <h4>{t("footer.openSource")}</h4>
+            <a href={REPO_URL} target="_blank" rel="noreferrer">
+              GitHub repository
+            </a>
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer">
+              All releases
+            </a>
+            <a href="https://nozel.my.id" target="_blank" rel="noreferrer">
+              nozel.my.id
+            </a>
           </div>
         </div>
 
-        <div className="footer-bottom">
+        <div className="fbase">
           <span>{t("footer.bottomLeft")}</span>
-          <span>{t("footer.bottomRight")}</span>
+          <span className="mono">{t("footer.bottomRight")}</span>
         </div>
       </div>
     </footer>

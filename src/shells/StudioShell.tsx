@@ -5,12 +5,10 @@ import { Boxes, Database, FlaskConical, Send, Server, Layers, ListTodo, ListTree
 import type { ReactNode } from "react";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
-import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useDebug } from "../debug/state";
 import { MenuBar, MenuHamburger } from "../components/MenuBar";
 import { openMenu } from "../components/Overlays";
 import { IconButton } from "../components/ui";
-import { isMac } from "../lib/ipc";
 import { prettyKeys } from "../lib/keys";
 import { basename } from "../lib/paths";
 import { BottomPanel } from "../panels/BottomPanel";
@@ -66,7 +64,7 @@ export default function StudioShell() {
           <IconButton label={tl("Panel bawah")} keys="Mod+J" active={l.panel} onClick={() => A.togglePanel()}>
             <PanelBottom size={15} />
           </IconButton>
-          <IconButton label={tl("Agen AI (sidebar kanan)")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight("claude")}>
+          <IconButton label={tl("Panel kanan")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight("extviews")}>
             <PanelRight size={15} />
           </IconButton>
         </div>
@@ -80,9 +78,6 @@ export default function StudioShell() {
               {count ? <span className="ab-count">{count > 99 ? "99+" : count}</span> : null}
             </button>
           ))}
-          <button className={l.right && l.rightView === "claude" ? "is-on" : ""} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys(isMac ? "Mod+Escape" : "Ctrl+Alt+I")})`} aria-label={tl("Agen AI")} aria-pressed={l.right && l.rightView === "claude"}>
-            <ActiveAgentIcon size={22} />
-          </button>
           <span className="spacer" />
           <button
             onClick={(e) =>
@@ -130,11 +125,8 @@ export default function StudioShell() {
           <>
             {!mobile && <SideResizer side="right" />}
             <aside className="right-panel st-right" aria-label={tl("Sidebar kanan")}>
-              {(hasVisibleRightViews || l.rightView !== "claude") && (
+              {(hasVisibleRightViews || l.rightView === "git") && (
                 <div className="ctl-right-tabs" role="tablist">
-                  <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                    <ActiveAgentIcon size={13} /> <span>AI</span>
-                  </button>
                   <ExtContainerTabs />
                   {l.rightView === "git" && (
                     <button role="tab" aria-selected={true} className="is-on" onClick={() => setLayout({ rightView: "git" })}>

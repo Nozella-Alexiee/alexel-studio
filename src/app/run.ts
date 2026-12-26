@@ -1,7 +1,6 @@
 // Jalankan berkas aktif atau target Smart Run di terminal PTY.
 
 import * as A from "./actions";
-import { agentInfo, type AgentId } from "../agents/registry";
 import * as docs from "../editor/documents";
 import { api, errMsg, isWindows } from "../lib/ipc";
 import { basename } from "../lib/paths";
@@ -63,40 +62,6 @@ export async function openShell() {
 /** Path program sebagai perintah shell: PowerShell di Windows, sh di macOS/Linux. */
 export function shellExe(path: string): string {
   return isWindows ? `& '${path.replace(/'/g, "''")}'` : `'${path.replace(/'/g, "'\\''")}'`;
-}
-
-let lastAcpCmd: string | undefined;
-
-export async function openAgentInteractive(agentId?: AgentId): Promise<void> {
-  const id: AgentId = agentId ?? (getState().settings.agent as AgentId);
-  const meta = agentInfo(id);
-  const acpCmd = id === "acp" ? getState().settings.acpCommand : undefined;
-  let info: { installed?: boolean; path?: string | null } | null =
-    getState().agentStatus[id] ?? (id === "claude" ? getState().claude : null);
-  if (!info || (id === "acp" && acpCmd !== lastAcpCmd)) {
-    const cfg = id === "acp" ? { command: acpCmd } : undefined;
-    const fetched = await api.agentStatus(id, cfg).catch(() => null);
-    if (fetched) {
-      info = fetched;
-      if (id === "acp") lastAcpCmd = acpCmd;
-      setState((s) => ({ agentStatus: { ...s.agentStatus, [id]: fetched } }));
-    }
-  }
-  if (info?.installed && info.path) {
-    const { newTerminal } = await import("../terminal/terminals");
-    await newTerminal({ kind: "claude", title: meta.short, command: shellExe(info.path) });
-    return;
-  }
-  if (meta.cliCmd && info?.installed) {
-    const { newTerminal } = await import("../terminal/terminals");
-    await newTerminal({ kind: "claude", title: meta.short, command: meta.cliCmd });
-    return;
-  }
-  toast(tl("{name} belum terpasang atau tidak memiliki CLI interaktif. Buka panel Agen AI untuk memasangnya.", { name: meta.name }), "error");
-}
-
-export async function openClaudeInteractive() {
-  return openAgentInteractive("claude");
 }
 
 /** Jalankan satu perintah di tab terminal baru (folder project, atau folder rumah). */

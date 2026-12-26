@@ -8,7 +8,8 @@ import { clearOutput, logOutput, useOutput } from "../app/output";
 import * as docs from "../editor/documents";
 import { uriToPath } from "../editor/lsp";
 import { convertSnippetBody } from "../extensions/registry";
-import { openExternal } from "../lib/ipc";
+import { api, openExternal } from "../lib/ipc";
+import { basename } from "../lib/paths";
 import { ask, getState, promptDialog, setLayout, setProblemsFrom, setState, stickyToast, toast, type Problem } from "../state/store";
 import { tl } from "../i18n";
 import { applyHostDecorations, clearHostDecorations, defineDecorationType, removeDecorationType, refreshHostDiagnostics } from "./features";
@@ -35,6 +36,42 @@ async function builtinCommand(command: string, args: Any[]): Promise<unknown> {
     case "vscode.openFolder": {
       const p = asPath(first);
       if (p) await A.openProject(p);
+      return undefined;
+    }
+    case "vscode.diff": {
+      const leftArg = args[0] as { $uri?: string; fsPath?: string; text?: string; label?: string } | string | undefined;
+      const rightArg = args[1] as { $uri?: string; fsPath?: string; text?: string; label?: string } | string | undefined;
+      const titleArg = typeof args[2] === "string" ? args[2] : undefined;
+      const resolveSide = async (arg: typeof leftArg): Promise<{ text: string; path: string | null; label: string }> => {
+        if (typeof arg === "string") {
+          const p = uriToPath(arg);
+          const openText = docs.currentText(p);
+          if (openText !== null) return { text: openText, path: p, label: basename(p) };
+          const text = await api.readText(p).then((r) => r.content).catch(() => "");
+          return { text, path: p, label: basename(p) };
+        }
+        const p = arg?.fsPath ?? (arg?.$uri ? uriToPath(String(arg.$uri)) : null);
+        const label = arg?.label ?? (p ? basename(p) : tl("Dokumen"));
+        if (typeof arg?.text === "string") return { text: arg.text, path: p, label };
+        if (p) {
+          const openText = docs.currentText(p);
+          if (openText !== null) return { text: openText, path: p, label };
+          const text = await api.readText(p).then((r) => r.content).catch(() => "");
+          return { text, path: p, label };
+        }
+        return { text: "", path: null, label };
+      };
+      const [left, right] = await Promise.all([resolveSide(leftArg), resolveSide(rightArg)]);
+      const filename = right.path ? basename(right.path) : left.path ? basename(left.path) : undefined;
+      const title = titleArg ?? (filename ? `${left.label} ↔ ${right.label}` : tl("Bandingkan"));
+      (await import("../panels/compare")).openCompare({
+        title,
+        filename,
+        leftLabel: left.label,
+        rightLabel: right.label,
+        left: left.text,
+        right: right.text,
+      });
       return undefined;
     }
     case "editor.action.formatDocument":
@@ -200,7 +237,8 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
         focus: false,
       });
       terminalKeys.set(p.id, key);
-      return null;
+      const pid = getState().terminals.find((t) => t.key === key)?.pid ?? undefined;
+      return { key, pid };
     }
     case "ui/startDebugging": {
       const [dbg, dbgState] = await Promise.all([import("../debug/debug"), import("../debug/state")]);
@@ -332,12 +370,12 @@ export function handleEvent(e: string, p: Any) {
       break;
     }
     case "ui/terminalSend": {
-      const key = terminalKeys.get(p.id);
+      const key = p.key ?? terminalKeys.get(p.id);
       if (key) void import("../terminal/terminals").then((m) => m.writeToKey?.(key, p.text + (p.newline ? "\r" : "")));
       break;
     }
     case "ui/terminalShow": {
-      const key = terminalKeys.get(p.id);
+      const key = p.key ?? terminalKeys.get(p.id);
       if (key) {
         setLayout({ panel: true, panelTab: "terminal" });
         setState({ activeTerminal: key });
@@ -348,8 +386,8 @@ export function handleEvent(e: string, p: Any) {
       break;
     }
     case "ui/terminalDispose": {
-      const key = terminalKeys.get(p.id);
-      terminalKeys.delete(p.id);
+      const key = p.key ?? terminalKeys.get(p.id);
+      if (p.id !== undefined) terminalKeys.delete(p.id);
       if (key) void import("../terminal/terminals").then((m) => m.closeTerminal(key));
       break;
     }

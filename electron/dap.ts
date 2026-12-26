@@ -13,9 +13,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { extractTar } from "./agents/install";
 import { frame, parseFrames } from "./lsp";
-import { childEnv, ensureCleanPath, findExecutable, isTrustedWorkspace, killTree, runCapture, spawnable, type Ctx } from "./util";
+import { childEnv, ensureCleanPath, findExecutable, isTrustedWorkspace, isWithin, killTree, runCapture, spawnable, type Ctx } from "./util";
 import { forkIpcWorker, type IpcWorkerHandle } from "./worker";
 
 export type AdapterKind = "lldb" | "node" | "python" | "go";
@@ -96,6 +95,56 @@ export async function adapterStatus(ctx: Ctx, kind: AdapterKind): Promise<Adapte
   }
   const dlv = findExecutable("dlv");
   return { kind, available: !!dlv, detail: dlv, install: dlv ? null : "go install github.com/go-delve/delve/cmd/dlv@latest" };
+}
+
+/** Archive entry name safety check: relative, no `..`, no drive letter or colon. */
+export function safeEntryName(n: string): boolean {
+  if (!n || /^[\\/]/.test(n) || n.includes(":") || n.includes("\0")) return false;
+  return !n.split(/[\\/]/).some((seg) => seg === "..");
+}
+
+/** Join destination folder and entry name, rejecting paths escaping `dest`. */
+export function safeJoin(dest: string, name: string): string {
+  const out = path.join(dest, name);
+  if (!isWithin(dest, out)) throw new Error("Paket berisi path tidak aman.");
+  return out;
+}
+
+/** Extract a gunzipped tar archive safely (regular files only, no symlinks/hardlinks). */
+export function extractTar(buf: Buffer, dest: string, keep: (name: string) => boolean): number {
+  let p = 0;
+  let n = 0;
+  let longName: string | null = null;
+  while (p + 512 <= buf.length) {
+    const h = buf.subarray(p, p + 512);
+    if (h.every((b) => b === 0)) break;
+    const str = (a: number, b: number) => h.subarray(a, b).toString("utf8").replace(/\0.*$/s, "");
+    const size = parseInt(str(124, 136).trim() || "0", 8);
+    if (!Number.isFinite(size) || size < 0 || p + 512 + size > buf.length) throw new Error("Entri arsip tar tidak valid.");
+    const type = String.fromCharCode(h[156] || 48);
+    const prefix = str(345, 500);
+    let name = longName ?? (prefix ? `${prefix}/${str(0, 100)}` : str(0, 100));
+    longName = null;
+    const body = buf.subarray(p + 512, p + 512 + size);
+    p += 512 + Math.ceil(size / 512) * 512;
+    if (type === "L") {
+      longName = body.toString("utf8").replace(/\0.*$/s, "");
+      continue;
+    }
+    if (type === "x" || type === "g") {
+      const m = /\d+ path=([^\n]+)\n/.exec(body.toString("utf8"));
+      if (m) longName = m[1];
+      continue;
+    }
+    if (type !== "0" && type !== "\0") continue;
+    name = name.replace(/^\.\//, "");
+    if (!safeEntryName(name) || !keep(name)) continue;
+    const out = safeJoin(dest, name);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, body);
+    n++;
+  }
+  return n;
 }
 
 /** Unduh js-debug (debug adapter resmi VS Code untuk Node/TS) sekali, dengan SHA-256 tersemat. */

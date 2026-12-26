@@ -2,10 +2,7 @@
 // Hanya dimuat saat import.meta.env.DEV dan bukan di dalam aplikasi desktop.
 
 import { tl } from "../i18n";
-import type { ClaudeModel, FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
-
-const demoPending = new Map<string, () => void>();
-const demoTimers = new Map<string, ReturnType<typeof setInterval>>();
+import type { FileEntry, GitFile, RunTarget, SearchMatch, Snapshot, TodoItem } from "./types";
 
 const DEMO_EXTENSIONS = [
   {
@@ -366,16 +363,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     hasKeyByProvider: { none: false, ollama: false, onnx: false, openai: false, voyage: false, gemini: false },
     persistentSecrets: false,
   };
-  const stopDemoRun = (key?: string) => {
-    if (!key) return;
-    demoPending.delete(key);
-    const t = demoTimers.get(key);
-    if (t) {
-      clearInterval(t);
-      demoTimers.delete(key);
-    }
-  };
-
   const now = () => Date.now();
   const clean = (p: string) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
 
@@ -443,44 +430,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     emit("pty-data", { id, data: `\r\n\x1b[32m~/${name}\x1b[0m \x1b[35mmain\x1b[0m ❯ ` });
   };
 
-  // BYOK mock state
-  let byokState = {
-    activeProfileId: "ollama-local",
-    persistentSecrets: true,
-    profiles: [
-      {
-        id: "ollama-local",
-        name: "Ollama Local",
-        provider: "openai" as const,
-        baseUrl: "http://localhost:11434/v1",
-        model: "qwen2.5-coder:7b",
-        models: ["qwen2.5-coder:7b", "deepseek-coder-v2:16b", "llama3.2:latest"],
-        requiresKey: false,
-        hasKey: true,
-      },
-      {
-        id: "openrouter",
-        name: "OpenRouter",
-        provider: "openai" as const,
-        baseUrl: "https://openrouter.ai/api/v1",
-        model: "anthropic/claude-3.7-sonnet",
-        models: ["anthropic/claude-3.7-sonnet", "openai/gpt-4.1", "google/gemini-2.5-pro"],
-        requiresKey: true,
-        hasKey: true,
-      },
-      {
-        id: "anthropic-direct",
-        name: "Anthropic API",
-        provider: "anthropic" as const,
-        baseUrl: "https://api.anthropic.com",
-        model: "claude-sonnet-4-20250514",
-        models: ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
-        requiresKey: true,
-        hasKey: false,
-      },
-    ],
-  };
-
   // MCP mock state
   let mcpGlobal: Record<string, unknown>[] = [
     {
@@ -516,21 +465,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
   ];
   const mcpOAuthConnected = new Map<string, { accountLabel?: string; scope?: string; expiresAt: number }>();
-  let agentPlugins: {
-    id: string;
-    name: string;
-    version?: string;
-    description?: string;
-    source?: string;
-    scope: "global" | "project";
-    skills?: string[];
-    commands?: string[];
-    mcpServerIds?: string[];
-    mcpServers?: string[];
-    hookCount?: number;
-    hooks?: { event?: string; name?: string; nonExecuting?: boolean }[];
-    hasScripts?: boolean;
-  }[] = [];
   const demoMcpRegistryServers = [
     {
       name: "io.github.modelcontextprotocol/server-filesystem",
@@ -636,11 +570,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     return out;
   };
 
-  const demoLoggedIn = new Map<string, boolean>([
-    ["claude", true],
-    ["codex", true],
-    ["antigravity", true],
-  ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock IPC untuk pratinjau browser; argumen tiap perintah berbeda
   const handlers: Record<string, (a: any) => unknown> = {
     list_dir: ({ dirPath }) => {
@@ -856,17 +785,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     },
     codebase_embed_test: () => ({ ok: true, provider: "none", model: "", latencyMs: 1 }),
     codebase_embed_sync: () => ({ embedded: 0, skipped: 0, total: files.size, provider: "none", model: "" }),
-    orchestrator_list: () => [],
-    orchestrator_start: () => {
-      throw new Error("Orchestrator v2 membutuhkan aplikasi desktop Alexel Studio.");
-    },
-    orchestrator_diff: () => ({ branch: "main", dirty: [], committed: [], stat: "", patch: "", hasChanges: false }),
-    orchestrator_retest: () => {
-      throw new Error("Orchestrator v2 membutuhkan aplikasi desktop Alexel Studio.");
-    },
-    orchestrator_merge: () => ({ ok: false, conflicts: false, output: "Mode pratinjau browser." }),
-    orchestrator_cancel: () => false,
-    orchestrator_cleanup: () => false,
     mcp_resources: () => ({ resources: [], errors: [] }),
     mcp_read_resource: () => [],
     mcp_prompts: () => ({ prompts: [], errors: [] }),
@@ -915,56 +833,8 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
         ? { connected: true, expired: false, hasRefreshToken: true, resourceMatches: true, expiresAt: hit.expiresAt, accountLabel: hit.accountLabel, scope: hit.scope }
         : { connected: false, expired: false, hasRefreshToken: false, resourceMatches: true };
     },
-    agent_plugin_preview: ({ source = "" } = {}) => ({
-      plugins: [
-        {
-          id: "demo-plugin",
-          name: `Demo Plugin (${String(source || "local")})`,
-          version: "1.0.0",
-          description: "Pratinjau plugin dalam mode browser.",
-          source: String(source),
-          skills: [{ name: "code-review", description: "Review perubahan kode" }],
-          commands: [{ name: "audit", description: "Audit cepat" }],
-          mcpServers: [],
-          hooks: [],
-          warnings: [],
-        },
-      ],
-      warnings: [],
-    }),
-    agent_plugin_install: ({ source = "", opts = {} } = {}) => {
-      const sel = opts?.selected;
-      const comp = opts?.components;
-      const includeSkills = sel?.skills !== undefined ? Boolean(sel.skills) : comp?.skills !== undefined ? Boolean(comp.skills) : true;
-      const includeCommands = sel?.commands !== undefined ? Boolean(sel.commands) : comp?.commands !== undefined ? Boolean(comp.commands) : true;
-      const includeMcp = sel?.mcp !== undefined ? Boolean(sel.mcp) : comp?.mcpServers !== undefined ? Boolean(comp.mcpServers) : true;
-      const entry = {
-        id: String(opts?.pluginId || `plugin-${Date.now().toString(36)}`),
-        name: String(source || "Demo Plugin"),
-        version: "1.0.0",
-        source: String(source),
-        scope: opts?.scope === "project" ? ("project" as const) : ("global" as const),
-        skills: includeSkills ? ["code-review"] : [],
-        commands: includeCommands ? ["audit"] : [],
-        mcpServerIds: includeMcp ? [] : [],
-        mcpServers: includeMcp ? [] : [],
-        hookCount: 0,
-        hooks: [],
-      };
-      agentPlugins = [...agentPlugins.filter((p) => p.id !== entry.id), entry];
-      return { installed: 1, plugin: entry };
-    },
-    agent_plugins_list: () => ({ items: agentPlugins, projectTrusted: true }),
-    agent_plugin_remove: ({ id } = {}) => {
-      agentPlugins = agentPlugins.filter((p) => p.id !== String(id));
-      return true;
-    },
-    agent_skill_read: ({ id } = {}) => ({ id: String(id ?? ""), content: "# Demo Skill\n\nPratinjau dokumen SKILL.md.", references: [], scripts: [] }),
     exthost_lm_tools: () => [],
     exthost_mcp_defs: () => [],
-    exthost_chat_invoke: (a = {}) => ({
-      text: `[Preview ExtHost @${String(a.id ?? a.participantId ?? "ext")}] ${String(a.prompt ?? "")}`,
-    }),
     remote_server_list: () => [],
     remote_server_connect: () => {
       throw new Error("Remote Server v4 membutuhkan aplikasi desktop Alexel Studio.");
@@ -1181,6 +1051,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       }
     },
     pty_resize: () => undefined,
+    pty_pid: () => null,
     pty_kill: ({ id }) => {
       ptys.delete(id);
       emit("pty-exit", { id, code: 130, elapsed_ms: 0 });
@@ -1217,317 +1088,9 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     test_cancel: () => false,
     test_last_failures: () => null,
 
-    // Agents & Claude
-    claude_detect: () => ({ installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0 (Claude Code) — pratinjau", error: null, loggedIn: true, plan: "pro" }),
-    claude_inline: ({ prompt: p }) => `// Perubahan AI (pratinjau): ${String(p || "").slice(0, 60)}`,
-    claude_cancel: () => undefined,
-    agent_warm: ({ agent, key }) => {
-      const send = (o: unknown) => emit("agent-event", { run_id: key, line: JSON.stringify(o) });
-      const modelsByMockAgent: Record<string, ClaudeModel[]> = {
-        codex: [
-          {
-            value: "gpt-5.6-luna",
-            displayName: "GPT-5.6 Luna",
-            description: "Model bawaan Codex",
-            isDefault: true,
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
-          },
-          {
-            value: "o4-mini",
-            displayName: "o4-mini",
-            description: "Cepat dan ringkas untuk tugas harian",
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high"],
-          },
-        ],
-        antigravity: [
-          {
-            value: "gemini-4-hydrogen",
-            displayName: "Gemini 4 Hydrogen",
-            description: "Model bawaan Antigravity",
-            isDefault: true,
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high", "xhigh"],
-          },
-          {
-            value: "gemini-4-neon",
-            displayName: "Gemini 4 Neon",
-            description: "Cepat untuk iterasi harian",
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high", "xhigh"],
-          },
-          {
-            value: "claude-opus-5-5",
-            displayName: "Claude Opus 5.5",
-            description: "Untuk penalaran kode kompleks",
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high"],
-          },
-          {
-            value: "gemini-pro-orchestrator",
-            displayName: "Gemini Pro Orchestrator",
-            description: "Orkestrator multi-langkah (tanpa opsi effort)",
-            supportsEffort: false,
-            supportedEffortLevels: [],
-          },
-        ],
-        claude: [
-          {
-            value: "default",
-            displayName: "Default (recommended)",
-            description: "Opus 5.5",
-            isDefault: true,
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
-            supportsAutoMode: true,
-          },
-          {
-            value: "sonnet",
-            displayName: "Sonnet",
-            description: "Efisien untuk tugas rutin",
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high", "max"],
-            supportsAutoMode: true,
-          },
-          {
-            value: "opus",
-            displayName: "Opus",
-            description: "Untuk tugas sehari-hari yang rumit",
-            defaultEffort: "high",
-            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
-            supportsAutoMode: true,
-          },
-          {
-            value: "haiku",
-            displayName: "Haiku",
-            description: "Paling cepat untuk jawaban singkat",
-            supportsEffort: false,
-          },
-          {
-            value: "claude-sonnet-4-6",
-            displayName: "Claude Sonnet 4.6",
-            description: "Model Sonnet berversi eksplisit",
-            defaultEffort: "medium",
-            supportedEffortLevels: ["low", "medium", "high", "max"],
-            supportsAutoMode: true,
-          },
-        ],
-        gemini: [
-          {
-            value: "gemini-2.5-pro",
-            displayName: "Gemini 2.5 Pro",
-            description: "Model bawaan Gemini CLI",
-            isDefault: true,
-            supportsEffort: false,
-          },
-          {
-            value: "gemini-2.5-flash",
-            displayName: "Gemini 2.5 Flash",
-            description: "Respons cepat untuk tugas ringan",
-            supportsEffort: false,
-          },
-        ],
-        byok: [
-          {
-            value: "qwen2.5-coder:7b",
-            displayName: "qwen2.5-coder:7b",
-            description: "Ollama lokal",
-            isDefault: true,
-            supportsEffort: false,
-          },
-          {
-            value: "llama3.2:latest",
-            displayName: "llama3.2:latest",
-            description: "Ollama lokal",
-            supportsEffort: false,
-          },
-        ],
-      };
-      const models = modelsByMockAgent[String(agent ?? "claude")] ?? [];
-      if (!models.length) return undefined;
-      setTimeout(() => {
-        send({
-          type: "control_response",
-          response: {
-            subtype: "success",
-            request_id: `init-${String(key)}`,
-            response: {
-              models,
-              commands:
-                agent === "claude"
-                  ? [
-                      { name: "compact", description: tl("Ringkas percakapan") },
-                      { name: "review", description: tl("Tinjau perubahan") },
-                    ]
-                  : [],
-            },
-          },
-        });
-      }, 30);
-      return undefined;
-    },
-    agent_once: ({ prompt: p }) => {
-      const s = String(p ?? "");
-      if (/commit message/i.test(s)) return "feat(editor): percepat jeda debounce autosave menjadi 1500ms";
-      if (/merge conflict/i.test(s)) return "// Konflik diselesaikan oleh AI (pratinjau)";
-      if (/shell command|perintah shell|terminal/i.test(s)) return "git status -sb";
-      return `// Hasil AI (pratinjau browser)\n`;
-    },
-    agent_once_cancel: () => undefined,
-    agent_complete: ({ prefix = "" }) => {
-      const trimmed = String(prefix).trimEnd();
-      if (trimmed.endsWith("return")) return { text: " null;", completion: " null;", provider: "ollama", model: "qwen2.5-coder:7b", latencyMs: 32 };
-      return { text: "", completion: "", provider: "ollama", model: "qwen2.5-coder:7b", latencyMs: 18 };
-    },
-    agent_complete_cancel: () => true,
     set_workspace_diagnostics: () => null,
     git_pull_safe: () => ({ ok: true, output: "Already up to date." }),
     worktree_cleanup_tab: () => ({ removed: true, hadChanges: false }),
-    agent_send: ({ key, content }) => {
-      stopDemoRun(key);
-      const sid = "demo-session";
-      const text = (content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("");
-      const send = (o: unknown) => emit("agent-event", { run_id: key, line: JSON.stringify(o) });
-      const reply = `Ini jawaban tiruan dari mode pratinjau browser. Kamu mengirim ${text.length} karakter. Di aplikasi Alexel Studio desktop, agen terhubung langsung ke model pilihanmu.`;
-      setTimeout(
-        () =>
-          send({
-            type: "control_response",
-            response: {
-              subtype: "success",
-              request_id: `init-${key}`,
-              response: {
-                models: [
-                  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-                  { value: "opus", displayName: "Opus 5.5", description: "Untuk tugas sehari-hari yang rumit", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-                  { value: "sonnet", displayName: "Sonnet 5.5", description: "Efisien untuk tugas rutin", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-                  { value: "haiku", displayName: "Haiku 5.5", description: "Paling cepat", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-                ],
-                commands: [
-                  { name: "compact", description: tl("Ringkas percakapan") },
-                  { name: "review", description: tl("Tinjau perubahan") },
-                ],
-              },
-            },
-          }),
-        50
-      );
-      setTimeout(() => send({ type: "system", subtype: "init", session_id: sid, model: "claude-opus-5-5" }), 100);
-      setTimeout(() => send({ type: "assistant", message: { id: "a1", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: toAbs("src/index.tsx") } }] } }), 350);
-      setTimeout(() => send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }), 520);
-      setTimeout(
-        () =>
-          send({
-            type: "assistant",
-            message: { id: "a2", content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file_path: toAbs("README.md"), old_string: "# Alexel Studio Demo", new_string: "# Alexel Studio Demo\n\nDicoba dari panel Agen AI." } }] },
-          }),
-        700
-      );
-      setTimeout(
-        () =>
-          send({
-            type: "control_request",
-            request_id: "perm1",
-            request: {
-              subtype: "can_use_tool",
-              tool_name: "Edit",
-              tool_use_id: "t2",
-              input: { file_path: toAbs("README.md"), old_string: "# Alexel Studio Demo", new_string: "# Alexel Studio Demo\n\nDicoba dari panel Agen AI." },
-              permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
-            },
-          }),
-        820
-      );
-      demoPending.set(key, () => {
-        demoPending.delete(key);
-        send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }] } });
-        let i = 0;
-        const words = reply.split(" ");
-        send({ type: "stream_event", event: { type: "message_start", message: { id: "a3", usage: { input_tokens: 12000 } } } });
-        const tick = setInterval(() => {
-          send({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: (i ? " " : "") + words[i] } } });
-          if (++i >= words.length) {
-            clearInterval(tick);
-            demoTimers.delete(key);
-            send({ type: "assistant", message: { id: "a3", content: [{ type: "text", text: reply }] } });
-            send({ type: "result", subtype: "success", session_id: sid, duration_ms: 2100, num_turns: 3, total_cost_usd: 0.012, result: reply, modelUsage: { "claude-opus-5-5": { contextWindow: 200000 } } });
-          }
-        }, 35);
-        demoTimers.set(key, tick);
-      });
-    },
-    agent_control: ({ key, msg }) => {
-      const m = msg as { type: string; request?: { subtype?: string } };
-      if (m.type === "control_response") demoPending.get(key)?.();
-      if (m.type === "control_request" && m.request?.subtype === "interrupt") {
-        stopDemoRun(key);
-        emit("agent-event", { run_id: key, line: JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "interrupted" }) });
-      }
-      return true;
-    },
-    agent_close: ({ key } = {}) => {
-      stopDemoRun(key);
-    },
-    agent_status: ({ agent }) => {
-      if (agent === "claude") return { installed: true, path: "/Users/demo/.local/bin/claude", version: "2.1.0", loggedIn: demoLoggedIn.get("claude") !== false, plan: "pro", source: "system" };
-      if (agent === "codex") return { installed: true, path: "/opt/homebrew/bin/codex", version: "0.9.0", loggedIn: demoLoggedIn.get("codex") !== false, plan: "plus", source: "system" };
-      if (agent === "antigravity") return { installed: true, path: "/opt/homebrew/bin/agy", version: "2.0.0", loggedIn: demoLoggedIn.get("antigravity") !== false, plan: "pro", source: "system" };
-      if (agent === "byok") {
-        const active = byokState.profiles.find((p) => p.id === byokState.activeProfileId) ?? byokState.profiles[0];
-        return { installed: true, path: active.baseUrl, version: active.model, loggedIn: !active.requiresKey || active.hasKey, plan: active.name, source: "byok" };
-      }
-      return { installed: false, error: null };
-    },
-    agent_installed: () => null,
-    agent_login: ({ agent }) => {
-      if (typeof agent === "string" && demoLoggedIn.has(agent)) demoLoggedIn.set(agent, true);
-      return "Mode pratinjau browser.";
-    },
-    agent_logout: ({ agent, cfg }) => {
-      const id = String(agent ?? "agen");
-      if (id === "byok") {
-        const targetId = (cfg as { profileId?: string } | undefined)?.profileId ?? byokState.activeProfileId;
-        const p = byokState.profiles.find((x) => x.id === targetId);
-        if (p && p.requiresKey) p.hasKey = false;
-      } else if (demoLoggedIn.has(id)) {
-        demoLoggedIn.set(id, false);
-      }
-      return { ok: true, message: tl("Berhasil keluar dari {name}.", { name: id }) };
-    },
-    agent_skills_list: () => ({ items: [], projectTrusted: true }),
-    agent_skill_save: ({ input }) => ({
-      id: `project:${String((input as { kind?: string })?.kind ?? "command")}:${String((input as { name?: string })?.name ?? "custom")}`,
-      name: String((input as { name?: string })?.name ?? "custom"),
-      kind: ((input as { kind?: "skill" | "command" })?.kind ?? "command"),
-      scope: ((input as { scope?: "global" | "project" })?.scope ?? "project"),
-      description: String((input as { description?: string })?.description ?? ""),
-      body: String((input as { body?: string })?.body ?? ""),
-      filePath: "",
-      trusted: true,
-    }),
-    agent_skill_delete: () => true,
-    agent_memory_list: () => ({ entries: [], trusted: true }),
-    agent_memory_save: ({ input }) => ({
-      id: "demo-mem",
-      category: ((input as { category?: "architecture" | "convention" | "preference" | "decision" })?.category ?? "decision"),
-      title: String((input as { title?: string })?.title ?? ""),
-      content: String((input as { content?: string })?.content ?? ""),
-      enabled: (input as { enabled?: boolean })?.enabled !== false,
-      updatedAt: Date.now(),
-    }),
-    agent_memory_delete: () => true,
-    agent_memory_context: () => "",
-    arena_start: ({ agents: list }) => ({
-      runId: "demo-arena",
-      contenders: ((list as string[]) ?? ["claude", "codex"]).map((a) => ({ agent: a, branch: `alexel/arena-${a}`, worktreePath: `/tmp/arena-${a}` })),
-    }),
-    arena_cancel: () => true,
-    arena_diff: ({ agent }) => ({ agent: String(agent ?? "claude"), branch: `alexel/arena-${String(agent ?? "claude")}`, dirty: [], committed: [], stat: "", patch: "", hasChanges: false }),
-    arena_test_gate: () => ({ status: "passed", framework: "vitest", passed: 1, failed: 0, skipped: 0, durationMs: 42, summary: "1 passed (preview)", rawOutput: "" }),
-    arena_pick_winner: () => ({ ok: true, conflicts: false, output: "Merged (preview)", cleanedLosers: [] }),
-    arena_cleanup: () => true,
-    arena_list: () => [],
     gh_status: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
     gh_login_web: () => ({ authenticated: true, method: "gh", ghInstalled: true, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
     gh_login_cancel: () => true,
@@ -1552,55 +1115,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     devcontainer_detect: () => ({ found: false, configPath: null, config: null, runningContainerId: null }),
     devcontainer_start: () => ({ containerId: "demo-container", name: "Devcontainer", workspaceFolder: "/workspace" }),
     devcontainer_stop: () => true,
-    agent_queue_list: () => ({ paused: false, tasks: [] }),
-    agent_queue_enqueue: ({ item }) => ({ id: (item as { id?: string })?.id ?? "q-demo" }),
-    agent_queue_update: () => null,
-    agent_queue_remove: () => true,
-    agent_queue_pause: ({ paused }) => ({ paused: !!paused }),
-    agent_queue_clear: () => ({ paused: false, tasks: [] }),
-    agent_queue_notify: () => false,
-    skill_pack_preview: ({ source }) => ({ source: String(source ?? ""), files: [], warnings: [] }),
-    skill_pack_install: () => ({ installed: 0, targetDir: "/tmp/skills", files: [] }),
     mcp_gallery_install: () => [],
-    agent_install: () => ({ version: "1.0.0", target: "preview", binary: "demo" }),
-    agent_uninstall: () => undefined,
-    agent_sessions: () => [
-      { id: "demo-1", title: "Rapikan komponen Dashboard", time_ms: Date.now() - 3600e3, messages: 14 },
-      { id: "demo-2", title: "Kenapa test fuzzy gagal?", time_ms: Date.now() - 86400e3 * 2, messages: 6 },
-    ],
-    agent_session_load: () => [
-      JSON.stringify({ type: "user", message: { role: "user", content: "Rapikan komponen Dashboard" } }),
-      JSON.stringify({ type: "assistant", message: { id: "x", content: [{ type: "text", text: "Sudah kurapikan: tiga bagian dipisah jadi komponen kecil." }] } }),
-    ],
-
-    // BYOK
-    byok_config: () => byokState,
-    byok_save: ({ config }) => {
-      if (config && typeof config === "object") {
-        byokState = { ...byokState, ...(config as typeof byokState) };
-      }
-      return byokState;
-    },
-    byok_set_key: ({ profileId, apiKey }) => {
-      byokState = {
-        ...byokState,
-        profiles: byokState.profiles.map((p) => (p.id === profileId ? { ...p, hasKey: !!apiKey } : p)),
-      };
-    },
-    byok_models: ({ cfg } = {}) => {
-      const id = (cfg as { profileId?: string } | null)?.profileId ?? byokState.activeProfileId;
-      const p = byokState.profiles.find((x) => x.id === id) ?? byokState.profiles[0];
-      return (p.models ?? [p.model]).map((m) => ({ value: m, displayName: m, description: p.name }));
-    },
-    byok_test: ({ cfg } = {}) => {
-      const id = (cfg as { profileId?: string } | null)?.profileId ?? byokState.activeProfileId;
-      const p = byokState.profiles.find((x) => x.id === id) ?? byokState.profiles[0];
-      return { ok: true, latencyMs: 42, model: p.model };
-    },
-    byok_compact: () => ({
-      ok: true,
-      summary: "Ringkasan konteks (pratinjau): struktur proyek dan tugas aktif telah dipadatkan agar hemat token.",
-    }),
 
     // MCP
     mcp_list: () => [...mcpGlobal, ...mcpProject],
@@ -1646,31 +1161,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       isError: false,
     }),
 
-    // Rules
-    rules_list: ({ root } = {}) => {
-      const rRoot = adoptRoot(root);
-      const candidates = [
-        { id: "claude-md", rel: "CLAUDE.md" },
-        { id: "agents-md", rel: "AGENTS.md" },
-        { id: "alexel-rules", rel: ".alexel/rules/project.md" },
-      ];
-      return candidates.map((c) => ({
-        id: c.id,
-        rel: c.rel,
-        path: toAbs(c.rel, rRoot),
-        exists: files.has(c.rel),
-        content: files.get(c.rel) ?? "",
-      }));
-    },
-    rules_save: ({ root, relPath, content }) => {
-      const rRoot = adoptRoot(root);
-      const r = clean(relPath).replace(/^\/+/, "");
-      files.set(r, content);
-      changed([toAbs(r, rRoot)]);
-      return { id: r.replace(/[^\w]+/g, "-"), rel: r, path: toAbs(r, rRoot), exists: true, content };
-    },
-    rules_context: () => files.get("CLAUDE.md") ?? "",
-
     // Worktree
     worktree_list: ({ repoDir } = {}) => {
       const rRoot = adoptRoot(repoDir);
@@ -1695,11 +1185,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       const i = worktrees.findIndex((w) => w.path === worktreePath);
       if (i >= 0) worktrees.splice(i, 1);
     },
-
-    // Checkpoints
-    checkpoint_list: () => [],
-    checkpoint_pre: () => null,
-    checkpoint_restore: () => ({ restored: [], removed: [], failed: [] }),
 
     // Docker & .env
     docker_info: () => ({ installed: true, running: true, version: "27.3.1 (preview)" }),

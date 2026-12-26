@@ -2,7 +2,6 @@
 // (berkas terbuka, ringkasan simbol, tree), satu kolom fokus, omnibar di bawah.
 
 import { Boxes, Bug, ChevronDown, Database, FlaskConical, ListTree, PanelLeft, Send, Server, ChevronRight, Columns2, Files, Layers, GitBranch, Play, Puzzle, Search, Settings, TerminalSquare, X, Focus, ListTodo } from "lucide-react";
-import { ActiveAgentIcon } from "../components/AgentIcon";
 import { Suspense, lazy, useState, type ReactNode } from "react";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
@@ -151,9 +150,6 @@ export default function ZenShell() {
           <button className={`tbtn ${l.panel ? "is-on" : ""}`} onClick={() => A.togglePanel("terminal")} title={`Terminal (${prettyKeys("Ctrl+`")})`} aria-label="Terminal" aria-pressed={l.panel}>
             <TerminalSquare size={14} aria-hidden /> <span className="tbtn-label">Terminal</span>
           </button>
-          <button className={`tbtn ${l.right ? "is-on" : ""}`} onClick={() => A.toggleRight("claude")} title={`${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`} aria-label={tl("Agen AI")} aria-pressed={l.right}>
-            <ActiveAgentIcon size={16} /> <span className="tbtn-label">{tl("Agen AI")}</span>
-          </button>
           {hasVisibleRightViews && (
             <IconButton label={tl("Tampilan ekstensi")} active={l.right && l.rightView === "extviews"} onClick={() => A.toggleRight("extviews")}>
               <Layers size={15} />
@@ -244,20 +240,17 @@ export default function ZenShell() {
           )}
           <button className="omnibar" onClick={() => openPalette("")}>
             <TerminalSquare size={15} aria-hidden />
-            <span>{tl("Tanya agen AI (?), jalankan perintah (>), atau buka berkas…")}</span>
-            <Kbd keys="Mod+K" />
+            <span>{tl("Jalankan perintah (>), atau buka berkas…")}</span>
+            <Kbd keys="Mod+P" />
           </button>
         </main>
 
         {l.right && (
           <>
             {!mobile && <SideResizer side="right" />}
-            <aside className="right-panel zen-chat" aria-label={tl("Agen AI")}>
-              {(hasVisibleRightViews || l.rightView !== "claude") && (
+            <aside className="right-panel zen-chat" aria-label={tl("Panel kanan")}>
+              {(hasVisibleRightViews || l.rightView === "git") && (
                 <div className="ctl-right-tabs" role="tablist">
-                  <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                    <ActiveAgentIcon size={13} /> <span>AI</span>
-                  </button>
                   <ExtContainerTabs />
                   {l.rightView === "git" && (
                     <button role="tab" aria-selected={true} className="is-on" onClick={() => setLayout({ rightView: "git" })}>

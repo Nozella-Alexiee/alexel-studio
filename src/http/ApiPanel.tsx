@@ -1,6 +1,6 @@
 // Sidebar API: request baru / impor cURL, berkas .http di project, environment, rahasia, riwayat.
 
-import { ClipboardPaste, FileCode2, KeyRound, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ClipboardPaste, FileCode2, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { openFile } from "../app/actions";
 import { Empty, IconButton } from "../components/ui";
@@ -80,9 +80,6 @@ export default function ApiPanel() {
       <div className="side-head">
         <span className="side-title">API</span>
         <div className="side-actions">
-          <IconButton label={tl("Buat request dari kode (AI)")} onClick={() => void import("./ai").then((m) => m.requestsFromCode())}>
-            <Sparkles size={13} />
-          </IconButton>
           <IconButton label={tl("Impor cURL")} onClick={() => void importCurlToBuilder()}>
             <ClipboardPaste size={13} />
           </IconButton>

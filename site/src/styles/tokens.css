@@ -1,51 +1,58 @@
-:root {
-  --bg: #0A0A0A;
-  --surface: #121212;
-  --surface-hover: #171717;
-  --surface-elevated: #161616;
-  --line: #242426;
-  --line-soft: #1C1C1E;
-  --line-strong: #3A3A3E;
-
-  --ink: #EDEDED;
-  --ink-white: #FFFFFF;
-  --muted: #A1A1AA;
-  --faint: #8A8A8F;
-
-  /* Electric Sapphire Blue — zero orange anywhere */
-  --blue: #529EFF;
-  --blue-hover: #74B4FF;
-  --blue-ink: #041022;
-  --blue-dim: rgba(82, 158, 255, 0.12);
-  --blue-line: rgba(82, 158, 255, 0.36);
-
-  /* Semantic accents restricted strictly to code, diagnostics & chapter rail */
-  --cyan: #5BBCD6;
-  --indigo: #818CF8;
-  --green: #4ADE9E;
-  --err: #FF7B72;
-
-  /* Self-hosted variable typography (zero Google Fonts, zero monospace on UI chrome) */
-  --font-display: 'Inter Tight Variable', 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace;
-
-  --w-content: 1200px;
-  --w-stage: 1520px;
-  --side: max(24px, 6vw);
-  --gap-major: 204px;
-  --gap-minor: 168px;
-
-  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
-  --ease-shift: cubic-bezier(0.76, 0, 0.24, 1);
+/* =====================================================================
+   Self-Hosted Variable Fonts (Zero External Requests, Strict CSP 'self')
+   ===================================================================== */
+@font-face {
+  font-family: "GeistV";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist.woff2") format("woff2");
 }
 
-@media (max-width: 1023px) {
-  :root {
-    --side: 20px;
-    --gap-major: 132px;
-    --gap-minor: 108px;
-  }
+@font-face {
+  font-family: "GeistMonoV";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-mono.woff2") format("woff2");
+}
+
+/* =====================================================================
+   Design Tokens — Geist Obsidian Precision Instrument
+   ===================================================================== */
+:root {
+  --bg: #07080a;
+  --bg-2: #0a0c10;
+  --surface: #0e1015;
+  --surface-hi: #141821;
+  --surface-act: #191f2a;
+
+  --line: rgba(255, 255, 255, 0.08);
+  --line-soft: rgba(255, 255, 255, 0.05);
+  --line-hi: rgba(255, 255, 255, 0.16);
+  --rail-line: rgba(255, 255, 255, 0.04);
+
+  --ink: #eef1f6;
+  --ink-bright: #f5f7fa;
+  --muted: #98a2b3;
+  --faint: #788296;
+
+  --sapphire: #58a6ff;
+  --sapphire-soft: rgba(88, 166, 255, 0.11);
+  --sapphire-line: rgba(88, 166, 255, 0.36);
+  --cyan: #67e8f9;
+  --emerald: #4ade80;
+  --amber: #eab308;
+  --rose: #f87171;
+
+  --f-sans: "GeistV", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --f-disp: "GeistV", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --f-mono: "GeistMonoV", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --w-max: 1220px;
+  --nav-h: 58px;
+  --gutter: max(20px, 4.5vw);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-fast: cubic-bezier(0.2, 0.8, 0.2, 1);
 }

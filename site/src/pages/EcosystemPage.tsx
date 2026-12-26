@@ -4,10 +4,10 @@ import { useApp } from "../lib/appContext";
 
 const CATEGORIES: ReadonlyArray<{ id: "all" | EcoCategory; labelEn: string; labelId: string }> = [
   { id: "all", labelEn: "All", labelId: "Semua" },
-  { id: "agent", labelEn: "AI Agents", labelId: "Agen AI" },
-  { id: "mcp", labelEn: "MCP Servers", labelId: "Server MCP" },
   { id: "ext", labelEn: "Open VSX / .vsix", labelId: "Open VSX / .vsix" },
-  { id: "design", labelEn: "Themes", labelId: "Tema" },
+  { id: "mcp", labelEn: "MCP Hub", labelId: "MCP Hub" },
+  { id: "bridge", labelEn: "Bridges & Remote", labelId: "Jembatan & Remote" },
+  { id: "design", labelEn: "Shells", labelId: "Shell" },
 ];
 
 export function EcosystemPage() {
@@ -36,22 +36,26 @@ export function EcosystemPage() {
   }, [activeItem]);
 
   return (
-    <main className="page-shell">
-      <section className="sub-page">
-        <div className="wrap">
-          <div className="label">{t("eco.label")}</div>
-          <h1 className="h2">{t("eco.title")}</h1>
-          <p className="body-copy mt-sm">{t("eco.sub")}</p>
+    <main className="view">
+      <div className="sub-hero">
+        <div className="container">
+          <span className="eyebrow">{t("eco.eyebrow")}</span>
+          <h1>{t("eco.title")}</h1>
+          <p className="lead">{t("eco.sub")}</p>
+        </div>
+      </div>
 
-          <div className="row-between mt-lg">
-            <div className="shot-nav" role="tablist" aria-label="Filter ecosystem category">
+      <div className="sub-body">
+        <div className="container">
+          <div className="sub-toolbar">
+            <div className="seg" role="tablist" aria-label="Filter ecosystem category">
               {CATEGORIES.map((c) => (
                 <button
                   key={c.id}
                   type="button"
                   role="tab"
                   aria-selected={cat === c.id}
-                  className={cat === c.id ? "shot-tab on" : "shot-tab"}
+                  className={cat === c.id ? "on" : undefined}
                   onClick={() => setCat(c.id)}
                 >
                   {lang === "en" ? c.labelEn : c.labelId}
@@ -61,7 +65,7 @@ export function EcosystemPage() {
 
             <input
               type="search"
-              className="search-input"
+              className="help-in"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("eco.searchPlaceholder")}
@@ -69,31 +73,31 @@ export function EcosystemPage() {
             />
           </div>
 
-          <div className="eco-grid">
-            {items.length === 0 ? (
-              <p className="small-copy">{t("eco.empty")}</p>
-            ) : (
-              items.map((item) => (
+          {items.length === 0 ? (
+            <p className="lead">{t("eco.empty")}</p>
+          ) : (
+            <div className="eco-grid">
+              {items.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  className="cap-card"
+                  className="eco-card"
                   onClick={() => setActiveItem(item)}
                 >
-                  <span className="xs-copy txt-blue">{item.badge}</span>
-                  <div className="cap-title">{item.name}</div>
-                  <p className="small-copy">{lang === "en" ? item.descEn : item.descId}</p>
-                  <div className="cap-cmd">{item.uri}</div>
+                  <small>{item.badge}</small>
+                  <b>{item.name}</b>
+                  <p>{lang === "en" ? item.descEn : item.descId}</p>
+                  <span className="eco-uri">{item.uri}</span>
                 </button>
-              ))
-            )}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
-      </section>
+      </div>
 
       {activeItem && (
         <div
-          className="modal-backdrop"
+          className="ov mid"
           role="dialog"
           aria-modal="true"
           aria-label={activeItem.name}
@@ -102,37 +106,33 @@ export function EcosystemPage() {
           }}
         >
           <div className="detail-modal">
-            <div className="row-between mb-sm">
-              <span className="xs-copy txt-blue">{activeItem.badge}</span>
-              <button type="button" className="copy-inline" onClick={() => setActiveItem(null)}>
+            <div className="detail-top">
+              <span className="eyebrow">{activeItem.badge}</span>
+              <button type="button" className="btn-ghost sm" onClick={() => setActiveItem(null)}>
                 ESC
               </button>
             </div>
-            <h2 className="h3 h3-sm">{activeItem.name}</h2>
-            <p className="small-copy mt-sm">
-              {lang === "en" ? activeItem.detailsEn : activeItem.detailsId}
-            </p>
-
-            <div className="code-cmd mt-md">
-              <code>{activeItem.uri}</code>
+            <h2>{activeItem.name}</h2>
+            <p>{lang === "en" ? activeItem.detailsEn : activeItem.detailsId}</p>
+            <div className="code-pre">
+              {activeItem.uri}
               <button
                 type="button"
-                className="copy-inline"
+                className="copy-pill"
                 onClick={() => copyText(activeItem.uri, `${activeItem.name} URI copied`)}
               >
                 {t("eco.copyUri")}
               </button>
             </div>
-
             {activeItem.cliHint && (
-              <div className="code-cmd mt-xs">
-                <code>{activeItem.cliHint}</code>
+              <div className="code-pre compact">
+                {activeItem.cliHint}
                 <button
                   type="button"
-                  className="copy-inline"
-                  onClick={() => copyText(activeItem.cliHint!, "CLI command copied")}
+                  className="copy-pill"
+                  onClick={() => copyText(activeItem.cliHint!, "Command copied")}
                 >
-                  Copy CLI
+                  Copy
                 </button>
               </div>
             )}

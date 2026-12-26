@@ -1,14 +1,13 @@
 // Test Explorer: pohon test dari ekstensi (vscode.tests), jalankan per item / semua, lihat hasil.
 
-import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, Circle, FlaskConical, Play, RefreshCw, Sparkles, Square, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, Circle, FlaskConical, Play, RefreshCw, Square, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import * as A from "../app/actions";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import { uriToPath } from "../editor/lsp";
-import { getState, setLayout, toast, useStore } from "../state/store";
+import { getState, toast, useStore } from "../state/store";
 import { api, errMsg } from "../lib/ipc";
-import { setTabDraft, useAgentSessions } from "../claude/claude";
 import { aggregate, cancelTests, refreshTests, resolveTests, runTests, useTests, type TestCtl, type TestNode, type TestState } from "../exthost/tests";
 import { lang, tl } from "../i18n";
 
@@ -222,12 +221,6 @@ export default function TestsPanel() {
     await runNativeTestsForRoot(root, fw);
   };
 
-  const fixWithAi = () => {
-    const tabKey = useAgentSessions.getState().activeTabKey;
-    setTabDraft(tabKey, { draftText: tl("Tolong perbaiki test yang gagal berikut: @test-fail") });
-    setLayout({ right: true, rightView: "claude" });
-  };
-
   const vals = Object.values(results);
   const passed = (nativeResult?.passed ?? 0) + vals.filter((r) => r.state === "passed").length;
   const failed = (nativeResult?.failed ?? 0) + vals.filter((r) => r.state === "failed" || r.state === "errored").length;
@@ -267,13 +260,6 @@ export default function TestsPanel() {
         )}
       </div>
       <div className="side-scroll">
-        {failed > 0 && (
-          <div className="pad-x" style={{ paddingTop: 6, paddingBottom: 4 }}>
-            <button type="button" className="btn btn-xs btn-claude" onClick={fixWithAi}>
-              <Sparkles size={11} aria-hidden /> {tl("Perbaiki (@test-fail)")}
-            </button>
-          </div>
-        )}
         {!hasAnyTests ? (
           <Empty icon={<FlaskConical size={24} />} title={tl("Tests")}>
             {tl("Belum ada framework test terdeteksi (Vitest, Jest, Pytest, Go, Cargo) atau ekstensi test.")}

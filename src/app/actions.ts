@@ -20,7 +20,6 @@ import {
   getState,
   isFileTab,
   isSaver,
-  newChatKey,
   promptDialog,
   setLayout,
   setState,
@@ -34,7 +33,6 @@ import {
 } from "../state/store";
 import type { RunTarget } from "../lib/types";
 import { applyKeybindings } from "./commands";
-import { selectAgent } from "../claude/claude";
 import { flushPersist, persistSession, persistSettings, settingsFileSaved } from "./persist";
 import { checkFolderTrust, isFolderTrusted } from "./workspaceTrust";
 import { isMac, setTitlebarOverlay } from "../lib/ipc";
@@ -62,17 +60,11 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
   try {
     const prevState = getState();
     const prev = prevState.root;
-    const prevAgent = prevState.settings.agent;
-    const prevChatKey = prevState.chatKey;
     if (prev && prev !== root) {
       const ok = await closeAllTabs();
       if (!ok) return;
       stopAllLsp();
       void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
-    }
-    const switching = prev !== root;
-    if (switching && (prev || prevState.chatRunning || prevState.chat.length || prevState.chatSession)) {
-      void api.agentClose(prevAgent, prevChatKey).catch(() => {});
     }
     clearAllProblems();
     const extraRoots = (opts.extraRoots ?? []).filter((r, i, a) => r && r !== root && a.indexOf(r) === i);
@@ -90,12 +82,6 @@ export async function openProject(root: string, opts: { restoreTabs?: { groups: 
       runTargets: [],
       todos: null,
       problems: {},
-      chat: [],
-      chatSession: null,
-      chatRunning: null,
-      chatUsage: null,
-      chatHistoryOpen: false,
-      ...(switching ? { chatKey: newChatKey() } : {}),
     });
     const recents = [root, ...getState().recents.filter((r) => r !== root)].slice(0, 12);
     setState({ recents });
@@ -238,17 +224,13 @@ export async function saveWorkspaceAs() {
 }
 
 export async function closeProject() {
-  const prevState = getState();
-  const prevAgent = prevState.settings.agent;
-  const prevChatKey = prevState.chatKey;
   if (!(await closeAllTabs())) return;
-  void api.agentClose(prevAgent, prevChatKey).catch(() => {});
   stopAllLsp();
   void import("../terminal/terminals").then((m) => m.resetProblemMatchers());
   clearAllProblems();
   void api.unwatch().catch(() => {});
   void api.previewRoot(null).catch(() => {});
-  setState({ root: null, extraRoots: [], workspaceFile: null, dirs: {}, expanded: {}, selectedTreePath: null, git: null, gitMarks: {}, gitDirs: {}, runTargets: [], todos: null, problems: {}, chat: [], chatSession: null, chatRunning: null, chatKey: newChatKey(), chatUsage: null, chatHistoryOpen: false });
+  setState({ root: null, extraRoots: [], workspaceFile: null, dirs: {}, expanded: {}, selectedTreePath: null, git: null, gitMarks: {}, gitDirs: {}, runTargets: [], todos: null, problems: {} });
   persistSession();
 }
 
@@ -402,14 +384,6 @@ export function openExtension(namespace: string, name: string, displayName?: str
   const id = `alexel:ext:${namespace}.${name}`;
   if (!getState().tabs[id]) {
     setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: displayName ?? name, kind: "extension", dirty: false, lang: "", preview: "code" } } }));
-  }
-  addTabToGroup(id, ensureGroup(group));
-}
-
-export function openAgentArena(group = getState().focusedGroup) {
-  const id = "alexel:arena";
-  if (!getState().tabs[id]) {
-    setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name: tl("Agent Arena"), kind: "arena", dirty: false, lang: "", preview: "code" } } }));
   }
   addTabToGroup(id, ensureGroup(group));
 }
@@ -1130,15 +1104,8 @@ export function whenSettingsSynced(): Promise<void> {
   return lastSettingsSync;
 }
 
-export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?: boolean } = {}): void {
+export function updateSettings(patch: Partial<Settings>): void {
   const prev = getState().settings;
-  // Ganti agen (dari settings.json / reset) harus lewat selectAgent: proses & percakapan agen lama ditutup.
-  if (!opts.agentSwitched && patch.agent !== undefined && patch.agent !== prev.agent) {
-    const { agent, ...rest } = patch;
-    if (Object.keys(rest).length) updateSettings(rest);
-    void selectAgent(agent);
-    return;
-  }
   const next = { ...prev, ...patch };
   setState({ settings: next });
   if (patch.design !== undefined || patch.accent !== undefined) {
@@ -1150,7 +1117,7 @@ export function updateSettings(patch: Partial<Settings>, opts: { agentSwitched?:
   if (patch.design !== undefined || "extTheme" in patch) void applySavedTheme();
   if ("iconTheme" in patch) void applySavedIconTheme();
   if ("disabledExts" in patch) void reapplyExtensions();
-  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "ghostComplete", "inlayHints", "occurrencesHighlight", "showWhitespace", "semanticHighlighting", "codeLens", "rulers", "quickFixLightbulb", "screenReaderMode", "linkedEditing", "multiCursorModifier"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
+  if (["fontSize", "tabSize", "wordWrap", "minimap", "design", "indentGuides", "bracketColors", "colorSwatches", "stickyScroll", "gitBlame", "emmet", "inlayHints", "occurrencesHighlight", "showWhitespace", "semanticHighlighting", "codeLens", "rulers", "quickFixLightbulb", "screenReaderMode", "linkedEditing", "multiCursorModifier"].some((k) => k in patch)) requestAnimationFrame(() => docs.applyEditorSettings());
   if ("keybindings" in patch) applyKeybindings(next.keybindings);
   const trustFoldersChanged = "trustedFolders" in patch;
   const trustedExtsChanged = "trustedExts" in patch;
@@ -1243,27 +1210,27 @@ export function toggleSidebar(view?: Layout["sideView"]) {
 export function toggleRight(view?: Layout["rightView"]) {
   const s = getState();
   const l = s.layouts[s.settings.design];
+  const safeView = view === "git" || view === "extviews" ? view : undefined;
   const w = typeof window !== "undefined" ? window.innerWidth : 1440;
   if (w < 960) {
     const effectiveRight =
       s.narrowPanel === "right" ||
       (s.narrowPanel === null && w >= 640 && l.right);
-    if (view && (!effectiveRight || l.rightView !== view)) {
-      setLayout({ rightView: view });
+    if (safeView && (!effectiveRight || l.rightView !== safeView)) {
+      setLayout({ rightView: safeView });
       setState({ narrowPanel: "right" });
     } else {
       setState({ narrowPanel: effectiveRight ? "none" : "right" });
     }
     return;
   }
-  if (view && (!l.right || l.rightView !== view)) setLayout({ right: true, rightView: view });
+  if (safeView && (!l.right || l.rightView !== safeView)) setLayout({ right: true, rightView: safeView });
   else setLayout({ right: !l.right });
   persistSession();
 }
 
 export function resetSettings() {
-  // Lewat updateSettings supaya shortcut, tema, ikon & agen ikut diterapkan; persetujuan agen tetap.
-  updateSettings({ ...DEFAULT_SETTINGS, claudeConsent: getState().settings.claudeConsent });
+  updateSettings({ ...DEFAULT_SETTINGS });
 }
 
 export const demoMode = isDemo;

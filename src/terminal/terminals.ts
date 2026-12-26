@@ -4,7 +4,6 @@
 
 import { FitAddon } from "@xterm/addon-fit";
 import * as A from "../app/actions";
-import { explainTerminal } from "../claude/claude";
 import { ideEnv } from "../ide/env";
 import { registerLocationLinks } from "./links";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -191,10 +190,7 @@ function init() {
     patch(key, { status: "exited", exitCode: code, elapsedMs: elapsed_ms, ptyId: null });
     if (sess?.kind === "run" && !stopped) void import("../components/PenguinMascot").then((m) => m.flashPenguin(code === 0 ? "sukses" : "error", code === 0 ? 6000 : 9000));
     if (sess?.kind === "run" && !stopped && code !== 0 && code !== 130 && code !== null) {
-      toast(tl("{name} gagal (kode {code})", { name: sess.title, code: String(code) }), "error", {
-        label: tl("Tanya agen AI"),
-        run: () => void explainTerminal(key),
-      });
+      toast(tl("{name} gagal (kode {code})", { name: sess.title, code: String(code) }), "error");
     }
   });
   // Ikuti perubahan desain & tema ekstensi: warna dan font (tiap desain punya --font-mono sendiri).
@@ -329,7 +325,9 @@ async function spawn(
     byPty.set(id, rt.key);
     for (const chunk of pending.get(id) ?? []) feed(rt, chunk);
     pending.delete(id);
-    patch(rt.key, { ptyId: id, status: "running", startedAt: Date.now(), exitCode: undefined });
+    const pid = await api.ptyPid(id).catch(() => null);
+    if (runtimes.get(rt.key) !== rt) return;
+    patch(rt.key, { ptyId: id, pid, status: "running", startedAt: Date.now(), exitCode: undefined });
   } catch (e) {
     if (runtimes.get(rt.key) !== rt) return;
     rt.term.write(`\x1b[31m${tl("Gagal membuka terminal: {error}", { error: errMsg(e) })}\x1b[0m\r\n`);

@@ -7,10 +7,7 @@ import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { IconButton, Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
 import { confirmDialog, isSaver, promptDialog, toast, toastOnError, useStore, type Settings } from "../state/store";
-import { detectAgent, selectAgent, useAgentSessions, type ActiveAgentId } from "../claude/claude";
-import { visibleAgents, agentInfo, type AgentId } from "../agents/registry";
 import { api, errMsg, isMac, on, openExternal, type CodebaseIndexStats, type EmbeddingConfigView, type EmbeddingProvider } from "../lib/ipc";
-import { effortLabel, effortLevelsFor, EFFORTS, modelChoices, PERM_MODES, selectedModel } from "../claude/options";
 import { lang, tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
 
@@ -244,58 +241,7 @@ export default function SettingsView() {
   const s = useStore((st) => st.settings);
   const power = useStore((st) => st.power);
   const saver = useStore((st) => isSaver(st));
-  const claude = useStore((st) => st.claude);
-  const agentStatus = useStore((st) => st.agentStatus);
-  const models = useStore((st) => st.claudeModels);
-  const modelsByAgent = useAgentSessions((st) => st.modelsByAgent);
-  const activeTabAgent = useAgentSessions((st) => st.tabs.find((t) => t.key === st.activeTabKey)?.agent);
-  const activeAgentInfo = agentInfo(s.agent);
-  const activeAgentStatus = agentStatus[s.agent] ?? (s.agent === "claude" ? claude : null);
-  const isClaudeAgent = s.agent === "claude";
-  const agentPref = s.agentPrefs[s.agent] ?? {};
-  const rawAgentModels = modelsByAgent[s.agent as ActiveAgentId] ?? (activeTabAgent === s.agent ? models : []);
-  const agentModelChoices = isClaudeAgent
-    ? modelChoices(rawAgentModels)
-    : [{ value: "default", displayName: tl("Bawaan"), description: tl("Model bawaan agen") }, ...rawAgentModels.filter((m) => m.value !== "default")];
-  const savedAgentModel = isClaudeAgent ? s.claudeModel : (agentPref.model ?? "default");
-  const agentModelValue = agentModelChoices.some((m) => m.value === savedAgentModel) ? savedAgentModel : "default";
-  const selectedAgentModelObj = selectedModel(rawAgentModels, agentModelValue);
-  const agentEffortLevels = activeAgentInfo.caps.effort
-    ? effortLevelsFor(s.agent, selectedAgentModelObj, activeAgentStatus?.efforts)
-    : null;
-  const agentEffortOptions = agentEffortLevels
-    ? [EFFORTS[0], ...agentEffortLevels.map((id) => ({ id, label: effortLabel(id) }))]
-    : [EFFORTS[0]];
-  const savedAgentEffort = isClaudeAgent ? s.claudeEffort : (agentPref.effort ?? "auto");
-  const agentEffortValue = agentEffortOptions.some((e) => e.id === savedAgentEffort) ? savedAgentEffort : "auto";
-  const agentModeChoices = isClaudeAgent ? PERM_MODES : activeAgentInfo.caps.modes;
-  const savedAgentMode = isClaudeAgent ? s.claudeMode : (agentPref.mode ?? agentModeChoices[0]?.id ?? "default");
-  const agentModeValue = agentModeChoices.some((m) => m.id === savedAgentMode) ? savedAgentMode : (agentModeChoices[0]?.id ?? "default");
   const set = (p: Partial<Settings>) => A.updateSettings(p);
-  const setAgentModel = (nextModel: string) => {
-    const nextLevels = activeAgentInfo.caps.effort
-      ? effortLevelsFor(s.agent, selectedModel(rawAgentModels, nextModel), activeAgentStatus?.efforts)
-      : null;
-    const resetEffort = savedAgentEffort !== "auto" && (nextLevels === null || !nextLevels.includes(savedAgentEffort));
-    if (isClaudeAgent) {
-      set({ claudeModel: nextModel, ...(resetEffort ? { claudeEffort: "auto" } : {}) });
-    } else {
-      set({
-        agentPrefs: {
-          ...s.agentPrefs,
-          [s.agent]: { ...agentPref, model: nextModel, ...(resetEffort ? { effort: "auto" } : {}) },
-        },
-      });
-    }
-  };
-  const setAgentEffort = (nextEffort: string) => {
-    if (isClaudeAgent) set({ claudeEffort: nextEffort });
-    else set({ agentPrefs: { ...s.agentPrefs, [s.agent]: { ...agentPref, effort: nextEffort } } });
-  };
-  const setAgentMode = (nextMode: string) => {
-    if (isClaudeAgent) set({ claudeMode: nextMode as Settings["claudeMode"] });
-    else set({ agentPrefs: { ...s.agentPrefs, [s.agent]: { ...agentPref, mode: nextMode } } });
-  };
   const [q, setQ] = useState("");
   const [noHits, setNoHits] = useState(false);
   const rootEl = useRef<HTMLDivElement>(null);
@@ -439,13 +385,6 @@ export default function SettingsView() {
         <Row label="Emmet" hint={tl("Ketik singkatan seperti ul>li*3 lalu Tab di HTML, CSS, dan JSX.")}>
           <Toggle label="Emmet" value={s.emmet} onChange={(v) => set({ emmet: v })} />
         </Row>
-        <Row label={tl("AI Ghost-Text Autocomplete")} hint={tl("Saran kode otomatis abu-abu (FIM) saat mengetik lewat Ollama / BYOK. Tab terima penuh, {word} terima per kata, Esc tutup.", { word: isMac ? "⌘→" : "Ctrl+→" })}>
-          <Toggle
-            label={tl("AI Ghost-Text Autocomplete")}
-            value={(s as Settings & { ghostComplete?: boolean }).ghostComplete ?? true}
-            onChange={(v) => set({ ghostComplete: v } as Partial<Settings>)}
-          />
-        </Row>
         <Row label={tl("Inlay hints")} hint={tl("Tampilkan tipe variabel dan nama parameter dari server bahasa langsung di dalam kode.")}>
           <Toggle label={tl("Inlay hints")} value={s.inlayHints !== false} onChange={(v) => set({ inlayHints: v })} />
         </Row>
@@ -578,86 +517,6 @@ export default function SettingsView() {
             ]}
           />
         </Row>
-      </section>
-
-      <section className="set-section">
-        <h2 id="set-agents">{tl("Agen AI")}</h2>
-        <Row label={tl("Agen bawaan")} hint={tl("Agen yang dipakai panel Agen AI. Pasang agen lain dari panel Ekstensi → Agen AI.")}>
-          <select className="input select" value={s.agent} onChange={(e) => void selectAgent(e.target.value as AgentId)} aria-label={tl("Agen AI")}>
-            {visibleAgents(s.acpCommand, s.agent).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </Row>
-        <Row label={tl("Perintah agen ACP")} hint={tl("Untuk agen lain yang mendukung Agent Client Protocol, mis. my-agent --acp. Dijalankan di folder project.")}>
-          <input className="input" value={s.acpCommand} placeholder={tl("perintah --acp")} onChange={(e) => set({ acpCommand: e.target.value })} aria-label={tl("Perintah agen ACP")} />
-        </Row>
-        <Row label={tl("Status {name}", { name: activeAgentInfo.name })} hint={activeAgentStatus?.path ?? undefined}>
-          <span className={activeAgentStatus?.installed ? "tone-success-fg" : "tone-danger-fg"}>
-            {activeAgentStatus ? (activeAgentStatus.installed ? activeAgentStatus.version || tl("Terpasang") : activeAgentStatus.error || tl("Belum terpasang")) : tl("belum diperiksa")}
-          </span>
-          <button className="btn btn-sm" onClick={() => void detectAgent(s.agent)}>
-            {tl("Periksa ulang")}
-          </button>
-        </Row>
-        <Row label={tl("Tampilkan isi sebelum dikirim")} hint={tl("Setiap pesan, kamu melihat dulu persis teks dan berkas yang akan dikirim ke agen.")}>
-          <Toggle label={tl("Konfirmasi kirim")} value={s.claudeConfirm} onChange={(v) => set({ claudeConfirm: v })} />
-        </Row>
-        <Row label={tl("Tinjau perubahan agen di editor")} hint={tl("Setelah agen mengubah berkas yang terbuka, bagian yang berubah ditandai di editor. Terima atau tolak per bagian.")}>
-          <Toggle label={tl("Tinjau perubahan agen")} value={s.agentReview} onChange={(v) => set({ agentReview: v })} />
-        </Row>
-        <Row label={tl("Sertakan berkas aktif secara bawaan")}>
-          <Toggle label={tl("Sertakan berkas aktif")} value={s.claudeIncludeFile} onChange={(v) => set({ claudeIncludeFile: v })} />
-        </Row>
-        <Row label={tl("Izinkan mode berbahaya")} hint={tl("Menampilkan \"Lewati semua izin\" di pemilih mode: semua edit dan perintah jalan tanpa bertanya. Hanya untuk sandbox tanpa data penting. Tidak pernah jadi mode awal.")}>
-          <Toggle
-            label={tl("Izinkan mode berbahaya")}
-            value={s.allowDangerousModes}
-            onChange={(v) => {
-              if (!v) return set({ allowDangerousModes: false });
-              void confirmDialog(tl("Izinkan mode berbahaya?"), tl("Dengan mode ini agen bisa menghapus berkas atau menjalankan perintah apa pun tanpa bertanya. Aktifkan hanya di sandbox atau VM tanpa data penting."), tl("Izinkan"), true).then((ok) => ok && set({ allowDangerousModes: true }));
-            }}
-          />
-        </Row>
-        <Row label={tl("Model untuk AI inline")} hint={tl("Cepat memakai model ringan dengan effort rendah (±15 detik). Bawaan mengikuti model agen aktif, bisa beberapa menit.")}>
-          <Segmented
-            label={tl("Model AI inline")}
-            value={s.claudeInlineModel}
-            onChange={(v) => set({ claudeInlineModel: v })}
-            options={[
-              { id: "fast", label: tl("Cepat") },
-              { id: "default", label: tl("Bawaan") },
-            ]}
-          />
-        </Row>
-        <h3 className="set-sub">{tl("Opsi model & izin (bawaan)")}</h3>
-        {agentModeChoices.length > 0 && (
-          <Row label={tl("Mode izin bawaan")} hint={agentModeChoices.find((m) => m.id === agentModeValue)?.hint}>
-            <Segmented label={tl("Mode izin")} value={agentModeValue} onChange={setAgentMode} options={agentModeChoices.map((m) => ({ id: m.id, label: m.label }))} />
-          </Row>
-        )}
-        <Row label={tl("Model bawaan")} hint={tl("Bisa diganti per percakapan dari bawah kotak pesan.")}>
-          <select className="input select" value={agentModelValue} onChange={(e) => setAgentModel(e.target.value)} aria-label={tl("Model bawaan")}>
-            {agentModelChoices.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.displayName}
-              </option>
-            ))}
-          </select>
-        </Row>
-        {agentEffortLevels !== null && (
-          <Row label={tl("Effort bawaan")} hint={tl("Effort lebih tinggi = berpikir lebih lama dan lebih teliti.")}>
-            <select className="input select" value={agentEffortValue} onChange={(e) => setAgentEffort(e.target.value)} aria-label={tl("Effort bawaan")}>
-              {agentEffortOptions.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.label}
-                </option>
-              ))}
-            </select>
-          </Row>
-        )}
       </section>
 
       <LanguageServers />

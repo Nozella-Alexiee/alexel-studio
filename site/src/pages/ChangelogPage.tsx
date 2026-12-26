@@ -4,11 +4,11 @@ import { RELEASES_URL } from "../data/releases";
 import { useApp } from "../lib/appContext";
 
 const FILTERS: ReadonlyArray<{ id: "all" | ReleaseTag; label: string }> = [
-  { id: "all", label: "All releases" },
-  { id: "editor", label: "CodeMirror 6" },
+  { id: "all", label: "All" },
+  { id: "editor", label: "Editor" },
   { id: "security", label: "Security" },
-  { id: "ai", label: "AI & MCP" },
-  { id: "remote", label: "Remote & Live Share" },
+  { id: "mcp", label: "MCP & Ext" },
+  { id: "remote", label: "Remote" },
 ];
 
 export function ChangelogPage() {
@@ -20,71 +20,56 @@ export function ChangelogPage() {
   );
 
   return (
-    <main className="page-shell">
-      <section className="sub-page">
-        <div className="wrap">
-          <div className="label">{t("cl.label")}</div>
-          <div className="row-between">
-            <div>
-              <h1 className="h2">{t("cl.title")}</h1>
-              <p className="body-copy mt-sm">{t("cl.sub")}</p>
+    <main className="view">
+      <div className="sub-hero">
+        <div className="container">
+          <span className="eyebrow">{t("cl.eyebrow")}</span>
+          <h1>{t("cl.title")}</h1>
+          <p className="lead">{t("cl.sub")}</p>
+        </div>
+      </div>
+
+      <div className="sub-body">
+        <div className="container">
+          <div className="sub-toolbar">
+            <div className="seg" role="tablist" aria-label="Filter changelog releases">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === f.id}
+                  className={filter === f.id ? "on" : undefined}
+                  onClick={() => setFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
-            <a
-              className="text-link"
-              href={RELEASES_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t("dl.allReleases")}
+            <a className="text-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
+              {t("dl.allReleases")} &nearr;
             </a>
           </div>
 
-          <div className="shot-nav mt-lg" role="tablist" aria-label="Filter changelog releases">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={filter === f.id}
-                className={filter === f.id ? "shot-tab on" : "shot-tab"}
-                onClick={() => setFilter(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-sm">
+          <div>
             {releases.map((rel) => (
-              <article className="release-row" key={rel.version}>
-                <div>
-                  <div className="row-wrap">
-                    <span className="cap-title">{rel.version}</span>
-                    {rel.latest && <span className="ver-tag blue">Latest</span>}
-                  </div>
-                  <div className="xs-copy mt-xs">
-                    {lang === "en" ? rel.dateEn : rel.dateId}
-                  </div>
+              <article className="chg-item" key={rel.version}>
+                <div className="mono chg-meta">
+                  <span className="chg-ver">{rel.version}</span>
+                  <span>&middot; {lang === "en" ? rel.dateEn : rel.dateId}</span>
+                  {rel.latest && <span className="chg-badge">Latest</span>}
                 </div>
-
-                <div>
-                  <h2 className="h3 h3-sm mb-sm">
-                    {lang === "en" ? rel.titleEn : rel.titleId}
-                  </h2>
-                  <ul className="clean-list flush">
-                    {(lang === "en" ? rel.itemsEn : rel.itemsId).map((item) => (
-                      <li key={item}>
-                        <span className="mark-wip">›</span>
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <h3>{lang === "en" ? rel.titleEn : rel.titleId}</h3>
+                <ul>
+                  {(lang === "en" ? rel.itemsEn : rel.itemsId).map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
               </article>
             ))}
           </div>
         </div>
-      </section>
+      </div>
     </main>
   );
 }

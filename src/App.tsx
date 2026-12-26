@@ -4,7 +4,6 @@ import { handleGlobalKey } from "./app/commands";
 import * as docs from "./editor/documents";
 import { loadExtensions } from "./extensions/registry";
 import { flushPersist, restoreAll, whenRestored } from "./app/persist";
-import { detectAgent, detectClaude } from "./claude/claude";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { designById } from "./design/designs";
 import { ContextMenuHost, DialogHost, Toasts } from "./components/Overlays";
@@ -96,8 +95,6 @@ function useBackgroundTasks() {
           afterFirstPaint(() => {
             void loadExtensions().then(() => import("./exthost/boot")).then((b) => b.bootExtHost());
             void import("./ide/ide").then((m) => m.bootIde());
-            void detectAgent(getState().settings.agent);
-            if (getState().settings.agent !== "claude") void detectClaude();
           }, 1200);
           // Cek pembaruan sekali sehari (bisa dimatikan di Pengaturan atau saat mode offline).
           try {

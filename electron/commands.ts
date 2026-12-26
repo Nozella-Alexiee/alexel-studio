@@ -8,8 +8,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, powerMonitor, she
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import * as agents from "./agents";
-import * as CP from "./checkpoints";
+import { getBuiltinMcpStatus } from "./agents/builtinMcp";
 import * as CT from "./containers";
 import * as HTTP from "./http";
 import * as DK from "./docker";
@@ -20,7 +19,6 @@ import * as dap from "./dap";
 import { checkUpdate, repoSlug } from "./update";
 import { updateApply, updateCheck, updatePrepare } from "./updater";
 import * as CI from "./codebaseIndex";
-import * as claude from "./claude";
 import * as X from "./extensions";
 import { listExtRegistries, saveExtRegistries } from "./extRegistry";
 import * as F from "./fsOps";
@@ -40,6 +38,7 @@ import * as sys from "./system";
 import { getExtCapabilities, gitEnv, isTrustedWorkspace, runCapture, type Ctx } from "./util";
 import * as TR from "./testRunner";
 import * as watcher from "./watcher";
+import { setWorkspaceDiagnostics } from "./workspaceDiagnostics";
 
 type A = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export type Handler = (args: A, win: BrowserWindow | null) => unknown;
@@ -106,7 +105,6 @@ export interface CommandHooks {
   setMenu: (spec: unknown, win: BrowserWindow | null) => void;
   newWindow?: (initialPath?: string) => void;
   ctxFor?: (win: BrowserWindow | null) => Ctx;
-  trackAgent?: (win: BrowserWindow | null, agent: unknown, key: string, active: boolean) => void;
 }
 
 export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<string, Handler> {
@@ -118,34 +116,6 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     }
     return dir;
   };
-
-  agents.registerBrowserBridge({
-    capture: async (opts) => {
-      const cap = opts?.tabId ? await BR.browserCapture(opts.tabId) : await BR.captureActiveBrowser();
-      if (!cap) return { error: "No active browser tab available." };
-      const b64 = cap.dataUrl.replace(/^data:image\/\w+;base64,/, "");
-      return {
-        url: "url" in cap && typeof cap.url === "string" ? cap.url : undefined,
-        title: "title" in cap && typeof cap.title === "string" ? cap.title : undefined,
-        dataUrl: cap.dataUrl,
-        base64: b64,
-        mediaType: "image/png",
-        width: cap.width,
-        height: cap.height,
-      };
-    },
-    telemetry: async (opts) => {
-      const t = opts?.tabId ? BR.browserTelemetry(opts.tabId) : BR.getActiveBrowserTelemetry();
-      if (!t) return { url: "", console: [], network: [], inspected: null };
-      const limit = opts?.limit && opts.limit > 0 ? opts.limit : 50;
-      return {
-        url: t.url,
-        console: t.console.slice(-limit).map((c) => ({ level: c.level, message: c.message, source: c.sourceId, line: c.line, time: c.ts })),
-        network: t.network.slice(-limit).map((n) => ({ url: n.url, method: n.method, status: n.status, error: n.error, time: n.ts })),
-        inspected: t.inspected ? { ...t.inspected } : null,
-      };
-    },
-  });
 
   return {
     // Berkas
@@ -249,6 +219,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     pty_write: (a, w) => pty.ptyWrite(a.id, a.data, winIdOf(w)),
     pty_resize: (a, w) => pty.ptyResize(a.id, a.cols, a.rows, winIdOf(w)),
     pty_kill: (a, w) => pty.ptyKill(a.id, winIdOf(w)),
+    pty_pid: (a, w) => pty.ptyPid(Number(a.id), winIdOf(w)),
     command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
     detect_run_targets: (a, w) => runner.detectTargets(a.projectDir, process.platform, ctxOf(w)),
     test_detect: (a) => TR.detectTestFrameworks(String(a.root ?? "")),
@@ -280,152 +251,15 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     devcontainer_start: (a, w) => CT.startDevcontainer(ctxOf(w), String(a.root ?? "")),
     devcontainer_stop: (a) => CT.stopDevcontainer(String(a.containerId ?? "")),
 
-    // Agen AI (Claude, Codex, Antigravity, ACP, BYOK)
-    claude_detect: (_a, w) => claude.claudeDetect(ctxOf(w)),
-    claude_inline: (a, w) => claude.claudeOnce(String(a.runId), String(a.projectDir ?? ""), String(a.prompt ?? ""), a.model === "default" ? "default" : "fast", ctxOf(w)),
-    agent_status: (a, w) => agents.agentStatus(ctxOf(w), a.agent, a.cfg ?? undefined),
-    agent_login: (a, w) => agents.agentLogin(ctxOf(w), a.agent, a.cfg ?? undefined),
-    agent_logout: (a, w) => agents.agentLogout(ctxOf(w), a.agent, a.cfg ?? undefined),
-    agent_skills_list: (a, w) => agents.listSkillsAndCommands(ctxOf(w), typeof a.root === "string" ? a.root : null),
-    agent_skill_save: (a, w) => agents.saveCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, a.input as agents.SaveCustomSkillInput),
-    agent_skill_delete: (a, w) => agents.deleteCustomSkillOrCommand(ctxOf(w), typeof a.root === "string" ? a.root : null, String(a.id ?? "")),
-    agent_skill_read: (a, w) =>
-      agents.readSkillDocument(
-        ctxOf(w),
-        typeof a.root === "string" ? a.root : null,
-        String(a.skillId ?? a.id ?? ""),
-        typeof a.relPath === "string" ? a.relPath : typeof a.refPath === "string" ? a.refPath : undefined
-      ),
-    agent_plugin_preview: (a) =>
-      agents.previewAgentPlugin(String(a.source ?? ""), {
-        pluginId: typeof a.pluginId === "string" ? a.pluginId : undefined,
-      }),
-    agent_plugin_install: (a, w) =>
-      agents.installAgentPlugin(
-        ctxOf(w),
-        String(a.source ?? ""),
-        (a.opts && typeof a.opts === "object" ? a.opts : {}) as agents.InstallAgentPluginOpts
-      ),
-    agent_plugins_list: (a, w) => agents.listInstalledPlugins(ctxOf(w), typeof a.root === "string" ? a.root : null),
-    agent_plugin_remove: (a, w) =>
-      agents.removeInstalledPlugin(
-        ctxOf(w),
-        typeof a.root === "string" ? a.root : null,
-        String(a.id ?? ""),
-        a.scope === "project" ? "project" : a.scope === "global" ? "global" : undefined
-      ),
-    agent_memory_list: (a, w) => agents.listProjectMemory(ctxOf(w), typeof a.root === "string" ? a.root : null),
-    agent_memory_save: (a, w) => agents.saveProjectMemory(ctxOf(w), String(a.root ?? ""), a.input as agents.SaveProjectMemoryInput),
-    agent_memory_delete: (a, w) => agents.deleteProjectMemory(ctxOf(w), String(a.root ?? ""), String(a.id ?? "")),
-    agent_memory_context: (a, w) => agents.readProjectMemoryContext(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts ?? undefined),
-    arena_start: (a, w) => agents.startArenaRun(ctxOf(w), a as never),
-    arena_cancel: (a) => agents.cancelArenaRun(String(a.runId ?? "")),
-    arena_diff: (a) => agents.getArenaDiff(String(a.runId ?? ""), String(a.agent ?? "claude") as agents.AgentId),
-    arena_pick_winner: (a, w) => agents.pickArenaWinner(ctxOf(w), String(a.runId ?? ""), String(a.winnerAgentId ?? "claude") as agents.AgentId),
-    arena_cleanup: (a) => agents.cleanupArenaRun(String(a.runId ?? "")),
-    arena_list: () => agents.listArenaRuns(),
-    arena_test_gate: (a, w) =>
-      agents.runArenaTestGate(
-        ctxOf(w),
-        String(a.runId ?? ""),
-        String(a.agent ?? "claude") as agents.AgentId,
-        typeof a.framework === "string" ? (a.framework as never) : undefined
-      ),
-    orchestrator_start: (a, w) => agents.startOrchestratorRun(ctxOf(w), a as never),
-    orchestrator_list: () => agents.listOrchestratorRuns(),
-    orchestrator_diff: (a) => agents.getOrchestratorDiff(String(a.runId ?? "")),
-    orchestrator_retest: (a, w) =>
-      agents.retestOrchestratorRun(ctxOf(w), String(a.runId ?? ""), {
-        framework: typeof a.framework === "string" ? (a.framework as never) : undefined,
-      }),
-    orchestrator_merge: (a, w) =>
-      agents.mergeOrchestratorRun(ctxOf(w), String(a.runId ?? ""), {
-        forceBypassTestGate: !!a.forceBypassTestGate,
-      }),
-    orchestrator_cancel: (a) => agents.cancelOrchestratorRun(String(a.runId ?? "")),
-    orchestrator_cleanup: (a) => agents.cleanupOrchestratorRun(String(a.runId ?? "")),
-    agent_queue_list: (a, w) => agents.queueList(ctxOf(w), String(a.workspace ?? "")),
-    agent_queue_enqueue: (a, w) => agents.queueEnqueue(ctxOf(w), a.item as never),
-    agent_queue_update: (a, w) => agents.queueUpdate(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? ""), a.patch as never),
-    agent_queue_remove: (a, w) => agents.queueRemove(ctxOf(w), String(a.workspace ?? ""), String(a.id ?? "")),
-    agent_queue_pause: (a, w) => agents.queueSetPaused(ctxOf(w), String(a.workspace ?? ""), !!a.paused),
-    agent_queue_clear: (a, w) =>
-      a.includeActive
-        ? agents.queueClearAll(ctxOf(w), String(a.workspace ?? ""), typeof a.tabKey === "string" ? a.tabKey : undefined)
-        : agents.queueClearCompleted(ctxOf(w), String(a.workspace ?? ""), {
-            includeActive: !!a.includeActive,
-            tabKey: typeof a.tabKey === "string" ? a.tabKey : undefined,
-          }),
-    agent_queue_notify: (a) => agents.queueNotify(String(a.title ?? ""), String(a.body ?? "")),
-    skill_pack_preview: (a) => agents.previewSkillPack(String(a.source ?? "")),
-    skill_pack_install: (a, w) => agents.installSkillPack(ctxOf(w), String(a.source ?? ""), a.opts as never),
-    mcp_gallery_install: async (a, w) => (await getMcp()).installMcpFromGallery(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts as never),
-    agent_install: (a, w) => agents.agentInstall(ctxOf(w), a.agent),
-    agent_uninstall: (a, w) => agents.agentUninstall(ctxOf(w), a.agent),
-    agent_installed: (a, w) => agents.agentInstalled(ctxOf(w), a.agent),
-    agent_send: (a, w) => {
-      const key = String(a.key ?? "");
-      hooks.trackAgent?.(w, a.agent, key, true);
-      return agents.agentSend(ctxOf(w), a.agent, key, a.cfg ?? {}, a.content);
-    },
-    agent_control: (a, w) => agents.agentControl(ctxOf(w), a.agent, String(a.key ?? ""), a.msg),
-    agent_close: (a, w) => {
-      const key = String(a.key ?? "");
-      hooks.trackAgent?.(w, a.agent, key, false);
-      return agents.agentClose(a.agent, key, winIdOf(w));
-    },
-    agent_sessions: (a, w) => agents.agentSessions(ctxOf(w), a.agent, String(a.cwd ?? "")),
-    agent_once: (a, w) => agents.agentOnce(ctxOf(w), a.agent, String(a.runId ?? ""), String(a.cwd ?? ""), String(a.prompt ?? ""), a.cfg && typeof a.cfg === "object" ? a.cfg : undefined),
-    agent_once_cancel: (a) => agents.agentOnceCancel(String(a.runId ?? "")),
-    agent_complete: (a, w) =>
-      agents.fimComplete(ctxOf(w), {
-        requestId: typeof a.requestId === "string" ? a.requestId : undefined,
-        prefix: String(a.prefix ?? ""),
-        suffix: String(a.suffix ?? ""),
-        filePath: typeof a.filePath === "string" ? a.filePath : typeof a.path === "string" ? a.path : undefined,
-        language: typeof a.language === "string" ? a.language : undefined,
-        diagnostics: Array.isArray(a.diagnostics) ? a.diagnostics.map(String) : undefined,
-        profileId: typeof a.profileId === "string" ? a.profileId : undefined,
-        model: typeof a.model === "string" ? a.model : undefined,
-        maxTokens: typeof a.maxTokens === "number" ? a.maxTokens : undefined,
-        timeoutMs: typeof a.timeoutMs === "number" ? a.timeoutMs : undefined,
-        windowId: winIdOf(w),
-      }),
-    agent_complete_cancel: (a) => agents.fimCancel(typeof a.requestId === "string" ? a.requestId : undefined),
+    // Diagnostics & Git commit context
     set_workspace_diagnostics: (a) => {
-      agents.setWorkspaceDiagnostics(String(a.root ?? ""), Array.isArray(a.items) ? a.items : []);
+      setWorkspaceDiagnostics(String(a.root ?? ""), Array.isArray(a.items) ? a.items : []);
       return null;
     },
     git_commit_context: (a) => G.gitCommitContext(String(a.dir ?? "")),
-    checkpoint_list: (a, w) => CP.checkpointList(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? "")),
-    checkpoint_pre: (a, w) => CP.checkpointPre(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? ""), String(a.path ?? "")),
-    checkpoint_restore: (a, w) => CP.checkpointRestore(ctxOf(w), String(a.root ?? ""), String(a.chatKey ?? ""), String(a.turnId ?? ""), Array.isArray(a.paths) ? a.paths.map(String) : null),
-    agent_warm: (a, w) => {
-      const key = String(a.key ?? "");
-      hooks.trackAgent?.(w, a.agent, key, true);
-      return agents.agentWarm(ctxOf(w), a.agent, key, a.cfg ?? {});
-    },
-    agent_session_load: (a, w) => agents.agentSessionLoad(ctxOf(w), a.agent, String(a.cwd ?? ""), String(a.id ?? "")),
-    claude_cancel: (a) => claude.claudeCancel(a.runId),
-
-    // BYOK / Local LLM
-    byok_config: (_a, w) => agents.getByokPublicConfig(ctxOf(w)),
-    byok_save: (a, w) => agents.saveByokConfig(ctxOf(w), a.config ?? a.cfg ?? {}),
-    byok_set_key: (a, w) => {
-      agents.setByokKey(ctxOf(w), String(a.profileId ?? ""), typeof a.apiKey === "string" ? a.apiKey : null);
-      return null;
-    },
-    byok_models: (a, w) => agents.listByokModels(ctxOf(w), a.cfg ?? undefined),
-    byok_test: (a, w) => agents.testByokConnection(ctxOf(w), a.cfg ?? undefined),
-    byok_compact: (a, w) =>
-      agents.byokCompact(ctxOf(w), {
-        key: String(a.key ?? ""),
-        cwd: typeof a.cwd === "string" ? a.cwd : undefined,
-        profileId: typeof a.profileId === "string" ? a.profileId : undefined,
-        model: typeof a.model === "string" ? a.model : undefined,
-      }),
 
     // MCP Servers & Project Rules
+    mcp_gallery_install: async (a, w) => (await getMcp()).installMcpFromGallery(ctxOf(w), typeof a.root === "string" ? a.root : null, a.opts as never),
     mcp_list: async (a, w) => (await getMcp()).loadMcpServers(ctxOf(w), typeof a.root === "string" ? a.root : null),
     mcp_save_global: async (a, w) => (await getMcp()).saveGlobalMcpServers(ctxOf(w), Array.isArray(a.servers) ? a.servers : []),
     mcp_save_project: async (a, w) => (await getMcp()).saveProjectMcpServers(String(a.root ?? ""), Array.isArray(a.servers) ? a.servers : [], ctxOf(w)),
@@ -469,7 +303,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : undefined) as Record<string, string> | undefined,
         typeof a.cwd === "string" ? a.cwd : null
       ),
-    mcp_builtin_status: () => agents.getBuiltinMcpStatus(),
+    mcp_builtin_status: () => getBuiltinMcpStatus(),
     mcp_registry_list: async (_a, w) => (await getMcpRegistry()).getMcpRegistries(ctxOf(w)),
     mcp_registry_save: async (a, w) => saveMcpRegistries(ctxOf(w), Array.isArray(a.registries) ? a.registries : []),
     mcp_registry_search: async (a, w) =>
@@ -554,33 +388,9 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     },
     mcp_oauth_status: async (a, w) =>
       (await getMcpOAuth()).getMcpOAuthStatus(ctxOf(w), (a.server && typeof a.server === "object" ? a.server : {}) as never),
-    rules_list: (a) => agents.listProjectRules(typeof a.root === "string" ? a.root : null),
-    rules_save: (a, w) => agents.saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? ""), ctxOf(w)),
-    rules_context: (a, w) => agents.readProjectRulesContext(typeof a.root === "string" ? a.root : null, ctxOf(w)),
-
-    // Git Worktree untuk sesi agen paralel
-    worktree_create: (a, w) => {
-      const dir = requireTrusted(w, a.repoDir ?? a.root, "membuat worktree");
-      return agents.createAgentWorktree(ctxOf(w), dir, typeof a.label === "string" ? a.label : undefined);
-    },
-    worktree_list: (a) => agents.listAgentWorktrees(String(a.repoDir ?? a.root ?? "")),
-    worktree_diff: (a) => agents.diffAgentWorktree(String(a.worktreePath ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined),
-    worktree_merge: (a, w) => {
-      const dir = requireTrusted(w, a.repoDir ?? a.root, "merge worktree");
-      return agents.mergeAgentWorktree(dir, String(a.worktreePath ?? ""), String(a.branch ?? ""), typeof a.baseBranch === "string" ? a.baseBranch : undefined, ctxOf(w));
-    },
-    worktree_remove: (a, w) => {
-      const dir = requireTrusted(w, a.repoDir ?? a.root, "menghapus worktree");
-      return agents.removeAgentWorktree(dir, String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, !!a.force, ctxOf(w));
-    },
-    worktree_cleanup_tab: (a, w) => {
-      const dir = requireTrusted(w, a.repoDir ?? a.root, "membersihkan worktree");
-      return agents.cleanupWorktreeOnTabClose(dir, String(a.worktreePath ?? ""), typeof a.branch === "string" ? a.branch : undefined, {
-        force: !!a.force,
-        baseBranch: typeof a.baseBranch === "string" ? a.baseBranch : undefined,
-        ctx: ctxOf(w),
-      });
-    },
+    rules_list: async (a) => (await getMcp()).listProjectRules(typeof a.root === "string" ? a.root : null),
+    rules_save: async (a, w) => (await getMcp()).saveProjectRule(String(a.root ?? ""), String(a.relPath ?? ""), String(a.content ?? ""), ctxOf(w)),
+    rules_context: async (a, w) => (await getMcp()).readProjectRulesContext(typeof a.root === "string" ? a.root : null, ctxOf(w)),
 
     // Debug (DAP)
     dap_status: (a, w) => dap.adapterStatus(ctxOf(w), a.kind),

@@ -10,7 +10,12 @@ import {
 import { DICTIONARIES, type Lang, type TranslationKey } from "../data/i18n";
 import { detectPlatformAsync, detectPlatformFromUA, type DetectedPlatform } from "../data/releases";
 
-export type WorkbenchTabId = "editor" | "db" | "http" | "docker" | "notebook" | "browser" | "remote" | "ai";
+export type WorkbenchTabId = "editor" | "merge" | "term" | "db" | "ext";
+
+export interface LightboxState {
+  src: string;
+  caption: string;
+}
 
 interface AppContextValue {
   lang: Lang;
@@ -22,6 +27,9 @@ interface AppContextValue {
   setCmdOpen: (open: boolean) => void;
   workbenchTab: WorkbenchTabId;
   setWorkbenchTab: (tab: WorkbenchTabId) => void;
+  lightbox: LightboxState | null;
+  openLightbox: (src: string, caption: string) => void;
+  closeLightbox: () => void;
   copyText: (text: string, label?: string) => void;
   showToast: (message: string) => void;
 }
@@ -35,6 +43,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
   const [cmdOpen, setCmdOpen] = useState(false);
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTabId>("editor");
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -62,6 +71,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setLightbox(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -72,10 +83,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toggleLang = useCallback(() => {}, []);
   const t = useCallback((key: TranslationKey) => DICTIONARIES[lang][key], [lang]);
 
+  const openLightbox = useCallback((src: string, caption: string) => {
+    setLightbox({ src, caption });
+  }, []);
+
+  const closeLightbox = useCallback(() => {
+    setLightbox(null);
+  }, []);
+
   const showToast = useCallback((message: string) => {
     setToastMsg(message);
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastMsg(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToastMsg(null), 1900);
   }, []);
 
   const copyText = useCallback(
@@ -100,6 +119,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setCmdOpen,
         workbenchTab,
         setWorkbenchTab,
+        lightbox,
+        openLightbox,
+        closeLightbox,
         copyText,
         showToast,
       }}

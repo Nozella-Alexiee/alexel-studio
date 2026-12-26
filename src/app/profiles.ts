@@ -10,10 +10,9 @@ import { useExtensions } from "../extensions/registry";
 import { tl } from "../i18n";
 
 /**
- * Pengaturan yang khas mesin ini / keamanan: tidak ikut profil. Profil impor bisa berasal dari orang lain,
- * jadi folder tepercaya (Workspace Trust) dan perintah agen ACP kustom (dijalankan sebagai proses) juga lokal.
+ * Machine-local / security settings excluded from shared profiles (trusted folders & extensions).
  */
-const LOCAL_ONLY: (keyof Settings)[] = ["trustedExts", "extCapabilities", "claudeConsent", "allowDangerousModes", "trustedFolders", "acpCommand"];
+const LOCAL_ONLY: (keyof Settings)[] = ["trustedExts", "extCapabilities", "trustedFolders"];
 
 export interface ProfileFile {
   format: "alexel-profile";

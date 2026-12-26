@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
     killAllLsp: vi.fn(),
   },
   managedRemove: vi.fn(),
-  pty: { ptySpawn: vi.fn(), ptyWrite: vi.fn(), ptyResize: vi.fn(), ptyKill: vi.fn() },
+  pty: { ptySpawn: vi.fn(), ptyWrite: vi.fn(), ptyResize: vi.fn(), ptyKill: vi.fn(), ptyPid: vi.fn() },
   dap: {
     adapterStatus: vi.fn(),
     installJsDebug: vi.fn(),
@@ -94,30 +94,13 @@ const mocks = vi.hoisted(() => ({
     restart: vi.fn(),
     shutdownKernel: vi.fn(),
   },
-  agents: {
-    agentStatus: vi.fn(),
-    agentLogin: vi.fn(),
-    agentInstall: vi.fn(),
-    agentUninstall: vi.fn(),
-    agentInstalled: vi.fn(),
-    agentSend: vi.fn(),
-    agentControl: vi.fn(),
-    agentClose: vi.fn(),
-    agentSessions: vi.fn(),
-    agentOnce: vi.fn(),
-    agentOnceCancel: vi.fn(),
-    fimComplete: vi.fn(),
-    fimCancel: vi.fn(),
-    byokCompact: vi.fn(),
+  workspaceDiagnostics: {
     setWorkspaceDiagnostics: vi.fn(),
-    registerBrowserBridge: vi.fn(),
-    agentWarm: vi.fn(),
-    agentSessionLoad: vi.fn(),
-    getByokPublicConfig: vi.fn(),
-    saveByokConfig: vi.fn(),
-    setByokKey: vi.fn(),
-    listByokModels: vi.fn(),
-    testByokConnection: vi.fn(),
+  },
+  builtinMcp: {
+    getBuiltinMcpStatus: vi.fn().mockReturnValue({ running: false, url: null, tools: 6, resources: 4, prompts: 3 }),
+  },
+  agents: {
     loadMcpServers: vi.fn(),
     saveGlobalMcpServers: vi.fn(),
     saveProjectMcpServers: vi.fn(),
@@ -127,17 +110,6 @@ const mocks = vi.hoisted(() => ({
     listProjectRules: vi.fn(),
     saveProjectRule: vi.fn(),
     readProjectRulesContext: vi.fn(),
-    createAgentWorktree: vi.fn(),
-    listAgentWorktrees: vi.fn(),
-    diffAgentWorktree: vi.fn(),
-    mergeAgentWorktree: vi.fn(),
-    removeAgentWorktree: vi.fn(),
-    cleanupWorktreeOnTabClose: vi.fn(),
-    readSkillDocument: vi.fn(),
-    previewAgentPlugin: vi.fn(),
-    installAgentPlugin: vi.fn(),
-    listInstalledPlugins: vi.fn(),
-    removeInstalledPlugin: vi.fn(),
     sanitizeMcpServer: vi.fn((raw: Record<string, unknown>, scope = "global") => ({ ...raw, scope })),
     assertSafeRemoteMcpUrl: vi.fn().mockResolvedValue(undefined),
     loadGlobalMcpServers: vi.fn().mockReturnValue([]),
@@ -205,7 +177,8 @@ vi.mock("./dap", () => mocks.dap);
 vi.mock("./preview", () => mocks.preview);
 vi.mock("./watcher", () => mocks.watcher);
 vi.mock("./ide", () => ({ ideServer: vi.fn(), stopIde: mocks.stopIde }));
-vi.mock("./agents", () => mocks.agents);
+vi.mock("./workspaceDiagnostics", () => mocks.workspaceDiagnostics);
+vi.mock("./agents/builtinMcp", () => mocks.builtinMcp);
 vi.mock("./agents/mcp", () => mocks.agents);
 vi.mock("./agents/mcpRegistry", () => mocks.mcpRegistry);
 vi.mock("./agents/mcpOAuth", () => mocks.mcpOAuth);
@@ -258,16 +231,18 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     setMenu: vi.fn(),
     newWindow: vi.fn(),
     ctxFor: (w: BrowserWindow | null) => (w === win1 ? ctx1 : w === win2 ? ctx2 : ctx0),
-    trackAgent: vi.fn(),
   };
 
-  it("routes per-window Ctx and winId across pty, watcher, preview, dap, ide, menu, and trackAgent", () => {
+  it("routes per-window Ctx and winId across pty, watcher, preview, dap, ide, and menu", () => {
     const cmds = buildCommands(ctx0, hooks);
 
     cmds.pty_spawn({ cwd: "/p1", cols: 80, rows: 24 }, win1);
     cmds.pty_spawn({ cwd: "/p2", cols: 100, rows: 30 }, win2);
     expect(mocks.pty.ptySpawn).toHaveBeenNthCalledWith(1, ctx1, "/p1", 80, 24, undefined, undefined);
     expect(mocks.pty.ptySpawn).toHaveBeenNthCalledWith(2, ctx2, "/p2", 100, 30, undefined, undefined);
+    mocks.pty.ptyPid.mockReturnValueOnce(4321);
+    expect(cmds.pty_pid({ id: 7 }, win1)).toBe(4321);
+    expect(mocks.pty.ptyPid).toHaveBeenCalledWith(7, 1);
 
     cmds.watch_project({ root: "/p1", extra: ["/e1"] }, win1);
     cmds.unwatch_project({}, win2);
@@ -289,11 +264,6 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
 
     cmds.menu_set({ spec: [{ label: "File" }] }, win2);
     expect(hooks.setMenu).toHaveBeenCalledWith([{ label: "File" }], win2);
-
-    cmds.agent_send({ agent: "byok", key: "k1", cfg: { model: "m" }, content: "hi" }, win1);
-    cmds.agent_close({ agent: "byok", key: "k1" }, win1);
-    expect(hooks.trackAgent).toHaveBeenNthCalledWith(1, win1, "byok", "k1", true);
-    expect(hooks.trackAgent).toHaveBeenNthCalledWith(2, win1, "byok", "k1", false);
   });
 
   it("lsp_remove stops only the target server id instead of killAllLsp", async () => {
@@ -304,7 +274,7 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     expect(mocks.lsp.killAllLsp).not.toHaveBeenCalled();
   });
 
-  it("exposes window commands, agent_once cfg, byok, mcp, rules, and worktree handlers", async () => {
+  it("exposes window commands, mcp, rules, and workspace diagnostics handlers (and removes custom agent handlers)", async () => {
     const cmds = buildCommands(ctx0, hooks);
 
     cmds.window_new({ path: "/ws/a" }, win1);
@@ -317,20 +287,6 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
 
     cmds.window_close_cancelled({}, win2);
     expect(hooks.cancelClose).toHaveBeenCalledWith(win2);
-
-    cmds.agent_once({ agent: "byok", runId: "r1", cwd: "/ws", prompt: "hi", cfg: { byokProfileId: "p1" } }, win1);
-    expect(mocks.agents.agentOnce).toHaveBeenCalledWith(ctx1, "byok", "r1", "/ws", "hi", { byokProfileId: "p1" });
-
-    cmds.byok_config({}, win1);
-    cmds.byok_save({ config: { activeId: "p1" } }, win1);
-    cmds.byok_set_key({ profileId: "p1", apiKey: "sk-test" }, win1);
-    cmds.byok_models({ cfg: { byokProfileId: "p1" } }, win1);
-    cmds.byok_test({ cfg: { byokProfileId: "p1" } }, win1);
-    expect(mocks.agents.getByokPublicConfig).toHaveBeenCalledWith(ctx1);
-    expect(mocks.agents.saveByokConfig).toHaveBeenCalledWith(ctx1, { activeId: "p1" });
-    expect(mocks.agents.setByokKey).toHaveBeenCalledWith(ctx1, "p1", "sk-test");
-    expect(mocks.agents.listByokModels).toHaveBeenCalledWith(ctx1, { byokProfileId: "p1" });
-    expect(mocks.agents.testByokConnection).toHaveBeenCalledWith(ctx1, { byokProfileId: "p1" });
 
     await cmds.mcp_list({ root: "/ws" }, win2);
     await cmds.mcp_save_global({ servers: [{ id: "s1" }] }, win2);
@@ -345,35 +301,21 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     expect(mocks.agents.probeMcpServer).toHaveBeenCalledWith({ id: "s1" }, "/ws", ctx2);
     expect(mocks.agents.listAllMcpTools).toHaveBeenCalledWith(ctx2, "/ws");
     expect(mocks.agents.callMcpTool).toHaveBeenCalledWith(ctx1, "s1", "ping", { a: 1 }, "/ws");
+    expect(cmds.mcp_builtin_status({}, win1)).toEqual({ running: false, url: null, tools: 6, resources: 4, prompts: 3 });
 
-    cmds.rules_list({ root: "/ws" }, win1);
-    cmds.rules_save({ root: "/ws", relPath: "CLAUDE.md", content: "hi" }, win1);
-    cmds.rules_context({ root: "/ws" }, win1);
+    await cmds.rules_list({ root: "/ws" }, win1);
+    await cmds.rules_save({ root: "/ws", relPath: "CLAUDE.md", content: "hi" }, win1);
+    await cmds.rules_context({ root: "/ws" }, win1);
     expect(mocks.agents.listProjectRules).toHaveBeenCalledWith("/ws");
     expect(mocks.agents.saveProjectRule).toHaveBeenCalledWith("/ws", "CLAUDE.md", "hi", expect.objectContaining({ windowId: 1 }));
     expect(mocks.agents.readProjectRulesContext).toHaveBeenCalledWith("/ws", ctx1);
 
-    cmds.worktree_create({ root: "/ws", label: "feat" }, win1);
-    cmds.worktree_list({ root: "/ws" }, win1);
-    cmds.worktree_diff({ worktreePath: "/wt", baseBranch: "main" }, win1);
-    cmds.worktree_merge({ root: "/ws", worktreePath: "/wt", branch: "feat" }, win1);
-    cmds.worktree_remove({ root: "/ws", worktreePath: "/wt", branch: "feat", force: true }, win1);
-    cmds.worktree_cleanup_tab({ root: "/ws", worktreePath: "/wt", branch: "feat" }, win1);
-    cmds.agent_complete({ prefix: "const x = ", suffix: ";", language: "ts" }, win1);
-    cmds.agent_complete_cancel({ requestId: "r1" }, win1);
-    cmds.byok_compact({ key: "k1", cwd: "/ws" }, win1);
     cmds.set_workspace_diagnostics({ root: "/ws", items: [] }, win1);
-    expect(mocks.agents.createAgentWorktree).toHaveBeenCalledWith(ctx1, "/ws", "feat");
-    expect(mocks.agents.listAgentWorktrees).toHaveBeenCalledWith("/ws");
-    expect(mocks.agents.diffAgentWorktree).toHaveBeenCalledWith("/wt", "main");
-    expect(mocks.agents.mergeAgentWorktree).toHaveBeenCalledWith("/ws", "/wt", "feat", undefined, ctx1);
-    expect(mocks.agents.removeAgentWorktree).toHaveBeenCalledWith("/ws", "/wt", "feat", true, ctx1);
-    expect(mocks.agents.cleanupWorktreeOnTabClose).toHaveBeenCalledWith("/ws", "/wt", "feat", { force: false, baseBranch: undefined, ctx: ctx1 });
-    expect(mocks.agents.fimComplete).toHaveBeenCalledWith(ctx1, expect.objectContaining({ prefix: "const x = ", suffix: ";", language: "ts", windowId: 1 }));
-    expect(mocks.agents.fimCancel).toHaveBeenCalledWith("r1");
-    expect(mocks.agents.byokCompact).toHaveBeenCalledWith(ctx1, expect.objectContaining({ key: "k1", cwd: "/ws" }));
-    expect(mocks.agents.setWorkspaceDiagnostics).toHaveBeenCalledWith("/ws", []);
-    expect(mocks.agents.registerBrowserBridge).toHaveBeenCalledTimes(1);
+    expect(mocks.workspaceDiagnostics.setWorkspaceDiagnostics).toHaveBeenCalledWith("/ws", []);
+
+    for (const removed of ["agent_send", "agent_once", "byok_config", "claude_detect", "checkpoint_list", "arena_start", "orchestrator_start", "agent_plugins_list", "worktree_create"]) {
+      expect(Object.hasOwn(cmds, removed)).toBe(false);
+    }
   });
 
   it("[BE-B3-003][BE-B2b-001][BE-B4-001][BE-B4-003] enforces Workspace Trust and ctx forwarding on Git, Worktree, HTTP, and Jupyter IPC commands", () => {
@@ -421,12 +363,6 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     // Trusted workspace allows mutating git commands
     cmds.git_stage({ projectDir: "/ws", paths: ["a.ts"] }, win1);
     expect(mocks.git.gitStage).toHaveBeenCalledWith("/ws", ["a.ts"]);
-
-    // Worktree mutating commands reject untrusted workspaces
-    expect(() => cmds.worktree_create({ root: untrusted }, win1)).toThrow(/dipercaya/);
-    expect(() => cmds.worktree_merge({ root: untrusted, worktreePath: "/wt", branch: "b" }, win1)).toThrow(/dipercaya/);
-    expect(() => cmds.worktree_remove({ root: untrusted, worktreePath: "/wt", branch: "b", force: true }, win1)).toThrow(/dipercaya/);
-    expect(() => cmds.worktree_cleanup_tab({ root: untrusted, worktreePath: "/wt", branch: "b" }, win1)).toThrow(/dipercaya/);
 
     // HTTP strips spoofed client `trusted: true` and passes authoritative `trusted`
     cmds.http_send({ id: "r1", req: { method: "GET", url: "https://example.com", headers: [], root: null, trusted: true } }, win1);
@@ -509,18 +445,6 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     await cmds.mcp_oauth_status({ server: { id: "srv-r" } }, win1);
     expect(mocks.mcpOAuth.getMcpOAuthStatus).toHaveBeenCalledWith(ctx1, { id: "srv-r" });
 
-    // Phase 4: Plugins & ReadSkill
-    cmds.agent_skill_read({ root: "/ws", skillId: "global:skill:pdf", relPath: "references/a.md" }, win1);
-    expect(mocks.agents.readSkillDocument).toHaveBeenCalledWith(ctx1, "/ws", "global:skill:pdf", "references/a.md");
-    cmds.agent_plugin_preview({ source: "acme/plug", pluginId: "p1" }, win1);
-    expect(mocks.agents.previewAgentPlugin).toHaveBeenCalledWith("acme/plug", { pluginId: "p1" });
-    cmds.agent_plugin_install({ source: "acme/plug", opts: { scope: "global" } }, win1);
-    expect(mocks.agents.installAgentPlugin).toHaveBeenCalledWith(ctx1, "acme/plug", { scope: "global" });
-    cmds.agent_plugins_list({ root: "/ws" }, win1);
-    expect(mocks.agents.listInstalledPlugins).toHaveBeenCalledWith(ctx1, "/ws");
-    cmds.agent_plugin_remove({ root: "/ws", id: "p1", scope: "global" }, win1);
-    expect(mocks.agents.removeInstalledPlugin).toHaveBeenCalledWith(ctx1, "/ws", "p1", "global");
-
     // Store v4 -> v5 settings migration preserves all user settings and sets extAutoCheckUpdates: false when unset
     const { migrateSettingsV4ToV5 } = await import("./store");
     const migCtx = makeCtx(99);
@@ -541,10 +465,6 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     // P0-1: exthost_chat_invoke accepts both `id` and `participantId`
     await cmds.exthost_chat_invoke({ participantId: "ext.alt", prompt: "hello" }, win1);
     expect(mocks.exthostMgr.invokeChatParticipant).toHaveBeenCalledWith("ext.alt", "hello", { command: undefined, history: undefined });
-
-    // P0-3: agent_skill_read accepts both `relPath` and `refPath`
-    cmds.agent_skill_read({ root: "/ws", skillId: "global:skill:pdf", refPath: "references/guide.md" }, win1);
-    expect(mocks.agents.readSkillDocument).toHaveBeenCalledWith(ctx1, "/ws", "global:skill:pdf", "references/guide.md");
 
     // P1-7: exthost_update_capabilities forwards live `networkAllowlist` to running Extension Host
     mocks.exthostMgr.running = true;

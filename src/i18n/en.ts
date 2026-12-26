@@ -1,6 +1,17 @@
 // Terjemahan Inggris. Kunci = teks Indonesia di kode (lihat src/i18n/index.ts).
 
 export const EN: Record<string, string> = {
+  "Tampilkan/sembunyikan panel kanan": "Toggle right sidebar",
+  "Jalankan perintah (>), atau buka berkas…": "Run a command (>), or open a file…",
+  "Cari berkas…  (ketik > perintah, : baris, @ simbol, # simbol project, ! run)": "Search files…  (type > commands, : line, @ symbols, # workspace symbols, ! run)",
+  "Tema & ekstensi dari Open VSX": "Themes & extensions from Open VSX",
+  "Pasang ekstensi dari Open VSX atau berkas .vsix, termasuk ekstensi AI resmi seperti Claude Code, Codex, Cline, Roo Code, atau Continue.": "Install extensions from Open VSX or .vsix files, including official AI extensions like Claude Code, Codex, Cline, Roo Code, or Continue.",
+  "Belum ada tampilan dari ekstensi. Pasang ekstensi dari Open VSX atau .vsix.": "No extension views yet. Install extensions from Open VSX or .vsix.",
+  "Install extensions from Open VSX or .vsix": "Install extensions from Open VSX or .vsix",
+  "{n} error console/jaringan terdeteksi": "{n} console/network errors detected",
+  "Nozi ikut bereaksi": "Nozi reacts to your work",
+  "Nozi senang saat simpan, run, dan commit berhasil, dan ikut panik saat ada error.": "Nozi celebrates successful saves, runs, and commits, and reacts when errors occur.",
+  "Dokumen": "Document",
   "Berkas tidak ditemukan: {path}": "File not found: {path}",
   "Belum ada runner untuk berkas .{ext}.": "No runner available for .{ext} files.",
   "Mode pratinjau browser: terminal tiruan. Di aplikasi Alexel Studio ini shell zsh sungguhan.": "Browser preview mode: simulated terminal. In the Alexel Studio desktop app this runs a real zsh shell.",

@@ -79,27 +79,6 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   s.fontSize = Math.min(28, Math.max(9, Number(s.fontSize) || 13));
   s.tabSize = [2, 4, 8].includes(Number(s.tabSize)) ? Number(s.tabSize) : 2;
   s.terminalFontSize = Math.min(24, Math.max(9, Number(s.terminalFontSize) || 12));
-  // Pengaturan lama: "read" → plan, "edit" → acceptEdits.
-  const mode = s.claudeMode as string;
-  // bypassPermissions tidak pernah jadi mode awal (mode berbahaya harus dipilih sadar tiap sesi).
-  s.claudeMode = mode === "edit" ? "acceptEdits" : mode === "read" ? "plan" : mode === "acceptEdits" || mode === "plan" || mode === "auto" ? mode : "default";
-  s.claudeUltracode = s.claudeUltracode === true;
-  s.allowDangerousModes = s.allowDangerousModes === true;
-  if (typeof s.claudeModel !== "string" || !/^[A-Za-z0-9._[\]-]{1,80}$/.test(s.claudeModel)) s.claudeModel = "default";
-  if (!["auto", "low", "medium", "high", "xhigh", "max"].includes(s.claudeEffort)) s.claudeEffort = "auto";
-  // Versi lama menampilkan dialog di setiap pesan; sekarang cukup persetujuan sekali.
-  if (raw && !("claudeConsent" in raw)) {
-    s.claudeConfirm = false;
-    // Pengguna versi Nozel: pindah sekali ke tata letak Studio (seperti VS Code) bila desain belum disetel eksplisit.
-    if (raw.design === undefined) s.design = "studio";
-  }
-  s.claudeConsent = s.claudeConsent === true;
-  // Migrasi v4 -> v5: hentikan auto-dump file terbuka ke chat (default baru opt-in: false).
-  if (migrate && raw && !("extAutoCheckUpdates" in raw) && !("extOfflineMode" in raw)) {
-    s.claudeIncludeFile = false;
-  }
-  s.claudeIncludeFile = s.claudeIncludeFile === true;
-  s.agentReview = s.agentReview !== false;
   if (!["off", "delay", "focus"].includes(s.autoSave)) s.autoSave = "off";
   // Nilai salah ketik di settings.json tidak boleh menyalakan Git Bot (afterSave hanya memeriksa !== "off").
   if (!["off", "commit", "push"].includes(s.gitBot)) s.gitBot = "off";
@@ -118,8 +97,6 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   s.disabledExts = strs(s.disabledExts);
   if (!s.extSettings || typeof s.extSettings !== "object" || Array.isArray(s.extSettings)) s.extSettings = {};
   s.ideIntegration = s.ideIntegration !== false;
-  s.claudeFast = s.claudeFast === true;
-  s.claudeThinking = s.claudeThinking !== false;
   s.formatOnSave = s.formatOnSave === true;
   s.httpTimeout = Math.min(600, Math.max(5, Number(s.httpTimeout) || 60));
   s.dbRowLimit = [100, 500, 1000, 5000, 10000].includes(Number(s.dbRowLimit)) ? Number(s.dbRowLimit) : 1000;
@@ -129,7 +106,6 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   s.colorSwatches = s.colorSwatches !== false;
   s.emmet = s.emmet !== false;
   s.stickyScroll = s.stickyScroll !== false;
-  s.ghostComplete = s.ghostComplete !== false;
   s.inlayHints = s.inlayHints !== false;
   s.occurrencesHighlight = s.occurrencesHighlight !== false;
   s.showWhitespace = s.showWhitespace === true;
@@ -166,21 +142,6 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
         }))
     : [];
   if (!["auto", "id", "en"].includes(s.language)) s.language = "auto";
-  if ((s.agent as string) === "gemini") s.agent = "antigravity";
-  if (!["claude", "codex", "antigravity", "acp", "byok"].includes(s.agent)) s.agent = "claude";
-  const prefs: Settings["agentPrefs"] = {};
-  if (s.agentPrefs && typeof s.agentPrefs === "object" && !Array.isArray(s.agentPrefs)) {
-    for (const [k, v] of Object.entries(s.agentPrefs)) {
-      if (v && typeof v === "object" && !Array.isArray(v)) {
-        const entry: { model?: string; effort?: string; mode?: string } = {};
-        if (typeof v.model === "string") entry.model = v.model;
-        if (typeof v.effort === "string") entry.effort = v.effort;
-        if (typeof v.mode === "string") entry.mode = v.mode;
-        prefs[k] = entry;
-      }
-    }
-  }
-  s.agentPrefs = prefs;
   const validCaps = new Set(["filesystem", "network", "terminal", "env"] as const);
   const extCaps: NonNullable<Settings["extCapabilities"]> = {};
   if (s.extCapabilities && typeof s.extCapabilities === "object" && !Array.isArray(s.extCapabilities)) {
@@ -257,18 +218,9 @@ export function sanitizeSettings(raw: Partial<Settings> | null, migrate = false)
   } else {
     delete s.mcpRegistries;
   }
-  const memAuto: NonNullable<Settings["memoryAutoInject"]> = {};
-  if (s.memoryAutoInject && typeof s.memoryAutoInject === "object" && !Array.isArray(s.memoryAutoInject)) {
-    for (const [k, v] of Object.entries(s.memoryAutoInject)) {
-      if (typeof v === "boolean") memAuto[k] = v;
-    }
-  }
-  s.memoryAutoInject = memAuto;
-  if (typeof s.acpCommand !== "string") s.acpCommand = "";
   const kb: Record<string, string> = {};
   if (s.keybindings && typeof s.keybindings === "object" && !Array.isArray(s.keybindings)) for (const [k, v] of Object.entries(s.keybindings)) if (typeof v === "string" && /^[\w:.-]{1,64}$/.test(k) && v.length < 40) kb[k] = v;
   s.keybindings = kb;
-  if (s.claudeInlineModel !== "default") s.claudeInlineModel = "fast";
   return s;
 }
 
@@ -291,12 +243,13 @@ export function restoreAll(): Promise<void> {
       const recents = Array.isArray(parsedRecents) ? parsedRecents.filter((r): r is string => typeof r === "string") : [];
       const layouts = { ...DEFAULT_LAYOUTS };
       const validPanelTabs = new Set(["terminal", "problems", "output", "ports", "todo", "history", "debug", "db"]);
-      const validRightViews = new Set(["claude", "git", "extviews"]);
+      const validRightViews = new Set(["git", "extviews"]);
       if (session?.layouts && typeof session.layouts === "object" && !Array.isArray(session.layouts)) {
         for (const k of Object.keys(DEFAULT_LAYOUTS) as (keyof typeof DEFAULT_LAYOUTS)[]) {
           const lay = session.layouts[k] as Partial<Layout> | undefined;
           const def = DEFAULT_LAYOUTS[k];
           if (lay && typeof lay === "object" && !Array.isArray(lay)) {
+            const rawRightView = lay.rightView as string | undefined;
             layouts[k] = {
               sidebar: typeof lay.sidebar === "boolean" ? lay.sidebar : def.sidebar,
               sidebarW: typeof lay.sidebarW === "number" && Number.isFinite(lay.sidebarW) ? Math.min(600, Math.max(140, lay.sidebarW)) : def.sidebarW,
@@ -306,7 +259,7 @@ export function restoreAll(): Promise<void> {
               panelTab: typeof lay.panelTab === "string" && validPanelTabs.has(lay.panelTab) ? (lay.panelTab as Layout["panelTab"]) : def.panelTab,
               right: typeof lay.right === "boolean" ? lay.right : def.right,
               rightW: typeof lay.rightW === "number" && Number.isFinite(lay.rightW) ? Math.min(700, Math.max(200, lay.rightW)) : def.rightW,
-              rightView: typeof lay.rightView === "string" && validRightViews.has(lay.rightView) ? (lay.rightView as Layout["rightView"]) : def.rightView,
+              rightView: rawRightView && validRightViews.has(rawRightView) ? (rawRightView as Layout["rightView"]) : "extviews",
               ...(lay.extContainer === null || typeof lay.extContainer === "string" ? { extContainer: lay.extContainer } : {}),
             };
           }
@@ -361,7 +314,7 @@ export async function settingsFileSaved(path: string) {
     return;
   }
   const obj = raw as Partial<Settings>;
-  const next = sanitizeSettings({ ...obj, claudeConsent: obj.claudeConsent ?? getState().settings.claudeConsent, language: obj.language ?? getState().settings.language });
+  const next = sanitizeSettings({ ...obj, language: obj.language ?? getState().settings.language });
   A.updateSettings(next);
   toast(tl("Pengaturan dari settings.json diterapkan."), "success");
 }

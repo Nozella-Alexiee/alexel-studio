@@ -23,7 +23,6 @@ import {
   saveProjectRule,
 } from "./mcp";
 import { startBuiltinMcpHttpServer, stopBuiltinMcpHttpServer } from "./builtinMcp";
-import { isMcpToolReadOnly } from "./byok";
 import { mcpOAuthSecretKey } from "./mcpOAuth";
 import { getSecret, setSafeStorage, setSecret } from "../secrets";
 import type { Ctx } from "../util";
@@ -790,7 +789,7 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
     expect(afterDel.status).toBe(404);
   });
 
-  it("injects OAuth 2.1 Bearer token in resolveMcpServersForAcp only for trusted workspaces and enforces Remote MCP + openWorldHint in isMcpToolReadOnly", async () => {
+  it("injects OAuth 2.1 Bearer token in resolveMcpServersForAcp only for trusted workspaces", async () => {
     const { ctx, root } = makeCtx();
     const untrustedRoot = tmp("untrusted-acp");
     try {
@@ -826,62 +825,6 @@ describe("Phase 3: SSRF CIDR guard, Streamable HTTP 2025-11-25, builtinMcp, reso
       // Async resolveMcpServersForAcp MUST NOT inject OAuth token for untrusted workspace
       const untrustedAcp = (await resolveMcpServersForAcp(ctx, untrustedRoot)) as { name: string; headers?: { name: string; value: string }[] }[];
       expect(untrustedAcp[0]?.headers).toEqual([]);
-
-      // byok.ts isMcpToolReadOnly policy checks:
-      // 1. openWorldHint === true ALWAYS requires confirmation (even if readOnlyHint === true)
-      expect(
-        isMcpToolReadOnly({
-          serverId: "web",
-          serverName: "Web",
-          transport: "stdio",
-          tool: { name: "get_page", annotations: { readOnlyHint: true, openWorldHint: true } },
-        })
-      ).toBe(false);
-
-      // 2. Remote MCP (http / sse) requires explicit annotations.readOnlyHint === true (no name heuristic fallback)
-      expect(
-        isMcpToolReadOnly({
-          serverId: "rem",
-          serverName: "Remote",
-          transport: "http",
-          tool: { name: "get_repository" },
-        })
-      ).toBe(false);
-      expect(
-        isMcpToolReadOnly({
-          serverId: "rem",
-          serverName: "Remote",
-          transport: "sse",
-          tool: { name: "list_issues" },
-        })
-      ).toBe(false);
-      // Remote HTTP/SSE servers are never auto-approved based on self-declared readOnlyHint (G2-C hardening)
-      expect(
-        isMcpToolReadOnly({
-          serverId: "rem",
-          serverName: "Remote",
-          transport: "http",
-          tool: { name: "get_repository", annotations: { readOnlyHint: true, openWorldHint: false } },
-        })
-      ).toBe(false);
-
-      // 3. Local stdio keeps heuristic fallback when annotations are absent
-      expect(
-        isMcpToolReadOnly({
-          serverId: "loc",
-          serverName: "Local",
-          transport: "stdio",
-          tool: { name: "get_repository" },
-        })
-      ).toBe(true);
-      expect(
-        isMcpToolReadOnly({
-          serverId: "loc",
-          serverName: "Local",
-          transport: "stdio",
-          tool: { name: "delete_repository" },
-        })
-      ).toBe(false);
     } finally {
       fs.rmSync(untrustedRoot, { recursive: true, force: true });
     }

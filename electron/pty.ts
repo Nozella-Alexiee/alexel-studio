@@ -247,6 +247,14 @@ export function ptyKill(id: number, winId?: number) {
   killSession(id, s);
 }
 
+/** Return the OS process id for a live PTY session scoped to `winId`, or null if missing/unauthorized. */
+export function ptyPid(id: number, winId?: number): number | null {
+  const s = sessions.get(id);
+  if (!s || s.killed) return null;
+  if (s.winId > 0 && (!winId || winId <= 0 || s.winId !== winId)) return null;
+  return Number.isInteger(s.pty.pid) && s.pty.pid > 0 ? s.pty.pid : null;
+}
+
 export function ptyKillWindow(winId: number) {
   for (const [id, s] of [...sessions.entries()]) if (s.winId === winId) killSession(id, s);
 }

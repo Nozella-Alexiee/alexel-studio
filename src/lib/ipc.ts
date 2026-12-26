@@ -7,10 +7,6 @@ import type { HttpRequest, HttpResponse } from "../../electron/httpTypes";
 import type {
   FoundProject,
   Branches,
-  ClaudeInfo,
-  ClaudeContent,
-  AgentStatus,
-  ClaudeSessionInfo,
   Commit,
   BlameInfo,
   GitOp,
@@ -257,6 +253,7 @@ export const api = {
   ptyWrite: (id: number, data: string) => call<void>("pty_write", { id, data }),
   ptyResize: (id: number, cols: number, rows: number) => call<void>("pty_resize", { id, cols, rows }),
   ptyKill: (id: number) => call<void>("pty_kill", { id }),
+  ptyPid: (id: number) => call<number | null>("pty_pid", { id }),
 
   // Run
   commandForFile: (filePath: string, projectDir?: string | null) => call<RunTarget>("command_for_file", { filePath, projectDir: projectDir ?? null }),
@@ -341,88 +338,12 @@ export const api = {
   dapStop: (id: string) => call<void>("dap_stop", { id }),
   dapBuild: (file: string) => call<string>("dap_build", { file }),
 
-  // Claude
-  claudeDetect: () => call<ClaudeInfo>("claude_detect"),
-  claudeInline: (runId: string, projectDir: string, prompt: string, model: "fast" | "default" = "fast") => call<string>("claude_inline", { runId, projectDir, prompt, model }),
-  agentStatus: (agent: string, cfg?: Record<string, unknown>) => call<AgentStatus>("agent_status", { agent, cfg: cfg ?? null }),
-  agentLogin: (agent: string, cfg?: Record<string, unknown>) => call<string>("agent_login", { agent, cfg: cfg ?? null }),
-  agentLogout: (agent: string, cfg?: Record<string, unknown>) => call<{ ok: boolean; message: string; fallbackTerminal?: string }>("agent_logout", { agent, cfg: cfg ?? null }),
-  agentSkillsList: (root?: string | null) =>
-    call<{ items: { id: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description: string; argumentHint?: string; body: string; filePath: string; trusted: boolean }[]; projectTrusted: boolean }>("agent_skills_list", { root: root ?? null }),
-  agentSkillSave: (root: string | null | undefined, input: { id?: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description?: string; argumentHint?: string; body: string }) =>
-    call<{ id: string; name: string; kind: "skill" | "command"; scope: "global" | "project"; description: string; argumentHint?: string; body: string; filePath: string; trusted: boolean }>("agent_skill_save", { root: root ?? null, input }),
-  agentSkillDelete: (root: string | null | undefined, id: string) => call<boolean>("agent_skill_delete", { root: root ?? null, id }),
-  agentMemoryList: (root?: string | null) =>
-    call<{ entries: { id: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled: boolean; updatedAt: number }[]; trusted: boolean }>("agent_memory_list", { root: root ?? null }),
-  agentMemorySave: (root: string, input: { id?: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled?: boolean }) =>
-    call<{ id: string; category: "architecture" | "convention" | "preference" | "decision"; title: string; content: string; enabled: boolean; updatedAt: number }>("agent_memory_save", { root, input }),
-  agentMemoryDelete: (root: string, id: string) => call<boolean>("agent_memory_delete", { root, id }),
-  agentMemoryContext: (root?: string | null, opts?: { maxChars?: number }) => call<string>("agent_memory_context", { root: root ?? null, opts: opts ?? null }),
-  arenaStart: (opts: { repoDir: string; prompt: string; agents: string[]; mode?: string; modelOverrides?: Record<string, string> }) =>
-    call<{ runId: string; contenders: { agent: string; branch: string; worktreePath: string }[] }>("arena_start", opts),
-  arenaCancel: (runId: string) => call<boolean>("arena_cancel", { runId }),
-  arenaDiff: (runId: string, agent: string) =>
-    call<{ agent: string; branch: string; dirty: string[]; committed: string[]; stat: string; patch: string; hasChanges: boolean }>("arena_diff", { runId, agent }),
-  arenaPickWinner: (runId: string, winnerAgentId: string) =>
-    call<{ ok: boolean; conflicts: boolean; output: string; cleanedLosers: string[] }>("arena_pick_winner", { runId, winnerAgentId }),
-  arenaCleanup: (runId: string) => call<boolean>("arena_cleanup", { runId }),
-  arenaList: () => call<{ id: string; repoDir: string; prompt: string; createdAt: number; winner: string | null; contenders: { agent: string; status: string; output: string; error?: string; branch: string; worktreePath: string }[] }[]>("arena_list"),
-  arenaTestGate: (runId: string, agent: string, framework?: string) =>
-    call<TestGateReport>("arena_test_gate", { runId, agent, ...(framework ? { framework } : {}) }),
-  orchestratorStart: (opts: { repoDir: string; prompt: string; agent: string; label?: string; mode?: string; model?: string; requireTestGate?: boolean; testFramework?: string }) =>
-    call<OrchestratorRunView>("orchestrator_start", opts),
-  orchestratorList: () => call<OrchestratorRunView[]>("orchestrator_list"),
-  orchestratorDiff: (runId: string) =>
-    call<{ branch: string; dirty: string[]; committed: string[]; stat: string; patch: string; hasChanges: boolean }>("orchestrator_diff", { runId }),
-  orchestratorRetest: (runId: string, framework?: string) =>
-    call<OrchestratorRunView>("orchestrator_retest", { runId, ...(framework ? { framework } : {}) }),
-  orchestratorMerge: (runId: string, forceBypassTestGate = false) =>
-    call<{ ok: boolean; conflicts: boolean; output: string }>("orchestrator_merge", { runId, forceBypassTestGate }),
-  orchestratorCancel: (runId: string) => call<boolean>("orchestrator_cancel", { runId }),
-  orchestratorCleanup: (runId: string) => call<boolean>("orchestrator_cleanup", { runId }),
-  agentQueueList: (workspace: string) =>
-    call<{ paused: boolean; tasks: { id: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean; status: string; createdAt: number }[] }>("agent_queue_list", { workspace }),
-  agentQueueEnqueue: (item: { id?: string; workspace: string; tabKey: string; agent: string; prompt: string; includeFile?: boolean; includeSelection?: boolean }) =>
-    call<{ id: string }>("agent_queue_enqueue", { item }),
-  agentQueueUpdate: (workspace: string, id: string, patch: Record<string, unknown>) =>
-    call<unknown>("agent_queue_update", { workspace, id, patch }),
-  agentQueueRemove: (workspace: string, id: string) => call<boolean>("agent_queue_remove", { workspace, id }),
-  agentQueuePause: (workspace: string, paused: boolean) => call<{ paused: boolean }>("agent_queue_pause", { workspace, paused }),
-  agentQueueClear: (workspace: string, opts?: { includeActive?: boolean; tabKey?: string }) =>
-    call<unknown>("agent_queue_clear", { workspace, ...(opts ?? {}) }),
-  agentQueueNotify: (title: string, body: string) => call<boolean>("agent_queue_notify", { title, body }),
-  skillPackPreview: (source: string) =>
-    call<{ source: string; files: { rel: string; sha256: string; bytes: number }[]; warnings: string[] }>("skill_pack_preview", { source }),
-  skillPackInstall: (source: string, opts: { scope: "global" | "project"; root?: string | null; packName?: string }) =>
-    call<{ installed: number; targetDir: string; files: { rel: string; sha256: string; bytes: number }[] }>("skill_pack_install", { source, opts }),
-  mcpGalleryInstall: (root: string | null | undefined, opts: { id: string; name: string; transport: "stdio" | "http"; scope: "global" | "project"; command?: string; args?: string[]; url?: string; env?: Record<string, string>; secretEnv?: Record<string, string> }) =>
-    call<unknown[]>("mcp_gallery_install", { root: root ?? null, opts }),
-  agentInstall: (agent: string) => call<{ version: string; target: string; binary: string }>("agent_install", { agent }),
-  agentUninstall: (agent: string) => call<void>("agent_uninstall", { agent }),
-  agentInstalled: (agent: string) => call<{ version: string; target: string } | null>("agent_installed", { agent }),
-  agentSend: (agent: string, key: string, cfg: Record<string, unknown>, content: ClaudeContent[]) => call<void>("agent_send", { agent, key, cfg, content }),
-  agentControl: (agent: string, key: string, msg: unknown) => call<boolean>("agent_control", { agent, key, msg }),
-  agentClose: (agent: string, key: string) => call<void>("agent_close", { agent, key }),
-  agentSessions: (agent: string, cwd: string) => call<ClaudeSessionInfo[]>("agent_sessions", { agent, cwd }),
-  agentSessionLoad: (agent: string, cwd: string, id: string) => call<string[]>("agent_session_load", { agent, cwd, id }),
-  agentOnce: (agent: string, runId: string, cwd: string, prompt: string, cfg?: Record<string, unknown>) =>
-    call<string>("agent_once", { agent, runId, cwd, prompt, cfg: cfg ?? null }),
-  agentOnceCancel: (runId: string) => call<void>("agent_once_cancel", { runId }),
-  agentComplete: (req: { requestId?: string; prefix: string; suffix: string; filePath?: string; language?: string; diagnostics?: string[]; profileId?: string; model?: string; maxTokens?: number; timeoutMs?: number }) =>
-    call<{ text?: string; completion?: string; provider?: string; model?: string; latencyMs?: number; cancelled?: boolean }>("agent_complete", req),
-  agentCompleteCancel: (requestId?: string) => call<boolean>("agent_complete_cancel", { requestId }),
+  // Diagnostics sync & MCP (kept for extension host + MCP Server Manager)
   setWorkspaceDiagnostics: (root: string, items: { file: string; line: number; col?: number; severity: "error" | "warning" | "info" | "hint"; message: string; source?: string }[]) =>
     call<void>("set_workspace_diagnostics", { root, items }),
-  // BYOK / Local LLM
-  byokConfig: () =>
-    call<{ activeProfileId: string; persistentSecrets: boolean; profiles: { id: string; name: string; provider: "openai" | "anthropic" | "gemini"; baseUrl: string; model: string; models?: string[]; headers?: Record<string, string>; requiresKey?: boolean; temperature?: number; maxTokens?: number; hasKey: boolean }[] }>("byok_config"),
-  byokSave: (config: Record<string, unknown>) => call<Record<string, unknown>>("byok_save", { config }),
-  byokSetKey: (profileId: string, apiKey: string | null) => call<void>("byok_set_key", { profileId, apiKey }),
-  byokModels: (cfg?: Record<string, unknown>) => call<{ value: string; displayName: string; description?: string }[]>("byok_models", { cfg: cfg ?? null }),
-  byokTest: (cfg?: Record<string, unknown>) => call<{ ok: boolean; latencyMs: number; model: string; error?: string }>("byok_test", { cfg: cfg ?? null }),
-  byokCompact: (opts: { key: string; cwd?: string; profileId?: string; model?: string }) =>
-    call<{ ok: boolean; beforeCount?: number; afterCount?: number; summary?: string; error?: string }>("byok_compact", opts),
-  // MCP & Project Rules
+  mcpGalleryInstall: (root: string | null | undefined, opts: { id: string; name: string; transport: "stdio" | "http"; scope: "global" | "project"; command?: string; args?: string[]; url?: string; env?: Record<string, string>; secretEnv?: Record<string, string> }) =>
+    call<unknown[]>("mcp_gallery_install", { root: root ?? null, opts }),
+  // MCP Server Manager
   mcpList: (root?: string | null) => call<unknown[]>("mcp_list", { root: root ?? null }),
   mcpSaveGlobal: (servers: unknown[]) => call<unknown[]>("mcp_save_global", { servers }),
   mcpSaveProject: (root: string, servers: unknown[]) => call<unknown[]>("mcp_save_project", { root, servers }),
@@ -444,10 +365,7 @@ export const api = {
       cwd: cwd ?? null,
     }),
   mcpBuiltinStatus: () => call<{ running: boolean; url: string | null; tools: number; resources: number; prompts: number }>("mcp_builtin_status"),
-  rulesList: (root?: string | null) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }[]>("rules_list", { root: root ?? null }),
-  rulesSave: (root: string, relPath: string, content: string) => call<{ id: string; rel: string; path: string; exists: boolean; content: string }>("rules_save", { root, relPath, content }),
-  rulesContext: (root?: string | null) => call<string>("rules_context", { root: root ?? null }),
-  // Git Worktree
+  // Worktree helpers (kept for Git workflows if referenced)
   worktreeCreate: (repoDir: string, label?: string) => call<{ path: string; branch: string; baseBranch: string; repoRoot: string }>("worktree_create", { repoDir, label }),
   worktreeList: (repoDir: string) => call<{ path: string; head: string; branch: string | null; isMain: boolean }[]>("worktree_list", { repoDir }),
   worktreeDiff: (worktreePath: string, baseBranch?: string) => call<{ dirty: string[]; committed: string[]; stat: string; hasChanges: boolean }>("worktree_diff", { worktreePath, baseBranch }),
@@ -549,12 +467,6 @@ export const api = {
   dbDetect: (root: string) => call<DbDetected[]>("db_detect", { root }),
   dbAddDetected: (root: string, key: string) => call<DbConnection>("db_add_detected", { root, key }),
   gitCommitContext: (dir: string) => call<{ staged: boolean; files: string[]; diff: string; truncated: boolean; recent: string[] }>("git_commit_context", { dir }),
-  agentWarm: (agent: string, key: string, cfg: Record<string, unknown>) => call<void>("agent_warm", { agent, key, cfg }),
-  checkpointList: (root: string, chatKey: string) => call<{ turnId: string; time: number; files: { path: string; created: boolean }[] }[]>("checkpoint_list", { root, chatKey }),
-  checkpointPre: (root: string, chatKey: string, path: string) => call<{ content: string | null; turnId: string } | null>("checkpoint_pre", { root, chatKey, path }),
-  checkpointRestore: (root: string, chatKey: string, turnId: string, paths?: string[]) =>
-    call<{ restored: string[]; removed: string[]; failed: string[] }>("checkpoint_restore", { root, chatKey, turnId, paths }),
-  claudeCancel: (runId: string) => call<void>("claude_cancel", { runId }),
 
   // Sistem
   footprint: () => call<Footprint>("system_footprint"),

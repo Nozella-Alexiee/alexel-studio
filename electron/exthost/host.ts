@@ -12,10 +12,10 @@ import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, clearHostApis, runCommand } from "./api";
 import { buildNotebookDocument, buildNotebookEditor, lmApi, serializeMcpServerDef, serializeToolResult } from "./api-parity";
-import { buildTabGroups } from "./api-window";
+import { buildTabGroups, makeHostTerminalObj } from "./api-window";
 import { installProcessSandbox, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
-import { newEvents, requireNetworkDomain, type EditorInfo, type ExtManifest, type HostCtx, type LoadedExt, type NotebookCellSnapshot, type NotebookDocState, type TabGroupSnapshot } from "./context";
+import { newEvents, requireNetworkDomain, type EditorInfo, type ExtManifest, type HostCtx, type HostTerminalObj, type LoadedExt, type NotebookCellSnapshot, type NotebookDocState, type TabGroupSnapshot } from "./context";
 import * as C from "./convert";
 import { HostDocument } from "./document";
 import { globMatch } from "./glob";
@@ -65,6 +65,8 @@ const hc: HostCtx = {
   webviews: new Map(),
   webviewViews: new Map(),
   customEditors: new Map(),
+  terminals: new Map(),
+  activeTerminalKey: null,
   events: newEvents(),
   activate: (id, reason) => activate(id, reason),
   activateByEvent: (event) => activateByEvent(event),
@@ -806,6 +808,8 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.inputBoxSessions?.clear();
   hc.quickPickSessions?.clear();
   hc.virtualPtys?.clear();
+  hc.terminals?.clear();
+  hc.activeTerminalKey = null;
   hc.uriHandlers?.clear();
   hc.docContentProviders?.clear();
   hc.lmTools?.clear();
@@ -998,6 +1002,54 @@ rpc.events.set("pty/virtualClose", (p: { id: number }) => {
   const v = hc.virtualPtys?.get(p.id);
   hc.virtualPtys?.delete(p.id);
   v?.close?.();
+});
+
+rpc.events.set("host/terminalsChanged", (p: { terminals?: { key: string; name: string; pid?: number; exitCode?: number }[]; activeKey?: string | null }) => {
+  if (!hc.terminals) hc.terminals = new Map();
+  const prevActiveKey = hc.activeTerminalKey ?? null;
+  const incoming = Array.isArray(p?.terminals) ? p.terminals : [];
+  const nextKeys = new Set<string>();
+  const opened: HostTerminalObj[] = [];
+  const closed: HostTerminalObj[] = [];
+
+  for (const snap of incoming) {
+    if (!snap || typeof snap.key !== "string" || !snap.key) continue;
+    nextKeys.add(snap.key);
+    let obj = hc.terminals.get(snap.key);
+    if (!obj) {
+      obj = makeHostTerminalObj(hc, { key: snap.key, name: snap.name || "Terminal", pid: snap.pid, exitCode: snap.exitCode });
+      hc.terminals.set(snap.key, obj);
+      opened.push(obj);
+    } else {
+      if (snap.name) obj.name = snap.name;
+      if (typeof snap.pid === "number" && snap.pid > 0) {
+        obj.resolveProcessId(snap.pid);
+      }
+      if (snap.exitCode !== undefined && !obj.exitStatus) {
+        obj.exitStatus = { code: snap.exitCode, reason: T.TerminalExitReason.Process };
+      }
+    }
+  }
+
+  for (const [k, obj] of [...hc.terminals.entries()]) {
+    if (!nextKeys.has(k)) {
+      hc.terminals.delete(k);
+      if (!obj.exitStatus) {
+        obj.exitStatus = { code: undefined, reason: T.TerminalExitReason.Unknown };
+      }
+      obj.resolveProcessId(obj.pid);
+      closed.push(obj);
+    }
+  }
+
+  const nextActiveKey = typeof p?.activeKey === "string" && hc.terminals.has(p.activeKey) ? p.activeKey : null;
+  hc.activeTerminalKey = nextActiveKey;
+
+  for (const t of opened) hc.events.openTerminal.fire(t);
+  for (const t of closed) hc.events.closeTerminal.fire(t);
+  if (nextActiveKey !== prevActiveKey) {
+    hc.events.activeTerminal.fire(nextActiveKey ? hc.terminals.get(nextActiveKey) : undefined);
+  }
 });
 
 rpc.events.set("host/tabsChanged", (p: { groups?: TabGroupSnapshot[]; visibleEditors?: { uri: string; viewColumn: number }[] }) => {

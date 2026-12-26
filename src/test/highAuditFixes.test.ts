@@ -83,7 +83,7 @@ describe("High audit fixes: UX-001 responsive layout, Phase 5 ExtHost parity, an
     expect(page.total).toBeGreaterThan(0);
     expect(page.offset).toBe(0);
 
-    expect(await mock.orchestrator_list({})).toEqual([]);
+    expect(await mock.pty_pid({ id: 1 })).toBeNull();
     expect(await mock.remote_server_list({})).toEqual([]);
     expect(await mock.mcp_resources({})).toEqual({ resources: [], errors: [] });
     expect(await mock.mcp_prompts({})).toEqual({ prompts: [], errors: [] });

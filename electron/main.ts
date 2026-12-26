@@ -16,7 +16,6 @@ import { stopAllBuiltInTests } from "./testRunner";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { agentClose, cancelWindowOnceRuns, closeWindowMcp, killAllAgents, stopAllArenaRuns, stopAllOrchestratorRuns } from "./agents";
 import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import { handleMcpOAuthUriCallback } from "./agents/mcpOAuth";
 import { killAllDap, killWindowDap } from "./dap";
@@ -87,7 +86,6 @@ interface WindowCtx {
   pendingOpen: string[];
   pendingUris: string[];
   menuSpec: MenuSpec[] | null;
-  activeAgents: Map<string, { agent: unknown; key: string }>;
 }
 
 const windows = new Map<number, WindowCtx>();
@@ -253,8 +251,8 @@ function registerAlexelProtocolClient(): void {
  * perbandingan path di UI sederhana. Isi berkas & output perintah tidak pernah diubah.
  */
 const CONTENT_KEYS = new Set(["content", "text", "line", "data", "diff", "stdout", "stderr", "message", "result", "body", "command", "before", "after", "error"]);
-const CONTENT_CMDS = new Set(["read_file_text", "history_read", "ext_read_file", "git_head", "git_head_content", "git_show_index", "git_diff_file", "claude_inline", "agent_session_load", "checkpoint_pre", "agent_once", "git_commit_context", "git_show_commit", "git_blame", "read_file_head", "db_query", "db_browse", "db_history", "db_schema_text", "http_send", "jupyter_execute", "rules_context"]);
-const RAW_EVENTS = new Set(["pty-data", "agent-event", "ide-request", "ide-cancel", "exthost-request", "exthost-event", "lsp-message", "dap-message"]);
+const CONTENT_CMDS = new Set(["read_file_text", "history_read", "ext_read_file", "git_head", "git_head_content", "git_show_index", "git_diff_file", "git_commit_context", "git_show_commit", "git_blame", "read_file_head", "db_query", "db_browse", "db_history", "db_schema_text", "http_send", "jupyter_execute", "rules_context"]);
+const RAW_EVENTS = new Set(["pty-data", "ide-request", "ide-cancel", "exthost-request", "exthost-event", "lsp-message", "dap-message"]);
 
 function toUiPaths(v: unknown, key = ""): unknown {
   if (process.platform !== "win32" || CONTENT_KEYS.has(key)) return v;
@@ -327,12 +325,6 @@ const commands = buildCommands(defaultCtx, {
     createWindow(initialPath ? { initialPath, noRestore: true } : { empty: true, noRestore: true });
   },
   ctxFor: (w) => (w ? byWindow.get(w)?.ctx ?? defaultCtx : defaultCtx),
-  trackAgent: (w, agent, key, active) => {
-    const wc = w ? byWindow.get(w) : null;
-    if (!wc || !key) return;
-    if (active) wc.activeAgents.set(`${String(agent)}:${key}`, { agent, key });
-    else wc.activeAgents.delete(`${String(agent)}:${key}`);
-  },
 });
 
 // Mode uji otomatis saja: skrip uji boleh minta screenshot berkali-kali ke folder ALEXEL_SMOKE_SHOTS.
@@ -629,7 +621,6 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     pendingOpen: opts.initialPath ? [opts.initialPath] : [],
     pendingUris: [],
     menuSpec: null,
-    activeAgents: new Map(),
     ctx: {
       userData: app.getPath("userData"),
       windowId: winId,
@@ -830,20 +821,13 @@ function stopWindowProcesses(wCtx: WindowCtx, closing = true) {
   clearPreview(wCtx.id);
   destroyWindowBrowsers(wCtx.win);
   stopWindowJupyter(wCtx.id);
-  closeWindowMcp(wCtx.id);
   stopWindowLazySubsystems(wCtx.id);
-  cancelWindowOnceRuns(wCtx.id);
   void unwatch(wCtx.id);
-  for (const { agent, key } of wCtx.activeAgents.values()) agentClose(agent, key, wCtx.id);
-  wCtx.activeAgents.clear();
   if (closing && windows.size === 0) stopAllProcesses();
 }
 
 function stopAllProcesses() {
   killAllPtys();
-  stopAllOrchestratorRuns();
-  stopAllArenaRuns();
-  killAllAgents();
   void stopBuiltinMcpHttpServer().catch(() => {});
   killAllDap();
   killAllLsp();

@@ -70,10 +70,9 @@ describe("Beta Audit Fixes: CSS diff colors, universal !important invariants, re
     expect(commands).toContain('`${tl("Desain")}: ${d.name}`');
   });
 
-  it("polls up to 2000ms for lazy-loaded ClaudePanel in openMcpManager and closes CommandPalette without focus-back-reopen on Enter", () => {
+  it("opens Ecosystem Hub MCP tab directly in openMcpManager and closes CommandPalette without focus-back-reopen on Enter", () => {
     const commands = readSrc("app/commands.ts");
-    expect(commands).toContain("Date.now() + 2000");
-    expect(commands).toContain("window.setTimeout(openInPanel, 50)");
+    expect(commands).toContain('ecosystemTab: "mcp"');
 
     const palette = readSrc("panels/CommandPalette.tsx");
     expect(palette).toContain("restoreFocusRef.current = false;");
@@ -81,13 +80,13 @@ describe("Beta Audit Fixes: CSS diff colors, universal !important invariants, re
     expect(palette).toContain("useFocusTrap(boxRef, close, palette.open, () => restoreFocusRef.current)");
   });
 
-  it("keeps Settings sticky header opaque/single-line, Zen AI toggle accessible, mobile drawers overlaid, and tabs truncating cleanly", () => {
+  it("keeps Settings sticky header opaque/single-line, Zen toolbar accessible, mobile drawers overlaid, and tabs truncating cleanly", () => {
     const settingsCss = readSrc("styles/components/settings-overlays.css");
     expect(settingsCss).toMatch(/\.settings-top\s*\{[^}]*background:\s*var\(--bg\);[^}]*flex-wrap:\s*nowrap;/s);
 
     const zen = readSrc("shells/ZenShell.tsx");
-    expect(zen).toContain("aria-pressed={l.right}");
     expect(zen).toContain('className="tbtn-label"');
+    expect(zen).toContain('rightView === "extviews"');
 
     const shellsCss = readSrc("styles/shells.css");
     expect(shellsCss).toContain("grid-template-columns: minmax(0, 1fr);");

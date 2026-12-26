@@ -24,7 +24,7 @@ export interface DocArticle {
 export const DOC_GROUPS: ReadonlyArray<{ id: DocGroup; labelEn: string; labelId: string }> = [
   { id: "start", labelEn: "Start", labelId: "Mulai" },
   { id: "workspace", labelEn: "Workspace", labelId: "Ruang kerja" },
-  { id: "connect", labelEn: "Remote & AI", labelId: "Remote & AI" },
+  { id: "connect", labelEn: "Extensions & MCP", labelId: "Ekstensi & MCP" },
   { id: "security", labelEn: "Security", labelId: "Keamanan" },
 ];
 
@@ -34,8 +34,8 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     group: "start",
     titleEn: "Quickstart",
     titleId: "Mulai cepat",
-    summaryEn: "Install Alexel Studio v5.5.2, verify checksums, and open your first project locally.",
-    summaryId: "Pasang Alexel Studio v5.5.2, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
+    summaryEn: "Install Alexel Studio v5.6.0, verify checksums, and open your first project locally.",
+    summaryId: "Pasang Alexel Studio v5.6.0, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
     sections: [
       {
         id: "install",
@@ -66,9 +66,9 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
         titleEn: "Opening a project & Workspace Trust",
         titleId: "Membuka proyek & Workspace Trust",
         bodyEn:
-          "Alexel Studio opens in zero-account local mode. When opening a folder for the first time, confirm Workspace Trust before language servers, Git hooks, MCP configs, or .http scripts execute.",
+          "Alexel Studio opens in zero-account local mode. When opening a folder for the first time, confirm Workspace Trust before language servers, Git hooks, extensions, or MCP configs execute.",
         bodyId:
-          "Alexel Studio langsung berjalan tanpa akun. Saat membuka folder pertama kali, konfirmasi Workspace Trust sebelum language server, Git hook, konfigurasi MCP, atau skrip .http dieksekusi.",
+          "Alexel Studio langsung berjalan tanpa akun. Saat membuka folder pertama kali, konfirmasi Workspace Trust sebelum language server, Git hook, ekstensi, atau konfigurasi MCP dieksekusi.",
       },
     ],
   },
@@ -77,8 +77,8 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     group: "start",
     titleEn: "Keyboard shortcuts",
     titleId: "Pintasan papan ketik",
-    summaryEn: "Core editor, multi-cursor, terminal, and AI command bindings shared across desktop platforms.",
-    summaryId: "Pintasan utama editor, multi-cursor, terminal, dan agen AI di seluruh sistem operasi desktop.",
+    summaryEn: "Core editor, multi-cursor, terminal, and Git command bindings shared across desktop platforms.",
+    summaryId: "Pintasan utama editor, multi-cursor, terminal, dan perintah Git di seluruh sistem operasi desktop.",
     sections: [
       {
         id: "navigation",
@@ -88,16 +88,16 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
           "Use Cmd on macOS or Ctrl on Windows and Linux. Workspace symbols run off the main thread in the SQLite FTS5 + AST worker.",
         bodyId:
           "Gunakan Cmd di macOS atau Ctrl di Windows dan Linux. Pencarian simbol proyek berjalan di luar UI thread melalui worker SQLite FTS5 + AST.",
-        code: "Cmd+K        Inline AI edit / Command Palette\nCmd+T        Workspace symbols (AST + FTS5)\nShift+Alt+H  Call hierarchy tree\nAlt+F12      Multi-location Peek Definition",
+        code: "Cmd+K        Command Palette\nCmd+T        Workspace symbols (AST + FTS5)\nShift+Alt+H  Call hierarchy tree\nAlt+F12      Multi-location Peek Definition",
       },
       {
         id: "multicursor",
-        titleEn: "Multi-cursor & completion",
-        titleId: "Multi-cursor & autocomplete",
+        titleEn: "Multi-cursor & linked editing",
+        titleId: "Multi-cursor & linked editing",
         bodyEn:
-          "Tab always prioritizes active completion suggestions ahead of ghost-text, Emmet, and snippets. Paired HTML, JSX, XML, and Vue tags rename atomically via Linked Editing.",
+          "Tab always prioritizes active completion suggestions ahead of Emmet and snippets. Paired HTML, JSX, XML, and Vue tags rename atomically via Linked Editing.",
         bodyId:
-          "Tombol Tab memprioritaskan saran autocomplete aktif di atas ghost-text AI, Emmet, dan snippet. Tag HTML, JSX, XML, serta Vue berubah serentak lewat Linked Editing.",
+          "Tombol Tab memprioritaskan saran autocomplete aktif di atas Emmet dan snippet. Tag HTML, JSX, XML, serta Vue berubah serentak lewat Linked Editing.",
         code: "Cmd+D            Add next occurrence\nCmd+Shift+L      Select all occurrences\nCmd+Alt+Up/Down  Add cursor above / below\nTab              Accept completion suggestion",
       },
     ],
@@ -124,19 +124,19 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
         titleEn: "HTTP client (.http)",
         titleId: "Klien HTTP (.http)",
         bodyEn:
-          "Define requests inside .http files with environment profiles and response variable chaining. Sensitive cross-origin Authorization headers are stripped automatically.",
+          "Define requests inside .http files with environment profiles and {{$secret NAME}} Keychain interpolation. Sensitive cross-origin Authorization headers are stripped automatically.",
         bodyId:
-          "Tulis request dalam berkas .http lengkap dengan profil environment dan rantai variabel respons. Header Authorization lintas origin dibersihkan secara otomatis demi keamanan.",
-        code: "POST https://api.local/v1/auth/login\n\n###\nGET https://api.local/v1/orders\nAuthorization: Bearer {{login.response.body.token}}",
+          "Tulis request dalam berkas .http lengkap dengan profil environment dan interpolasi Keychain {{$secret NAME}}. Header Authorization lintas origin dibersihkan secara otomatis demi keamanan.",
+        code: "GET https://api.local.dev/v1/releases/v5.6.0\nAuthorization: Bearer {{$secret RELEASE_TOKEN}}\nAccept: application/json",
       },
       {
         id: "browser-docker",
         titleEn: "Browser Tab, Docker & Notebooks",
         titleId: "Tab Browser, Docker & Notebook",
         bodyEn:
-          "Inspect live localhost builds with console/network hooks for @browser AI context, manage local Compose containers, and run .ipynb cells with inline output and kernel recovery.",
+          "Inspect live localhost builds inside the built-in Browser Tab, manage local Compose containers, and run .ipynb cells with inline output and kernel recovery.",
         bodyId:
-          "Uji pratinjau localhost dengan hook console/network untuk konteks @browser, kelola kontainer Compose lokal, dan jalankan sel .ipynb dengan output inline.",
+          "Uji pratinjau localhost langsung di Tab Browser bawaan, kelola kontainer Compose lokal, dan jalankan sel .ipynb dengan output inline serta pemulihan kernel.",
       },
     ],
   },
@@ -170,35 +170,35 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     ],
   },
   {
-    id: "mcp-agents",
+    id: "mcp-extensions",
     group: "connect",
-    titleEn: "MCP & native AI agents",
-    titleId: "MCP & agen AI native",
-    summaryEn: "Configure .alexel/mcp.json, loopback IDE MCP, CLI agents, and offline local Ollama.",
-    summaryId: "Konfigurasi .alexel/mcp.json, MCP IDE loopback, agen CLI, dan Ollama lokal offline.",
+    titleEn: "Open VSX, .vsix & decoupled MCP",
+    titleId: "Open VSX, .vsix & MCP terpisah",
+    summaryEn: "Extend with official Open VSX / .vsix packages, .alexel/mcp.json, and the loopback ~/.claude/ide bridge.",
+    summaryId: "Perluas fitur dengan paket Open VSX / .vsix resmi, .alexel/mcp.json, dan jembatan ~/.claude/ide.",
     sections: [
       {
-        id: "mcp-json",
-        titleEn: "Project MCP configuration",
-        titleId: "Konfigurasi MCP proyek",
+        id: "openvsx-host",
+        titleEn: "Official Open VSX & .vsix extension host",
+        titleId: "Host ekstensi Open VSX & .vsix resmi",
         bodyEn:
-          "Define stdio or Streamable HTTP MCP servers (including OAuth 2.1) in .alexel/mcp.json. Test tool schemas interactively inside the built-in MCP Playground.",
+          "In v5.6.0, custom built-in agent panels are replaced by standard VS Code-compatible extensions. Native vscode.diff, window.terminals, and un-hidden ExtContainerTabs let official tools integrate cleanly.",
         bodyId:
-          "Tambahkan server MCP stdio atau Streamable HTTP (termasuk OAuth 2.1) di .alexel/mcp.json. Uji skema tool secara interaktif di MCP Playground bawaan.",
-        code: "{\n  \"mcpServers\": {\n    \"local-docs\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4310/mcp\"\n    }\n  }\n}",
+          "Pada v5.6.0, panel agen bawaan digantikan oleh ekstensi kompatibel VS Code standar. API vscode.diff, window.terminals, dan ExtContainerTabs terbuka memungkinkan perkakas resmi menyatu rapi.",
       },
       {
-        id: "agents",
-        titleEn: "Optional CLI & BYOK agents",
-        titleId: "Agen CLI & BYOK opsional",
+        id: "mcp-json",
+        titleEn: "Project MCP configuration & ~/.claude/ide bridge",
+        titleId: "Konfigurasi MCP proyek & jembatan ~/.claude/ide",
         bodyEn:
-          "Antigravity (agy), Claude Code, OpenAI Codex, ACP, and local Ollama share one unified AI panel with isolated git worktree test-gates before merging proposed changes.",
+          "Define stdio or Streamable HTTP MCP servers (including OAuth 2.1) in .alexel/mcp.json and test tool schemas in the Playground. The optional loopback WebSocket bridge shares open editors and diagnostics with external CLI tools — zero bundled LLMs.",
         bodyId:
-          "Antigravity (agy), Claude Code, OpenAI Codex, ACP, dan Ollama lokal berbagi satu panel AI terpadu dengan uji git worktree terisolasi sebelum merge.",
+          "Tambahkan server MCP stdio atau Streamable HTTP (termasuk OAuth 2.1) di .alexel/mcp.json dan uji skema tool di Playground. Jembatan WebSocket loopback opsional membagikan tab aktif serta diagnostik ke CLI eksternal — nol model bawaan.",
+        code: "{\n  \"mcpServers\": {\n    \"local-docs\": {\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:4310/mcp\"\n    }\n  }\n}",
         noteEn:
-          "AI remains completely inactive unless you explicitly connect an agent or local LLM endpoint.",
+          "Loopback MCP and WebSocket bridges bind strictly to 127.0.0.1 and stay inactive until allowed by Workspace Trust.",
         noteId:
-          "Fitur AI tetap nonaktif sepenuhnya kecuali Anda menyambungkan agen atau endpoint LLM lokal.",
+          "Jembatan MCP dan WebSocket loopback hanya terikat ke 127.0.0.1 dan nonaktif hingga diizinkan oleh Workspace Trust.",
       },
     ],
   },
@@ -207,26 +207,26 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     group: "security",
     titleEn: "Security & extension sandbox",
     titleId: "Keamanan & sandbox ekstensi",
-    summaryEn: "Node capability sandboxing, Electron Fuses, OS Keychain isolation, and zero telemetry.",
-    summaryId: "Sandbox kapabilitas Node, Electron Fuses, isolasi OS Keychain, dan nol telemetri.",
+    summaryEn: "Node capability sandboxing, pre-push secret guard, OS Keychain isolation, and zero telemetry.",
+    summaryId: "Sandbox kapabilitas Node, penjaga rahasia pra-push, isolasi OS Keychain, dan nol telemetri.",
     sections: [
       {
         id: "exthost",
         titleEn: "Extension Host capability sandbox",
         titleId: "Sandbox kapabilitas Extension Host",
         bodyEn:
-          "Open VSX and offline .vsix extensions run inside a capability-guarded Node host restricting fs, child_process, net/http/dns, and vm escapes. Secrets in context.secrets are isolated per extension ID.",
+          "Open VSX and .vsix extensions run inside a capability-guarded Node host restricting fs, child_process, net/http/dns, and vm escapes. Secrets in context.secrets are isolated per extension ID.",
         bodyId:
           "Ekstensi Open VSX maupun .vsix offline berjalan di dalam host Node ber-sandbox yang membatasi akses fs, child_process, jaringan, dan vm. Rahasia context.secrets diisolasi per ID ekstensi.",
       },
       {
         id: "deep-links",
-        titleEn: "Hardened desktop schemes & zero tracking",
-        titleId: "Skema desktop aman & nol pelacakan",
+        titleEn: "Pre-push secret guard & zero tracking",
+        titleId: "Penjaga rahasia pra-push & nol pelacakan",
         bodyEn:
-          "All internal protocols (app://alexel, alexelext://, alexelweb://, alexelpreview://) enforce strict origin checks and frame-ancestors isolation. No telemetry beacons or crash uploads exist in the application.",
+          "Every git push scans staged files locally for .env files, SSH private keys, and high-entropy tokens. All internal schemes enforce strict origin checks and frame-ancestors isolation with zero telemetry beacons.",
         bodyId:
-          "Seluruh protokol internal (app://alexel, alexelext://, alexelweb://, alexelpreview://) menerapkan pemeriksaan origin ketat dan isolasi frame-ancestors tanpa pelacakan latar belakang.",
+          "Setiap git push memindai berkas staged secara lokal terhadap berkas .env, kunci privat SSH, dan token rahasia. Seluruh skema internal menegakkan pemeriksaan origin ketat tanpa telemetri latar belakang.",
       },
     ],
   },

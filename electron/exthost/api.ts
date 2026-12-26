@@ -94,6 +94,46 @@ export async function runCommand(hc: HostCtx, id: string, args: unknown[], calle
       return undefined;
     }
   }
+  if (id === "vscode.diff") {
+    const reviveUri = (raw: unknown): Uri | null => {
+      if (raw instanceof Uri) return raw;
+      if (typeof raw === "string") return Uri.parse(raw);
+      if (raw && typeof raw === "object") {
+        const o = raw as { scheme?: string; path?: string; $uri?: string };
+        if (typeof o.$uri === "string") return Uri.parse(o.$uri);
+        if (typeof o.scheme === "string" || typeof o.path === "string") return Uri.revive(raw);
+      }
+      return null;
+    };
+    const left = reviveUri(args[0]);
+    const right = reviveUri(args[1]);
+    if (!left || !right) return undefined;
+    const title = typeof args[2] === "string" ? args[2] : undefined;
+    const readSide = async (u: Uri): Promise<string> => {
+      const doc = hc.docs.get(u.toString());
+      if (doc) return doc.getText();
+      const cp = hc.docContentProviders?.get(u.scheme);
+      if (cp?.provider?.provideTextDocumentContent) {
+        const provided = await cp.provider.provideTextDocumentContent(u, T.CancellationToken.None);
+        return typeof provided === "string" ? provided : "";
+      }
+      if (u.scheme === "file") {
+        requireCapability(hc, callerExt, "filesystem");
+        return fs.existsSync(u.fsPath) ? fs.readFileSync(u.fsPath, "utf8") : "";
+      }
+      return "";
+    };
+    const labelOf = (u: Uri): string => path.basename(u.path || u.fsPath || u.toString()) || u.toString();
+    const [leftText, rightText] = await Promise.all([readSide(left), readSide(right)]);
+    return hc.rpc.request("ui/executeCommand", {
+      command: "vscode.diff",
+      args: [
+        { $uri: left.toString(), fsPath: left.fsPath, text: leftText, label: labelOf(left) },
+        { $uri: right.toString(), fsPath: right.fsPath, text: rightText, label: labelOf(right) },
+        title,
+      ],
+    });
+  }
   if (id === "setContext") {
     hc.rpc.notify("ui/setContext", { key: args[0], value: args[1] });
     return undefined;

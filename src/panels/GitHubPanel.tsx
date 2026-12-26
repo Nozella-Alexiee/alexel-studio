@@ -1,11 +1,10 @@
-import { ExternalLink, FolderGit2, GitPullRequest, KeyRound, LogIn, LogOut, Plus, RefreshCw, Sparkles, CircleDot } from "lucide-react";
+import { ExternalLink, FolderGit2, GitPullRequest, KeyRound, LogIn, LogOut, Plus, RefreshCw, CircleDot } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg, on, openExternal, pickFolder } from "../lib/ipc";
-import { setTabDraft, useAgentSessions } from "../claude/claude";
-import { confirmDialog, setLayout, toast, useStore } from "../state/store";
+import { confirmDialog, toast, useStore } from "../state/store";
 
 type GhTab = "prs" | "issues" | "repos";
 
@@ -246,12 +245,6 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
     }
   };
 
-  const sendToAi = (mention: string) => {
-    const key = useAgentSessions.getState().activeTabKey;
-    setTabDraft(key, { draftText: tl("Tolong tinjau dan bantu kerjakan {mention}", { mention }) });
-    setLayout({ right: true, rightView: "claude" });
-  };
-
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8 }}>
       <div className="gh-account-card">
@@ -397,9 +390,6 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
                     {tl("Review")}
                   </button>
                 )}
-                <button type="button" className="btn btn-xs" onClick={() => sendToAi(`@pr#${p.number}`)}>
-                  <Sparkles size={10} aria-hidden /> AI
-                </button>
                 <IconButton label={tl("Buka di browser")} onClick={() => void openExternal(p.url)}>
                   <ExternalLink size={11} />
                 </IconButton>
@@ -422,9 +412,6 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
               <div style={{ fontWeight: 600 }}>#{i.number} {i.title}</div>
               <div className="hint" style={{ fontSize: 11 }}>@{i.author}{i.labels.length ? ` · ${i.labels.join(", ")}` : ""}</div>
               <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-                <button type="button" className="btn btn-xs" onClick={() => sendToAi(`@issue#${i.number}`)}>
-                  <Sparkles size={10} aria-hidden /> AI
-                </button>
                 <IconButton label={tl("Buka di browser")} onClick={() => void openExternal(i.url)}>
                   <ExternalLink size={11} />
                 </IconButton>

@@ -5,24 +5,15 @@
 import type { PenguinMood } from "../components/PenguinMascot";
 import { create } from "zustand";
 import type { DesignId } from "../design/designs";
-import type { AgentId } from "../agents/registry";
 import type { ExtRegistryConfig } from "../extensions/market";
-import type { AgentStatus, ClaudeInfo, ClaudeModel, ClaudePermMode, FileEntry, GitStatus, PowerStatus, RunTarget, TodoItem } from "../lib/types";
+import type { FileEntry, GitStatus, PowerStatus, RunTarget, TodoItem } from "../lib/types";
 import { tl } from "../i18n";
-
-let chatSeq = 0;
-/** Kunci proses percakapan baru (huruf, angka, "-"), unik lintas jendela. */
-export const newChatKey = () => {
-  const winId = (globalThis as unknown as { alexel?: { windowId?: number } }).alexel?.windowId ?? 0;
-  const rand = Math.random().toString(36).slice(2, 6);
-  return `c-w${winId}-${Date.now().toString(36)}-${++chatSeq}-${rand}`;
-};
 
 export type PanelId = "terminal" | "problems" | "output" | "ports" | "todo" | "history" | "debug" | "db";
 export type SideView = "files" | "search" | "git" | "todo" | "ext" | "outline" | "run" | "exviews" | "tests" | "db" | "api" | "docker" | "remote" | `ext:${string}`;
-export type RightView = "claude" | "git" | "extviews";
+export type RightView = "extviews" | "git";
 export type PreviewMode = "code" | "split" | "preview";
-export type EcosystemTabId = "extensions" | "mcp" | "skills" | "plugins";
+export type EcosystemTabId = "extensions" | "mcp";
 export type EcosystemAction = "install-vsix" | "manage-registries" | "mcp-live-registry" | null;
 
 export interface McpRegistrySetting {
@@ -51,37 +42,10 @@ export interface Settings {
   minimap: boolean;
   powerMode: "auto" | "on" | "off";
   gitBot: "off" | "commit" | "push";
-  /** Tampilkan isi lengkap yang akan dikirim sebelum setiap pesan. */
-  claudeConfirm: boolean;
   /** Batas baris hasil query database yang ditampilkan. */
   dbRowLimit: number;
   /** Batas waktu request HTTP (detik). */
   httpTimeout: number;
-  /** Pengguna sudah menyetujui (sekali) bahwa pesan & konteks dikirim lewat Claude Code. */
-  claudeConsent: boolean;
-  claudeIncludeFile: boolean;
-  /** Perubahan agen pada berkas yang terbuka ditinjau di editor (terima/tolak per bagian). */
-  agentReview: boolean;
-  /** Mode izin: tanya dulu, terima edit otomatis, atau hanya merencanakan. */
-  claudeMode: ClaudePermMode;
-  /** "default" = model bawaan akun, atau alias seperti "opus" / "sonnet". */
-  claudeModel: string;
-  /** "auto" = bawaan model, atau "low" … "max". */
-  claudeEffort: string;
-  /** Ultracode (saklar sesi Claude di bawah Effort); hanya berlaku bila CLI melaporkan tersedia. */
-  claudeUltracode: boolean;
-  /** Mode cepat Claude (butuh dukungan akun/model; lihat claudeFast di state). */
-  claudeFast: boolean;
-  /** Thinking Claude; false = dimatikan. */
-  claudeThinking: boolean;
-  /** Izinkan mode berbahaya (Bypass permissions) di pemilih mode. Default mati. */
-  allowDangerousModes: boolean;
-  /** Agen AI yang dipakai di panel (Claude Code, Codex, Gemini, atau agen ACP). */
-  agent: AgentId;
-  /** Pilihan model / effort / mode per agen selain Claude (Claude memakai claudeModel dsb.). */
-  agentPrefs: Record<string, { model?: string; effort?: string; mode?: string }>;
-  /** Perintah untuk "Agen ACP" kustom, mis. "my-agent --acp". */
-  acpCommand: string;
   /** Peta izin kapabilitas per ekstensi (filesystem, network, terminal, env). */
   extCapabilities?: Record<string, ("filesystem" | "network" | "terminal" | "env")[]>;
   /** Daftar registry ekstensi (Open VSX publik + self-hosted). */
@@ -94,8 +58,6 @@ export interface Settings {
   extAutoCheckUpdates?: boolean;
   /** Daftar MCP Registry (Official MCP Registry + self-hosted). */
   mcpRegistries?: McpRegistrySetting[];
-  /** Toggle auto-inject Project Memory per workspace root (bawaan: aktif bila workspace dipercaya). */
-  memoryAutoInject?: Record<string, boolean>;
   /** Shortcut buatan pengguna: id perintah → kombinasi ("" = dilepas). */
   keybindings: Record<string, string>;
   /** Tampilkan RAM & CPU aplikasi di status bar. */
@@ -104,8 +66,6 @@ export interface Settings {
   updateCheck: boolean;
   /** Bahasa antarmuka ("auto" = ikuti sistem). */
   language: "auto" | "id" | "en";
-  /** Model untuk ⌘K inline: "fast" (Sonnet, effort rendah) atau model bawaan Claude Code. */
-  claudeInlineModel: "fast" | "default";
   terminalFontSize: number;
   /** off, setelah jeda mengetik, atau saat pindah tab / jendela kehilangan fokus. */
   autoSave: "off" | "delay" | "focus";
@@ -136,8 +96,6 @@ export interface Settings {
   emmet: boolean;
   /** Baris pembuka blok tetap terlihat di atas saat menggulir. */
   stickyScroll: boolean;
-  /** AI Ghost-Text Tab Autocomplete di editor. */
-  ghostComplete: boolean;
   /** Tampilkan inlay hints (tipe & nama parameter) dari server bahasa. */
   inlayHints: boolean;
   /** Sorot semua kemunculan simbol di posisi kursor. */
@@ -172,23 +130,8 @@ export const DEFAULT_SETTINGS: Settings = {
   minimap: true,
   powerMode: "auto",
   gitBot: "off",
-  claudeConfirm: false,
   dbRowLimit: 1000,
   httpTimeout: 60,
-  claudeConsent: false,
-  claudeIncludeFile: false,
-  agentReview: true,
-  claudeMode: "default",
-  claudeModel: "default",
-  claudeEffort: "auto",
-  claudeUltracode: false,
-  claudeFast: false,
-  claudeThinking: true,
-  allowDangerousModes: false,
-  agent: "claude",
-  agentPrefs: {},
-  acpCommand: "",
-  memoryAutoInject: {},
   extCapabilities: {},
   extNetworkAllowlist: {},
   extOfflineMode: false,
@@ -197,7 +140,6 @@ export const DEFAULT_SETTINGS: Settings = {
   showResources: false,
   updateCheck: true,
   language: "auto",
-  claudeInlineModel: "fast",
   terminalFontSize: 12,
   autoSave: "off",
   confirmDelete: true,
@@ -214,7 +156,6 @@ export const DEFAULT_SETTINGS: Settings = {
   colorSwatches: true,
   emmet: true,
   stickyScroll: true,
-  ghostComplete: true,
   inlayHints: true,
   occurrencesHighlight: true,
   showWhitespace: false,
@@ -243,17 +184,17 @@ export interface Layout {
 }
 
 export const DEFAULT_LAYOUTS: Record<DesignId, Layout> = {
-  studio: { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  "studio-light": { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  aurora: { sidebar: true, sidebarW: 248, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  zen: { sidebar: true, sidebarW: 232, sideView: "files", panel: false, panelH: 180, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  control: { sidebar: true, sidebarW: 252, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  antartika: { sidebar: true, sidebarW: 236, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  tuxedo: { sidebar: true, sidebarW: 224, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
-  kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: false, rightW: 368, rightView: "claude" },
+  studio: { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  "studio-light": { sidebar: true, sidebarW: 260, sideView: "files", panel: false, panelH: 240, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  aurora: { sidebar: true, sidebarW: 248, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  zen: { sidebar: true, sidebarW: 232, sideView: "files", panel: false, panelH: 180, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  control: { sidebar: true, sidebarW: 252, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  antartika: { sidebar: true, sidebarW: 236, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  tuxedo: { sidebar: true, sidebarW: 224, sideView: "files", panel: false, panelH: 220, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
+  kawanan: { sidebar: true, sidebarW: 240, sideView: "files", panel: false, panelH: 190, panelTab: "terminal", right: false, rightW: 368, rightView: "extviews" },
 };
 
-export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser" | "arena" | "review";
+export type TabKind = "text" | "image" | "pdf" | "binary" | "settings" | "dashboard" | "welcome" | "extension" | "webview" | "db" | "http" | "env" | "browser" | "review";
 /** Tab yang mewakili berkas di disk (bukan halaman khusus). */
 export const isFileTab = (k: TabKind) => k === "text" || k === "image" || k === "pdf" || k === "binary";
 
@@ -289,8 +230,9 @@ export interface Problem {
 export interface TermSession {
   key: string;
   ptyId: number | null;
+  pid?: number | null;
   title: string;
-  kind: "shell" | "run" | "claude";
+  kind: "shell" | "run";
   cwd: string;
   command?: string;
   status: "starting" | "running" | "exited";
@@ -435,7 +377,6 @@ interface State {
   gitDirs: Record<string, true>;
   runTargets: RunTarget[];
   todos: TodoItem[] | null;
-  claude: ClaudeInfo | null;
   power: PowerStatus | null;
 
   tabs: Record<string, Tab>;
@@ -447,31 +388,6 @@ interface State {
   activeTerminal: string | null;
   /** Terminal kedua yang tampil berdampingan (belah terminal); null = satu terminal. */
   terminalSplit: string | null;
-
-  chat: ChatMessage[];
-  /** Kunci proses percakapan yang sedang menjawab (null = diam). */
-  chatRunning: string | null;
-  /** session_id Claude Code (untuk resume & riwayat). */
-  chatSession: string | null;
-  /** Daftar riwayat percakapan sedang tampil di panel agen. */
-  chatHistoryOpen: boolean;
-  /** Berkas yang disalin checkpoint per giliran (turnId → berkas). */
-  chatTouched: Record<string, { path: string; created: boolean }[]>;
-  /** Kunci proses CLI percakapan aktif; diganti saat percakapan baru. */
-  chatKey: string;
-  chatUsage: ChatUsage | null;
-  /** Model yang dilaporkan CLI (initialize) dan model yang sedang dipakai. */
-  claudeModels: ClaudeModel[];
-  /** CLI melaporkan Ultracode tersedia (get_settings → applied.ultracodeAvailable). */
-  claudeUltracodeAvailable: boolean;
-  /** Dari pesan init CLI: fast_mode_state & alasan bila tidak bisa dipakai (undefined = bisa). */
-  claudeFastInfo: { state: string; reason?: string } | null;
-  claudeActiveModel: string | null;
-  claudeCommands: { name: string; description: string }[];
-  /** Status tiap agen AI (terpasang, login). */
-  agentStatus: Record<string, AgentStatus>;
-  /** Mode yang ditawarkan agen ACP sendiri (bila ada). */
-  agentModes: { id: string; label: string; hint: string }[];
 
   palette: PaletteState;
   quickPick: QuickPickRequest | null;
@@ -486,8 +402,6 @@ interface State {
   historyFor: string | null;
   compare: CompareRequest | null;
   penguinFlash: { mood: PenguinMood; until: number } | null;
-  /** Claude inline (⌘K) sedang menulis perubahan. */
-  inlineClaudeBusy: boolean;
   penguinTip: number;
   prReview: { number: number; title: string; diffText: string; repo?: string } | null;
   callHierarchy: { symbol: string; filePath?: string | null; direction?: "incoming" | "outgoing" } | null;
@@ -511,7 +425,6 @@ export const useStore = create<State>(() => ({
   gitDirs: {},
   runTargets: [],
   todos: null,
-  claude: null,
   power: null,
 
   tabs: {},
@@ -522,21 +435,6 @@ export const useStore = create<State>(() => ({
   terminals: [],
   activeTerminal: null,
   terminalSplit: null,
-
-  chat: [],
-  chatRunning: null,
-  chatSession: null,
-  chatHistoryOpen: false,
-  chatTouched: {},
-  chatKey: newChatKey(),
-  chatUsage: null,
-  claudeModels: [],
-  claudeUltracodeAvailable: false,
-  claudeFastInfo: null,
-  claudeActiveModel: null,
-  claudeCommands: [],
-  agentStatus: {},
-  agentModes: [],
 
   palette: { open: false, initial: "" },
   quickPick: null,
@@ -551,7 +449,6 @@ export const useStore = create<State>(() => ({
   historyFor: null,
   compare: null,
   penguinFlash: null,
-  inlineClaudeBusy: false,
   penguinTip: 0,
   prReview: null,
   callHierarchy: null,

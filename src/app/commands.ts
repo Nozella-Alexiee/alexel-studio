@@ -9,11 +9,8 @@ export { normalizeKeys, prettyKeys };
 import { getState, setState, activeTab, setLayout, toast } from "../state/store";
 import * as A from "./actions";
 import * as E from "./editorCommands";
-import * as claudeMod from "../claude/claude";
-import { fixAtCursor } from "../editor/fixWithAi";
-import { openInline } from "../editor/inlineClaude";
 import { isDebugging } from "../debug/state";
-import { openAgentInteractive, openShell, runActiveFile, toggleTerminal } from "./run";
+import { openShell, runActiveFile, toggleTerminal } from "./run";
 import { tl } from "../i18n";
 
 export interface Command {
@@ -87,64 +84,16 @@ export function openCallHierarchyAtCursor(explicitSymbol?: string, explicitFileP
 const dbgm = () => import("../debug/debug");
 const debugging = () => isDebugging();
 
-/** Buka panel Claude dan fokus ke kotak pesan (⌘⎋ / Ctrl+Esc, seperti ekstensi VS Code). */
-function focusClaude() {
-  const narrow = typeof window !== "undefined" && window.innerWidth < 960;
-  if (narrow) {
-    setLayout({ rightView: "claude" });
-    setState({ narrowPanel: "right" });
-  } else {
-    setLayout({ right: true, rightView: "claude" });
-  }
-  requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("claude-input")?.focus()));
-}
-
-let mcpOpenTimer = 0;
-
-/** Buka panel Agen AI langsung pada tampilan MCP Servers Manager. */
+/** Open Ecosystem Hub directly on the MCP Servers tab. */
 function openMcpManager() {
+  setState({ ecosystemTab: "mcp" });
   const narrow = typeof window !== "undefined" && window.innerWidth < 960;
   if (narrow) {
-    setLayout({ rightView: "claude" });
-    setState({ narrowPanel: "right" });
+    setLayout({ sideView: "ext" });
+    setState({ narrowPanel: "side" });
   } else {
-    setLayout({ right: true, rightView: "claude" });
+    setLayout({ sidebar: true, sideView: "ext" });
   }
-  if (mcpOpenTimer) {
-    clearTimeout(mcpOpenTimer);
-    mcpOpenTimer = 0;
-  }
-  const label = tl("MCP Servers");
-  const deadline = Date.now() + 2000;
-  const openInPanel = () => {
-    mcpOpenTimer = 0;
-    if (typeof document === "undefined") return;
-    const activeSubhead = document.querySelector(".ag-subhead strong");
-    if (activeSubhead?.textContent === label) return;
-    const direct = document.querySelector<HTMLButtonElement>(`.claude-head button[aria-label="${CSS.escape(label)}"]`);
-    if (direct) {
-      direct.click();
-      return;
-    }
-    const more = document.querySelector<HTMLButtonElement>(".claude-head .ag-head-more-btn");
-    if (more) {
-      if (more.getAttribute("aria-expanded") !== "true") more.click();
-      requestAnimationFrame(() => {
-        const items = document.querySelectorAll<HTMLButtonElement>('.ag-head-pop [role="menuitem"]');
-        for (const it of items) {
-          if (it.textContent?.includes(label)) {
-            it.click();
-            return;
-          }
-        }
-      });
-      return;
-    }
-    if (Date.now() < deadline) {
-      mcpOpenTimer = window.setTimeout(openInPanel, 50);
-    }
-  };
-  requestAnimationFrame(() => requestAnimationFrame(openInPanel));
 }
 
 export const COMMANDS: Command[] = [
@@ -153,7 +102,6 @@ export const COMMANDS: Command[] = [
   { id: "palette2", label: tl("Palette perintah"), group: tl("Umum"), keys: "F1", run: () => openPalette(">"), hidden: true },
   { id: "http.new", label: tl("API: request HTTP baru"), group: "API", run: () => import("../http/state").then((m) => m.openBuilder()) },
   { id: "http.curl", label: tl("API: impor dari cURL…"), group: "API", run: () => import("../http/ApiPanel").then((m) => m.importCurlToBuilder()) },
-  { id: "http.fromCode", label: tl("API: buat request dari kode ini (AI)"), group: "API", run: () => import("../http/ai").then((m) => m.requestsFromCode()), when: () => activeTab()?.kind === "text" },
   { id: "http.focus", label: tl("API: tampilkan panel"), group: "API", run: () => A.toggleSidebar("api") },
   { id: "browser.open", label: tl("Browser: buka tab browser"), group: "Browser", run: () => import("../browser/state").then((m) => m.openBrowser("")) },
   { id: "browser.clear", label: tl("Browser: hapus cookie & cache tab browser"), group: "Browser", run: () => import("../lib/ipc").then((m) => m.api.browserClearData()) },
@@ -165,7 +113,6 @@ export const COMMANDS: Command[] = [
   { id: "db.results", label: tl("Database: hasil query"), group: "Database", run: () => A.togglePanel("db") },
   { id: "tour", label: tl("Tur singkat Alexel Studio"), group: tl("Bantuan"), run: () => import("../components/Tour").then((m) => m.startTour()) },
   { id: "reopenTab", label: tl("Buka lagi tab yang ditutup"), group: tl("Berkas"), keys: "Mod+Shift+T", run: () => void A.reopenClosedTab() },
-  { id: "inlineClaude", label: tl("AI: ubah seleksi di tempat"), group: tl("Agen AI"), run: () => void openInlineClaude(), when: () => !!activeTab() && activeTab()!.kind === "text" },
   { id: "mcp.open", label: tl("MCP Servers"), group: "MCP", run: openMcpManager },
   {
     id: "mcp.liveRegistry",
@@ -204,7 +151,6 @@ export const COMMANDS: Command[] = [
       setLayout({ sidebar: true, sideView: "ext" });
     },
   },
-  { id: "orchestrator.open", label: tl("Orchestrator v2: tugas agen paralel & test-gate"), group: tl("Agen AI"), run: () => import("../panels/AgentArena").then((m) => m.openOrchestratorView()) },
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },
   { id: "workspaceSymbol", label: tl("Pergi ke simbol di project…"), group: "Editor", keys: "Mod+T", run: () => openPalette("#"), when: hasRoot },
@@ -369,18 +315,9 @@ export const COMMANDS: Command[] = [
   { id: "stopRun", label: tl("Hentikan semua yang berjalan"), group: "Run", run: () => import("../terminal/terminals").then(async (T) => { for (const t of getState().terminals) if (t.kind === "run" && t.status === "running") await T.stopTerminal(t.key); }), when: () => getState().terminals.some((t) => t.kind === "run" && t.status === "running") },
 
   { id: "atMention", label: tl("Kirim berkas/seleksi ke Agen AI di terminal (@)"), group: tl("Agen AI"), keys: "Mod+Alt+K", run: () => import("../ide/ide").then((m) => m.sendAtMention()), when: hasText },
-  { id: "claude", label: tl("Panel Agen AI"), group: tl("Agen AI"), keys: "Mod+Alt+B", run: () => A.toggleRight("claude") },
-  { id: "askClaude", label: tl("Agen AI: buka & fokus"), group: tl("Agen AI"), keys: isMac ? "Mod+Escape" : "Ctrl+Alt+I", run: focusClaude }, // Ctrl+Esc membuka menu Start di Windows
-  { id: "askClaude2", label: tl("Tanya agen AI"), group: tl("Agen AI"), keys: "Mod+L", run: focusClaude, hidden: true },
-  { id: "claudeHistory", label: tl("Agen AI: riwayat percakapan"), group: tl("Agen AI"), run: () => { focusClaude(); setState({ chatHistoryOpen: true }); } },
-  { id: "claudeMode", label: tl("Agen AI: ganti mode izin"), group: tl("Agen AI"), run: () => claudeMod.cycleClaudeMode() },
-  { id: "fixWithAi", label: tl("Agen AI: perbaiki masalah di baris ini"), group: tl("Agen AI"), keys: "Mod+Alt+.", run: () => fixAtCursor(), when: hasText },
-  { id: "explainSel", label: tl("Agen AI: jelaskan seleksi"), group: tl("Agen AI"), run: () => claudeMod.explainSelection(), when: hasText },
-  { id: "claudeTerm", label: tl("Agen AI di terminal"), group: tl("Agen AI"), run: () => openAgentInteractive() },
-  { id: "newChat", label: tl("Agen AI: percakapan baru"), group: tl("Agen AI"), run: () => claudeMod.newConversation() },
+  { id: "rightPanel", label: tl("Tampilkan/sembunyikan panel kanan"), group: tl("Tampilan"), keys: "Mod+Alt+B", run: () => A.toggleRight("extviews") },
 
   { id: "settings", label: tl("Pengaturan"), group: tl("Umum"), keys: "Mod+,", run: () => A.openSettings() },
-  { id: "agentArena", label: tl("Agen AI: Buka Agent Arena"), group: tl("Agen AI"), run: () => A.openAgentArena() },
   { id: "reviewMode", label: tl("Git: Buka Review Mode (Diff Branch)"), group: tl("Git"), run: () => A.openReviewMode() },
   {
     id: "devcontainerStart",
@@ -577,13 +514,6 @@ export function handleGlobalKey(e: KeyboardEvent) {
     void import("../terminal/terminals").then((m) => m.clearTerminal(getState().activeTerminal ?? ""));
     return;
   }
-  // ⌘K di editor = Claude inline (ubah seleksi). Di luar editor tetap palette perintah.
-  if (combo === normalizeKeys("Mod+K") && el?.closest?.(".cm-editor")) {
-    e.preventDefault();
-    e.stopPropagation();
-    void openInlineClaude();
-    return;
-  }
   // Satu kombinasi bisa dipakai beberapa perintah (mis. F11: step into saat debug, layar penuh di luar itu).
   const list = byKeys.get(combo);
   const cmd = list?.find((c) => c.when && c.when()) ?? list?.find((c) => !c.when);
@@ -615,13 +545,6 @@ export function runCommandSafely(cmd: Pick<Command, "id" | "label" | "run">) {
   } catch (err) {
     fail(err);
   }
-}
-
-/** Buka Claude inline di editor yang sedang fokus. */
-export async function openInlineClaude() {
-  const v = docs.viewOf(getState().focusedGroup);
-  if (!v) return;
-  openInline(v);
 }
 
 /** Ganti seluruh perintah dari ekstensi (id berawalan "ext:") dan pasang ulang shortcut-nya. */

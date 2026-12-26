@@ -297,12 +297,7 @@ export async function stopCodebaseWorkerAsync(forceImmediate = false): Promise<v
 
 function resolveApiKey(ctx: Ctx, provider: EmbeddingProvider): string | null {
   if (provider === "none" || provider === "ollama" || provider === "onnx") return null;
-  const direct = getSecret(ctx, embedSecretKey(provider));
-  if (direct) return direct;
-  // Reuse existing BYOK API key for OpenAI or Gemini if user already stored it.
-  if (provider === "openai") return getSecret(ctx, "byok:openai");
-  if (provider === "gemini") return getSecret(ctx, "byok:gemini");
-  return null;
+  return getSecret(ctx, embedSecretKey(provider));
 }
 
 export function loadEmbeddingConfig(ctx: Ctx): EmbeddingConfig {
@@ -321,9 +316,9 @@ export function getEmbeddingConfigView(ctx: Ctx): EmbeddingConfigView {
     none: false,
     ollama: false,
     onnx: false,
-    openai: hasSecret(ctx, embedSecretKey("openai")) || hasSecret(ctx, "byok:openai"),
+    openai: hasSecret(ctx, embedSecretKey("openai")),
     voyage: hasSecret(ctx, embedSecretKey("voyage")),
-    gemini: hasSecret(ctx, embedSecretKey("gemini")) || hasSecret(ctx, "byok:gemini"),
+    gemini: hasSecret(ctx, embedSecretKey("gemini")),
   };
   return {
     ...cfg,

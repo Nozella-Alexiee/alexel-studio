@@ -9,7 +9,6 @@ import { writeAtomic } from "../fsOps";
 import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
 import { isTrustedWorkspace, type Ctx } from "../util";
-import { isTrustedWorkspaceOrWorktree } from "./worktree";
 
 export type McpTransport = "stdio" | "http" | "sse";
 export type McpScope = "global" | "project";
@@ -400,7 +399,7 @@ export function loadGlobalMcpServers(ctx: Ctx): McpServerConfig[] {
 
 export function loadProjectMcpServers(root?: string | null, ctx?: Ctx): McpServerConfig[] {
   if (!root || !fs.existsSync(root)) return [];
-  if (ctx && !isTrustedWorkspaceOrWorktree(ctx, root)) return [];
+  if (ctx && !isTrustedWorkspace(ctx, root)) return [];
   try {
     return parseServerList(fs.readFileSync(projectMcpPath(root), "utf8"), "project");
   } catch {
@@ -583,7 +582,7 @@ export async function prepareGalleryInstall(
  * Dipertahankan sinkron untuk kompatibilitas penuh dengan pemanggil & test v4.0.0.
  */
 export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, unknown>[] {
-  const workspaceTrusted = Boolean(cwd && isTrustedWorkspaceOrWorktree(ctx, cwd));
+  const workspaceTrusted = Boolean(cwd && isTrustedWorkspace(ctx, cwd));
   const secretCtx = workspaceTrusted ? ctx : undefined;
   const out: Record<string, unknown>[] = [];
   for (const s of loadMcpServers(ctx, cwd)) {
@@ -612,7 +611,7 @@ export function mcpServersForAcp(ctx: Ctx, cwd?: string | null): Record<string, 
  * (refresh otomatis bila kadaluwarsa, hanya untuk workspace terpercaya).
  */
 export async function resolveMcpServersForAcp(ctx: Ctx, cwd?: string | null): Promise<Record<string, unknown>[]> {
-  const workspaceTrusted = Boolean(cwd && isTrustedWorkspaceOrWorktree(ctx, cwd));
+  const workspaceTrusted = Boolean(cwd && isTrustedWorkspace(ctx, cwd));
   const secretCtx = workspaceTrusted ? ctx : undefined;
   const servers = loadMcpServers(ctx, cwd);
   const out: Record<string, unknown>[] = [];

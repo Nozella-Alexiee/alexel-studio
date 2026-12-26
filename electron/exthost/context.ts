@@ -99,6 +99,21 @@ export interface VirtualPtyController {
   close?: () => void;
 }
 
+export interface HostTerminalObj {
+  key: string;
+  id?: number;
+  name: string;
+  pid?: number;
+  exitStatus?: { code: number | undefined; reason: number };
+  processId: Promise<number | undefined>;
+  resolveProcessId: (pid: number | undefined) => void;
+  _pidResolved?: boolean;
+  sendText: (text: string, addNewLine?: boolean) => void;
+  show: (preserveFocus?: boolean) => void;
+  hide: () => void;
+  dispose: () => void;
+}
+
 export interface HostCtx {
   rpc: Rpc;
   root: string | null;
@@ -152,6 +167,10 @@ export interface HostCtx {
   quickPickSessions?: Map<number, InputSessionController>;
   /** Active virtual pseudoterminals (`tasks.CustomExecution` / `ExtensionTerminalOptions`). */
   virtualPtys?: Map<number, VirtualPtyController>;
+  /** Synchronized live terminals tracked by `window.terminals` / `window.activeTerminal`. */
+  terminals?: Map<string, HostTerminalObj>;
+  /** Currently focused terminal key from `host/terminalsChanged`. */
+  activeTerminalKey?: string | null;
   /** Registered URI handlers (`window.registerUriHandler`, keyed by lowercase extId). */
   uriHandlers?: Map<string, { handler: { handleUri(uri: Uri): unknown }; ext: LoadedExt }>;
   /** Registered virtual text document content providers (`workspace.registerTextDocumentContentProvider`). */
@@ -195,6 +214,9 @@ export interface HostCtx {
     changeNotebook: EventEmitter<unknown>;
     activeNotebookEditor: EventEmitter<unknown>;
     visibleNotebookEditors: EventEmitter<unknown[]>;
+    openTerminal: EventEmitter<HostTerminalObj>;
+    closeTerminal: EventEmitter<HostTerminalObj>;
+    activeTerminal: EventEmitter<HostTerminalObj | undefined>;
   };
   activate(id: string, reason?: string): Promise<void>;
   activateByEvent(event: string): Promise<void>;
@@ -319,5 +341,8 @@ export function newEvents(): HostCtx["events"] {
     changeNotebook: new EventEmitter(),
     activeNotebookEditor: new EventEmitter(),
     visibleNotebookEditors: new EventEmitter(),
+    openTerminal: new EventEmitter(),
+    closeTerminal: new EventEmitter(),
+    activeTerminal: new EventEmitter(),
   };
 }

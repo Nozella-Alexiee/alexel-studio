@@ -368,7 +368,6 @@ describe("pengaturan dan perintah editor", () => {
     const byId = (id: string) => COMMANDS.find((c) => c.id === id);
     expect(byId("quickFix")).toBeTruthy();
     expect(keysOf(byId("quickFix")!)).toBe("Mod+.");
-    expect(keysOf(byId("fixWithAi")!)).toBe("Mod+Alt+.");
     expect(COMMANDS.filter((c) => keysOf(c) === "Mod+.").map((c) => c.id)).toEqual(["quickFix"]);
     expect(byId("signatureHelp")).toBeTruthy();
     expect(keysOf(byId("signatureHelp")!)).toBe("Mod+Shift+Space");

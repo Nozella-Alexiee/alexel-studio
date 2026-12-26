@@ -7,7 +7,6 @@ import { prettyKeys } from "../app/commands";
 import { activeTab, useStore } from "../state/store";
 import { useFocusTrap } from "./Overlays";
 import { PenguinMascot, usePenguinVariant } from "./PenguinMascot";
-import { ActiveAgentIcon } from "./AgentIcon";
 import { tl } from "../i18n";
 
 const DONE_KEY = "alexel.tourDone";
@@ -22,8 +21,7 @@ interface Step {
 const STEPS: Step[] = [
   { target: ".sidebar, .zen-nav", title: tl("Seret berkas ke editor"), body: () => tl("Tarik berkas dari Explorer ke editor untuk membukanya. Lepas di tepi kanan editor untuk membuka berdampingan.") },
   { target: ".tabstrip, .main", title: tl("Tab bisa digeser"), body: () => tl("Seret tab untuk mengurutkan, atau ke tepi kanan editor untuk membelah. Tab yang tertutup bisa dibuka lagi dengan {keys}.", { keys: prettyKeys("Mod+Shift+T") }) },
-  { target: ".cm-editor", title: tl("Seleksi kode, lalu {keys}", { keys: prettyKeys("Mod+K") }), body: () => tl("AI mengubah kode langsung di tempat. Setiap perubahan tampil hijau/merah dan bisa diterima atau ditolak satu per satu. Klik kanan untuk aksi lainnya.") },
-  { target: ".nozi-status, .sb-claude, .statusbar", title: tl("Nozi & Agen AI ikut bereaksi"), body: () => tl("Nozi senang saat simpan, run, dan commit berhasil, dan ikut panik saat ada error. Ikon agen AI di kanan bawah mengikuti agen yang aktif.") },
+  { target: ".nozi-status, .statusbar", title: tl("Nozi ikut bereaksi"), body: () => tl("Nozi senang saat simpan, run, dan commit berhasil, dan ikut panik saat ada error.") },
 ];
 
 const useTour = create<{ step: number }>(() => ({ step: -1 }));
@@ -167,7 +165,7 @@ export function TourHost() {
       {rect ? <div className="tour-spot" style={{ left: rect.left - 6, top: rect.top - 6, width: rect.width + 12, height: rect.height + 12 }} /> : <div className="tour-dim" />}
       <div className="tour-card" ref={boxRef} style={{ left, top, width: W }}>
         <div className="tour-head">
-          {step === 2 ? <ActiveAgentIcon size={32} badge /> : penguin ? <PenguinMascot variant={penguin} mood="sukses" size={34} /> : <ActiveAgentIcon size={32} badge />}
+          {penguin ? <PenguinMascot variant={penguin} mood="sukses" size={34} /> : null}
           <div>
             <div className="tour-step">
               {tl("Langkah {i} dari {n}", { i: step + 1, n: STEPS.length })}

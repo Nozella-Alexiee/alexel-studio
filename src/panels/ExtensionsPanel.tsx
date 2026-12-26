@@ -1,7 +1,6 @@
 import {
   ArrowUpCircle,
   BadgeCheck,
-  Boxes,
   Download,
   FileArchive,
   Globe,
@@ -11,7 +10,6 @@ import {
   Search,
   Server,
   Shapes,
-  Sparkles,
   Star,
   Trash2,
   Wifi,
@@ -39,9 +37,9 @@ import {
 import { cmpVersion, useExtensions, type InstalledExt } from "../extensions/registry";
 import { afterFirstPaint } from "../lib/idle";
 import { setState, toast, useStore, type EcosystemTabId } from "../state/store";
-import { McpManager } from "../claude/McpManager";
+import { McpManager } from "./McpManager";
 import { CompatBadge, useCompat } from "./CompatBadge";
-import { EcosystemPluginsTab, EcosystemSkillsTab, ManageExtRegistriesModal, VsixInstallerModal } from "./EcosystemHub";
+import { ManageExtRegistriesModal, VsixInstallerModal } from "./EcosystemHub";
 import { lang, tl } from "../i18n";
 
 function formatDownloads(n: number): string {
@@ -355,8 +353,6 @@ let lastUpdates: Update[] = [];
 const HUB_TABS: { id: EcosystemTabId; label: () => string; icon: React.ReactNode }[] = [
   { id: "extensions", label: () => tl("Ekstensi"), icon: <Puzzle size={12} aria-hidden /> },
   { id: "mcp", label: () => "MCP", icon: <Server size={12} aria-hidden /> },
-  { id: "skills", label: () => "Skills", icon: <Sparkles size={12} aria-hidden /> },
-  { id: "plugins", label: () => "Plugins", icon: <Boxes size={12} aria-hidden /> },
 ];
 
 export default function ExtensionsPanel() {
@@ -585,14 +581,6 @@ export default function ExtensionsPanel() {
 
       {hubTab === "mcp" ? (
         <McpManager embedded initialTab={mcpInitialTab} />
-      ) : hubTab === "skills" ? (
-        <div className="ext-scroll">
-          <EcosystemSkillsTab />
-        </div>
-      ) : hubTab === "plugins" ? (
-        <div className="ext-scroll">
-          <EcosystemPluginsTab />
-        </div>
       ) : (
         <>
           <div className="search-form">

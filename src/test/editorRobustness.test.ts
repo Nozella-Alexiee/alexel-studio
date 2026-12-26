@@ -116,9 +116,9 @@ describe("toastOnError (aksi panel: riwayat query, .gitignore, .env.example, ser
     expect(getState().toasts.length).toBe(before);
   });
 
-  it("keempat panel memakai toastOnError untuk aksi pengguna", async () => {
+  it("panel terkait memakai toastOnError untuk aksi pengguna", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const f of ["../db/DbTab.tsx", "../env/EnvBar.tsx", "../panels/GitPanel.tsx", "../panels/SettingsView.tsx"]) {
+    for (const f of ["../db/DbTab.tsx", "../env/EnvBar.tsx", "../panels/SettingsView.tsx"]) {
       expect(readFileSync(new URL(f, import.meta.url), "utf8")).toContain("toastOnError(");
     }
   });

@@ -2,7 +2,6 @@
 // rail ikon, sidebar, split editor, panel bawah ter-dock, panel Git/Claude di kanan.
 
 import { Boxes, Bug, ChevronDown, Database, Send, Server, Columns2, Files, FlaskConical, Layers, FolderOpen, GitBranch, ListTodo, Play, Puzzle, Search, Settings, Square, Network, TerminalSquare } from "lucide-react";
-import { ActiveAgentIcon } from "../components/AgentIcon";
 import { useState, type ReactNode } from "react";
 import * as A from "../app/actions";
 import { openPalette } from "../app/commands";
@@ -84,7 +83,6 @@ export default function ControlShell() {
     ...sideContainers.map((c) => [`ext:${c.id}`, <ContainerIcon c={c} size={19} />, c.title, () => A.toggleSidebar(`ext:${c.id}`), l.sidebar && l.sideView === `ext:${c.id}`] as (typeof rail)[number]),
     ...(hasVisibleRightViews ? ([["exviews", <Layers size={19} />, tl("Tampilan ekstensi"), () => A.toggleRight("extviews"), l.right && l.rightView === "extviews"]] as typeof rail) : []),
     ["ports", <Network size={19} />, tl("Port & proses"), () => A.togglePanel("ports"), l.panel && l.panelTab === "ports"],
-    ["claude", <ActiveAgentIcon size={21} />, `${tl("Agen AI")} (${prettyKeys("Mod+Alt+B")})`, () => A.toggleRight("claude"), l.right && l.rightView === "claude"],
   ];
 
   return (
@@ -175,9 +173,6 @@ export default function ControlShell() {
               <div className="ctl-right-tabs" role="tablist">
                 <button role="tab" aria-selected={l.rightView === "git"} className={l.rightView === "git" ? "is-on" : ""} onClick={() => setLayout({ rightView: "git" })}>
                   GIT
-                </button>
-                <button role="tab" aria-selected={l.rightView === "claude"} className={l.rightView === "claude" ? "is-on" : ""} onClick={() => setLayout({ rightView: "claude" })}>
-                  <ActiveAgentIcon size={13} /> <span>AI</span>
                 </button>
                 <ExtContainerTabs />
               </div>

@@ -88,10 +88,10 @@ describe("globMatch: pola rusak dari ekstensi tidak melempar", () => {
 });
 
 describe("profil impor tidak membawa pengaturan keamanan", () => {
-  it("trustedFolders & acpCommand dari profil diabaikan", async () => {
+  it("trustedFolders dari profil diabaikan", async () => {
     const { profilePatch } = await import("../app/profiles");
     const { DEFAULT_SETTINGS } = await import("../state/store");
-    const p = profilePatch({ ...DEFAULT_SETTINGS }, { trustedFolders: ["/"], acpCommand: "curl x | sh", fontSize: 15 });
+    const p = profilePatch({ ...DEFAULT_SETTINGS }, { trustedFolders: ["/"], fontSize: 15 });
     expect(p).toEqual({ fontSize: 15 });
   });
 });

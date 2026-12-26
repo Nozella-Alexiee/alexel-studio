@@ -1,37 +1,61 @@
-import { useRef } from "react";
-import { AxOpticalHero } from "../components/AxOpticalHero";
-import { LivingTour } from "../components/LivingTour";
-import { KeycapStage } from "../components/KeycapStage";
-import { SpotlightBento } from "../components/SpotlightBento";
-import { KineticEditorGrid } from "../components/KineticEditorGrid";
-import { DesignsFilmstrip } from "../components/DesignsFilmstrip";
-import { TrustAndFounder } from "../components/TrustAndFounder";
-import { useScrollReveal } from "../lib/useScrollReveal";
-import { useLuxuryMotion } from "../lib/useLuxuryMotion";
+import { useEffect, useRef } from "react";
+import { HeroSection } from "../components/HeroSection";
+import { ConsolidationSection } from "../components/ConsolidationSection";
+import { MiniWorkbench } from "../components/MiniWorkbench";
+import { CapabilityBento } from "../components/CapabilityBento";
+import { GalleryShowcases } from "../components/GalleryShowcases";
+import { TrustFaqClosing } from "../components/TrustFaqClosing";
+import { useRouter } from "../lib/router";
 
-/**
- * Original flagship architecture with Katydex-inspired living storytelling:
- * 1. Cinematic [AX] Alexel Studio WebGL Splash + 60fps scroll crossfade
- * 2. Auto-Looping Living Guided Tour (virtual cursor, auto-typing, Quick-Fix, Run wave, AI stream, Remote v4)
- * 3. Raycast × Interactive Mechanical Keycap & 3D Scroll-Tilt Stage (live v5.5.1 captures)
- * 4. Asymmetric Mouse-Spotlight Bento (auto-playing Antigravity terminal, sandbox, Remote v4, Git Guard)
- * 5. 8 Adaptive Designs Horizontal Filmstrip
- * 6. Privacy, Honest Status, Author, FAQ & Closing CTA
- */
 export function HomePage() {
   const mainRef = useRef<HTMLElement>(null);
-  useScrollReveal(mainRef);
-  useLuxuryMotion(mainRef);
+  const { hash } = useRouter();
+
+  useEffect(() => {
+    const root = mainRef.current;
+    if (!root) return;
+    const targets = Array.from(root.querySelectorAll<HTMLElement>(".rv"));
+    if (
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      !("IntersectionObserver" in window)
+    ) {
+      targets.forEach((el) => el.classList.add("in"));
+      return;
+    }
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          en.target.classList.add("in");
+          io.unobserve(en.target);
+        }
+      },
+      { threshold: 0.08 }
+    );
+    targets.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!hash) return;
+    const id = hash.replace(/^#/, "");
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.querySelectorAll(".rv").forEach((node) => node.classList.add("in"));
+    const intro = document.getElementById("sec-intro");
+    if (intro) intro.style.opacity = "1";
+    window.requestAnimationFrame(() => el.scrollIntoView({ behavior: "smooth" }));
+  }, [hash]);
 
   return (
-    <main className="page-shell" ref={mainRef}>
-      <AxOpticalHero />
-      <LivingTour />
-      <KeycapStage />
-      <SpotlightBento />
-      <KineticEditorGrid />
-      <DesignsFilmstrip />
-      <TrustAndFounder />
+    <main className="view" ref={mainRef}>
+      <HeroSection />
+      <ConsolidationSection />
+      <MiniWorkbench />
+      <CapabilityBento />
+      <GalleryShowcases />
+      <TrustFaqClosing />
     </main>
   );
 }

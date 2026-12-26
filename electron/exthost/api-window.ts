@@ -2,7 +2,7 @@
 
 import path from "node:path";
 import { buildNotebookEditor } from "./api-parity";
-import { requireCapability, type HostCtx, type LoadedExt, type TabGroupSnapshot, type TabSnapshot } from "./context";
+import { requireCapability, type HostCtx, type HostTerminalObj, type LoadedExt, type TabGroupSnapshot, type TabSnapshot } from "./context";
 import { edits as jEdits, range as jRange, toRange } from "./convert";
 import type { HostDocument } from "./document";
 import { launchVirtualPty, type PseudoterminalLike } from "./tasks";
@@ -19,6 +19,7 @@ import {
   TabInputNotebook,
   TabInputText,
   TabInputWebview,
+  TerminalExitReason,
   TextEdit,
   ThemeColor,
   ViewColumn,
@@ -95,6 +96,101 @@ export function buildTabGroups(snapshots: TabGroupSnapshot[] = []) {
     return groupObj as { isActive: boolean; viewColumn: number; tabs: ReturnType<typeof buildTabObject>[]; activeTab: ReturnType<typeof buildTabObject> | undefined };
   });
 }
+
+export function makeHostTerminalObj(
+  hc: HostCtx,
+  init: { key: string; name: string; id?: number; pid?: number; exitCode?: number; ready?: Promise<unknown> }
+): HostTerminalObj {
+  let resolvePid!: (pid: number | undefined) => void;
+  const processId = new Promise<number | undefined>((resolve) => {
+    resolvePid = resolve;
+  });
+  const obj: HostTerminalObj = {
+    key: init.key,
+    ...(init.id !== undefined ? { id: init.id } : {}),
+    name: init.name || "Terminal",
+    pid: init.pid,
+    exitStatus: init.exitCode !== undefined ? { code: init.exitCode, reason: TerminalExitReason.Process } : undefined,
+    processId,
+    _pidResolved: false,
+    resolveProcessId: (pid: number | undefined) => {
+      if (obj._pidResolved) return;
+      obj._pidResolved = true;
+      obj.pid = pid;
+      resolvePid(pid);
+    },
+    sendText: (text: string, addNewLine = true) => {
+      const send = () => hc.rpc.notify("ui/terminalSend", { ...(obj.id !== undefined ? { id: obj.id } : {}), ...(obj.key ? { key: obj.key } : {}), text, newline: addNewLine });
+      if (init.ready) void init.ready.then(send).catch(() => {});
+      else send();
+    },
+    show: (preserveFocus?: boolean) => {
+      const doShow = () => hc.rpc.notify("ui/terminalShow", { ...(obj.id !== undefined ? { id: obj.id } : {}), ...(obj.key ? { key: obj.key } : {}), ...(preserveFocus !== undefined ? { preserveFocus } : {}) });
+      if (init.ready) void init.ready.then(doShow).catch(() => {});
+      else doShow();
+    },
+    hide: () => {},
+    dispose: () => {
+      const doDispose = () => hc.rpc.notify("ui/terminalDispose", { ...(obj.id !== undefined ? { id: obj.id } : {}), ...(obj.key ? { key: obj.key } : {}) });
+      if (init.ready && !obj.key) void init.ready.then(doDispose).catch(() => {});
+      else doDispose();
+    },
+  };
+  if (typeof init.pid === "number" && init.pid > 0) {
+    obj.resolveProcessId(init.pid);
+  }
+  return obj;
+}
+
+const createTerminalFallback = (hc: HostCtx, ext: LoadedExt | null, a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[]) => {
+  const o = typeof a === "object" && a !== null ? a : { name: a, shellPath, shellArgs };
+  if ("pty" in o && o.pty) {
+    let closePty: (() => void) | null = null;
+    const launched = launchVirtualPty(hc, ext, o.name ?? "Terminal", o.pty).then((h) => {
+      closePty = h.close;
+      return h.id;
+    });
+    void launched.catch(() => {});
+    return {
+      name: o.name ?? "Terminal",
+      processId: Promise.resolve(undefined),
+      exitStatus: undefined,
+      sendText: (text: string, addNewLine = true) => o.pty!.handleInput?.(text + (addNewLine ? "\r" : "")),
+      show: () => void launched.then((vid) => hc.rpc.notify("ui/ptyVirtualShow", { id: vid })),
+      hide: () => {},
+      dispose: () => closePty?.(),
+    };
+  }
+  const id = nextId();
+  const created = hc.rpc.request<{ key?: string; pid?: number | null } | null>("ui/terminalCreate", { id, name: o.name, shellPath: o.shellPath, shellArgs: o.shellArgs, cwd: o.cwd instanceof Uri ? o.cwd.fsPath : o.cwd, env: o.env });
+  const term = makeHostTerminalObj(hc, { key: "", name: o.name ?? "Terminal", id, ready: created });
+  void created.then(
+    (res) => {
+      if (!hc.terminals) hc.terminals = new Map();
+      const key = typeof res?.key === "string" && res.key ? res.key : "";
+      const pid = typeof res?.pid === "number" && res.pid > 0 ? res.pid : undefined;
+      if (key) {
+        term.key = key;
+        const existing = hc.terminals.get(key);
+        if (!existing) {
+          hc.terminals.set(key, term);
+          hc.events.openTerminal.fire(term);
+        } else {
+          existing.id = id;
+          if (term.name) existing.name = term.name;
+          if (pid !== undefined) existing.resolveProcessId(pid);
+          if (existing.exitStatus && !term.exitStatus) term.exitStatus = existing.exitStatus;
+          if (existing.pid !== undefined && pid === undefined) term.resolveProcessId(existing.pid);
+        }
+      }
+      term.resolveProcessId(pid ?? term.pid);
+    },
+    () => {
+      term.resolveProcessId(undefined);
+    }
+  );
+  return term;
+};
 
 export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
   const rpc = hc.rpc;
@@ -715,41 +811,6 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       return panel;
     };
 
-  const terminals = new Map<number, { name: string }>();
-  const createTerminal = (a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[]) => {
-    const o = typeof a === "object" && a !== null ? a : { name: a, shellPath, shellArgs };
-    if ("pty" in o && o.pty) {
-      let closePty: (() => void) | null = null;
-      const launched = launchVirtualPty(hc, ext, o.name ?? "Terminal", o.pty).then((h) => {
-        closePty = h.close;
-        return h.id;
-      });
-      void launched.catch(() => {});
-      return {
-        name: o.name ?? "Terminal",
-        processId: Promise.resolve(undefined),
-        exitStatus: undefined,
-        sendText: (text: string, addNewLine = true) => o.pty!.handleInput?.(text + (addNewLine ? "\r" : "")),
-        show: () => void launched.then((vid) => rpc.notify("ui/ptyVirtualShow", { id: vid })),
-        hide: () => {},
-        dispose: () => closePty?.(),
-      };
-    }
-    const id = nextId();
-    terminals.set(id, { name: o.name ?? "Terminal" });
-    const created = rpc.request("ui/terminalCreate", { id, name: o.name, shellPath: o.shellPath, shellArgs: o.shellArgs, cwd: o.cwd instanceof Uri ? o.cwd.fsPath : o.cwd, env: o.env });
-    void created.catch(() => {});
-    return {
-      name: o.name ?? "Terminal",
-      processId: Promise.resolve(undefined),
-      exitStatus: undefined,
-      sendText: (text: string, addNewLine = true) => void created.then(() => rpc.notify("ui/terminalSend", { id, text, newline: addNewLine })),
-      show: () => void created.then(() => rpc.notify("ui/terminalShow", { id })),
-      hide: () => {},
-      dispose: () => rpc.notify("ui/terminalDispose", { id }),
-    };
-  };
-
   const registerTreeDataProvider = (viewId: string, provider: { getChildren(e?: unknown): unknown; getTreeItem(e: unknown): unknown; onDidChangeTreeData?: (l: (e: unknown) => void) => { dispose(): void } }) => {
     hc.treeProviders.set(viewId, { provider, ext });
     const sub = provider.onDidChangeTreeData?.(() => rpc.notify("ui/treeChanged", { viewId }));
@@ -817,16 +878,19 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       return editorFor(doc);
     },
     createTextEditorDecorationType,
-    createTerminal: (...args: Parameters<typeof createTerminal>) => {
+    createTerminal: (a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[]) => {
       requireCapability(hc, ext, "terminal");
-      return createTerminal(...args);
+      return createTerminalFallback(hc, ext, a, shellPath, shellArgs);
     },
     get terminals() {
-      return [];
+      return [...(hc.terminals?.values() ?? [])];
     },
-    onDidOpenTerminal: new EventEmitter<unknown>().event,
-    onDidCloseTerminal: new EventEmitter<unknown>().event,
-    onDidChangeActiveTerminal: new EventEmitter<unknown>().event,
+    get activeTerminal() {
+      return hc.activeTerminalKey ? hc.terminals?.get(hc.activeTerminalKey) : undefined;
+    },
+    onDidOpenTerminal: hc.events.openTerminal.event,
+    onDidCloseTerminal: hc.events.closeTerminal.event,
+    onDidChangeActiveTerminal: hc.events.activeTerminal.event,
     registerTreeDataProvider,
     createTreeView: (viewId: string, o: { treeDataProvider: Parameters<typeof registerTreeDataProvider>[1] }) => {
       const d = registerTreeDataProvider(viewId, o.treeDataProvider);
