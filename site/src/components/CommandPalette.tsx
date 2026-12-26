@@ -23,7 +23,7 @@ export function filterCommands(commands: readonly PaletteCommand[], query: strin
 }
 
 export function CommandPalette() {
-  const { cmdOpen, setCmdOpen, platform, copyText, toggleLang, lang, t, setWorkbenchTab, showToast } =
+  const { cmdOpen, setCmdOpen, platform, copyText, lang, t, setWorkbenchTab } =
     useApp();
   const { navigate } = useRouter();
   const [query, setQuery] = useState("");
@@ -140,18 +140,8 @@ export function CommandPalette() {
           navigate("/", "#stage");
         },
       },
-      {
-        id: "toggle-lang",
-        label: lang === "en" ? "Switch language → Bahasa Indonesia" : "Ganti bahasa → English",
-        badge: "i18n",
-        keywords: "language bahasa english indonesia en id",
-        run: () => {
-          toggleLang();
-          showToast(lang === "en" ? "Bahasa Indonesia" : "English");
-        },
-      },
     ],
-    [copyText, lang, navigate, platform, setWorkbenchTab, showToast, t, toggleLang]
+    [copyText, lang, navigate, platform, setWorkbenchTab, t]
   );
 
   const filtered = useMemo(() => filterCommands(commands, query), [commands, query]);

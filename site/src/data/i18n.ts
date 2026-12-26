@@ -69,12 +69,12 @@ const EN = {
   // Act 3.5: 9-Card Kinetic Icon Grid ("More in the editor")
   "more.label": "More in the editor",
   "more.title": "Every detail responds",
-  "more.sub": "Hover, tap, or scroll past any tool below to watch how it moves.",
+  "more.sub": "Hover to animate. Click any card to launch a live interactive preview.",
 
   // Act 4: 8 Adaptive Designs Filmstrip
   "designs.label": "Eight adaptive designs",
   "designs.title": "Match your lighting and focus",
-  "designs.sub": "Switch across eight WCAG AA shells tuned in English and Indonesian.",
+  "designs.sub": "Switch across eight WCAG AA shells tuned for daylight, twilight, and late-night coding.",
 
   // Privacy & Honest Status
   "priv.label": "Privacy",
@@ -258,7 +258,7 @@ const ID: Record<TranslationKey, string> = {
   // Act 3.5: 9-Card Kinetic Icon Grid ("More in the editor")
   "more.label": "Lebih banyak di editor",
   "more.title": "Setiap detail ikut bergerak",
-  "more.sub": "Arahkan kursor, ketuk, atau gulir melewati setiap ikon untuk melihat geraknya.",
+  "more.sub": "Arahkan kursor untuk melihat animasi. Klik kartu mana saja untuk membuka demo interaktif.",
 
   // Act 4: 8 Adaptive Designs Filmstrip
   "designs.label": "Delapan desain adaptif",

@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { DICTIONARIES, detectInitialLang, type Lang, type TranslationKey } from "../data/i18n";
+import { DICTIONARIES, type Lang, type TranslationKey } from "../data/i18n";
 import { detectPlatformAsync, detectPlatformFromUA, type DetectedPlatform } from "../data/releases";
 
 export type WorkbenchTabId = "editor" | "db" | "http" | "docker" | "notebook" | "browser" | "remote" | "ai";
@@ -29,7 +29,7 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(detectInitialLang);
+  const [lang] = useState<Lang>("en");
   const [platform, setPlatform] = useState<DetectedPlatform>(() =>
     detectPlatformFromUA(typeof navigator !== "undefined" ? navigator.userAgent : "")
   );
@@ -68,8 +68,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const setLang = useCallback((next: Lang) => setLangState(next), []);
-  const toggleLang = useCallback(() => setLangState((prev) => (prev === "en" ? "id" : "en")), []);
+  const setLang = useCallback((_next: Lang) => {}, []);
+  const toggleLang = useCallback(() => {}, []);
   const t = useCallback((key: TranslationKey) => DICTIONARIES[lang][key], [lang]);
 
   const showToast = useCallback((message: string) => {

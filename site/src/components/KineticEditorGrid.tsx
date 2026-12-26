@@ -1,5 +1,8 @@
-import { useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
+import { ArrowUpRight, X } from "lucide-react";
 import { useApp } from "../lib/appContext";
+import { useRouter } from "../lib/router";
+import { KineticScene } from "./KineticScenes";
 
 export interface KineticFeature {
   readonly id:
@@ -16,6 +19,7 @@ export interface KineticFeature {
   readonly titleId: string;
   readonly descEn: string;
   readonly descId: string;
+  readonly docHash: string;
 }
 
 export const KINETIC_FEATURES: readonly KineticFeature[] = [
@@ -25,6 +29,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "AST sticky scroll",
     descEn: "Enclosing functions and classes stay pinned smoothly as you read deep files.",
     descId: "Fungsi dan class induk tetap menempel halus saat membaca berkas panjang.",
+    docHash: "#shortcuts",
   },
   {
     id: "tags",
@@ -32,6 +37,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Tag JSX tertaut",
     descEn: "Rename opening and closing HTML, JSX, XML, or Vue tags atomically together.",
     descId: "Ubah nama tag buka dan tutup HTML, JSX, XML, atau Vue secara serentak.",
+    docHash: "#shortcuts",
   },
   {
     id: "peek",
@@ -39,6 +45,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Peek multi-lokasi",
     descEn: "Inspect and edit definitions inline across files with Alt+F12 without jumping tabs.",
     descId: "Lihat dan edit definisi lintas berkas inline lewat Alt+F12 tanpa pindah tab.",
+    docHash: "#shortcuts",
   },
   {
     id: "debug",
@@ -46,6 +53,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Debugger DAP",
     descEn: "Set breakpoints, step through execution frames, and watch live expressions.",
     descId: "Pasang breakpoint, telusuri frame eksekusi, dan pantau ekspresi langsung.",
+    docHash: "#tools",
   },
   {
     id: "db",
@@ -53,6 +61,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Klien database native",
     descEn: "Query PostgreSQL, MySQL, SQLite, Redis, and MongoDB with Keychain secrets.",
     descId: "Query PostgreSQL, MySQL, SQLite, Redis, dan MongoDB memakai OS Keychain.",
+    docHash: "#tools",
   },
   {
     id: "http",
@@ -60,6 +69,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Klien HTTP bawaan",
     descEn: "Send .http requests with environment variables, cURL export, and fast JSON diffs.",
     descId: "Kirim request .http dengan variabel environment, ekspor cURL, dan diff JSON cepat.",
+    docHash: "#tools",
   },
   {
     id: "mcp",
@@ -67,6 +77,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Jembatan tool MCP",
     descEn: "Snap stdio or Streamable HTTP servers into Antigravity, Claude Code, and Codex.",
     descId: "Sambungkan server MCP stdio atau Streamable HTTP ke Antigravity, Claude, dan Codex.",
+    docHash: "#mcp-agents",
   },
   {
     id: "remote",
@@ -74,6 +85,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Terowongan Remote v4",
     descEn: "Multiplexed SSH, WSL2, and Docker daemons with port forwarding and file watching.",
     descId: "Daemon multiplexed SSH, WSL2, dan Docker lengkap dengan port forwarding.",
+    docHash: "#remote",
   },
   {
     id: "lock",
@@ -81,6 +93,7 @@ export const KINETIC_FEATURES: readonly KineticFeature[] = [
     titleId: "Keychain & sandbox",
     descEn: "OS safeStorage encryption, capability-sandboxed ExtHost, and zero telemetry.",
     descId: "Enkripsi OS safeStorage, ExtHost ber-sandbox kapabilitas, dan nol telemetri.",
+    docHash: "#security",
   },
 ];
 
@@ -184,24 +197,46 @@ function KineticGlyph({ id }: { id: KineticFeature["id"] }) {
   }
 }
 
+const ROWS: readonly (readonly KineticFeature[])[] = [
+  KINETIC_FEATURES.slice(0, 3),
+  KINETIC_FEATURES.slice(3, 6),
+  KINETIC_FEATURES.slice(6, 9),
+];
+
 /**
- * Katydex-inspired 3x3 Monochrome Kinetic Icon Grid.
- * Every icon rests cleanly monochrome (#EDEDED inside #08090C wells) and springs to life
- * automatically on scroll into view, on hover/focus, and replays smoothly on click/tap.
+ * Two-stage interactive 3x3 showcase:
+ * - Stage 1 (Hover / Focus): Bold, always-replayable monochrome-to-sapphire mechanical SVG motion.
+ * - Stage 2 (Click): Smooth row-expanding spotlight folding siblings aside to mount a live mini-UI scene.
  */
 export function KineticEditorGrid() {
-  const { lang, t } = useApp();
-  const [ticks, setTicks] = useState<Record<string, number>>({});
+  const { t } = useApp();
+  const { navigate } = useRouter();
+  const [openId, setOpenId] = useState<KineticFeature["id"] | null>(null);
+  const [cueId, setCueId] = useState<KineticFeature["id"] | null>(null);
+  const [cueTick, setCueTick] = useState(0);
 
-  const replayCard = (id: string) => {
-    setTicks((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const triggerCue = (id: KineticFeature["id"]) => {
+    setCueId(id);
+    setCueTick((n) => n + 1);
   };
 
-  const trackSheen = (e: MouseEvent<HTMLButtonElement>) => {
+  const trackSheen = (e: MouseEvent<HTMLElement>) => {
     const el = e.currentTarget;
     const r = el.getBoundingClientRect();
     el.style.setProperty("--kx", `${(e.clientX - r.left).toFixed(0)}px`);
     el.style.setProperty("--ky", `${(e.clientY - r.top).toFixed(0)}px`);
+  };
+
+  const toggleOpen = (id: KineticFeature["id"]) => {
+    setOpenId((cur) => (cur === id ? null : id));
   };
 
   return (
@@ -216,33 +251,101 @@ export function KineticEditorGrid() {
           <p className="body-copy tour-intro-copy">{t("more.sub")}</p>
         </div>
 
-        <div className="kg-grid">
-          {KINETIC_FEATURES.map((item, idx) => {
-            const delay = String(idx % 3) as "0" | "1" | "2";
-            const tick = ticks[item.id] ?? 0;
+        <div className="kg-rows reveal">
+          {ROWS.map((row, rowIdx) => {
+            const rowHasOpen = row.some((item) => item.id === openId);
             return (
-              <button
-                key={item.id}
-                type="button"
-                className="kg-card reveal"
-                data-delay={delay}
-                onMouseEnter={() => replayCard(item.id)}
-                onMouseMove={trackSheen}
-                onClick={() => replayCard(item.id)}
-                aria-label={lang === "en" ? item.titleEn : item.titleId}
+              <div
+                key={rowIdx}
+                className={rowHasOpen ? "kg-row has-open" : "kg-row"}
               >
-                <div className="kg-stage" aria-hidden="true">
-                  <div className="kg-well" key={tick}>
-                    <div className={tick > 0 ? "kg-glyph play" : "kg-glyph"} data-icon={item.id}>
-                      <KineticGlyph id={item.id} />
+                {row.map((item) => {
+                  const isOpen = openId === item.id;
+                  const isFolded = rowHasOpen && !isOpen;
+                  const isCue = cueId === item.id && !isOpen;
+                  return (
+                    <div
+                      key={item.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isOpen}
+                      aria-label={item.titleEn}
+                      title={isFolded ? item.titleEn : undefined}
+                      className={[
+                        "kg-card",
+                        isOpen ? "is-open" : "",
+                        isFolded ? "is-folded" : "",
+                        isCue ? "is-cue" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onMouseEnter={() => triggerCue(item.id)}
+                      onMouseLeave={() => setCueId((cur) => (cur === item.id ? null : cur))}
+                      onFocus={() => triggerCue(item.id)}
+                      onMouseMove={trackSheen}
+                      onClick={() => toggleOpen(item.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleOpen(item.id);
+                        }
+                      }}
+                    >
+                      {!isOpen && !isFolded && (
+                        <span className="kg-hint" aria-hidden="true">
+                          <ArrowUpRight size={14} />
+                        </span>
+                      )}
+
+                      {isOpen && (
+                        <button
+                          type="button"
+                          className="kg-close"
+                          aria-label={`Close ${item.titleEn}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenId(null);
+                          }}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+
+                      <div className="kg-stage">
+                        <div className="kg-well" key={isCue ? `${item.id}-${cueTick}` : item.id}>
+                          <div className="kg-glyph" data-icon={item.id}>
+                            <KineticGlyph id={item.id} />
+                          </div>
+                        </div>
+
+                        {isOpen && (
+                          <div className="kg-scene-wrap">
+                            <KineticScene id={item.id} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="kg-meta">
+                        <h3 className="kg-title">{item.titleEn}</h3>
+                        <p className="small-copy">{item.descEn}</p>
+                        {isOpen && (
+                          <button
+                            type="button"
+                            className="kg-doc-link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate("/docs", item.docHash);
+                            }}
+                          >
+                            <span>Read in Docs</span>
+                            <ArrowUpRight size={13} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </div>
-                <div className="kg-meta">
-                  <h3 className="kg-title">{lang === "en" ? item.titleEn : item.titleId}</h3>
-                  <p className="small-copy">{lang === "en" ? item.descEn : item.descId}</p>
-                </div>
-              </button>
+                  );
+                })}
+              </div>
             );
           })}
         </div>

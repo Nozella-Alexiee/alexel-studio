@@ -15,7 +15,7 @@ type MenuId = "product" | "resources" | null;
  */
 export function Navbar() {
   const { route, navigate } = useRouter();
-  const { lang, toggleLang, t, setCmdOpen, setWorkbenchTab } = useApp();
+  const { t, setCmdOpen, setWorkbenchTab } = useApp();
   const [scrolled, setScrolled] = useState(false);
   const [openMenu, setOpenMenu] = useState<MenuId>(null);
   const [mobOpen, setMobOpen] = useState(false);
@@ -236,16 +236,6 @@ export function Navbar() {
             aria-label={t("nav.openPalette")}
           >
             <span className="nav-kbd">⌘K</span>
-          </button>
-          <button
-            type="button"
-            className="nav-ghost-btn"
-            onClick={toggleLang}
-            aria-label="Switch language EN/ID"
-          >
-            <span className={lang === "en" ? "lang-on" : ""}>EN</span>
-            <span className="lang-sep">/</span>
-            <span className={lang === "id" ? "lang-on" : ""}>ID</span>
           </button>
           <button
             type="button"
