@@ -1,4 +1,4 @@
-// Tur singkat 4 langkah: muncul sekali setelah project pertama dibuka, bisa diulang dari
+// Tur singkat 3 langkah: muncul sekali setelah project pertama dibuka, bisa diulang dari
 // palette perintah ("Tur singkat") atau Pengaturan. Menyorot elemen asli di layar.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -21,7 +21,7 @@ interface Step {
 const STEPS: Step[] = [
   { target: ".sidebar, .zen-nav", title: tl("Seret berkas ke editor"), body: () => tl("Tarik berkas dari Explorer ke editor untuk membukanya. Lepas di tepi kanan editor untuk membuka berdampingan.") },
   { target: ".tabstrip, .main", title: tl("Tab bisa digeser"), body: () => tl("Seret tab untuk mengurutkan, atau ke tepi kanan editor untuk membelah. Tab yang tertutup bisa dibuka lagi dengan {keys}.", { keys: prettyKeys("Mod+Shift+T") }) },
-  { target: ".nozi-status, .statusbar", title: tl("Nozi ikut bereaksi"), body: () => tl("Nozi senang saat simpan, run, dan commit berhasil, dan ikut panik saat ada error.") },
+  { target: ".nozi-status, .statusbar", title: tl("Indikator status real-time"), body: () => tl("Status bar menampilkan progres simpan, run, commit, diagnostik, dan mode kepercayaan workspace.") },
 ];
 
 const useTour = create<{ step: number }>(() => ({ step: -1 }));

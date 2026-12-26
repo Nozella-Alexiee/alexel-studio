@@ -108,7 +108,7 @@ export function usePenguinMood(): PenguinMood {
 
 const TIPS = [
   tl("Tekan {keys} untuk lompat ke berkas mana saja.", { keys: prettyKeys("Mod+P") }),
-  tl("{keys} membuka semua perintah. Ketik ? untuk tanya agen AI.", { keys: prettyKeys("Mod+Shift+P") }),
+  tl("{keys} membuka semua perintah dan navigasi cepat di seluruh workspace.", { keys: prettyKeys("Mod+Shift+P") }),
   tl("Klik kanan berkas untuk rename, duplikat, atau buka terminal di situ."),
   tl("Setiap simpan tercatat. Buka panel Riwayat untuk kembali ke versi lama."),
   tl("{keys} menjalankan berkas aktif. Smart Run membaca package.json dan Cargo.toml.", { keys: prettyKeys("Mod+R") }),
@@ -116,7 +116,7 @@ const TIPS = [
   lang === "en"
     ? `There are ${DESIGNS.length} workspace themes available. Switch with the command palette: Switch to next design.`
     : `Ada ${DESIGNS.length} tema workspace. Ganti lewat palette perintah: Ganti ke desain berikutnya.`,
-  tl("Error di panel Masalah? Klik Jelaskan dan agen AI yang bantu."),
+  tl("Ada error di berkas? Buka panel Masalah untuk langsung lompat ke baris penyebabnya."),
 ];
 
 export function nextTip(): string {
@@ -134,7 +134,7 @@ export function moodLine(mood: PenguinMood): string {
     case "sibuk":
       return tl("Proses sedang berjalan. Kamu tetap bisa mengedit berkas.");
     case "error":
-      return tl("Ada error di berkas ini. Buka panel Masalah dan klik Jelaskan biar agen AI bantu.");
+      return tl("Ada error di berkas ini. Buka panel Masalah untuk melihat detail dan lokasinya.");
     case "sukses":
       return tl("Berhasil! Semua beres.");
     case "jempol":
@@ -231,7 +231,7 @@ export function NoziPeek() {
           <button className="nozi-bubble" onClick={() => nextTip()} title={tl("Tips berikutnya")}>
             {mood === "idle" ? tip : moodLine(mood)}
           </button>
-          <button className="nozi-peek-x" aria-label={tl("Sembunyikan Nozi")} title={tl("Sembunyikan Nozi (bisa dimunculkan lagi di Pengaturan)")} onClick={hide}>
+          <button className="nozi-peek-x" aria-label={tl("Sembunyikan tips")} title={tl("Sembunyikan tips (bisa dimunculkan lagi di Pengaturan)")} onClick={hide}>
             ×
           </button>
         </>

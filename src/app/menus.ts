@@ -112,7 +112,7 @@ export const MENUS: TopMenu[] = [
       { cmd: "runView" },
       { cmd: "extensions" },
       { cmd: "outline" },
-      { cmd: "claude" },
+      { cmd: "rightPanel" },
       "-",
       { cmd: "foldAll" },
       { cmd: "unfoldAll" },
@@ -170,7 +170,7 @@ export const MENUS: TopMenu[] = [
   },
   {
     label: "Terminal",
-    items: () => [{ cmd: "newTerminal" }, { cmd: "terminal", label: tl("Tampilkan terminal") }, "-", { cmd: "run", label: tl("Jalankan berkas aktif") }, { cmd: "runTarget" }, "-", { cmd: "claudeTerm" }],
+    items: () => [{ cmd: "newTerminal" }, { cmd: "terminal", label: tl("Tampilkan terminal") }, "-", { cmd: "run", label: tl("Jalankan berkas aktif") }, { cmd: "runTarget" }],
   },
   {
     label: tl("Bantuan"),

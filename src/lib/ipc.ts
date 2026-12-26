@@ -109,6 +109,7 @@ export interface SecurityAuditEntry {
 export interface SecurityStatus {
   trustedFolders: string[];
   trustedExts: string[];
+  extNetworkAllowlist: Record<string, string[]>;
   currentRoot: string | null;
   currentRootTrusted: boolean;
   installedCodeExts: {
@@ -125,6 +126,13 @@ export interface SecurityStatus {
     projectTrusted: boolean;
     projectHasFile: boolean;
   };
+  mcpOAuthTokens: {
+    serverId: string;
+    scope: "global" | "project";
+    connected: boolean;
+    expired: boolean;
+    authorizationServer?: string;
+  }[];
   updater: {
     sha512: boolean;
     ed25519Configured: boolean;
@@ -248,7 +256,9 @@ export const api = {
     rows: number,
     command?: string,
     env?: Record<string, string>,
-    target?: { kind: "wsl"; distro?: string } | { kind: "devcontainer"; containerId: string; workdir?: string }
+    target?:
+      | { kind: "wsl"; distro?: string; cwd?: string }
+      | { kind: "container" | "devcontainer"; containerId: string; workdir?: string; cwd?: string; user?: string }
   ) => call<number>("pty_spawn", target ? { cwd, cols, rows, command: command ?? null, env: env ?? null, target } : { cwd, cols, rows, command: command ?? null, env: env ?? null }),
   ptyWrite: (id: number, data: string) => call<void>("pty_write", { id, data }),
   ptyResize: (id: number, cols: number, rows: number) => call<void>("pty_resize", { id, cols, rows }),
@@ -341,8 +351,24 @@ export const api = {
   // Diagnostics sync & MCP (kept for extension host + MCP Server Manager)
   setWorkspaceDiagnostics: (root: string, items: { file: string; line: number; col?: number; severity: "error" | "warning" | "info" | "hint"; message: string; source?: string }[]) =>
     call<void>("set_workspace_diagnostics", { root, items }),
-  mcpGalleryInstall: (root: string | null | undefined, opts: { id: string; name: string; transport: "stdio" | "http"; scope: "global" | "project"; command?: string; args?: string[]; url?: string; env?: Record<string, string>; secretEnv?: Record<string, string> }) =>
-    call<unknown[]>("mcp_gallery_install", { root: root ?? null, opts }),
+  mcpGalleryInstall: (
+    root: string | null | undefined,
+    opts: {
+      id: string;
+      name: string;
+      transport: "stdio" | "http" | "sse";
+      scope: "global" | "project";
+      command?: string;
+      args?: string[];
+      url?: string;
+      env?: Record<string, string>;
+      secretEnv?: Record<string, string>;
+      headers?: Record<string, string>;
+      secretHeaders?: Record<string, string>;
+      oauth?: Record<string, unknown>;
+      allowLocalNetwork?: boolean;
+    }
+  ) => call<unknown[]>("mcp_gallery_install", { root: root ?? null, opts }),
   // MCP Server Manager
   mcpList: (root?: string | null) => call<unknown[]>("mcp_list", { root: root ?? null }),
   mcpSaveGlobal: (servers: unknown[]) => call<unknown[]>("mcp_save_global", { servers }),
@@ -365,15 +391,6 @@ export const api = {
       cwd: cwd ?? null,
     }),
   mcpBuiltinStatus: () => call<{ running: boolean; url: string | null; tools: number; resources: number; prompts: number }>("mcp_builtin_status"),
-  // Worktree helpers (kept for Git workflows if referenced)
-  worktreeCreate: (repoDir: string, label?: string) => call<{ path: string; branch: string; baseBranch: string; repoRoot: string }>("worktree_create", { repoDir, label }),
-  worktreeList: (repoDir: string) => call<{ path: string; head: string; branch: string | null; isMain: boolean }[]>("worktree_list", { repoDir }),
-  worktreeDiff: (worktreePath: string, baseBranch?: string) => call<{ dirty: string[]; committed: string[]; stat: string; hasChanges: boolean }>("worktree_diff", { worktreePath, baseBranch }),
-  worktreeMerge: (repoDir: string, worktreePath: string, branch: string, baseBranch?: string) =>
-    call<{ ok: boolean; conflicts: boolean; output: string }>("worktree_merge", { repoDir, worktreePath, branch, ...(baseBranch ? { baseBranch } : {}) }),
-  worktreeRemove: (repoDir: string, worktreePath: string, branch?: string, force = false) => call<void>("worktree_remove", { repoDir, worktreePath, branch, force }),
-  worktreeCleanupTab: (repoDir: string, worktreePath: string, branch?: string, opts?: { force?: boolean; baseBranch?: string }) =>
-    call<{ removed: boolean; hadChanges: boolean; reason?: string }>("worktree_cleanup_tab", { repoDir, worktreePath, branch, ...opts }),
   // Remote SSH
   remoteHosts: () => call<{ target: string; hostname?: string; user?: string; port?: number; source: "config" | "saved" }[]>("remote_hosts"),
   remoteSaveHost: (target: string, remove = false) => call<void>("remote_save_host", { target, remove }),
@@ -634,35 +651,4 @@ export interface CallHierarchyResult {
   definitions: WorkspaceSymbolHit[];
   incoming: CallHierarchyItem[];
   outgoing: CallHierarchyItem[];
-}
-
-export interface TestGateReport {
-  status: "passed" | "failed" | "skipped";
-  framework: string | null;
-  passed: number;
-  failed: number;
-  skipped: number;
-  durationMs: number;
-  summary: string;
-  failedCases: { name: string; file?: string; line?: number; status: string; error?: string; stack?: string }[];
-  ranAt: number;
-}
-
-export interface OrchestratorRunView {
-  id: string;
-  repoDir: string;
-  prompt: string;
-  agent: string;
-  sessionKey: string;
-  branch: string;
-  baseBranch: string;
-  worktreePath: string;
-  status: "queued" | "running" | "testing" | "ready_to_merge" | "test_failed" | "merged" | "error" | "cancelled";
-  output: string;
-  error?: string;
-  requireTestGate: boolean;
-  testFramework?: string;
-  testGate: TestGateReport | null;
-  createdAt: number;
-  finishedAt?: number;
 }

@@ -219,7 +219,7 @@
   font-family: var(--font-mono);
   font-size: 10px;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   flex: none;
 }
 

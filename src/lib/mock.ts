@@ -493,9 +493,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     { id: "demo-audit-1", ts: Date.now() - 60_000, category: "trust", action: "trust_workspace", target: ROOT, decision: "allowed", detail: tl("Mode pratinjau") },
   ];
 
-  // Worktree mock state
-  const worktrees: { path: string; head: string; branch: string | null; isMain: boolean }[] = [];
-
   // Docker mock state
   let dockerContainers = [
     {
@@ -1090,7 +1087,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
 
     set_workspace_diagnostics: () => null,
     git_pull_safe: () => ({ ok: true, output: "Already up to date." }),
-    worktree_cleanup_tab: () => ({ removed: true, hadChanges: false }),
     gh_status: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
     gh_login_web: () => ({ authenticated: true, method: "gh", ghInstalled: true, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
     gh_login_cancel: () => true,
@@ -1115,7 +1111,16 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     devcontainer_detect: () => ({ found: false, configPath: null, config: null, runningContainerId: null }),
     devcontainer_start: () => ({ containerId: "demo-container", name: "Devcontainer", workspaceFolder: "/workspace" }),
     devcontainer_stop: () => true,
-    mcp_gallery_install: () => [],
+    mcp_gallery_install: ({ opts }) => {
+      const o = (opts && typeof opts === "object" ? opts : {}) as Record<string, unknown>;
+      const entry = { id: String(o.id ?? `mcp-${Date.now()}`), name: String(o.name ?? "MCP Server"), transport: o.transport ?? "stdio", scope: o.scope ?? "global", enabled: true, command: o.command, args: o.args, url: o.url };
+      if (o.scope === "project") {
+        mcpProject = [...mcpProject.filter((s) => s.id !== entry.id), entry];
+        return mcpProject;
+      }
+      mcpGlobal = [...mcpGlobal.filter((s) => s.id !== entry.id), entry];
+      return mcpGlobal;
+    },
 
     // MCP
     mcp_list: () => [...mcpGlobal, ...mcpProject],
@@ -1160,31 +1165,6 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       content: [{ type: "text", text: JSON.stringify({ serverId, toolName, args, status: "ok", mode: "preview" }, null, 2) }],
       isError: false,
     }),
-
-    // Worktree
-    worktree_list: ({ repoDir } = {}) => {
-      const rRoot = adoptRoot(repoDir);
-      return [{ path: rRoot, head: commits[0].sha, branch: "main", isMain: true }, ...worktrees];
-    },
-    worktree_create: ({ repoDir, label }) => {
-      const rRoot = adoptRoot(repoDir);
-      const slug = (label ? String(label).replace(/[^\w-]+/g, "-") : `agent-${Date.now().toString(36)}`).slice(0, 32);
-      const branch = `alexel/${slug}`;
-      const path = `${rRoot}/.worktrees/${slug}`;
-      worktrees.push({ path, head: commits[0].sha, branch, isMain: false });
-      return { path, branch, baseBranch: "main", repoRoot: rRoot };
-    },
-    worktree_diff: () => ({
-      dirty: [],
-      committed: ["src/index.tsx"],
-      stat: " src/index.tsx | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",
-      hasChanges: true,
-    }),
-    worktree_merge: () => ({ ok: true, conflicts: false, output: "Berhasil digabung ke main (mode pratinjau)." }),
-    worktree_remove: ({ worktreePath }) => {
-      const i = worktrees.findIndex((w) => w.path === worktreePath);
-      if (i >= 0) worktrees.splice(i, 1);
-    },
 
     // Docker & .env
     docker_info: () => ({ installed: true, running: true, version: "27.3.1 (preview)" }),
@@ -1392,7 +1372,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { pid: 5170, process: "php", port: 8000, address: "127.0.0.1", command: "php artisan serve" },
     ],
     kill_process: () => undefined,
-    app_info: () => ({ version: "5.5.1", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
+    app_info: () => ({ version: "5.6.1", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
     security_status: ({ root }) => {
       let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
@@ -1407,6 +1387,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       return {
         trustedFolders,
         trustedExts,
+        extNetworkAllowlist: {},
         currentRoot: cur,
         currentRootTrusted: !!cur && trustedFolders.some((f) => cur === f || cur.startsWith(f + "/")),
         installedCodeExts: [],
@@ -1416,12 +1397,14 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
           projectTrusted: !!cur && trustedFolders.some((f) => cur === f || cur.startsWith(f + "/")),
           projectHasFile: mcpProject.length > 0,
         },
+        mcpOAuthTokens: [],
         updater: { sha512: true, ed25519Configured: false, pubKeyFingerprint: null },
         keychain: { persistent: true, count: httpSecrets.size + 1 },
         auditLog: securityAudit.map((e) => (e.id === "demo-audit-1" ? { ...e, detail: tl("Mode pratinjau") } : e)),
       };
     },
     exthost_update_capabilities: () => ({ ok: true }),
+    exthost_webview_theme: () => ({ ok: true }),
     security_audit_record: ({ category = "trust", action = "event", target = "-", decision = "info", detail }) => {
       const entry = {
         id: `demo-${Date.now().toString(36)}`,
@@ -1438,7 +1421,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     security_audit_clear: () => {
       securityAudit = [];
     },
-    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.5.1", latest: "5.5.1", url: null, newer: false }),
+    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.6.1", latest: "5.6.1", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),
     path_is_dir: ({ path }) => {

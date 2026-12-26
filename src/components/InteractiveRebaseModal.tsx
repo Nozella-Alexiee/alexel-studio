@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, GitCommitVertical, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useFocusTrap } from "./Overlays";
 import { IconButton } from "./ui";
 import { tl } from "../i18n";
@@ -124,7 +125,7 @@ export function InteractiveRebaseModal({
     }
   };
 
-  return (
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
       <div ref={boxRef} className="dialog" role="dialog" aria-modal="true" aria-labelledby="rebase-title" style={{ width: "min(620px, 94vw)", maxHeight: "82vh", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -199,6 +200,7 @@ export function InteractiveRebaseModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

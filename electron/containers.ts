@@ -46,10 +46,13 @@ export async function detectWslDistros(): Promise<string[]> {
   return parseWslDistroList(r.stdout);
 }
 
-export function buildWslPtyCommand(distro: string, linuxPath?: string): { file: string; args: string[] } {
-  const d = distro.trim();
-  if (!DISTRO_RE.test(d)) throw new Error("Nama distro WSL tidak valid.");
-  const args = ["-d", d];
+export function buildWslPtyCommand(distro?: string, linuxPath?: string): { file: string; args: string[] } {
+  const d = (distro ?? "").trim();
+  const args: string[] = [];
+  if (d) {
+    if (!DISTRO_RE.test(d)) throw new Error("Nama distro WSL tidak valid.");
+    args.push("-d", d);
+  }
   if (linuxPath?.trim()) {
     const p = linuxPath.trim();
     if (/[\r\n\0]/.test(p) || p.startsWith("-")) throw new Error("Path WSL tidak valid.");

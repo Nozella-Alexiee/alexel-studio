@@ -25,7 +25,7 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Runs inside a hardened Node capability sandbox guarding fs, child_process, and network modules with per-extension OS Keychain secret isolation.",
     detailsId:
       "Berjalan di dalam sandbox kapabilitas Node yang membatasi modul fs, child_process, dan jaringan dengan isolasi rahasia OS Keychain per ekstensi.",
-    uri: "alexel://ext/openvsx",
+    uri: "Ecosystem Hub → Extensions",
   },
   {
     id: "vsix-offline",
@@ -38,20 +38,20 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Supports drag-and-drop or command palette .vsix installation with per-extension trust policies and instant rollback safety.",
     detailsId:
       "Mendukung instalasi .vsix secara langsung dengan kebijakan kepercayaan per ekstensi dan keamanan rollback instan.",
-    uri: "alexel://ext/install-vsix",
+    uri: "Command Palette → Install .vsix",
   },
   {
     id: "vscode-api-host",
     category: "ext",
     name: "VS Code Compat API Surface",
-    badge: "v5.6.0 Upgraded",
+    badge: "v5.6.1 Hardened",
     descEn: "Native vscode.diff, window.terminals, and un-hidden ExtContainerTabs inside the Extension Host.",
     descId: "Dukungan native vscode.diff, window.terminals, dan ExtContainerTabs terbuka di Extension Host.",
     detailsEn:
-      "v5.6.0 replaces custom built-in agent UIs with standard extension surfaces so official marketplace tools work cleanly inside sidebar container tabs, diffs, and terminals.",
+      "v5.6.1 hardens the Extension Host sandbox and webview theming so official Open VSX / .vsix extensions (such as Claude Code, Codex, and Cline) activate and render cleanly inside sidebar container tabs, diffs, and terminals.",
     detailsId:
-      "v5.6.0 menggantikan UI agen bawaan dengan permukaan ekstensi standar agar perkakas marketplace resmi berjalan rapi di sidebar, diff, dan terminal.",
-    uri: "alexel://ext/host-api",
+      "v5.6.1 memperkeras sandbox Extension Host dan tema webview agar ekstensi Open VSX / .vsix resmi (seperti Claude Code, Codex, dan Cline) aktif dan tampil rapi di sidebar, diff, dan terminal.",
+    uri: "Ecosystem Hub → Extensions (ExtHost)",
   },
   {
     id: "builtin-mcp",
@@ -64,7 +64,7 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Runs strictly on 127.0.0.1 over authenticated JSON-RPC 2.0 so external editors, scripts, or CLI tools can query workspace state without bundling an LLM runtime.",
     detailsId:
       "Berjalan khusus di 127.0.0.1 melalui JSON-RPC 2.0 terautentikasi sehingga perkakas CLI atau skrip eksternal dapat membaca konteks proyek tanpa bundling runtime LLM.",
-    uri: "alexel://mcp/builtin",
+    uri: "Ecosystem Hub → MCP Servers",
   },
   {
     id: "live-mcp",
@@ -77,7 +77,7 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Supports stdio and Streamable HTTP transports, OAuth 2.1 token storage in OS Keychain, and interactive argument forms inside the built-in Playground.",
     detailsId:
       "Mendukung transport stdio dan Streamable HTTP, penyimpanan token OAuth 2.1 di OS Keychain, serta formulir argumen interaktif di Playground bawaan.",
-    uri: "alexel://mcp/registry",
+    uri: "Ecosystem Hub → MCP Servers (Registry)",
   },
   {
     id: "claude-ide-bridge",
@@ -90,7 +90,7 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Writes an authenticated loopback lockfile under ~/.claude/ide with zero bundled models or background cloud traffic. Active only when enabled in Workspace Trust.",
     detailsId:
       "Membuat lockfile loopback terautentikasi di ~/.claude/ide tanpa model bawaan atau trafik cloud. Hanya aktif jika diizinkan di Workspace Trust.",
-    uri: "alexel://bridge/ide-ws",
+    uri: "Settings → Security (~/.claude/ide)",
     cliHint: "ls ~/.claude/ide",
   },
   {
@@ -104,8 +104,8 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Filesystem, PTY, LSP, Git, and port forwarding share one authenticated tunnel, while Live Share streams cursors and terminals peer-to-peer.",
     detailsId:
       "Sistem berkas, PTY, LSP, Git, dan port forwarding berbagi satu tunnel terautentikasi, sementara Live Share mengalirkan kursor dan terminal secara P2P.",
-    uri: "alexel://remote/v4",
-    cliHint: "ssh deploy@server --alexel-daemon=v4",
+    uri: "Command Palette → Remote SSH",
+    cliHint: "Command Palette → Remote SSH: Connect / Devcontainer",
   },
   {
     id: "designs-dark",
@@ -118,7 +118,7 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Every design adapts shell chrome, syntax tokens, and focus rings for WCAG AA contrast across EN & ID locales without external theme bloat.",
     detailsId:
       "Setiap desain menyesuaikan elemen jendela, token sintaks, dan cincin fokus agar memenuhi kontras WCAG AA di bahasa EN & ID.",
-    uri: "alexel://settings/designs",
+    uri: "Settings → Designs",
   },
   {
     id: "designs-light",
@@ -131,7 +131,7 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
       "Calibrated luminance curves prevent harsh glare while preserving full CodeMirror 6 semantic token contrast and crisp hairline dividers.",
     detailsId:
       "Kurva luminansi terkalibrasi mencegah silau sekaligus mempertahankan kontras token semantik CodeMirror 6 dan garis tipis presisi.",
-    uri: "alexel://settings/designs",
+    uri: "Settings → Designs",
   },
 ];
 
@@ -148,8 +148,8 @@ export const DESIGN_THEMES: readonly DesignEntry[] = [
     id: "studio",
     label: "Studio Dark",
     src: "/img/v5/v5-editor.webp",
-    captionEn: "Studio Dark — Default v5.6.0 shell with CodeMirror 6 and real terminal",
-    captionId: "Studio Dark — Shell default v5.6.0 dengan CodeMirror 6 dan terminal nyata",
+    captionEn: "Studio Dark — Default v5.6.1 shell with CodeMirror 6 and real terminal",
+    captionId: "Studio Dark — Shell default v5.6.1 dengan CodeMirror 6 dan terminal nyata",
   },
   {
     id: "antartika",
@@ -226,54 +226,54 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "AST sticky scroll, virtual-scroll minimap, multi-location Peek Definition, and atomic linked tags.",
     descId: "AST sticky scroll, minimap virtual-scroll, Peek Definition multi-lokasi, dan linked tags atomik.",
     src: "/img/v5/v5-editor.webp",
-    alt: "Alexel Studio v5.6.0 CodeMirror 6 editor workspace",
+    alt: "Alexel Studio v5.6.1 CodeMirror 6 editor workspace",
   },
   {
     id: "merge",
-    keycap: "⌘G",
+    keycap: "⌃⇧G",
     labelEn: "3-Way Merge",
     labelId: "Merge 3-Arah",
-    titleEn: "⌘G · Git & 3-Way Merge",
-    titleId: "⌘G · Git & Merge 3-Arah",
+    titleEn: "⌃⇧G · Git & 3-Way Merge",
+    titleId: "⌃⇧G · Git & Merge 3-Arah",
     descEn: "Resolve conflicts side-by-side in the Antartika shell with pre-push secret scanning built in.",
     descId: "Selesaikan konflik berdampingan di shell Antartika lengkap dengan pemindai rahasia pra-push.",
     src: "/img/v5/v5-antartika.webp",
-    alt: "Alexel Studio v5.6.0 Git workflow in the Antartika shell",
+    alt: "Alexel Studio v5.6.1 Git workflow in the Antartika shell",
   },
   {
     id: "db",
-    keycap: "⌘↵",
+    keycap: "⌘⇧P",
     labelEn: "HTTP & DB",
     labelId: "HTTP & DB",
-    titleEn: "⌘↵ · HTTP & Database",
-    titleId: "⌘↵ · HTTP & Database",
+    titleEn: "⌘⇧P · HTTP & Database",
+    titleId: "⌘⇧P · HTTP & Database",
     descEn: "Native .http client with Keychain secrets plus PostgreSQL, MySQL, SQLite, Redis, and MongoDB.",
     descId: "Klien .http native dengan rahasia Keychain plus PostgreSQL, MySQL, SQLite, Redis, dan MongoDB.",
     src: "/img/v5/v5-http.webp",
-    alt: "Alexel Studio v5.6.0 built-in HTTP and database client",
+    alt: "Alexel Studio v5.6.1 built-in HTTP and database client",
   },
   {
     id: "debug",
-    keycap: "⌘T",
+    keycap: "F5",
     labelEn: "Debugger",
     labelId: "Debugger",
-    titleEn: "⌘T · DAP Debugger",
-    titleId: "⌘T · Debugger DAP",
+    titleEn: "F5 · DAP Debugger",
+    titleId: "F5 · Debugger DAP",
     descEn: "Multi-language breakpoints, Smart Run presets, watch expressions, and AST workspace symbols.",
     descId: "Breakpoint multi-bahasa, preset Smart Run, watch, dan pencarian simbol AST.",
     src: "/img/v5/v5-debug.webp",
-    alt: "Alexel Studio v5.6.0 run and debug workspace",
+    alt: "Alexel Studio v5.6.1 run and debug workspace",
   },
   {
     id: "ext",
-    keycap: "⌘,",
+    keycap: "⌘⇧X",
     labelEn: "Open VSX & MCP",
     labelId: "Open VSX & MCP",
-    titleEn: "⌘, · Open VSX & MCP Hub",
-    titleId: "⌘, · Open VSX & MCP Hub",
+    titleEn: "⌘⇧X · Open VSX & MCP Hub",
+    titleId: "⌘⇧X · Open VSX & MCP Hub",
     descEn: "Sandboxed Open VSX / offline .vsix extensions alongside live MCP Registry and Tool Playground.",
     descId: "Ekstensi Open VSX / .vsix ter-sandbox bersama live MCP Registry dan Tool Playground.",
     src: "/img/v5/v5-mcp.webp",
-    alt: "Alexel Studio v5.6.0 Open VSX and MCP Ecosystem Hub",
+    alt: "Alexel Studio v5.6.1 Open VSX and MCP Ecosystem Hub",
   },
 ];

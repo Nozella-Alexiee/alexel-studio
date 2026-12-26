@@ -251,7 +251,7 @@ function registerAlexelProtocolClient(): void {
  * perbandingan path di UI sederhana. Isi berkas & output perintah tidak pernah diubah.
  */
 const CONTENT_KEYS = new Set(["content", "text", "line", "data", "diff", "stdout", "stderr", "message", "result", "body", "command", "before", "after", "error"]);
-const CONTENT_CMDS = new Set(["read_file_text", "history_read", "ext_read_file", "git_head", "git_head_content", "git_show_index", "git_diff_file", "git_commit_context", "git_show_commit", "git_blame", "read_file_head", "db_query", "db_browse", "db_history", "db_schema_text", "http_send", "jupyter_execute", "rules_context"]);
+const CONTENT_CMDS = new Set(["read_file_text", "history_read", "ext_read_file", "git_head_content", "git_show_index", "git_diff_file", "git_commit_context", "git_show_commit", "git_blame", "read_file_head", "db_query", "db_browse", "db_history", "db_schema_text", "http_send", "jupyter_execute"]);
 const RAW_EVENTS = new Set(["pty-data", "ide-request", "ide-cancel", "exthost-request", "exthost-event", "lsp-message", "dap-message"]);
 
 function toUiPaths(v: unknown, key = ""): unknown {
@@ -473,7 +473,7 @@ function serveApp() {
         "Content-Type": r.mime,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        ...(r.csp ? { "Content-Security-Policy": `default-src 'self' alexelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; object-src 'none'; frame-ancestors 'self' ${parentOrigin}` } : {}),
+        ...(r.csp ? { "Content-Security-Policy": `default-src 'self' alexelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' alexelweb: https: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; object-src 'none'; frame-ancestors 'self' ${parentOrigin}` } : {}),
       },
     });
   });
@@ -576,6 +576,14 @@ function setAppMenu(spec: MenuSpec[] | null) {
   if (DEV_URL && spec) template.push({ label: "Developer", submenu: [{ role: "reload" }, { role: "toggleDevTools" }] });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
+
+const safeIsDirOrWs = (p: string): boolean => {
+  try {
+    return fs.existsSync(p) && (fs.statSync(p).isDirectory() || /\.code-workspace$/i.test(p));
+  } catch {
+    return false;
+  }
+};
 
 function buildMenu() {
   setAppMenu(null);
@@ -759,7 +767,7 @@ app.on("open-file", (e, p) => {
   } else if (target) {
     target.pendingOpen.push(p);
   } else if (app.isReady()) {
-    createWindow({ initialPath: p, noRestore: fs.existsSync(p) && (fs.statSync(p).isDirectory() || /\.code-workspace$/i.test(p)) });
+    createWindow({ initialPath: p, noRestore: safeIsDirOrWs(p) });
   } else {
     earlyOpen.push(p);
   }
@@ -802,7 +810,7 @@ app.on("second-instance", (_e, argv, workingDirectory) => {
     }
   } else if (app.isReady()) {
     // macOS tanpa jendela, atau --new-window: buka jendela baru.
-    createWindow({ initialPath: p, noRestore: newWin || (!!p && (fs.statSync(p).isDirectory() || /\.code-workspace$/i.test(p))) });
+    createWindow({ initialPath: p, noRestore: newWin || (!!p && safeIsDirOrWs(p)) });
   }
 });
 
@@ -816,7 +824,7 @@ function stopWindowProcesses(wCtx: WindowCtx, closing = true) {
   ptyKillWindow(wCtx.id);
   killWindowLsp(wCtx.id);
   killWindowDap(wCtx.id);
-  stopExtHost(wCtx.id);
+  stopExtHost(wCtx.id, false, !closing);
   stopIde(wCtx.id);
   clearPreview(wCtx.id);
   destroyWindowBrowsers(wCtx.win);
@@ -877,7 +885,7 @@ if (gotSingleInstanceLock) {
     if (cliUri) earlyUris.push(cliUri);
     const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && !/^alexel:\/\//i.test(a) && fs.existsSync(a));
     const initialPath = cliPath ? path.resolve(cliPath) : earlyOpen.shift();
-    const initialDirOrWs = !!initialPath && fs.existsSync(initialPath) && (fs.statSync(initialPath).isDirectory() || /\.code-workspace$/i.test(initialPath));
+    const initialDirOrWs = !!initialPath && safeIsDirOrWs(initialPath);
     if (windows.size === 0) {
       const first = createWindow({ initialPath, noRestore: initialDirOrWs });
       for (const extra of earlyOpen.splice(0)) first.pendingOpen.push(extra);

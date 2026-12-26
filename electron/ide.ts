@@ -247,8 +247,9 @@ export class IdeServer {
           try {
             const br = await import("./browser");
             const idArg = typeof msg.params?.arguments?.id === "string" && msg.params.arguments.id.trim() ? msg.params.arguments.id.trim() : undefined;
+            const winId = this.ctx.windowId;
             if (name === "BrowserScreenshot") {
-              const cap = idArg ? await br.browserCapture(idArg) : await br.captureActiveBrowser();
+              const cap = idArg ? await br.browserCapture(idArg, winId) : await br.captureActiveBrowser(winId);
               if (!cap) return reply({ isError: true, content: [{ type: "text", text: "No active browser tab available to capture." }] });
               const base64 = cap.dataUrl.replace(/^data:image\/[^;]+;base64,/, "");
               const meta: Record<string, unknown> = { width: cap.width, height: cap.height };
@@ -261,7 +262,7 @@ export class IdeServer {
                 ],
               });
             }
-            const tel = idArg ? br.browserTelemetry(idArg) : br.getActiveBrowserTelemetry();
+            const tel = idArg ? br.browserTelemetry(idArg, winId) : br.getActiveBrowserTelemetry(winId);
             if (!tel) return reply({ isError: true, content: [{ type: "text", text: "No active browser tab available." }] });
             return reply({ content: [{ type: "text", text: JSON.stringify(tel) }] });
           } catch (e) {
@@ -291,7 +292,10 @@ export class IdeServer {
     if (isSensitiveFilePath(rawPath) || isSensitiveFilePath(resolved)) {
       throw new Error("Akses ke berkas sensitif ditolak.");
     }
-    if (this.folders.length > 0 && !this.folders.some((f) => isRealPathWithin(f, rawPath, true))) {
+    if (this.folders.length === 0) {
+      throw new Error("Tidak ada folder workspace terbuka.");
+    }
+    if (!this.folders.some((f) => isRealPathWithin(f, rawPath, true))) {
       throw new Error("Path berkas berada di luar folder workspace.");
     }
   }

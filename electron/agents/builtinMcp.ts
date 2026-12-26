@@ -343,6 +343,8 @@ function singleHeader(val: string | string[] | undefined): string {
   return (Array.isArray(val) ? val[0] : val ?? "").trim();
 }
 
+let activeStartPromise: Promise<BuiltinMcpEndpoint> | null = null;
+
 /**
  * Start a loopback-only (127.0.0.1) Streamable HTTP MCP JSON-RPC server secured by a per-session
  * bearer token so external MCP-capable agents can query Alexel Studio's live IDE state.
@@ -358,6 +360,8 @@ export async function startBuiltinMcpHttpServer(
     activeServer.getRoot = getRoot;
     return activeServer.endpoint;
   }
+  if (activeStartPromise) return activeStartPromise;
+  activeStartPromise = (async () => {
 
   const token = randomBytes(24).toString("hex");
   const expectedAuth = Buffer.from(`Bearer ${token}`, "utf8");
@@ -568,8 +572,14 @@ export async function startBuiltinMcpHttpServer(
     };
 
     try {
-      const ctx = activeServer!.getCtx();
-      const root = activeServer!.getRoot();
+      const srv = activeServer;
+      if (!srv) {
+        res.writeHead(503, sessionHeaders);
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32000, message: "MCP server shutting down" } }));
+        return;
+      }
+      const ctx = srv.getCtx();
+      const root = srv.getRoot();
 
       switch (msg.method) {
         case "notifications/initialized":
@@ -621,6 +631,12 @@ export async function startBuiltinMcpHttpServer(
   };
   activeServer = { endpoint, getCtx, getRoot };
   return endpoint;
+  })();
+  try {
+    return await activeStartPromise;
+  } finally {
+    activeStartPromise = null;
+  }
 }
 
 export function getBuiltinMcpStatus(): { running: boolean; url: string | null; tools: number; resources: number; prompts: number } {

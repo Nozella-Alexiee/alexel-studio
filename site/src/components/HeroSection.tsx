@@ -6,8 +6,8 @@ import { useRouter } from "../lib/router";
 const HERO_CHARS = "Alexel Studio".split("");
 
 export function HeroSection() {
-  const { lang, t, platform, openLightbox } = useApp();
-  const { navigate } = useRouter();
+  const { lang, t, platform, openLightbox, cmdOpen, lightbox } = useApp();
+  const { navigate, hash } = useRouter();
   const [curShot, setCurShot] = useState(0);
 
   const splashRef = useRef<HTMLElement>(null);
@@ -16,7 +16,13 @@ export function HeroSection() {
   const wordRef = useRef<HTMLSpanElement>(null);
   const cueRef = useRef<HTMLButtonElement>(null);
   const introRef = useRef<HTMLElement>(null);
-  const forceIntroRef = useRef(false);
+  const forceIntroRef = useRef(typeof window !== "undefined" && Boolean(window.location.hash));
+
+  useEffect(() => {
+    if (!hash) return;
+    forceIntroRef.current = true;
+    if (introRef.current) introRef.current.style.opacity = "1";
+  }, [hash]);
 
   useEffect(() => {
     const splash = splashRef.current;
@@ -61,6 +67,7 @@ export function HeroSection() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (cmdOpen || lightbox) return;
       const tag = document.activeElement?.tagName ?? "";
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -70,7 +77,7 @@ export function HeroSection() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [cmdOpen, lightbox]);
 
   const jumpTo = (id: string) => {
     forceIntroRef.current = true;

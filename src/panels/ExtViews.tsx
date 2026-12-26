@@ -4,14 +4,13 @@
 import { ChevronDown, ChevronRight, File, Folder, Layers } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Empty, Spinner } from "../components/ui";
-import * as A from "../app/actions";
 import { hostCall } from "../exthost/client";
 import { useExtHost } from "../exthost/state";
 import { useActiveContainer } from "./ExtContainerTabs";
 import { useExtContainers } from "../exthost/views";
 import { useWebviews } from "../exthost/webviewState";
 import WebviewFrame from "./WebviewFrame";
-import { toast, setState } from "../state/store";
+import { toast, setLayout, setState } from "../state/store";
 import { tl } from "../i18n";
 
 interface Node {
@@ -94,23 +93,42 @@ export default function ExtViewsPanel({ containerId, all = false }: { containerI
   const container = containerId ? containers.find((c) => c.id === containerId) ?? null : active;
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const views = useExtHost((s) => s.treeViews);
+  const resolvedWebviews = useWebviews((s) => s.views);
+  const activeWebviewIds = new Set(
+    container ? container.views.filter((v) => v.kind === "webview" && !closed.has(v.id)).map((v) => resolvedWebviews[v.id]).filter((x): x is number => x !== undefined) : []
+  );
+
   if (!container) {
     return (
       <Empty icon={<Layers size={24} />} title={tl("Tampilan ekstensi")}>
         <p>{tl("Belum ada tampilan dari ekstensi. Pasang ekstensi dari Open VSX atau .vsix.")}</p>
-        <button type="button" className="btn btn-sm" onClick={() => { setState({ ecosystemTab: "extensions" }); A.toggleSidebar("ext"); }}>
-          {tl("Install extensions from Open VSX or .vsix")}
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            setState({ ecosystemTab: "extensions" });
+            setLayout({ sidebar: true, sideView: "ext" });
+          }}
+        >
+          {tl("Pasang ekstensi dari Open VSX atau .vsix")}
         </button>
       </Empty>
     );
   }
   const entries = container.views;
+  // Keep already-resolved sidebar webviews mounted in background so switching tabs preserves live extension state.
+  const retainedHidden = [...new Set(Object.values(resolvedWebviews))].filter((id) => !activeWebviewIds.has(id));
   // Satu tampilan saja (Claude Code, Codex): isi penuh tanpa judul bagian, seperti di VS Code.
   if (entries.length === 1) {
     const v = entries[0];
     return (
       <div className="ext-views ext-views-single">
         {v.kind === "webview" ? <WebviewSection viewId={v.id} title={v.name} /> : <div className="side-scroll"><Children viewId={v.id} depth={0} version={views[v.id]?.version ?? 0} /></div>}
+        {retainedHidden.map((id) => (
+          <div key={`keep-${id}`} style={{ display: "none" }} aria-hidden="true">
+            <WebviewFrame id={id} className="webview-frame webview-side" />
+          </div>
+        ))}
       </div>
     );
   }
@@ -132,6 +150,11 @@ export default function ExtViewsPanel({ containerId, all = false }: { containerI
             </section>
           );
         })}
+        {retainedHidden.map((id) => (
+          <div key={`keep-${id}`} style={{ display: "none" }} aria-hidden="true">
+            <WebviewFrame id={id} className="webview-frame webview-side" />
+          </div>
+        ))}
       </div>
     </div>
   );

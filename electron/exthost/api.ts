@@ -117,6 +117,11 @@ export async function runCommand(hc: HostCtx, id: string, args: unknown[], calle
         const provided = await cp.provider.provideTextDocumentContent(u, T.CancellationToken.None);
         return typeof provided === "string" ? provided : "";
       }
+      const fp = u.scheme !== "file" ? hc.fsProviders?.get(u.scheme) : undefined;
+      if (fp?.provider?.readFile) {
+        const bytes = (await fp.provider.readFile(u)) as Uint8Array;
+        return Buffer.from(bytes).toString("utf8");
+      }
       if (u.scheme === "file") {
         requireCapability(hc, callerExt, "filesystem");
         return fs.existsSync(u.fsPath) ? fs.readFileSync(u.fsPath, "utf8") : "";
@@ -214,6 +219,7 @@ function envApi(hc: HostCtx, ext: LoadedExt | null) {
     onDidChangeTelemetryEnabled: new T.EventEmitter<boolean>().event,
     remoteName: undefined,
     shell: process.env.SHELL ?? (process.platform === "win32" ? "powershell.exe" : "/bin/sh"),
+    onDidChangeShell: new T.EventEmitter<string>().event,
     uiKind: T.UIKind.Desktop,
     logLevel: 2,
     onDidChangeLogLevel: new T.EventEmitter<number>().event,
@@ -228,7 +234,7 @@ function envApi(hc: HostCtx, ext: LoadedExt | null) {
       },
     },
     openExternal: async (uri: Uri) => {
-      requireCapability(hc, ext, "env");
+      requireCapability(hc, ext, "network");
       return !!(await hc.rpc.request("ui/openExternal", { url: uri.toString() }));
     },
     asExternalUri: async (uri: Uri) => {

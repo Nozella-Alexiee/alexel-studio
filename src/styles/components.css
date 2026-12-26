@@ -1,5 +1,6 @@
 @import "./components/settings-overlays.css";
 @import "./components/database-client.css";
+@import "./components/ecosystem-mcp.css";
 
 /* Komponen bersama. Hanya memakai token, jadi berlaku untuk semua desain. */
 
@@ -4548,6 +4549,14 @@ button.ext-link:not(:disabled):hover {
 }
 .overflow-tabs-pop {
   width: 210px;
+  max-width: calc(100vw - 24px);
+  max-height: min(70vh, 420px);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-pop);
   bottom: auto;
 }
 .overflow-pop-item {

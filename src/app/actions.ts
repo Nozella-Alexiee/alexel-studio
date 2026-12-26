@@ -1264,7 +1264,7 @@ export async function showAbout() {
   await ask({
     kind: "confirm",
     title: "Alexel Studio",
-    message: tl("Editor kode gratis dan open source untuk macOS, Windows, dan Linux, dengan terminal, server bahasa, debugger, dan agen AI pilihanmu. Lisensi MIT."),
+    message: tl("Editor kode gratis dan open source untuk macOS, Windows, dan Linux, dengan terminal, server bahasa, debugger, ekstensi Open VSX, dan MCP Hub. Lisensi MIT."),
     detail: info ? `${tl("Versi")} ${info.version}\nElectron ${info.electron}${info.chrome ? `\nChromium ${info.chrome}` : ""}${info.node ? `\nNode ${info.node}` : ""}\n${info.platform} ${info.arch ?? ""}` : undefined,
     okLabel: tl("Tutup"),
     cancelLabel: "",

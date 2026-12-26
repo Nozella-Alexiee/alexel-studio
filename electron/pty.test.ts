@@ -50,13 +50,18 @@ vi.mock("./exthost/manager", () => ({
   applyExtensionEnvCollections: (_winId: number, env: Record<string, string>) => env,
 }));
 
+const buildDockerExecPtyCommand = vi.fn((containerId: string, workdir?: string, user?: string) => ({
+  file: "docker",
+  args: ["exec", "-it", ...(user ? ["-u", user] : []), ...(workdir ? ["-w", workdir] : []), containerId, "/bin/sh"],
+}));
+const buildWslPtyCommand = vi.fn((distro: string, cwd?: string) => ({
+  file: "wsl.exe",
+  args: [...(distro ? ["-d", distro] : []), ...(cwd ? ["--cd", cwd] : [])],
+}));
+
 vi.mock("./containers", () => ({
-  buildDockerExecPtyCommand: () => {
-    throw new Error("unused");
-  },
-  buildWslPtyCommand: () => {
-    throw new Error("unused");
-  },
+  buildDockerExecPtyCommand,
+  buildWslPtyCommand,
 }));
 
 const { killAllPtys, ptyKill, ptyKillWindow, ptySpawn } = await import("./pty");
@@ -111,7 +116,28 @@ describe("pty lifecycle and ownership cleanup", () => {
     const [p1, p2] = mockPtys;
 
     killAllPtys();
-    expect(killSpy).toHaveBeenCalledWith(-p1.pid, "SIGHUP");
-    expect(killSpy).toHaveBeenCalledWith(-p2.pid, "SIGHUP");
+    expect(killSpy).toHaveBeenCalledWith(-p1.pid, "SIGTERM");
+    expect(killSpy).toHaveBeenCalledWith(-p1.pid, "SIGKILL");
+    expect(killSpy).toHaveBeenCalledWith(-p2.pid, "SIGTERM");
+    expect(killSpy).toHaveBeenCalledWith(-p2.pid, "SIGKILL");
+  });
+
+  it("supports devcontainer target with workdir fallback and optional empty WSL distro", () => {
+    vi.spyOn(process, "kill").mockImplementation(() => true);
+    buildDockerExecPtyCommand.mockClear();
+    buildWslPtyCommand.mockClear();
+
+    ptySpawn(makeCtx(1) as never, "/tmp", 80, 24, undefined, undefined, {
+      kind: "devcontainer",
+      containerId: "ctr123",
+      workdir: "/workspaces/app",
+    });
+    expect(buildDockerExecPtyCommand).toHaveBeenCalledWith("ctr123", "/workspaces/app", undefined);
+
+    ptySpawn(makeCtx(1) as never, "/tmp", 80, 24, undefined, undefined, {
+      kind: "wsl",
+      cwd: "/home/dev",
+    });
+    expect(buildWslPtyCommand).toHaveBeenCalledWith("", "/home/dev");
   });
 });

@@ -160,7 +160,7 @@ export function computeFitLayout(
     else if (narrowPanel === "none") {
       showSide = false;
       showRight = false;
-    } else if (w < 640) {
+    } else if (w <= 640) {
       // Auto-collapse on mobile width until user explicitly opens a panel.
       showSide = false;
       showRight = false;

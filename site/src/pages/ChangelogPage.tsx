@@ -47,7 +47,7 @@ export function ChangelogPage() {
               ))}
             </div>
             <a className="text-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
-              {t("dl.allReleases")} &nearr;
+              {t("dl.allReleases")} ↗
             </a>
           </div>
 

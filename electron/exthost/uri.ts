@@ -49,7 +49,7 @@ export class Uri implements UriComponents {
   }
 
   static parse(value: string): Uri {
-    const m = /^(?:([A-Za-z][A-Za-z0-9+.-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(value);
+    const m = /^(?:([A-Za-z_][A-Za-z0-9+_.-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(value);
     if (!m) return new Uri({ scheme: "file", path: value });
     const dec = (s: string | undefined) => {
       if (!s) return "";

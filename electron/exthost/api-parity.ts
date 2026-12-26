@@ -265,7 +265,7 @@ export function scmApi(hc: HostCtx, ext: LoadedExt | null) {
         dispose() {
           groups.clear();
           hc.scmControllers?.delete(key);
-          hc.rpc.notify("ui/scmUpdated", { key, removed: true });
+          hc.rpc.notify("ui/scmUpdated", { key, id, removed: true });
         },
       };
 

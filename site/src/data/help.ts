@@ -86,7 +86,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       "Blok sebuah kata lalu tekan Cmd+D (atau Cmd+Shift+L) untuk multi-cursor; tag HTML/JSX berpasangan berubah otomatis.",
       "Buka berkas konflik Git untuk menyelesaikan perbedaan berdampingan di tampilan merge 3-arah bawaan.",
     ],
-    shortcut: "⌥F12 · ⌘T · ⌘G",
+    shortcut: "⌥F12 · ⌘T · ⌃⇧G",
     docHash: "#shortcuts",
   },
   {
@@ -110,7 +110,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       "Docker & Port: pantau kontainer aktif, streaming log, dan pratinjau server lokal langsung di tab Browser bawaan.",
       "Jupyter Notebook: jalankan cell .ipynb secara lokal lengkap dengan output inline tanpa wajib akun cloud.",
     ],
-    shortcut: "⌘↵",
+    shortcut: "⌘⇧P",
     docHash: "#tools",
   },
   {
@@ -134,7 +134,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       "Ekstensi dengan panel sidebar tampil langsung di ExtContainerTabs, sedangkan diff terbuka lewat vscode.diff.",
       "Rahasia per ekstensi di context.secrets tetap terisolasi di OS Keychain Anda.",
     ],
-    shortcut: "⌘,",
+    shortcut: "⌘⇧X",
     docHash: "#mcp-extensions",
   },
   {
@@ -182,7 +182,7 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
       "Untuk pair programming, jalankan Live Share agar terhubung langsung lewat sesi WebRTC P2P CRDT lengkap dengan terminal bersama.",
       "Hentikan sesi kapan saja dari status bar — kode sumber tidak disimpan pada server relay.",
     ],
-    command: "ssh deploy@server --alexel-daemon=v4",
+    command: "ssh user@host",
     docHash: "#remote",
   },
   {
@@ -195,13 +195,13 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
     summaryId:
       "Sesuaikan tampilan jendela, kontras, dan tipografi pada delapan desain WCAG AA untuk ruang gelap maupun terang.",
     stepsEn: [
-      "Open Settings → Appearance / Designs (or run Cmd+K and search 'Design').",
+      "Open Settings → Appearance / Designs (or run Cmd+Shift+P and search 'Design').",
       "Pick among 5 dark shells (Studio Dark, Antartika, Aurora Glass, Control Room, Tuxedo) or 3 daylight shells (Zen Paper, Studio Light, Kawanan).",
       "Toggle interface language between English and Bahasa Indonesia anytime with full menu, tooltip, and status coverage.",
       "All shell choices persist locally without cloud account sync.",
     ],
     stepsId: [
-      "Buka Settings → Appearance / Designs (atau tekan Cmd+K lalu cari 'Design').",
+      "Buka Settings → Appearance / Designs (atau tekan Cmd+Shift+P lalu cari 'Design').",
       "Pilih 5 shell gelap (Studio Dark, Antartika, Aurora Glass, Control Room, Tuxedo) atau 3 shell terang (Zen Paper, Studio Light, Kawanan).",
       "Ganti bahasa antarmuka antara English dan Bahasa Indonesia kapan saja dengan terjemahan menu serta status penuh.",
       "Seluruh preferensi tersimpan lokal tanpa perlu sinkronisasi akun cloud.",

@@ -441,7 +441,7 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
     // Untrusted project OAuth connect is blocked
     await expect(cmds.mcp_oauth_connect({ server: { id: "p1", scope: "project", transport: "http", url: "https://mcp.example.com" }, root: "/untrusted" }, win1)).rejects.toThrow(/dipercaya/);
     await cmds.mcp_oauth_disconnect({ serverId: "srv-r", scope: "global" }, win1);
-    expect(mocks.mcpOAuth.revokeMcpOAuthToken).toHaveBeenCalledWith(ctx1, "srv-r", "global");
+    expect(mocks.mcpOAuth.revokeMcpOAuthToken).toHaveBeenCalledWith(ctx1, "srv-r", "global", { allowLocalNetwork: false });
     await cmds.mcp_oauth_status({ server: { id: "srv-r" } }, win1);
     expect(mocks.mcpOAuth.getMcpOAuthStatus).toHaveBeenCalledWith(ctx1, { id: "srv-r" });
 
@@ -484,7 +484,7 @@ describe("buildCommands multi-window routing and Wave 2 IPC", () => {
       { id: "srv-p", name: "Proj MCP", transport: "http", enabled: true, scope: "project", url: "https://mcp.example.com", oauth: { enabled: true, clientId: "c1" } },
     ]);
     await cmds.mcp_oauth_disconnect({ serverId: "srv-p", scope: "project", root: "/ws" }, win1);
-    expect(mocks.mcpOAuth.revokeMcpOAuthToken).toHaveBeenCalledWith(ctx1, "srv-p", "project");
+    expect(mocks.mcpOAuth.revokeMcpOAuthToken).toHaveBeenCalledWith(ctx1, "srv-p", "project", { allowLocalNetwork: false });
     expect(mocks.agents.closeMcpServerClient).toHaveBeenCalledWith("srv-p", "project", "/ws");
     expect(mocks.agents.saveProjectMcpServers).toHaveBeenCalledWith(
       "/ws",

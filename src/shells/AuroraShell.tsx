@@ -81,7 +81,7 @@ export default function AuroraShell() {
           <IconButton label={tl("Pengaturan")} keys="Mod+," onClick={() => A.openSettings()}>
             <Settings size={15} />
           </IconButton>
-          <IconButton label={tl("Panel kanan")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight("extviews")}>
+          <IconButton label={tl("Panel kanan")} keys="Mod+Alt+B" active={l.right} onClick={() => A.toggleRight(rightContainers.length > 0 ? "extviews" : "git")}>
             <PanelRight size={16} />
           </IconButton>
         </div>
@@ -93,7 +93,7 @@ export default function AuroraShell() {
             <aside className="sidebar" aria-label="Sidebar">
               <div className="workspace-card">
                 <div className="ws-icon" aria-hidden>
-                  {(name ?? "N")[0].toUpperCase()}
+                  {(name ?? "A")[0].toUpperCase()}
                 </div>
                 <div className="ws-text">
                   <button className="ws-name" onClick={openProjectMenu} title={tl("Ganti project")} aria-haspopup="menu">
@@ -138,17 +138,19 @@ export default function AuroraShell() {
           <>
             {!mobile && <SideResizer side="right" />}
             <aside className="right-panel agent" aria-label={tl("Panel kanan")}>
-              <div className="agent-tabs">
-                <Segmented
-                  label={tl("Panel kanan")}
-                  value={l.rightView === "extviews" ? `ext:${activeContainer?.id ?? ""}` : l.rightView}
-                  onChange={(v) => (v.startsWith("ext:") ? setLayout({ rightView: "extviews", extContainer: v.slice(4) }) : setLayout({ rightView: v as typeof l.rightView }))}
-                  options={[
-                    { id: "git", label: <><GitBranch size={12} /> Git</> },
-                    ...rightContainers.map((c) => ({ id: `ext:${c.id}`, label: <><Layers size={12} /> {c.title}</> })),
-                  ]}
-                />
-              </div>
+              {rightContainers.length > 0 && (
+                <div className="agent-tabs">
+                  <Segmented
+                    label={tl("Panel kanan")}
+                    value={l.rightView === "extviews" ? `ext:${activeContainer?.id ?? ""}` : l.rightView}
+                    onChange={(v) => (v.startsWith("ext:") ? setLayout({ rightView: "extviews", extContainer: v.slice(4) }) : setLayout({ rightView: v as typeof l.rightView }))}
+                    options={[
+                      { id: "git", label: <><GitBranch size={12} /> Git</> },
+                      ...rightContainers.map((c) => ({ id: `ext:${c.id}`, label: <><Layers size={12} /> {c.title}</> })),
+                    ]}
+                  />
+                </div>
+              )}
               <RightContent />
             </aside>
           </>

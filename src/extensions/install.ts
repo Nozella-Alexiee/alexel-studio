@@ -73,7 +73,7 @@ async function finishInstalledExt(m: InstalledExt, quiet?: boolean): Promise<Ins
   if (srv && !quiet) await installServer(srv);
   if (m.hasCode && !getState().settings.trustedExts.some((x) => sameExtId(x, m.id))) await trustExtension(m);
   if (quiet) return m;
-  if (m.themes[0] && (await confirmDialog(tl("Pakai tema {name}?", { name: m.themes[0].label }), tl("Warnanya diterapkan di atas desain yang sedang dipakai. Tata letak dan Nozi tetap."), tl("Pakai")))) {
+  if (m.themes[0] && (await confirmDialog(tl("Pakai tema {name}?", { name: m.themes[0].label }), tl("Warnanya diterapkan di atas desain yang sedang dipakai. Tata letak tetap."), tl("Pakai")))) {
     A.updateSettings({ extTheme: { ext: m.id, path: m.themes[0].path, label: m.themes[0].label, uiTheme: m.themes[0].uiTheme } });
   }
   if (m.iconThemes[0] && (await confirmDialog(tl("Pakai tema ikon {name}?", { name: m.iconThemes[0].label }), tl("Ikon berkas & folder di Explorer, tab, dan pencarian ikut berganti."), tl("Pakai")))) {

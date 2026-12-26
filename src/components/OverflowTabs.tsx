@@ -192,7 +192,7 @@ export function OverflowTabs<T extends string = string>({
         createPortal(
           <div
             ref={popRef}
-            className="overflow-tabs-pop cz-pop"
+            className="overflow-tabs-pop"
             role="menu"
             style={{
               position: "fixed",

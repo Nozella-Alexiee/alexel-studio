@@ -11,7 +11,7 @@ import { augmentedPath, getExtCapabilities, hasExtCapability, isTrustedExtension
 import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
-import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml } from "./webviews";
+import { ownerHost, webviewClear, webviewCreate, webviewDispose, webviewHtml, webviewUpdateRoots } from "./webviews";
 
 const EXTHOST_SAFE_ENV_KEYS = new Set([
   "PATH",
@@ -408,14 +408,14 @@ export const stopAllExtHostsAndWait = async (timeoutMs = 1500): Promise<void> =>
     new Promise<void>((res) => setTimeout(res, timeoutMs)),
   ]);
 };
-export const stopExtHost = (winId?: number, forceImmediate = false) => {
+export const stopExtHost = (winId?: number, forceImmediate = false, keepManager = false) => {
   if (winId === undefined) {
     for (const m of managers.values()) void m.stop(forceImmediate);
-    managers.clear();
+    if (!keepManager) managers.clear();
   } else {
     const m = managers.get(winId);
     if (m) {
-      managers.delete(winId);
+      if (!keepManager) managers.delete(winId);
       void m.stop(forceImmediate);
     }
   }
@@ -428,6 +428,7 @@ export class ExtHostManager {
   private seq = 0;
   private stopping = false;
   private startChain: Promise<unknown> = Promise.resolve();
+  private generation = 0;
   private runningExtIds = new Set<string>();
   private runningCapabilities = new Map<string, Set<string>>();
   private extLmTools = new Map<string, ExtLmToolInfo>();
@@ -465,6 +466,7 @@ export class ExtHostManager {
     if (!exts.length) return { count: 0 };
     if (!fs.existsSync(this.script)) throw new Error("Extension host tidak ditemukan di build ini.");
     this.stopping = false;
+    const myGen = ++this.generation;
     const child = forkIpcWorker(this.script, [], {
       env: buildExtHostEnv({
         ...(this.winId > 0 ? { ALEXEL_WIN_ID: String(this.winId) } : {}),
@@ -476,22 +478,33 @@ export class ExtHostManager {
       serviceName: "Alexel Extension Host",
     });
     this.child = child;
+    let ready!: () => void;
+    let readyReject!: (e: Error) => void;
+    const readyP = new Promise<void>((r, rej) => {
+      ready = r;
+      readyReject = rej;
+    });
     // Gagal fork, atau send() setelah kanal IPC putus: tanpa listener, event "error" menjatuhkan main process.
-    child.onError((e) => this.ctx.emit("exthost-event", { e: "ui/output", p: { channel: "Extension Host", text: `${e.message}\n` } }));
+    child.onError((e) => {
+      this.ctx.emit("exthost-event", { e: "ui/output", p: { channel: "Extension Host", text: `${e.message}\n` } });
+      readyReject(e instanceof Error ? e : new Error(String(e)));
+    });
     const rpc = new Rpc((m) => child.send(m));
     this.rpc = rpc;
     rpc.fallback = (m, p) => this.toUi(m, p);
-    let ready!: () => void;
-    const readyP = new Promise<void>((r) => (ready = r));
     child.onMessage((raw) => {
       const m = raw as Msg;
       if (m.t === "evt") {
         if (m.m === "ready") return ready();
         if (m.m === "ui/webview") {
-          const w = m.p as { op: string; id: number; roots?: string[]; html?: string; owner?: string };
+          const w = m.p as { op: string; id: number; roots?: string[]; html?: string; owner?: string; isSidebarView?: boolean };
           if (w.op === "create") {
-            webviewCreate(w.id, w.roots ?? [], w.owner, this.winId);
+            webviewCreate(w.id, w.roots ?? [], w.owner, this.winId, Boolean(w.isSidebarView));
             this.ctx.emit("exthost-event", { e: m.m, p: { ...w, host: ownerHost(w.owner, this.winId) } });
+            return;
+          }
+          if (w.op === "options") {
+            webviewUpdateRoots(w.id, w.roots ?? [], this.winId);
             return;
           }
           if (w.op === "html") webviewHtml(w.id, String(w.html ?? ""), this.winId);
@@ -568,7 +581,7 @@ export class ExtHostManager {
     child.onExit((code) => {
       rpc.failAll("Extension host berhenti");
       // Host lama bisa baru keluar setelah host pengganti dimulai: jangan sentuh milik host baru.
-      if (this.child !== child) return;
+      if (this.child !== child || this.generation !== myGen) return;
       webviewClear(this.winId);
       envCollectionsByWin.delete(this.winId);
       for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
@@ -608,13 +621,16 @@ export class ExtHostManager {
       capabilities,
       networkAllowlist,
     });
-    void rpc.request("startup").catch(() => {});
+    void rpc.request("startup").catch((e) => {
+      this.ctx.emit("exthost-event", { e: "ui/output", p: { channel: "Extension Host", text: `startup failed: ${e instanceof Error ? e.message : String(e)}\n` } });
+    });
     return { count: exts.length };
   }
 
   async stop(forceImmediate = false): Promise<void> {
     const child = this.child;
     const rpc = this.rpc;
+    const stoppingGen = this.generation;
     this.stopping = true;
     this.child = null;
     this.rpc = null;
@@ -623,10 +639,10 @@ export class ExtHostManager {
     this.extLmTools.clear();
     this.extMcpDefs.clear();
     this.chatParticipants.clear();
-    envCollectionsByWin.delete(this.winId);
+    if (this.generation === stoppingGen) envCollectionsByWin.delete(this.winId);
     if (!child) return;
-    // Handler "exit" mengabaikan host yang sudah bukan host aktif, jadi bersihkan di sini.
-    webviewClear(this.winId);
+    // Handler "exit" mengabaikan host yang sudah bukan host aktif, jadi bersihkan di sini hanya bila tidak ada host baru.
+    if (this.generation === stoppingGen) webviewClear(this.winId);
     for (const w of this.pending.values()) w.reject(new Error("Extension host berhenti"));
     this.pending.clear();
     if (forceImmediate) {

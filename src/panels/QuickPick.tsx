@@ -103,8 +103,8 @@ function InputBoxSessionOverlay({ session }: { session: InputBoxSessionState }) 
     session.validationSeverity === 1
       ? "var(--accent)"
       : session.validationSeverity === 2
-        ? "var(--warn, #e5a50a)"
-        : "var(--danger, #e05d5d)";
+        ? "var(--warning)"
+        : "var(--danger)";
 
   return (
     <div className="scrim scrim-top" onMouseDown={(e) => e.target === e.currentTarget && !session.ignoreFocusOut && hideSession()}>
@@ -137,7 +137,7 @@ function InputBoxSessionOverlay({ session }: { session: InputBoxSessionState }) 
           />
         </div>
         {session.prompt && (
-          <div style={{ padding: "6px 12px", fontSize: 12, color: "var(--muted)" }}>{session.prompt}</div>
+          <div style={{ padding: "6px 12px", fontSize: 12, color: "var(--fg-muted)" }}>{session.prompt}</div>
         )}
         {session.validationMessage && (
           <div role="alert" style={{ padding: "6px 12px", fontSize: 12, borderTop: `2px solid ${valBorder}`, color: valBorder }}>

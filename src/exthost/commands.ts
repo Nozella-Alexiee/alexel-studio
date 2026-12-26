@@ -39,32 +39,152 @@ export const keyFor = (kb: { key: string; mac?: string; win?: string; linux?: st
   return convertKey(raw);
 };
 
-/** Evaluasi ekspresi `when` sederhana: && , ||, !, ==, !=, kunci konteks. Yang tak dikenal dianggap salah. */
+/**
+ * Evaluasi ekspresi `when` VS Code dengan recursive-descent parser:
+ * mendukung `()`, `||`, `&&`, `!`, `==`, `!=`, `=~`, `>`, `<`, `>=`, `<=`, `in`, dan kunci konteks.
+ */
 export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>): boolean {
-  if (!expr) return true;
-  const term = (t: string): boolean => {
-    t = t.trim();
-    if (t.startsWith("!")) return !term(t.slice(1));
-    const m = /^([\w.]+)\s*(==|!=|=~)\s*(.+)$/.exec(t);
-    if (m) {
-      const v = String(ctx[m[1]] ?? "");
-      const rhsRaw = m[3].trim();
-      if (m[2] === "=~") {
-        const slash = /^\/(.*)\/([a-z]*)$/i.exec(rhsRaw);
-        try {
-          const re = slash ? new RegExp(slash[1], slash[2]) : new RegExp(rhsRaw.replace(/^['"]|['"]$/g, ""));
-          return re.test(v);
-        } catch {
-          return false;
-        }
-      }
-      const rhs = rhsRaw.replace(/^['"/]|['"/]$/g, "");
-      return m[2] === "==" ? v === rhs : v !== rhs;
-    }
-    const v = ctx[t];
-    return !!v;
+  if (!expr || !expr.trim()) return true;
+  const s = expr;
+  let i = 0;
+
+  const skipWs = () => {
+    while (i < s.length && /\s/.test(s[i])) i++;
   };
-  return expr.split("||").some((or) => or.split("&&").every(term));
+
+  const readQuotedOrRegex = (): string => {
+    const q = s[i++];
+    let out = "";
+    while (i < s.length) {
+      const ch = s[i++];
+      if (ch === "\\" && i < s.length) {
+        out += ch + s[i++];
+        continue;
+      }
+      if (ch === q) break;
+      out += ch;
+    }
+    return out;
+  };
+
+  const readValue = (): string => {
+    skipWs();
+    if (s[i] === "'" || s[i] === '"') return readQuotedOrRegex();
+    const start = i;
+    while (i < s.length && !/[\s)&|]/.test(s[i])) i++;
+    return s.slice(start, i);
+  };
+
+  const parseOr = (): boolean => {
+    let left = parseAnd();
+    while (true) {
+      skipWs();
+      if (s.startsWith("||", i)) {
+        i += 2;
+        const right = parseAnd();
+        left = left || right;
+      } else {
+        return left;
+      }
+    }
+  };
+
+  const parseAnd = (): boolean => {
+    let left = parseUnary();
+    while (true) {
+      skipWs();
+      if (s.startsWith("&&", i)) {
+        i += 2;
+        const right = parseUnary();
+        left = left && right;
+      } else {
+        return left;
+      }
+    }
+  };
+
+  const parseUnary = (): boolean => {
+    skipWs();
+    if (s[i] === "!" && s[i + 1] !== "=") {
+      i++;
+      return !parseUnary();
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): boolean => {
+    skipWs();
+    if (s[i] === "(") {
+      i++;
+      const val = parseOr();
+      skipWs();
+      if (s[i] === ")") i++;
+      return val;
+    }
+    let lhsLiteral: string | undefined;
+    let key = "";
+    if (s[i] === "'" || s[i] === '"') {
+      lhsLiteral = readQuotedOrRegex();
+    } else {
+      const keyStart = i;
+      while (i < s.length && /[\w.:-]/.test(s[i])) i++;
+      key = s.slice(keyStart, i);
+      if (!key) return false;
+    }
+    skipWs();
+    let op = "";
+    for (const cand of ["==", "!=", "=~", ">=", "<=", ">", "<"]) {
+      if (s.startsWith(cand, i)) {
+        op = cand;
+        i += cand.length;
+        break;
+      }
+    }
+    if (!op && s.startsWith("in", i) && /[\s'"]/.test(s[i + 2] ?? "")) {
+      op = "in";
+      i += 2;
+    }
+    if (!op) return lhsLiteral !== undefined ? Boolean(lhsLiteral) : Boolean(ctx[key]);
+    const rawVal = lhsLiteral !== undefined ? lhsLiteral : ctx[key];
+    if (op === "=~") {
+      skipWs();
+      let pattern: string;
+      let flags = "";
+      if (s[i] === "/") {
+        pattern = readQuotedOrRegex();
+        const fStart = i;
+        while (i < s.length && /[a-z]/i.test(s[i])) i++;
+        flags = s.slice(fStart, i);
+      } else {
+        pattern = readValue();
+      }
+      try {
+        return new RegExp(pattern, flags).test(String(rawVal ?? ""));
+      } catch {
+        return false;
+      }
+    }
+    const rhs = readValue();
+    if (op === "in") {
+      const container = ctx[rhs];
+      const needle = String(rawVal ?? "");
+      if (Array.isArray(container)) return container.map(String).includes(needle);
+      if (container && typeof container === "object") return needle in (container as Record<string, unknown>);
+      return false;
+    }
+    if (op === "==") return String(rawVal ?? "") === rhs;
+    if (op === "!=") return String(rawVal ?? "") !== rhs;
+    const ln = Number(rawVal);
+    const rn = Number(rhs);
+    if (!Number.isFinite(ln) || !Number.isFinite(rn)) return false;
+    if (op === ">=") return ln >= rn;
+    if (op === "<=") return ln <= rn;
+    if (op === ">") return ln > rn;
+    if (op === "<") return ln < rn;
+    return false;
+  };
+
+  return parseOr();
 }
 
 /** Kunci konteks standar VS Code yang tersedia dari keadaan editor. */

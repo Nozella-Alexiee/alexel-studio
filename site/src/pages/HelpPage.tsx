@@ -188,7 +188,7 @@ export function HelpPage() {
                             className="text-link"
                             onClick={() => navigate("/docs", guide.docHash)}
                           >
-                            {t("help.readDoc")} &nearr;
+                            {t("help.readDoc")} ↗
                           </button>
                         )}
                       </div>
@@ -226,7 +226,7 @@ export function HelpPage() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  {t("help.report.ghIssue")} &nearr;
+                  {t("help.report.ghIssue")} ↗
                 </a>
               </div>
             </div>

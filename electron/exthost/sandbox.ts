@@ -156,6 +156,15 @@ const OS_SENSITIVE_PROPS = new Set(["userInfo", "networkInterfaces"]);
 
 const ASYNC_HOOKS_BLOCKED_PROPS = new Set(["createHook", "executionAsyncResource"]);
 
+/** Built-in modules exempt from unconditional block only when an extension holds all 4 capabilities and no network allowlist. */
+const FULL_CAP_EXEMPT_MODULES = new Set([
+  "worker_threads",
+  "vm",
+  "diagnostics_channel",
+  "v8",
+  "sqlite",
+]);
+
 const MODULE_BLOCKED_PROPS = new Set([
   "_load",
   "register",
@@ -164,7 +173,6 @@ const MODULE_BLOCKED_PROPS = new Set([
   "runMain",
   "_initPaths",
   "_nodeModulePaths",
-  "_resolveFilename",
   "_resolveLookupPaths",
   "_findPath",
   "_preloadModules",
@@ -179,13 +187,7 @@ export function normalizeBuiltin(request: string): string {
   return clean.startsWith("node:") ? clean.slice(5) : clean;
 }
 
-/**
- * Extensions with all four capabilities and no network allowlist restriction already hold
- * full process/network/fs/env access, so allowing `node:worker_threads` introduces no
- * privilege escalation while unblocking extensions (e.g. Cline, pino/thread-stream, LSP workers).
- * Restricted, untrusted, or allowlist-constrained extensions remain strictly blocked.
- */
-export function canLoadWorkerThreads(hc: HostCtx, ext: LoadedExt | null): boolean {
+export function hasFullUnrestrictedCaps(hc: HostCtx, ext: LoadedExt | null): boolean {
   if (!ext) return true;
   if (ext.id === "<unattributed>") return false;
   const allowlist = hc.networkAllowlist?.get(ext.id.toLowerCase());
@@ -196,9 +198,20 @@ export function canLoadWorkerThreads(hc: HostCtx, ext: LoadedExt | null): boolea
   return caps.has("filesystem") && caps.has("network") && caps.has("terminal") && caps.has("env");
 }
 
+/**
+ * Extensions with all four capabilities and no network allowlist restriction already hold
+ * full process/network/fs/env access, so allowing `node:worker_threads`, `node:vm`,
+ * `node:v8`, `node:diagnostics_channel`, and `node:sqlite` introduces no privilege escalation
+ * while unblocking official AI extensions (Claude Code, Cline, pino/thread-stream, LSP workers).
+ * Restricted, untrusted, or allowlist-constrained extensions remain strictly blocked.
+ */
+export function canLoadWorkerThreads(hc: HostCtx, ext: LoadedExt | null): boolean {
+  return hasFullUnrestrictedCaps(hc, ext);
+}
+
 export function isBlockedBuiltin(request: string, hc?: HostCtx, ext?: LoadedExt | null): boolean {
   const norm = normalizeBuiltin(request);
-  if (norm === "worker_threads" && hc && ext && canLoadWorkerThreads(hc, ext)) {
+  if (FULL_CAP_EXEMPT_MODULES.has(norm) && hc && ext && hasFullUnrestrictedCaps(hc, ext)) {
     return false;
   }
   return BLOCKED_MODULES.has(norm);
@@ -248,7 +261,15 @@ export function isPathInsideDir(dir: string, targetPath: string): boolean {
 export function isWithinOwnExtensionDirs(hc: HostCtx, ext: LoadedExt, rawTarget: unknown): boolean {
   let target: string;
   if (typeof rawTarget === "string") {
-    target = rawTarget;
+    if (rawTarget.startsWith("file:")) {
+      try {
+        target = fileURLToPath(rawTarget);
+      } catch {
+        return false;
+      }
+    } else {
+      target = rawTarget;
+    }
   } else if (rawTarget instanceof URL) {
     if (rawTarget.protocol !== "file:") return false;
     try {
@@ -974,33 +995,107 @@ function wrapBlockedProps<T extends object>(
   });
 }
 
+export interface SandboxHooks {
+  origCreateRequire?: (filename: string | URL) => NodeRequire;
+  buildVscodeApi?: (hc: HostCtx, ext: LoadedExt | null) => unknown;
+  registerWrapperName?: (name: string) => void;
+}
+
+let sandboxHooks: SandboxHooks = {};
+export function configureSandboxHooks(hooks: SandboxHooks): void {
+  sandboxHooks = { ...sandboxHooks, ...hooks };
+}
+
 function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod: T): T {
-  const base = wrapBlockedProps(ext, "node:module", rawMod, MODULE_BLOCKED_PROPS, MODULE_HIDDEN_INTERNALS);
-  const origCreateRequire = Reflect.get(rawMod, "createRequire") as ((filename: string | URL) => NodeRequire) | undefined;
+  const rawCreateRequire = sandboxHooks.origCreateRequire ?? (Reflect.get(rawMod, "createRequire") as ((filename: string | URL) => NodeRequire) | undefined);
   let wrappedCreateRequire: ((filename: string | URL) => NodeRequire) | undefined;
-  if (typeof origCreateRequire === "function") {
-    wrappedCreateRequire = (filename: string | URL) => {
+  if (typeof rawCreateRequire === "function") {
+    function sandboxedModuleCreateRequire(filename: string | URL): NodeRequire {
       if (!ext.dir || !isWithinOwnExtensionDirs(hc, ext, filename)) {
         throw new Error(`Permission denied: extension '${ext.id}' cannot call 'module.createRequire' outside its extension directory.`);
       }
-      const rawReq = origCreateRequire.call(rawMod, filename);
-      const wrappedReq = ((id: string) => {
+      const rawReq = rawCreateRequire!(filename);
+      function sandboxedCreateRequireLoader(id: string): unknown {
+        if (id === "vscode" && sandboxHooks.buildVscodeApi) {
+          return sandboxHooks.buildVscodeApi(hc, ext);
+        }
         if (isBlockedBuiltin(id, hc, ext)) {
           throw new Error(`Permission denied: extension '${ext.id}' cannot load restricted module '${id}'.`);
         }
         const loaded = rawReq(id);
         return wrapNodeModuleForExtension(hc, ext, id, loaded);
-      }) as NodeRequire;
+      }
+      sandboxHooks.registerWrapperName?.(sandboxedCreateRequireLoader.name);
+      const wrappedReq = sandboxedCreateRequireLoader as NodeRequire;
       Object.assign(wrappedReq, rawReq);
       wrappedReq.resolve = rawReq.resolve;
       return wrappedReq;
-    };
+    }
+    sandboxHooks.registerWrapperName?.(sandboxedModuleCreateRequire.name);
+    wrappedCreateRequire = sandboxedModuleCreateRequire;
   }
-  return new Proxy(base, {
-    get(target, prop, receiver) {
+
+  const blockedFns = new Map<string, (...args: unknown[]) => never>();
+  // Use a clean shadow target so non-configurable read-only properties locked on Node's `Module`
+  // (`createRequire`, `_load`, `register`, `registerHooks`) never trigger JS Proxy invariant TypeErrors.
+  function ModuleShadow() {}
+  const shadow = ModuleShadow as unknown as T;
+  return new Proxy(shadow, {
+    get(_target, prop, receiver) {
+      if (typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return undefined;
       if (prop === "createRequire" && wrappedCreateRequire) return wrappedCreateRequire;
       if (prop === "Module") return receiver;
-      return Reflect.get(target, prop, receiver);
+      if (typeof prop === "string" && MODULE_BLOCKED_PROPS.has(prop)) {
+        let stub = blockedFns.get(prop);
+        if (!stub) {
+          stub = () => {
+            throw new Error(`Permission denied: extension '${ext.id}' cannot call 'node:module.${prop}'.`);
+          };
+          blockedFns.set(prop, stub);
+        }
+        return stub;
+      }
+      return Reflect.get(rawMod, prop, rawMod);
+    },
+    has(_target, prop) {
+      if (typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return false;
+      return Reflect.has(rawMod, prop);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(rawMod).filter((k) => !(typeof k === "string" && MODULE_HIDDEN_INTERNALS.has(k)));
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return undefined;
+      const desc = Reflect.getOwnPropertyDescriptor(rawMod, prop);
+      if (!desc) return undefined;
+      const value =
+        prop === "createRequire" && wrappedCreateRequire
+          ? wrappedCreateRequire
+          : prop === "Module"
+            ? rawMod
+            : typeof prop === "string" && MODULE_BLOCKED_PROPS.has(prop)
+              ? (() => {
+                  let stub = blockedFns.get(prop);
+                  if (!stub) {
+                    stub = () => {
+                      throw new Error(`Permission denied: extension '${ext.id}' cannot call 'node:module.${prop}'.`);
+                    };
+                    blockedFns.set(prop, stub);
+                  }
+                  return stub;
+                })()
+              : desc.value;
+      return { ...desc, value, configurable: true, writable: desc.writable };
+    },
+    apply(_target, thisArg, argArray) {
+      if (typeof rawMod === "function") return Reflect.apply(rawMod as (...a: unknown[]) => unknown, thisArg, argArray);
+      throw new TypeError("Module is not callable");
+    },
+    construct(_target, argArray, newTarget) {
+      if (typeof rawMod === "function") {
+        return Reflect.construct(rawMod as new (...a: unknown[]) => object, argArray, newTarget === shadow ? (rawMod as new (...a: unknown[]) => object) : newTarget);
+      }
+      throw new TypeError("Module is not a constructor");
     },
   });
 }

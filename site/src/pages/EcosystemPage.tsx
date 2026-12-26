@@ -119,7 +119,7 @@ export function EcosystemPage() {
               <button
                 type="button"
                 className="copy-pill"
-                onClick={() => copyText(activeItem.uri, `${activeItem.name} URI copied`)}
+                onClick={() => copyText(activeItem.uri, `${activeItem.name} path copied`)}
               >
                 {t("eco.copyUri")}
               </button>

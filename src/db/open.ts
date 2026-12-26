@@ -23,12 +23,8 @@ export function parseDbTab(id: string): DbTabRef | null {
   return { view: m[1] as DbView, conn: decodeURIComponent(m[2]), schema: m[3] === "~" ? null : decodeURIComponent(m[3]), table: m[4] ? decodeURIComponent(m[4]) : null };
 }
 
-/** Konsol yang dibuka dengan kotak "Tanya data" langsung aktif. */
-export const pendingAi = new Set<string>();
-
-export function openDbTab(view: DbView, conn: string, schema: string | null, table: string | null, title: string, o: { ai?: boolean } = {}) {
+export function openDbTab(view: DbView, conn: string, schema: string | null, table: string | null, title: string) {
   const id = dbTabId({ view, conn, schema, table });
-  if (o.ai) pendingAi.add(id);
   if (!getState().tabs[id]) {
     const name = view === "console" ? tl("Query: {name}", { name: title }) : view === "er" ? tl("ER: {name}", { name: title }) : title;
     setState((s) => ({ tabs: { ...s.tabs, [id]: { id, name, kind: "db", dirty: false, lang: "", preview: "code" } } }));

@@ -34,8 +34,8 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     group: "start",
     titleEn: "Quickstart",
     titleId: "Mulai cepat",
-    summaryEn: "Install Alexel Studio v5.6.0, verify checksums, and open your first project locally.",
-    summaryId: "Pasang Alexel Studio v5.6.0, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
+    summaryEn: "Install Alexel Studio v5.6.1, verify checksums, and open your first project locally.",
+    summaryId: "Pasang Alexel Studio v5.6.1, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
     sections: [
       {
         id: "install",
@@ -88,7 +88,7 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
           "Use Cmd on macOS or Ctrl on Windows and Linux. Workspace symbols run off the main thread in the SQLite FTS5 + AST worker.",
         bodyId:
           "Gunakan Cmd di macOS atau Ctrl di Windows dan Linux. Pencarian simbol proyek berjalan di luar UI thread melalui worker SQLite FTS5 + AST.",
-        code: "Cmd+K        Command Palette\nCmd+T        Workspace symbols (AST + FTS5)\nShift+Alt+H  Call hierarchy tree\nAlt+F12      Multi-location Peek Definition",
+        code: "Cmd+Shift+P  Command Palette\nCtrl+Shift+G Source Control (Git)\nCmd+Shift+D  Run & Debug (F5 to start)\nCmd+Shift+X  Extensions (Open VSX / .vsix)\nCmd+T        Workspace symbols (AST + FTS5)\nShift+Alt+H  Call hierarchy tree\nAlt+F12      Multi-location Peek Definition",
       },
       {
         id: "multicursor",
@@ -127,7 +127,7 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
           "Define requests inside .http files with environment profiles and {{$secret NAME}} Keychain interpolation. Sensitive cross-origin Authorization headers are stripped automatically.",
         bodyId:
           "Tulis request dalam berkas .http lengkap dengan profil environment dan interpolasi Keychain {{$secret NAME}}. Header Authorization lintas origin dibersihkan secara otomatis demi keamanan.",
-        code: "GET https://api.local.dev/v1/releases/v5.6.0\nAuthorization: Bearer {{$secret RELEASE_TOKEN}}\nAccept: application/json",
+        code: "GET https://api.local.dev/v1/releases/v5.6.1\nAuthorization: Bearer {{$secret RELEASE_TOKEN}}\nAccept: application/json",
       },
       {
         id: "browser-docker",
@@ -156,7 +156,7 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
           "Alexel Studio deploys a lightweight remote Node daemon over SSH ControlMaster, wsl.exe, or docker exec. File watching, LSP, DAP debugging, and port forwarding share one multiplexed channel.",
         bodyId:
           "Alexel Studio memasang daemon Node ringan via SSH ControlMaster, wsl.exe, atau docker exec. File watcher, LSP, debugger DAP, dan port forwarding berbagi satu kanal multiplexed.",
-        code: "ssh deploy@server --alexel-daemon=v4\n# Forwarded ports open in 1 click inside the Browser Tab",
+        code: "# Open Command Palette (Cmd+Shift+P / Ctrl+Shift+P)\n# -> Remote SSH: Connect host  |  Devcontainer: Open in Container\n# Forwarded ports open in 1 click inside the Browser Tab",
       },
       {
         id: "live-share",
@@ -182,9 +182,9 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
         titleEn: "Official Open VSX & .vsix extension host",
         titleId: "Host ekstensi Open VSX & .vsix resmi",
         bodyEn:
-          "In v5.6.0, custom built-in agent panels are replaced by standard VS Code-compatible extensions. Native vscode.diff, window.terminals, and un-hidden ExtContainerTabs let official tools integrate cleanly.",
+          "Since v5.6.0 (hardened in v5.6.1), custom built-in agent panels are replaced by standard VS Code-compatible extensions. Native vscode.diff, window.terminals, un-hidden ExtContainerTabs, and isolated Extension Host sandboxing let official tools integrate cleanly.",
         bodyId:
-          "Pada v5.6.0, panel agen bawaan digantikan oleh ekstensi kompatibel VS Code standar. API vscode.diff, window.terminals, dan ExtContainerTabs terbuka memungkinkan perkakas resmi menyatu rapi.",
+          "Sejak v5.6.0 (diperkeras di v5.6.1), panel agen bawaan digantikan oleh ekstensi kompatibel VS Code standar. API vscode.diff, window.terminals, ExtContainerTabs terbuka, serta sandbox Extension Host memungkinkan perkakas resmi menyatu rapi.",
       },
       {
         id: "mcp-json",

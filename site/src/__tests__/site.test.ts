@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { evaluateCartBuffer, INITIAL_WORKBENCH_CODE, QUICK_FIX_CODE, tokenizeTs } from "../lib/safeSandbox";
 import { DICTIONARIES } from "../data/i18n";
@@ -81,9 +83,9 @@ describe("i18n EN / ID key parity", () => {
 });
 
 describe("releases metadata & OS detection", () => {
-  it("contains valid 64-char SHA-256 hex digests for all 7 v5.6.0 installers", () => {
-    expect(RELEASE_VERSION).toBe("v5.6.0");
-    expect(CHANGELOG_RELEASES[0].version).toBe("v5.6.0");
+  it("contains valid 64-char SHA-256 hex digests for all 7 v5.6.1 installers", () => {
+    expect(RELEASE_VERSION).toBe("v5.6.1");
+    expect(CHANGELOG_RELEASES[0].version).toBe("v5.6.1");
     expect(CHANGELOG_RELEASES[0].latest).toBe(true);
     const allAssets = PLATFORM_GROUPS.flatMap((g) => g.assets);
     expect(allAssets.length).toBe(7);
@@ -218,5 +220,22 @@ describe("router, v5.6.0 ecosystem & command palette", () => {
     expect(filterCommands(sample, "checksum")).toHaveLength(1);
     expect(filterCommands(sample, "page")).toHaveLength(1);
     expect(filterCommands(sample, "")).toHaveLength(2);
+  });
+
+  it("contains zero raw HTML5 &nearr; entities in site/src", () => {
+    const srcDir = path.resolve(process.cwd(), "src");
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+          const text = fs.readFileSync(full, "utf8");
+          if (text.includes("&nearr;")) hits.push(path.relative(srcDir, full));
+        }
+      }
+    };
+    walk(srcDir);
+    expect(hits).toEqual([]);
   });
 });

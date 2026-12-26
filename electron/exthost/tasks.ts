@@ -14,6 +14,12 @@ let virtualPtySeq = 0;
 /** Task terakhir dari `tasks/list` (id → objek Task) supaya `tasks/run` memakai objek aslinya. */
 const listed = new Map<string, Any>();
 
+/** Bersihkan daftar task provider saat extension host di-init ulang. */
+export function clearTaskProviders(): void {
+  providers.clear();
+  listed.clear();
+}
+
 export interface PseudoterminalLike {
   onDidWrite: T.Event<string>;
   onDidClose?: T.Event<number | void>;

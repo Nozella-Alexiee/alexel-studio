@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useFocusTrap } from "../components/Overlays";
 import { IconButton, Spinner } from "../components/ui";
 import {
@@ -118,7 +119,7 @@ export function ManageExtRegistriesModal({
     setApiBaseUrl("");
   };
 
-  return (
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog hub-modal" role="dialog" aria-modal="true" aria-labelledby="ext-reg-title" ref={box}>
         <div className="security-head">
@@ -206,7 +207,8 @@ export function ManageExtRegistriesModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -331,7 +333,7 @@ export function VsixInstallerModal({
     }
   };
 
-  return (
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog hub-modal" role="dialog" aria-modal="true" aria-labelledby="vsix-title" ref={box}>
         <div className="security-head">
@@ -468,7 +470,8 @@ export function VsixInstallerModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

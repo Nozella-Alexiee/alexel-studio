@@ -49,7 +49,7 @@ const EN = {
   "priv.c3.d": "Editor, terminal, Git, SQL, Docker, notebooks, and .vsix extensions run offline.",
   "priv.c4.t": "MIT licensed",
   "priv.c4.d": "Every Electron main file, sandbox rule, and release workflow is public.",
-  "status.now": "Shipped in v5.6.0",
+  "status.now": "Shipped in v5.6.1",
   "status.wip": "Honest limitations",
 
   // Author
@@ -84,7 +84,7 @@ const EN = {
     "Extend Alexel Studio with sandboxed Open VSX / offline .vsix packages, Streamable HTTP MCP servers, and the optional ~/.claude/ide WebSocket bridge.",
   "eco.searchPlaceholder": "Filter extensions, MCP servers, or bridges...",
   "eco.empty": "No matching entries.",
-  "eco.copyUri": "Copy URI",
+  "eco.copyUri": "Copy path",
 
   // Docs Page
   "docs.eyebrow": "Documentation",
@@ -131,7 +131,7 @@ const EN = {
   "footer.resources": "Resources",
   "footer.openSource": "Open source",
   "footer.bottomLeft": "© 2026 Alexel Studio · Built by Alexander",
-  "footer.bottomRight": "v5.6.0 · MIT · Zero telemetry",
+  "footer.bottomRight": "v5.6.1 · MIT · Zero telemetry",
 
   // Command Palette
   "cmd.placeholder": "Jump to page, workbench mode, or theme...",
@@ -189,7 +189,7 @@ const ID: Record<TranslationKey, string> = {
   "priv.c3.d": "Editor, terminal, Git, SQL, Docker, notebook, dan ekstensi .vsix berjalan offline.",
   "priv.c4.t": "Lisensi MIT",
   "priv.c4.d": "Seluruh kode Electron, aturan sandbox, dan workflow rilis terbuka di publik.",
-  "status.now": "Tersedia di v5.6.0",
+  "status.now": "Tersedia di v5.6.1",
   "status.wip": "Keterbatasan jujur",
 
   // Author
@@ -224,7 +224,7 @@ const ID: Record<TranslationKey, string> = {
     "Perluas Alexel Studio dengan paket Open VSX / .vsix offline ter-sandbox, server MCP Streamable HTTP, dan jembatan WebSocket ~/.claude/ide opsional.",
   "eco.searchPlaceholder": "Cari ekstensi, server MCP, atau jembatan...",
   "eco.empty": "Tidak ada item yang cocok.",
-  "eco.copyUri": "Salin URI",
+  "eco.copyUri": "Salin jalur",
 
   // Docs Page
   "docs.eyebrow": "Dokumentasi",
@@ -271,7 +271,7 @@ const ID: Record<TranslationKey, string> = {
   "footer.resources": "Sumber daya",
   "footer.openSource": "Open source",
   "footer.bottomLeft": "© 2026 Alexel Studio · Built by Alexander",
-  "footer.bottomRight": "v5.6.0 · MIT · Nol telemetri",
+  "footer.bottomRight": "v5.6.1 · MIT · Nol telemetri",
 
   // Command Palette
   "cmd.placeholder": "Lompat ke halaman, mode workbench, atau tema...",

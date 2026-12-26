@@ -3,6 +3,7 @@
 
 import { CheckCircle2, FolderOpen, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { DbConnection, DbKind } from "../../electron/db/types";
 import { useFocusTrap } from "../components/Overlays";
 import { IconButton, Segmented, Spinner } from "../components/ui";
@@ -79,7 +80,7 @@ export function ConnectionDialog() {
   };
   const valid = kind === "sqlite" ? !!c.file : mode === "url" ? !!c.url?.trim() : true;
 
-  return (
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div ref={boxRef} className="dialog db-dialog" role="dialog" aria-modal="true" aria-labelledby="db-dlg-title">
         <div className="db-dialog-head">
@@ -216,6 +217,7 @@ export function ConnectionDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

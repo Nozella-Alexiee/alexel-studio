@@ -113,12 +113,13 @@ code, pre, .mono { font-family: var(--f-mono); }
   z-index: 49;
   background: #07080a;
   border-bottom: 1px solid var(--line);
-  opacity: 0;
+  opacity: 0.88;
   pointer-events: none;
   transition: opacity 180ms ease;
 }
 body.scrolled .navbg,
-body.subview .navbg { opacity: 1; }
+body.subview .navbg,
+body.drop-open .navbg { opacity: 1; }
 
 .site-header {
   position: fixed;
@@ -190,11 +191,13 @@ body.subview .navbg { opacity: 1; }
   background: #0e1015;
   border: 1px solid var(--line-hi);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  z-index: 60;
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease, transform 140ms ease;
+  transition: opacity 140ms ease, transform 140ms ease, visibility 140ms ease;
 }
-.drop.open .drop-menu { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.drop.open .drop-menu { visibility: visible; opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
 .drop-menu button {
   width: 100%;
   display: flex;
@@ -277,9 +280,10 @@ body.subview .navbg { opacity: 1; }
   position: fixed; inset: 0; z-index: 80;
   background: #07080a; padding: 18px var(--gutter) 36px;
   display: flex; flex-direction: column;
-  opacity: 0; pointer-events: none; transition: opacity 160ms ease;
+  visibility: hidden;
+  opacity: 0; pointer-events: none; transition: opacity 160ms ease, visibility 160ms ease;
 }
-.drawer.open { opacity: 1; pointer-events: auto; }
+.drawer.open { visibility: visible; opacity: 1; pointer-events: auto; }
 .drawer-top {
   display: flex;
   justify-content: space-between;
@@ -1598,7 +1602,32 @@ h1, h2, h3 {
 .detail-modal h2 { font-size: 24px; letter-spacing: -0.03em; }
 .detail-modal p { margin-top: 10px; font-size: 14.5px; color: var(--muted); line-height: 1.6; }
 
-.lb-wrap { text-align: center; }
+.lb-wrap { position: relative; text-align: center; }
+.lb-close {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  min-width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: #141821;
+  border: 1px solid var(--line-hi);
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.lb-close:hover,
+.lb-close:focus-visible {
+  background: #202634;
+  border-color: rgba(255, 255, 255, 0.35);
+  outline: none;
+}
 .lb-img { max-width: min(94vw, 1280px); max-height: 82vh; border-radius: 10px; border: 1px solid var(--line-hi); margin-inline: auto; }
 .lb-cap { margin-top: 12px; font-size: 13px; color: var(--muted); }
 

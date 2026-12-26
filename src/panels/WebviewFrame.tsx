@@ -32,7 +32,7 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
 
   useEffect(() => {
     if (panel && prevRev.current !== undefined && prevRev.current !== panel.rev) {
-      markWebviewReloading(id);
+      markWebviewReloading(id, panel.rev);
     }
     prevRev.current = panel?.rev;
   }, [id, panel]);
@@ -62,7 +62,7 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
   return (
     <iframe
       ref={ref}
-      onLoad={(e) => frameLoaded(id, e.currentTarget)}
+      onLoad={(e) => frameLoaded(id, e.currentTarget, panel.rev)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       className={className}

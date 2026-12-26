@@ -3,6 +3,7 @@
 
 import { ideServer, stopIde } from "./ide";
 import { hostManager, readExtNetworkAllowlist, stopAllExtHostsAndWait } from "./exthost/manager";
+import { setWebviewTheme } from "./exthost/webviews";
 import { managedInstall as installManaged, managedRemove } from "./managedServers";
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, powerMonitor, shell } from "electron";
 import fs from "node:fs";
@@ -292,17 +293,31 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       );
     },
     mcp_resources: async (a, w) => (await getMcp()).listAllMcpResources(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
-    mcp_read_resource: async (a, w) =>
-      (await getMcp()).readMcpResource(ctxOf(w), String(a.serverId ?? ""), String(a.uri ?? ""), typeof a.cwd === "string" ? a.cwd : null),
+    mcp_read_resource: async (a, w) => {
+      const cwd = typeof a.cwd === "string" && a.cwd.trim() ? a.cwd : null;
+      if (cwd) requireTrusted(w, cwd, "membaca resource MCP");
+      const ctx = ctxOf(w);
+      const serverId = String(a.serverId ?? "");
+      const uri = String(a.uri ?? "");
+      recordSecurityAudit(ctx, { category: "mcp", action: "mcp_read_resource", target: `${serverId}:${uri.slice(0, 80)}`, decision: "allowed", detail: cwd ?? "global" });
+      return (await getMcp()).readMcpResource(ctx, serverId, uri, cwd);
+    },
     mcp_prompts: async (a, w) => (await getMcp()).listAllMcpPrompts(ctxOf(w), typeof a.cwd === "string" ? a.cwd : null),
-    mcp_get_prompt: async (a, w) =>
-      (await getMcp()).getMcpPrompt(
-        ctxOf(w),
-        String(a.serverId ?? ""),
-        String(a.name ?? ""),
+    mcp_get_prompt: async (a, w) => {
+      const cwd = typeof a.cwd === "string" && a.cwd.trim() ? a.cwd : null;
+      if (cwd) requireTrusted(w, cwd, "menjalankan prompt MCP");
+      const ctx = ctxOf(w);
+      const serverId = String(a.serverId ?? "");
+      const name = String(a.name ?? "");
+      recordSecurityAudit(ctx, { category: "mcp", action: "mcp_get_prompt", target: `${serverId}/${name}`, decision: "allowed", detail: cwd ?? "global" });
+      return (await getMcp()).getMcpPrompt(
+        ctx,
+        serverId,
+        name,
         (a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : undefined) as Record<string, string> | undefined,
-        typeof a.cwd === "string" ? a.cwd : null
-      ),
+        cwd
+      );
+    },
     mcp_builtin_status: () => getBuiltinMcpStatus(),
     mcp_registry_list: async (_a, w) => (await getMcpRegistry()).getMcpRegistries(ctxOf(w)),
     mcp_registry_save: async (a, w) => saveMcpRegistries(ctxOf(w), Array.isArray(a.registries) ? a.registries : []),
@@ -364,24 +379,17 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         root = requireTrusted(w, String(a.root ?? ""), "Putuskan OAuth MCP project");
       }
       const [oauthMod, mcp] = await Promise.all([getMcpOAuth(), getMcp()]);
-      await oauthMod.revokeMcpOAuthToken(ctx, serverId, scope);
+      const existing =
+        scope === "project" && root ? mcp.loadProjectMcpServers(root, ctx) : mcp.loadGlobalMcpServers(ctx);
+      const targetSrv = existing.find((s) => s.id === serverId);
+      await oauthMod.revokeMcpOAuthToken(ctx, serverId, scope, { allowLocalNetwork: targetSrv?.allowLocalNetwork === true });
       mcp.closeMcpServerClient(serverId, scope, root);
-      if (scope === "project" && root) {
-        const existing = mcp.loadProjectMcpServers(root, ctx);
-        if (existing.some((s) => s.id === serverId)) {
-          await mcp.saveProjectMcpServers(
-            root,
-            existing.map((s) => (s.id === serverId ? { ...s, oauth: s.oauth ? { ...s.oauth, enabled: false } : undefined } : s)),
-            ctx
-          );
-        }
-      } else {
-        const existing = mcp.loadGlobalMcpServers(ctx);
-        if (existing.some((s) => s.id === serverId)) {
-          await mcp.saveGlobalMcpServers(
-            ctx,
-            existing.map((s) => (s.id === serverId ? { ...s, oauth: s.oauth ? { ...s.oauth, enabled: false } : undefined } : s))
-          );
+      if (existing.some((s) => s.id === serverId)) {
+        const updated = existing.map((s) => (s.id === serverId ? { ...s, oauth: s.oauth ? { ...s.oauth, enabled: false } : undefined } : s));
+        if (scope === "project" && root) {
+          await mcp.saveProjectMcpServers(root, updated, ctx);
+        } else {
+          await mcp.saveGlobalMcpServers(ctx, updated);
         }
       }
       return { ok: true };
@@ -730,6 +738,14 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     exthost_reply: (a, w) => {
       hostManager(ctxOf(w)).reply(Number(a.id), a.result, a.error === undefined ? undefined : String(a.error));
       return null;
+    },
+    exthost_webview_theme: (a, w) => {
+      const ctx = ctxOf(w);
+      setWebviewTheme(ctx.windowId ?? 0, {
+        dark: Boolean(a.dark),
+        vars: a.vars && typeof a.vars === "object" ? (a.vars as Record<string, string>) : {},
+      });
+      return { ok: true };
     },
     exthost_lm_tools: (_a, w) => hostManager(ctxOf(w)).listExtLmTools(),
     exthost_mcp_defs: (a, w) =>

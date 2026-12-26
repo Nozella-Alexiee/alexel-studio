@@ -5,30 +5,33 @@ import type { EditorView } from "@codemirror/view";
 import { prettyKeys } from "../app/commands";
 import { openMenu, type MenuItem } from "../components/Overlays";
 import { call } from "../lib/ipc";
-import { viewOf } from "./documents";
+import { shownPath, viewOf } from "./documents";
 import { tl } from "../i18n";
 import { prettierParser } from "./prettierFormat";
 import { hostProviders } from "../exthost/features";
 import { activeTab } from "../state/store";
 
-function viewAt(target: EventTarget | null): EditorView | null {
+function matchEditor(target: EventTarget | null, cmEditor?: Element | null): { view: EditorView; path: string | null } | null {
   for (const g of [0, 1]) {
     const v = viewOf(g);
-    if (v && target instanceof Node && v.dom.contains(target)) return v;
+    if (!v) continue;
+    if ((cmEditor && v.dom === cmEditor) || (target instanceof Node && v.dom.contains(target))) {
+      return { view: v, path: shownPath(g) ?? (activeTab()?.kind === "text" ? activeTab()!.id : null) };
+    }
   }
   return null;
 }
 
-export function openEditorMenu(e: MouseEvent): boolean {
-  const view = viewAt(e.target);
-  if (!view) return false;
+export function openEditorMenu(e: MouseEvent, cmEditor?: Element | null): boolean {
+  const matched = matchEditor(e.target, cmEditor);
+  if (!matched) return false;
+  const { view, path } = matched;
   const lsp = !!LSPPlugin.get(view);
   const hasSel = !view.state.selection.main.empty;
   const edit = (action: string) => () => {
     view.focus();
     void call("edit_action", { action });
   };
-  const path = activeTab()?.kind === "text" ? activeTab()!.id : null;
   const has = (kind: string) => !!path && hostProviders(kind, path).length > 0;
   const items: MenuItem[] = [
     { label: tl("Aksi cepat / perbaikan"), keys: prettyKeys("Mod+."), run: () => void import("../app/editorCommands").then((m) => m.quickFix()) },

@@ -12,8 +12,8 @@ import { inspect } from "node:util";
 import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, clearHostApis, runCommand } from "./api";
 import { buildNotebookDocument, buildNotebookEditor, lmApi, serializeMcpServerDef, serializeToolResult } from "./api-parity";
-import { buildTabGroups, makeHostTerminalObj } from "./api-window";
-import { installProcessSandbox, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
+import { buildTabGroups, clearSharedEditor, makeHostTerminalObj } from "./api-window";
+import { installProcessSandbox, configureSandboxHooks, hasFullUnrestrictedCaps, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
 import { newEvents, requireNetworkDomain, type EditorInfo, type ExtManifest, type HostCtx, type HostTerminalObj, type LoadedExt, type NotebookCellSnapshot, type NotebookDocState, type TabGroupSnapshot } from "./context";
 import * as C from "./convert";
@@ -23,7 +23,7 @@ import { Rpc, type Msg } from "./rpc";
 import { matchSelector, type DocumentFilter } from "./selector";
 import * as T from "./types";
 import * as Tests from "./tests";
-import { listTasks } from "./tasks";
+import { clearTaskProviders, listTasks } from "./tasks";
 import { Uri } from "./uri";
 
 process.env.VSCODE_NLS_CONFIG = JSON.stringify({ locale: "en", availableLanguages: {}, _languagePackSupport: false });
@@ -292,6 +292,11 @@ function hardenedCreateRequire(filename: string | URL): NodeRequire {
 }
 registerWrapperName(hardenedCreateRequire.name);
 lockProp(M, "createRequire", hardenedCreateRequire);
+configureSandboxHooks({
+  origCreateRequire: (filename) => origCreateRequire.call(M, filename),
+  buildVscodeApi: (ctx, e) => buildApi(ctx, e),
+  registerWrapperName,
+});
 
 if (origRegister) {
   const hardenedRegister = (...args: unknown[]) => {
@@ -481,7 +486,11 @@ if (typeof proc.dlopen === "function") {
         !!ptyDir &&
         isPathInsideDir(ptyDir, filename) &&
         (!hc.capabilities || !!hc.capabilities.get(effExt.id.toLowerCase())?.has("terminal"));
-      if (!allowedPty) {
+      const allowedOwnNative =
+        Boolean(effExt.dir) &&
+        isPathInsideDir(effExt.dir, filename) &&
+        hasFullUnrestrictedCaps(hc, effExt);
+      if (!allowedPty && !allowedOwnNative) {
         throw new Error(`Permission denied: extension '${effExt.id}' cannot call 'process.dlopen'.`);
       }
     }
@@ -693,7 +702,18 @@ async function activate(id: string, reason = "manual", chain: string[] = []): Pr
       }
       const mainFile = resolveExtMainFile(ext);
       const req = origCreateRequire.call(M, path.join(ext.dir, "package.json"));
-      const mod = req(mainFile) as { activate?: (ctx: unknown) => unknown } | undefined;
+      let mod: { activate?: (ctx: unknown) => unknown; deactivate?: () => unknown } | undefined;
+      try {
+        mod = req(mainFile) as { activate?: (ctx: unknown) => unknown; deactivate?: () => unknown } | undefined;
+      } catch (reqErr) {
+        const code = (reqErr as NodeJS.ErrnoException)?.code;
+        if (code === "ERR_REQUIRE_ASYNC_MODULE" || code === "ERR_REQUIRE_ESM") {
+          mod = (await import(pathToFileURL(mainFile).href)) as { activate?: (ctx: unknown) => unknown; deactivate?: () => unknown };
+        } else {
+          throw reqErr;
+        }
+      }
+      ext.module = mod;
       ext.context = buildContext(hc, ext);
       ext.exports = typeof mod?.activate === "function" ? await mod.activate(ext.context) : mod;
       ext.active = true;
@@ -701,20 +721,32 @@ async function activate(id: string, reason = "manual", chain: string[] = []): Pr
       rpc.notify("ui/extensionActivated", { id: ext.id, ms: Date.now() - started });
     } catch (e) {
       const msg = e instanceof Error ? e.stack ?? e.message : e == null ? "ekstensi membatalkan aktivasi tanpa pesan (biasanya kebutuhan eksternal, mis. program yang belum terpasang; lihat pesan kesalahan di atas)" : inspect(e, { depth: 3 });
+      const shortMsg = e instanceof Error ? e.message : inspect(e, { depth: 1 }).slice(0, 300);
       hc.log(ext, `activation failed: ${msg}`);
       // Bersihkan registrasi setengah jadi dan jangan coba lagi tiap peristiwa (percobaan kedua akan bentrok "command already exists").
       ext.failed = true;
+      ext.failError = shortMsg;
       for (const s of ext.subscriptions.splice(0).reverse()) try { s?.dispose?.(); } catch { /* abaikan */ }
       for (const [k, c] of [...hc.commands]) if (c.ext === ext) hc.commands.delete(k);
       for (const [k, pr] of [...hc.providers]) if (pr.ext === ext) hc.providers.delete(k);
+      for (const [k, tr] of [...hc.treeProviders]) if (tr.ext === ext) hc.treeProviders.delete(k);
+      for (const [k, wv] of [...hc.webviewViews]) if (wv.ext === ext) hc.webviewViews.delete(k);
+      for (const [k, ce] of [...hc.customEditors]) if (ce.ext === ext) hc.customEditors.delete(k);
+      hc.diagnostics.delete(ext.id);
+      if (hc.fileDecorationProviders) for (const [k, fd] of [...hc.fileDecorationProviders]) if (fd.ext === ext) hc.fileDecorationProviders.delete(k);
+      if (hc.authProviders) for (const [k, ap] of [...hc.authProviders]) if (ap.ext === ext) hc.authProviders.delete(k);
+      if (hc.debugProviders) for (const [k, dp] of [...hc.debugProviders]) if (dp.ext === ext) hc.debugProviders.delete(k);
+      if (hc.scmControllers) for (const [k, sc] of [...hc.scmControllers]) if ((sc as { __ext?: LoadedExt }).__ext === ext) hc.scmControllers.delete(k);
+      if (hc.commentControllers) for (const [k, cc] of [...hc.commentControllers]) if ((cc as { __ext?: LoadedExt }).__ext === ext) hc.commentControllers.delete(k);
       if (hc.uriHandlers) for (const [k, u] of [...hc.uriHandlers]) if (u.ext === ext) hc.uriHandlers.delete(k);
       if (hc.lmTools) for (const [k, t] of [...hc.lmTools]) if (t.ext === ext) hc.lmTools.delete(k);
       if (hc.mcpDefProviders) for (const [k, m] of [...hc.mcpDefProviders]) if (m.ext === ext) hc.mcpDefProviders.delete(k);
       if (hc.chatParticipants) for (const [k, p] of [...hc.chatParticipants]) if (p.ext === ext) hc.chatParticipants.delete(k);
       if (hc.docContentProviders) for (const [k, d] of [...hc.docContentProviders]) if (d.ext === ext) hc.docContentProviders.delete(k);
+      if (hc.fsProviders) for (const [k, fp] of [...hc.fsProviders]) if (fp.ext === ext) hc.fsProviders.delete(k);
       if (hc.notebookControllers) for (const [k, n] of [...hc.notebookControllers]) if (n.ext === ext) hc.notebookControllers.delete(k);
       if (hc.notebookSerializers) for (const [k, n] of [...hc.notebookSerializers]) if (n.ext === ext) hc.notebookSerializers.delete(k);
-      rpc.notify("ui/extensionFailed", { id: ext.id, error: e instanceof Error ? e.message : inspect(e, { depth: 1 }).slice(0, 300) });
+      rpc.notify("ui/extensionFailed", { id: ext.id, error: shortMsg });
     } finally {
       ext.activating = null;
     }
@@ -803,6 +835,8 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.treeProviders.clear();
   hc.webviews.clear();
   hc.webviewViews.clear();
+  hc.webviewViewMeta?.clear();
+  hc.webviewSerializers?.clear();
   hc.customEditors.clear();
   hc.fileDecorationProviders?.clear();
   hc.inputBoxSessions?.clear();
@@ -812,6 +846,7 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.activeTerminalKey = null;
   hc.uriHandlers?.clear();
   hc.docContentProviders?.clear();
+  hc.fsProviders?.clear();
   hc.lmTools?.clear();
   hc.mcpDefProviders?.clear();
   hc.chatParticipants?.clear();
@@ -824,6 +859,7 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
   hc.visibleNotebookUris = [];
   resolvedViews.clear();
   elementsByKey.clear();
+  clearTaskProviders();
 
   hc.root = p.root;
   hc.extraFolders = (p.folders ?? []).filter((f) => f && f !== p.root);
@@ -922,11 +958,13 @@ rpc.events.set("doc/save", (p: { uri: string }) => {
   hc.events.saveDoc.fire(doc);
 });
 rpc.events.set("doc/close", (p: { uri: string }) => {
-  const doc = hc.docs.get(canon(p.uri));
+  const key = canon(p.uri);
+  const doc = hc.docs.get(key);
+  clearSharedEditor(hc, key);
   if (!doc) return;
   doc.isClosed = true;
   doc.isOpenInEditor = false;
-  hc.docs.delete(canon(p.uri));
+  hc.docs.delete(key);
   hc.events.closeDoc.fire(doc);
 });
 rpc.events.set("editor/active", (p: EditorInfo | null) => {
@@ -1293,19 +1331,65 @@ rpc.requests.set("chat/invokeParticipant", async (p: { id: string; prompt: strin
   return { id: entry.id, chunks, markdown, result: result ?? {} };
 });
 
+/** Cari ekstensi pemilik sebuah viewId dari manifest contributes.views. */
+function findViewOwnerExt(viewId: string): LoadedExt | undefined {
+  for (const e of hc.extensions.values()) {
+    const views = (e.manifest.contributes?.views ?? {}) as Record<string, { id?: string }[]>;
+    for (const list of Object.values(views)) {
+      if (Array.isArray(list) && list.some((v) => v?.id === viewId)) return e;
+    }
+  }
+  return undefined;
+}
+
 /** Tampilan webview di sidebar dibuka pemakai: buat webview-nya lalu serahkan ke provider ekstensi. */
 const resolvedViews = new Map<string, number>();
 rpc.requests.set("webviewView/resolve", async (p: { viewId: string; title?: string }) => {
   await activateByEvent(`onView:${p.viewId}`);
   const entry = hc.webviewViews.get(p.viewId);
-  if (!entry) throw new Error(`Tampilan ${p.viewId} belum terdaftar`);
+  if (!entry) {
+    const owner = findViewOwnerExt(p.viewId);
+    if (owner?.failed) {
+      throw new Error(`Ekstensi ${owner.id} gagal aktif: ${owner.failError || "lihat Output → Extension Host"}`);
+    }
+    throw new Error(`Tampilan ${p.viewId} belum terdaftar`);
+  }
   const known = resolvedViews.get(p.viewId);
   if (known !== undefined && hc.webviews.has(known)) return { id: known };
   const panel = entry.make(p.title ?? p.viewId);
   const visibility = new T.EventEmitter<void>();
-  const view = { viewType: p.viewId, webview: panel.webview, title: p.title, description: undefined as string | undefined, badge: undefined, visible: true, onDidChangeVisibility: visibility.event, onDidDispose: panel.onDidDispose, show: () => {} };
+  const view = {
+    viewType: p.viewId,
+    webview: panel.webview,
+    title: p.title,
+    description: undefined as string | undefined,
+    badge: undefined,
+    visible: true,
+    onDidChangeVisibility: visibility.event,
+    onDidDispose: panel.onDidDispose,
+    show: (preserveFocus?: boolean) => rpc.notify("ui/revealView", { viewId: p.viewId, preserveFocus: !!preserveFocus }),
+  };
+  hc.webviewViewMeta ??= new Map();
+  hc.webviewViewMeta.set(p.viewId, { view, onVisible: visibility });
   const id = panel.__id as number;
   resolvedViews.set(p.viewId, id);
+  const origWebviewEntry = hc.webviews.get(id);
+  if (origWebviewEntry) {
+    hc.webviews.set(id, {
+      ...origWebviewEntry,
+      disposed: () => {
+        if (resolvedViews.get(p.viewId) === id) resolvedViews.delete(p.viewId);
+        hc.webviewViewMeta?.delete(p.viewId);
+        origWebviewEntry.disposed();
+      },
+      state: (s) => {
+        const prevVis = view.visible;
+        view.visible = Boolean(s.visible);
+        if (prevVis !== view.visible) visibility.fire();
+        origWebviewEntry.state(s);
+      },
+    });
+  }
   await entry.provider.resolveWebviewView(view, { state: undefined }, token);
   return { id };
 });
@@ -1495,7 +1579,13 @@ rpc.requests.set("tree/children", async (p: { viewId: string; element?: string }
   // Aktivasi dulu: ekstensi baru mendaftarkan provider-nya saat aktif (activationEvents bisa kosong).
   if (!hc.treeProviders.has(p.viewId)) await activateByEvent(`onView:${p.viewId}`);
   const entry = hc.treeProviders.get(p.viewId);
-  if (!entry) return [];
+  if (!entry) {
+    const owner = findViewOwnerExt(p.viewId);
+    if (owner?.failed) {
+      throw new Error(`Ekstensi ${owner.id} gagal aktif: ${owner.failError || "lihat Output → Extension Host"}`);
+    }
+    return [];
+  }
   // Saat refresh akar (!p.element), bersihkan cache elemen lama agar referensi objek tidak menumpuk.
   let elements = elementsByKey.get(p.viewId);
   if (!p.element || !elements) {
@@ -1523,16 +1613,7 @@ const elementsByKey = new Map<string, Map<string, unknown>>();
 rpc.requests.set("shutdown", async () => {
   for (const e of hc.extensions.values()) {
     try {
-      const mod = (() => {
-        try {
-          if (!e.manifest.main) return undefined;
-          const mainFile = resolveExtMainFile(e);
-          return origCreateRequire.call(M, path.join(e.dir, "package.json"))(mainFile) as { deactivate?: () => unknown };
-        } catch {
-          return undefined;
-        }
-      })();
-      if (e.active) await withTimeout(mod?.deactivate?.(), 2000).catch(() => {});
+      if (e.active) await withTimeout(e.module?.deactivate?.(), 2000).catch(() => {});
       for (const s of e.subscriptions.reverse()) try { s?.dispose?.(); } catch { /* abaikan */ }
       e.mementos?.forEach((m) => m.flush());
     } catch {

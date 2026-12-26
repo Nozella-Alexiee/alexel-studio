@@ -305,7 +305,7 @@ export default function SettingsView() {
         <p className="hint">{tl("Ganti kapan saja. Tata letak, warna, font, dan kepadatan ikut berubah. Shortcut: {keys}.", { keys: prettyKeys("Ctrl+Mod+T") })}</p>
         {(["Pinguin", "Klasik"] as const).map((group) => (
           <React.Fragment key={group}>
-            <h3 className="design-group-title">{group === "Pinguin" ? tl("Identitas Nozi") : tl("Klasik")}</h3>
+            <h3 className="design-group-title">{group === "Pinguin" ? tl("Identitas AX") : tl("Klasik")}</h3>
             <div className="design-cards">
               {DESIGNS.filter((d) => d.group === group).map((d) => (
                 <button key={d.id} className={`design-card ${s.design === d.id ? "is-on" : ""}`} onClick={() => A.setDesign(d.id)} aria-pressed={s.design === d.id} style={{ "--sw-bg": d.swatch.bg, "--sw-panel": d.swatch.panel, "--sw-accent": d.swatch.accent, "--sw-text": d.swatch.text, "--sw-alt": d.swatch.alt } as React.CSSProperties}>
@@ -332,13 +332,13 @@ export default function SettingsView() {
             {tl("Kembalikan bawaan")}
           </button>
         </Row>
-        <Row label={tl("Tur singkat")} hint={tl("Kenalan lagi dengan fitur utama: seret tab, AI inline, dan maskot.")}>
+        <Row label={tl("Tur singkat")} hint={tl("Kenalan lagi dengan fitur utama: seret tab, panel ekstensi, dan navigasi cepat.")}>
           <button className="btn btn-sm" onClick={() => void import("../components/Tour").then((m) => m.startTour())}>
             {tl("Mulai tur")}
           </button>
         </Row>
         {s.design === "antartika" && (
-          <Row label={tl("Nozi di sidebar")} hint={tl("Nozi kecil dengan tips di bawah Explorer (desain Pinguin).")}>
+          <Row label={tl("Tips di sidebar")} hint={tl("Kartu tips singkat di bagian bawah Explorer (tema Identitas AX).")}>
             <button
               className="btn btn-sm"
               onClick={showNoziPeek}
@@ -361,7 +361,7 @@ export default function SettingsView() {
         <Row label={tl("Lebar tab")}>
           <Segmented label={tl("Lebar tab")} value={String(s.tabSize)} onChange={(v) => set({ tabSize: Number(v) })} options={[{ id: "2", label: "2" }, { id: "4", label: "4" }, { id: "8", label: "8" }]} />
         </Row>
-        <Row label={tl("Integrasi editor untuk agen")} hint={tl("Agen AI (Claude Code, Codex, dll.) yang kamu jalankan di terminal Alexel Studio bisa melihat seleksi, berkas terbuka, dan masalah di editor, serta menampilkan diff untuk kamu setujui. Hanya lewat 127.0.0.1 dengan token acak. Panel Agen AI sudah mengirim konteks sendiri.")}>
+        <Row label={tl("Integrasi editor untuk agen")} hint={tl("Agen CLI (Claude Code, Codex, dll.) yang kamu jalankan di terminal Alexel Studio bisa melihat seleksi, berkas terbuka, dan masalah di editor, serta menampilkan diff untuk kamu setujui lewat 127.0.0.1 dengan token acak.")}>
           <Toggle label={tl("Integrasi editor untuk agen")} value={s.ideIntegration} onChange={(v) => set({ ideIntegration: v })} />
         </Row>
         <Row label={tl("Rapikan saat menyimpan")} hint={tl("Prettier untuk JS/TS, JSON, CSS, HTML, Markdown, dan YAML. Aturan di .prettierrc dipakai.")}>
@@ -1065,7 +1065,7 @@ function CodebaseIntelligenceSettings() {
   return (
     <section className="set-section" id="set-codebase">
       <h2>{tl("Codebase Intelligence (Worker AST + SQLite FTS5)")}</h2>
-      <p className="hint">{tl("Indeks simbol, graf panggilan (Call Hierarchy), dan retrieval @codebase berjalan terisolasi di worker proses tersendiri.")}</p>
+      <p className="hint">{tl("Indeks simbol, graf panggilan (Call Hierarchy), dan pencarian semantik lokal berjalan terisolasi di worker proses tersendiri.")}</p>
 
       {stats && (
         <div className="ci-badges">
@@ -1098,9 +1098,9 @@ function CodebaseIntelligenceSettings() {
           <option value="none">{tl("Mati (BM25 + AST lokal saja)")}</option>
           <option value="ollama">{tl("Ollama (Lokal — nomic-embed-text)")}</option>
           <option value="onnx">{tl("ONNX Runtime (Lokal)")}</option>
-          <option value="openai">{tl("OpenAI (BYOK)")}</option>
-          <option value="voyage">{tl("Voyage AI (BYOK)")}</option>
-          <option value="gemini">{tl("Google Gemini (BYOK)")}</option>
+          <option value="openai">{tl("OpenAI (API Key)")}</option>
+          <option value="voyage">{tl("Voyage AI (API Key)")}</option>
+          <option value="gemini">{tl("Google Gemini (API Key)")}</option>
         </select>
       </Row>
 

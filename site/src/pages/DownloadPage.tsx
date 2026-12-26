@@ -146,23 +146,27 @@ export function DownloadPage() {
           </div>
 
           <div className="dl-guide-wrap">
-            <span className="eyebrow muted">First launch on macOS</span>
-            <p className="dl-guide-copy">
-              Community builds are currently unsigned. Clear quarantine once after moving to
-              Applications:
-            </p>
-            <div className="code-pre">
-              xattr -cr &quot;/Applications/Alexel Studio.app&quot;
-              <button
-                type="button"
-                className="copy-pill"
-                onClick={() =>
-                  copyText('xattr -cr "/Applications/Alexel Studio.app"', "Command copied")
-                }
-              >
-                Copy
-              </button>
-            </div>
+            {selectedOs === "mac" && (
+              <>
+                <span className="eyebrow muted">First launch on macOS</span>
+                <p className="dl-guide-copy">
+                  Community builds are currently unsigned. Clear quarantine once after moving to
+                  Applications:
+                </p>
+                <div className="code-pre">
+                  xattr -cr &quot;/Applications/Alexel Studio.app&quot;
+                  <button
+                    type="button"
+                    className="copy-pill"
+                    onClick={() =>
+                      copyText('xattr -cr "/Applications/Alexel Studio.app"', "Command copied")
+                    }
+                  >
+                    Copy
+                  </button>
+                </div>
+              </>
+            )}
             <div className="dl-note-row">
               <span>
                 {RELEASE_VERSION} &middot; {lang === "en" ? group.requirementEn : group.requirementId}
@@ -176,7 +180,7 @@ export function DownloadPage() {
                   Quickstart docs
                 </button>
                 <a className="text-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
-                  {t("dl.allReleases")} &nearr;
+                  {t("dl.allReleases")} ↗
                 </a>
               </div>
             </div>

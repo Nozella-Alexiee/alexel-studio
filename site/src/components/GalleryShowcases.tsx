@@ -92,7 +92,9 @@ export function GalleryShowcases() {
               className="gallery-bg"
               src="/img/backdrop-security.webp"
               alt=""
-              loading="lazy"
+              aria-hidden="true"
+              width={1600}
+              height={900}
               decoding="async"
             />
             <div className="gallery-scrim-sec" aria-hidden="true" />
@@ -173,7 +175,9 @@ export function GalleryShowcases() {
               className="gallery-bg"
               src="/img/backdrop-obsidian.webp"
               alt=""
-              loading="lazy"
+              aria-hidden="true"
+              width={1600}
+              height={900}
               decoding="async"
             />
             <div className="gallery-scrim-obs" aria-hidden="true" />

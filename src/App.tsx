@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from "react";
 import * as A from "./app/actions";
 import { handleGlobalKey } from "./app/commands";
 import * as docs from "./editor/documents";
+import { openEditorMenu } from "./editor/editorMenu";
 import { loadExtensions } from "./extensions/registry";
 import { flushPersist, restoreAll, whenRestored } from "./app/persist";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -115,19 +116,22 @@ function useBackgroundTasks() {
     window.addEventListener("keydown", handleGlobalKey, true);
     // Cegah menu konteks bawaan WebKit (Reload, Inspect) di luar elemen yang punya menu sendiri.
     const onCtx = (e: MouseEvent) => {
-      const t = e.target as HTMLElement;
-      // Editor: menu Alexel Studio sendiri. Kolom teks, terminal, pratinjau: menu bawaan dari main process.
-      if (t.closest(".cm-editor")) {
-        e.preventDefault();
-        void import("./editor/editorMenu").then((m) => m.openEditorMenu(e));
-        return;
+      const el = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+      if (!el) return;
+      // Main CodeEditor: custom IDE context menu (sync so currentTarget & live DOM stay valid).
+      const cmEditor = el.closest(".code-host .cm-editor");
+      if (cmEditor) {
+        if (openEditorMenu(e, cmEditor)) {
+          e.preventDefault();
+          return;
+        }
       }
-      if (t.closest(".selectable")) {
+      if (el.closest(".selectable")) {
         void import("./components/textMenu").then((m) => m.openTextMenu(e));
         e.preventDefault();
         return;
       }
-      if (!t.closest("input, textarea, .xterm, .md-preview, .chat-md")) e.preventDefault();
+      if (!el.closest("input, textarea, .cm-content, .xterm, .md-preview, .chat-md")) e.preventDefault();
     };
     window.addEventListener("contextmenu", onCtx);
     void import("./app/menus").then((m) => m.initMenus());

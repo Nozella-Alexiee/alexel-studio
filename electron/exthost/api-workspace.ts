@@ -120,51 +120,81 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
     }
   };
 
+  const fsProviderOf = (u: Uri) => (u.scheme !== "file" ? hc.fsProviders?.get(u.scheme)?.provider : undefined);
+
   const fsApi = {
-    stat: (u: Uri) =>
-      wrapFs(u, () => {
+    stat: async (u: Uri) => {
+      const fp = fsProviderOf(u);
+      if (fp?.stat) return fp.stat(u);
+      return wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
         return toStat(fs.statSync(u.fsPath));
-      }),
-    readFile: (u: Uri) =>
-      wrapFs(u, () => {
+      });
+    },
+    readFile: async (u: Uri) => {
+      const fp = fsProviderOf(u);
+      if (fp?.readFile) return fp.readFile(u);
+      return wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
         return new Uint8Array(fs.readFileSync(u.fsPath));
-      }),
-    writeFile: (u: Uri, content: Uint8Array) =>
-      wrapFs(u, () => {
+      });
+    },
+    writeFile: async (u: Uri, content: Uint8Array) => {
+      const fp = fsProviderOf(u);
+      if (fp?.writeFile) return fp.writeFile(u, content, { create: true, overwrite: true });
+      return wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
         fs.mkdirSync(path.dirname(u.fsPath), { recursive: true });
         fs.writeFileSync(u.fsPath, content);
-      }),
-    readDirectory: (u: Uri) =>
-      wrapFs(u, () => {
+      });
+    },
+    readDirectory: async (u: Uri) => {
+      const fp = fsProviderOf(u);
+      if (fp?.readDirectory) return fp.readDirectory(u);
+      return wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
         return fs.readdirSync(u.fsPath, { withFileTypes: true }).map((d) => [d.name, d.isDirectory() ? FileType.Directory : d.isSymbolicLink() ? FileType.SymbolicLink : FileType.File] as [string, FileType]);
-      }),
-    createDirectory: (u: Uri) =>
-      wrapFs(u, () => {
+      });
+    },
+    createDirectory: async (u: Uri) => {
+      const fp = fsProviderOf(u);
+      if (fp?.createDirectory) return fp.createDirectory(u);
+      return wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
         fs.mkdirSync(u.fsPath, { recursive: true });
-      }),
-    delete: (u: Uri, o?: { recursive?: boolean; useTrash?: boolean }) =>
-      wrapFs(u, () => {
+      });
+    },
+    delete: async (u: Uri, o?: { recursive?: boolean; useTrash?: boolean }) => {
+      const fp = fsProviderOf(u);
+      if (fp?.delete) return fp.delete(u, { recursive: !!o?.recursive });
+      return wrapFs(u, () => {
         requireCapability(hc, ext, "filesystem");
         fs.rmSync(u.fsPath, { recursive: !!o?.recursive, force: false });
-      }),
-    rename: (a: Uri, b: Uri, o?: { overwrite?: boolean }) =>
-      wrapFs(a, () => {
+      });
+    },
+    rename: async (a: Uri, b: Uri, o?: { overwrite?: boolean }) => {
+      const fp = fsProviderOf(a);
+      if (fp?.rename) return fp.rename(a, b, { overwrite: !!o?.overwrite });
+      return wrapFs(a, () => {
         requireCapability(hc, ext, "filesystem");
         if (!o?.overwrite && fs.existsSync(b.fsPath)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
         fs.renameSync(a.fsPath, b.fsPath);
-      }),
-    copy: (a: Uri, b: Uri, o?: { overwrite?: boolean }) =>
-      wrapFs(a, () => {
+      });
+    },
+    copy: async (a: Uri, b: Uri, o?: { overwrite?: boolean }) => {
+      const fp = fsProviderOf(a);
+      if (fp?.copy) return fp.copy(a, b, { overwrite: !!o?.overwrite });
+      return wrapFs(a, () => {
         requireCapability(hc, ext, "filesystem");
         if (!o?.overwrite && fs.existsSync(b.fsPath)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
         fs.cpSync(a.fsPath, b.fsPath, { recursive: true });
-      }),
-    isWritableFileSystem: () => true,
+      });
+    },
+    isWritableFileSystem: (scheme?: string) => {
+      if (!scheme || scheme === "file") return true;
+      const entry = hc.fsProviders?.get(scheme);
+      return entry ? !entry.options?.isReadonly : undefined;
+    },
   };
 
   return {
@@ -216,14 +246,15 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
       return includeFolder ?? all.length > 1 ? `${path.basename(base)}/${rel}` : rel;
     },
     async openTextDocument(arg?: Uri | string | { language?: string; content?: string }) {
-      if (arg && typeof arg === "object" && !(arg instanceof Uri) && ("content" in arg || "language" in arg)) {
-        const o = arg as { language?: string; content?: string };
+      if (arg === undefined || (arg && typeof arg === "object" && !(arg instanceof Uri) && ("content" in arg || "language" in arg))) {
+        const o = (arg ?? {}) as { language?: string; content?: string };
         const uri = Uri.from({ scheme: "untitled", path: `Untitled-${++untitledSeq}` });
         const doc = new HostDocument(uri, o.language ?? "plaintext", 1, o.content ?? "");
         hc.docs.set(uri.toString(), doc);
         return doc;
       }
-      const uri = typeof arg === "string" ? Uri.file(arg) : (arg as Uri);
+      const rawUri = typeof arg === "string" ? Uri.file(arg) : (arg as Uri);
+      const uri = Uri.parse(rawUri.toString());
       const open = hc.docs.get(uri.toString());
       if (open && !open.isClosed) return open;
       const contentProvider = hc.docContentProviders?.get(uri.scheme);
@@ -231,6 +262,15 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
         const provided = await contentProvider.provider.provideTextDocumentContent?.(uri, CancellationToken.None);
         if (provided === null || provided === undefined) throw FileSystemError.FileNotFound(uri);
         const text = String(provided);
+        const doc = new HostDocument(uri, languageFromPath(uri.path), 1, text, text.includes("\r\n") ? 2 : 1);
+        hc.docs.set(uri.toString(), doc);
+        hc.events.openDoc.fire(doc);
+        return doc;
+      }
+      const fsProvider = uri.scheme !== "file" ? hc.fsProviders?.get(uri.scheme) : undefined;
+      if (fsProvider?.provider?.readFile) {
+        const bytes = (await fsProvider.provider.readFile(uri)) as Uint8Array;
+        const text = Buffer.from(bytes).toString("utf8");
         const doc = new HostDocument(uri, languageFromPath(uri.path), 1, text, text.includes("\r\n") ? 2 : 1);
         hc.docs.set(uri.toString(), doc);
         hc.events.openDoc.fire(doc);
@@ -344,8 +384,14 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
         if (hc.docContentProviders?.get(scheme)?.provider === provider) hc.docContentProviders.delete(scheme);
       });
     },
-    registerFileSystemProvider() {
-      return new Disposable(() => {});
+    registerFileSystemProvider(scheme: string, provider: Record<string, unknown>, options?: { isCaseSensitive?: boolean; isReadonly?: boolean }) {
+      hc.fsProviders ??= new Map();
+      hc.fsProviders.set(scheme, { scheme, provider, options, ext });
+      return new Disposable(() => {
+        if (hc.fsProviders?.get(scheme)?.provider === provider) {
+          hc.fsProviders.delete(scheme);
+        }
+      });
     },
     registerTaskProvider(type: string, provider: Parameters<ReturnType<typeof tasksApi>["registerTaskProvider"]>[1]) {
       return tasksApi(hc, ext).registerTaskProvider(type, provider);

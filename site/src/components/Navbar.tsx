@@ -11,6 +11,27 @@ export function Navbar() {
   const [dropOpen, setDropOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const dropRef = useRef<HTMLDivElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    document.body.classList.toggle("drop-open", dropOpen);
+    return () => {
+      document.body.classList.remove("drop-open");
+    };
+  }, [dropOpen]);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    if (drawerOpen) {
+      document.body.style.overflow = "hidden";
+      drawerCloseRef.current?.focus();
+    } else {
+      document.body.style.overflow = "";
+    }
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [drawerOpen]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -81,20 +102,20 @@ export function Navbar() {
               <span>{t("nav.features")}</span>
               <ChevronDown aria-hidden="true" />
             </button>
-            <div className="drop-menu" role="menu">
-              <button type="button" onClick={() => jump("sec-consol")}>
+            <div className="drop-menu" role="menu" aria-hidden={!dropOpen}>
+              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-consol")}>
                 <strong>Six tools in one</strong>
                 <span>Consolidation architecture</span>
               </button>
-              <button type="button" onClick={() => jump("sec-wb")}>
+              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-wb")}>
                 <strong>Interactive workbench</strong>
                 <span>CM6, 3-way merge, terminal, SQL &amp; MCP</span>
               </button>
-              <button type="button" onClick={() => jump("sec-bento")}>
+              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-bento")}>
                 <strong>Capability matrix</strong>
                 <span>CM6, Merge, Docker, DAP, MCP</span>
               </button>
-              <button type="button" onClick={() => jump("sec-security")}>
+              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-security")}>
                 <strong>Security &amp; Remote v4</strong>
                 <span>Secret Guard &amp; SSH/WSL/Docker</span>
               </button>
@@ -159,30 +180,32 @@ export function Navbar() {
         <div className="drawer-top">
           <span className="brand">Alexel Studio</span>
           <button
+            ref={drawerCloseRef}
             type="button"
             className="drawer-close"
+            tabIndex={drawerOpen ? undefined : -1}
             onClick={() => setDrawerOpen(false)}
             aria-label="Close"
           >
             &times;
           </button>
         </div>
-        <button type="button" className="drawer-link" onClick={() => go("/")}>
+        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/")}>
           {t("nav.overview")}
         </button>
-        <button type="button" className="drawer-link" onClick={() => go("/ecosystem")}>
+        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/ecosystem")}>
           {t("nav.ecosystem")}
         </button>
-        <button type="button" className="drawer-link" onClick={() => go("/docs")}>
+        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/docs")}>
           {t("nav.docs")}
         </button>
-        <button type="button" className="drawer-link" onClick={() => go("/changelog")}>
+        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/changelog")}>
           {t("nav.changelog")}
         </button>
-        <button type="button" className="drawer-link" onClick={() => go("/help")}>
+        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/help")}>
           {t("nav.help")}
         </button>
-        <button type="button" className="drawer-link accent" onClick={() => go("/download")}>
+        <button type="button" className="drawer-link accent" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/download")}>
           {t("nav.download")} {RELEASE_VERSION}
         </button>
       </div>

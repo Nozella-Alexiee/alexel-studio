@@ -26,7 +26,7 @@ export const DESIGNS: DesignInfo[] = [
       return tl("Studio Gelap");
     },
     get tagline() {
-      return tl("Tata letak IDE klasik: activity bar, sidebar, panel bawah, dan agen AI di sidebar kanan.");
+      return tl("Tata letak IDE klasik: activity bar, sidebar, panel bawah, dan panel ekstensi di kanan.");
     },
     scheme: "dark",
     shell: "studio",
@@ -50,7 +50,7 @@ export const DESIGNS: DesignInfo[] = [
     id: "aurora",
     name: "Aurora Glass",
     get tagline() {
-      return tl("Gelap ala macOS. Sidebar kaca, palette di title bar, agen AI di kanan, terminal melayang.");
+      return tl("Gelap ala macOS. Sidebar kaca, palette di title bar, panel kanan fleksibel, terminal melayang.");
     },
     scheme: "dark",
     shell: "aurora",
@@ -61,7 +61,7 @@ export const DESIGNS: DesignInfo[] = [
     id: "zen",
     name: "Zen Paper",
     get tagline() {
-      return tl("Terang dan hangat. Satu kolom fokus tanpa activity bar, saran AI inline, omnibar di bawah.");
+      return tl("Terang dan hangat. Satu kolom fokus tanpa activity bar dengan omnibar di bawah.");
     },
     scheme: "light",
     shell: "zen",
@@ -83,7 +83,7 @@ export const DESIGNS: DesignInfo[] = [
     id: "antartika",
     name: "Antartika",
     get tagline() {
-      return tl("Gelap biru es. Nozi berkupluk menemani di sidebar dan beranda, aksen oranye paruh.");
+      return tl("Gelap biru es dengan aksen oranye hangat dan monogram AX di sidebar serta beranda.");
     },
     scheme: "dark",
     shell: "aurora",
@@ -95,7 +95,7 @@ export const DESIGNS: DesignInfo[] = [
     id: "tuxedo",
     name: "Tuxedo",
     get tagline() {
-      return tl("Hitam-putih kontras tinggi, Nozi berdasi kupu-kupu kuning. Rapi dan profesional.");
+      return tl("Hitam-putih kontras tinggi dengan aksen kuning tajam. Rapi dan profesional.");
     },
     scheme: "dark",
     shell: "control",
@@ -107,7 +107,7 @@ export const DESIGNS: DesignInfo[] = [
     id: "kawanan",
     name: "Kawanan",
     get tagline() {
-      return tl("Terang seperti salju, kawanan Nozi berselendang di beranda. Ceria dan bulat.");
+      return tl("Terang seperti salju dengan aksen biru & oranye lembut. Ceria dan bulat.");
     },
     scheme: "light",
     shell: "zen",

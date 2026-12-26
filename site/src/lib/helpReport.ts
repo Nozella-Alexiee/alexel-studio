@@ -1,7 +1,7 @@
 import { FORMSUBMIT_ENDPOINT, SUPPORT_EMAIL } from "../data/help";
 import type { Lang } from "../data/i18n";
 
-export type BugCategory = "bug" | "install" | "ai-mcp" | "feature" | "other";
+export type BugCategory = "bug" | "install" | "ext-mcp" | "feature" | "other";
 
 export interface BugCategoryOption {
   readonly id: BugCategory;
@@ -12,7 +12,7 @@ export interface BugCategoryOption {
 export const BUG_CATEGORIES: readonly BugCategoryOption[] = [
   { id: "bug", labelEn: "Bug / Crash", labelId: "Bug / Crash" },
   { id: "install", labelEn: "Install / OS", labelId: "Instalasi / OS" },
-  { id: "ai-mcp", labelEn: "AI / MCP", labelId: "AI / MCP" },
+  { id: "ext-mcp", labelEn: "Extensions / MCP", labelId: "Ekstensi / MCP" },
   { id: "feature", labelEn: "Feature request", labelId: "Saran fitur" },
   { id: "other", labelEn: "Other", labelId: "Lainnya" },
 ];

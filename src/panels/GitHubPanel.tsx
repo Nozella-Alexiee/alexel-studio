@@ -269,7 +269,7 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             <div className="gh-login-stack">
               <div className="gh-login-label">{tl("Belum masuk ke akun GitHub")}</div>
               <div className="gh-login-actions">
-                <button type="button" className="btn btn-xs btn-claude" disabled={busy} onClick={() => void loginWeb()}>
+                <button type="button" className="btn btn-xs btn-primary" disabled={busy} onClick={() => void loginWeb()}>
                   <LogIn size={11} aria-hidden /> {busy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
                 </button>
                 {busy && (
@@ -329,7 +329,7 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
               disabled={busy}
               onChange={(e) => setPatInput(e.target.value)}
             />
-            <button type="submit" className="btn btn-xs btn-claude" disabled={busy || !patInput.trim()}>
+            <button type="submit" className="btn btn-xs btn-primary" disabled={busy || !patInput.trim()}>
               {tl("Simpan")}
             </button>
           </form>
@@ -367,7 +367,7 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             >
               <input className="input" aria-label={tl("Judul PR")} placeholder={tl("Judul PR…")} value={prTitle} disabled={busy} onChange={(e) => setPrTitle(e.target.value)} />
               <textarea className="input" rows={2} aria-label={tl("Deskripsi PR")} placeholder={tl("Deskripsi singkat…")} value={prBody} disabled={busy} onChange={(e) => setPrBody(e.target.value)} />
-              <button type="submit" className="btn btn-xs btn-claude" disabled={busy || !prTitle.trim()}>{tl("Kirim PR")}</button>
+              <button type="submit" className="btn btn-xs btn-primary" disabled={busy || !prTitle.trim()}>{tl("Kirim PR")}</button>
             </form>
           )}
           {prErr && <div className="hint small tone-danger-fg">{prErr}</div>}
@@ -440,7 +440,7 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             <div key={r.nameWithOwner} style={{ border: "1px solid var(--border)", borderRadius: 5, padding: 6, fontSize: 12 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <strong style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{r.nameWithOwner}</strong>
-                <button type="button" className="btn btn-xs btn-claude" onClick={() => void cloneRepo(r.nameWithOwner)}>
+                <button type="button" className="btn btn-xs btn-primary" onClick={() => void cloneRepo(r.nameWithOwner)}>
                   {tl("Clone")}
                 </button>
               </div>

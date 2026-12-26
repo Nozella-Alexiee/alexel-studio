@@ -1047,7 +1047,7 @@ export function McpManager({
     <div className="ag-subpanel">
       <div className="ag-subhead">
         {!embedded && onClose && (
-          <IconButton label={tl("Kembali ke percakapan")} onClick={onClose}>
+          <IconButton label={tl("Tutup panel MCP")} onClick={onClose}>
             <ArrowLeft size={14} />
           </IconButton>
         )}
@@ -1083,7 +1083,7 @@ export function McpManager({
       )}
 
       {unwired && (
-        <p className="ag-banner-info">{tl("Handler IPC MCP belum tersambung di proses utama (akan aktif setelah integrasi Wave 2).")}</p>
+        <p className="ag-banner-info">{tl("Handler IPC MCP tidak tersedia di mode pratinjau ini.")}</p>
       )}
 
       {draft ? (
@@ -1204,7 +1204,7 @@ export function McpManager({
           ) : servers.length === 0 ? (
             <div className="ag-empty">
               <Server size={28} aria-hidden />
-              <p>{tl("Belum ada server MCP. Tambahkan server stdio atau HTTP/SSE untuk memperluas tool agen.")}</p>
+              <p>{tl("Belum ada server MCP. Tambahkan server stdio atau HTTP/SSE untuk menghubungkan tool eksternal.")}</p>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => setSubTab("registry")}>
                 <Cloud size={12} aria-hidden /> {tl("Jelajahi Registry Live")}
               </button>

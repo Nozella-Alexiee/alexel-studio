@@ -19,7 +19,7 @@ export interface PlatformGroup {
   readonly assets: readonly ReleaseAsset[];
 }
 
-export const RELEASE_VERSION = "v5.6.0";
+export const RELEASE_VERSION = "v5.6.1";
 export const RELEASE_DATE_EN = "December 27, 2026";
 export const RELEASE_DATE_ID = "27 Desember 2026";
 export const REPO_URL = "https://github.com/Nozella-Alexiee/alexel-studio";
@@ -39,9 +39,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Apple Silicon (M1–M4)",
         arch: "arm64",
         filename: "Alexel-Studio-mac-arm64.dmg",
-        sizeBytes: 129_947_224,
-        sizeLabel: "123.9 MB",
-        sha256: "da170688fb59d36fa5f86672c642e69a3c9e958612b16d4b8d7acd961ce6ddf4",
+        sizeBytes: 130_029_693,
+        sizeLabel: "124.0 MB",
+        sha256: "dba78e7b08345374855c1a4c1990caeac2d2cf074eb910e1d66acdce0a15b811",
         verifyCmd: "shasum -a 256 ~/Downloads/Alexel-Studio-mac-arm64.dmg",
       },
       {
@@ -49,9 +49,9 @@ export const PLATFORM_GROUPS: readonly PlatformGroup[] = [
         label: "Intel (x64)",
         arch: "x64",
         filename: "Alexel-Studio-mac-x64.dmg",
-        sizeBytes: 137_044_898,
-        sizeLabel: "130.7 MB",
-        sha256: "7f4e9a87748ced321af24d3f4ca6a1229d02cb53cc64f001441c2fc4a12991b1",
+        sizeBytes: 137_346_729,
+        sizeLabel: "131.0 MB",
+        sha256: "26f7eb07a23e94be866f39470aaaf511f33c9aa902b63314246187373a529187",
         verifyCmd: "shasum -a 256 ~/Downloads/Alexel-Studio-mac-x64.dmg",
       },
     ],

@@ -1,6 +1,7 @@
 // Webview dari ekstensi: tab editor berisi iframe ber-sandbox (alexelweb://), pesan dua arah dengan host.
 
 import * as A from "../app/actions";
+import { call } from "../lib/ipc";
 import { getState, setState, useStore } from "../state/store";
 import { hostNotify, notifyConfig } from "./client";
 import { colorFor, paletteFromDocument, vscodeThemeVars } from "./vscodeTheme";
@@ -19,14 +20,25 @@ export { WEBVIEW_PREFIX, useWebviews, webviewIdOf, webviewOrigin, webviewSrc, we
 
 const frames = new Map<number, HTMLIFrameElement>();
 const loaded = new Set<number>();
+const loadedRev = new Map<number, number>();
+const expectedRev = new Map<number, number>();
 const queue = new Map<number, unknown[]>();
 const savedStates = new Map<number, unknown>();
 const lastViewState = new Map<number, { active: boolean; visible: boolean }>();
 
 export const getWebviewState = (id: number): unknown => savedStates.get(id);
 
-export function markWebviewReloading(id: number) {
+export function markWebviewReloading(id: number, rev?: number) {
   loaded.delete(id);
+  loadedRev.delete(id);
+  if (typeof rev === "number") expectedRev.set(id, rev);
+}
+
+/** Sync active VS Code theme palette to main process so new webview HTML paints opaque on frame 0. */
+export function syncWebviewThemeToMain(): { vars: Record<string, string>; dark: boolean } {
+  const t = themeVars();
+  void call("exthost_webview_theme", t).catch(() => {});
+  return t;
 }
 
 export function notifyWebviewViewState(id: number, active: boolean, visible: boolean) {
@@ -70,11 +82,15 @@ export function registerFrame(id: number, frame: HTMLIFrameElement | null) {
 }
 
 /** Dipanggil dari `onLoad` iframe (terpasang saat elemen dibuat, jadi tidak ketinggalan peristiwa load). */
-export function frameLoaded(id: number, frame: HTMLIFrameElement) {
+export function frameLoaded(id: number, frame: HTMLIFrameElement, rev?: number) {
   if (frames.get(id) !== frame) frames.set(id, frame);
   const targetOrigin = webviewOrigin(id);
   if (!targetOrigin) return;
+  const curRev = typeof rev === "number" ? rev : useWebviews.getState().panels[id]?.rev ?? 0;
+  const wantRev = expectedRev.get(id);
+  if (wantRev !== undefined && curRev < wantRev) return;
   loaded.add(id);
+  loadedRev.set(id, curRev);
   sendTheme(id);
   if (savedStates.has(id)) {
     frame.contentWindow?.postMessage({ __alexelState: true, state: savedStates.get(id) }, targetOrigin);
@@ -131,6 +147,7 @@ export function listenWebviewMessages() {
   if (listening || typeof window === "undefined") return;
   listening = true;
   window.addEventListener("message", handleWebviewMessageEvent);
+  syncWebviewThemeToMain();
 }
 
 /** Webview untuk tampilan sidebar (tanpa tab): hanya dicatat; iframe-nya dirender panel Tampilan ekstensi. */
@@ -148,6 +165,8 @@ export function openWebviewTab(id: number, title: string, viewType: string, owne
 function cleanupWebviewRuntime(id: number) {
   frames.delete(id);
   loaded.delete(id);
+  loadedRev.delete(id);
+  expectedRev.delete(id);
   queue.delete(id);
   extraVars.delete(id);
   savedStates.delete(id);
@@ -191,6 +210,7 @@ useStore.subscribe((st, prev) => {
   themeKey = k;
   if (typeof requestAnimationFrame !== "function") return;
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    syncWebviewThemeToMain();
     for (const id of frames.keys()) sendTheme(id);
     notifyConfig();
   }));

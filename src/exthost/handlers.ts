@@ -224,15 +224,23 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
     }
     case "ui/terminalCreate": {
       const { newTerminal } = await import("../terminal/terminals");
+      const { platform } = await import("../lib/ipc");
+      const isWin = platform === "win32";
+      const quoteArg = (arg: string) =>
+        isWin
+          ? /^[\w@%+=:,./\\-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`
+          : /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`;
       const env =
         p.env && typeof p.env === "object"
           ? Object.fromEntries(Object.entries(p.env as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][])
           : undefined;
+      const argsList = Array.isArray(p.shellArgs) ? p.shellArgs.map(String) : [];
+      const cmd = p.shellPath ? [quoteArg(String(p.shellPath)), ...argsList.map(quoteArg)].join(" ") : undefined;
       const key = await newTerminal({
         kind: "shell",
         title: p.name || "Terminal",
         cwd: p.cwd,
-        command: p.shellPath ? `${p.shellPath} ${(p.shellArgs ?? []).join(" ")}` : undefined,
+        command: cmd,
         env,
         focus: false,
       });
@@ -432,9 +440,42 @@ export function handleEvent(e: string, p: Any) {
     case "ui/testRun":
       void import("./tests").then((t) => t.onTestRun(p));
       break;
-    case "ui/revealView":
-      setLayout({ sidebar: true, sideView: "exviews" });
+    case "ui/revealView": {
+      const viewId = String(p.viewId ?? "");
+      void import("../extensions/registry").then(({ useExtensions }) => {
+        let containerId: string | undefined;
+        let location = "secondarySidebar";
+        if (viewId) {
+          for (const e of useExtensions.getState().list) {
+            const views = (e.contributes?.views ?? {}) as Record<string, { id?: string }[]>;
+            for (const [cid, list] of Object.entries(views)) {
+              if (Array.isArray(list) && list.some((v) => v?.id === viewId)) {
+                containerId = cid;
+                break;
+              }
+            }
+            if (containerId) {
+              const vcs = (e.contributes?.viewsContainers ?? {}) as Record<string, { id?: string }[]>;
+              for (const [loc, list] of Object.entries(vcs)) {
+                if (Array.isArray(list) && list.some((c) => c?.id === containerId)) {
+                  location = loc;
+                  break;
+                }
+              }
+              break;
+            }
+          }
+        }
+        if (containerId && location === "activitybar") {
+          setLayout({ sidebar: true, sideView: `ext:${containerId}` });
+        } else if (containerId) {
+          setLayout({ right: true, rightView: "extviews", extContainer: containerId });
+        } else {
+          setLayout({ right: true, rightView: "extviews" });
+        }
+      });
       break;
+    }
     case "ui/reveal": {
       const sel = p.range as { s: { l: number; c: number } };
       void A.openFile(pathOf(p.uri), { line: sel.s.l + 1, col: sel.s.c + 1 });
@@ -449,20 +490,20 @@ export function handleEvent(e: string, p: Any) {
     case "ui/scmUpdated":
       host.setState((s) => {
         const next = { ...s.scmControllers };
-        const id = String(p.id ?? "");
+        const id = String(p.key ?? p.id ?? "");
         if (!id) return {};
         if (p.removed) delete next[id];
-        else next[id] = { id, label: p.label, owner: p.owner, count: p.count, groups: p.groups };
+        else next[id] = { id: String(p.id ?? id), label: p.label, owner: p.owner, count: p.count, groups: p.groups };
         return { scmControllers: next };
       });
       break;
     case "ui/commentThreadUpdated":
       host.setState((s) => {
         const next = { ...s.commentThreads };
-        const id = String(p.id ?? "");
+        const id = String(p.threadId ?? p.id ?? "");
         if (!id) return {};
         if (p.removed) delete next[id];
-        else next[id] = { id, uri: p.uri, range: p.range, comments: p.comments, label: p.label, canReply: p.canReply, owner: p.owner };
+        else next[id] = { id, uri: p.uri, range: p.range, comments: p.comments ?? [], label: p.label, canReply: p.canReply, owner: p.owner };
         return { commentThreads: next };
       });
       break;

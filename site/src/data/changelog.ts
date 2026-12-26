@@ -14,10 +14,30 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
-    version: "v5.6.0",
+    version: "v5.6.1",
     dateEn: "Dec 27, 2026",
     dateId: "27 Des 2026",
     latest: true,
+    tags: ["editor", "security", "mcp"],
+    titleEn: "Extension Host Sandbox Fix, Opaque Surfaces & Total Audit Hardening",
+    titleId: "Perbaikan Sandbox Extension Host, Menu Opaque & Audit Total",
+    itemsEn: [
+      "Fixed Claude Code and Cline activation crashes caused by Proxy invariants on locked Module.createRequire, restricted vm loading for full-cap trusted extensions, missing registerFileSystemProvider wiring, and ignored webview.options updates.",
+      "Eliminated transparent popovers/menus and unstyled MCP/diff panels by restoring .overflow-tabs-pop, .chat-diff*, select option surfaces, and .ag-* styles, plus portaling sidebar modals out of Aurora Glass backdrop-filter containers.",
+      "Injected immediate inline --vscode-* themes, patched style-src nonces, and set opaque webview body backgrounds to prevent transparent extension frames and white flashes.",
+      "Hardened PTY cleanup, MCP SSE URL re-validation, Workspace Trust gates, and polished the website (fixed literal nearr HTML5 entities, navbar opacity, dropdown/drawer visibility, Lightbox close control, and accurate shortcuts).",
+    ],
+    itemsId: [
+      "Memperbaiki crash aktivasi Claude Code dan Cline akibat invarian Proxy pada Module.createRequire, pemblokiran vm untuk ekstensi tepercaya berkemampuan penuh, kurangnya registerFileSystemProvider, dan pembaruan webview.options yang diabaikan.",
+      "Menghilangkan popover/menu transparan serta panel MCP/diff tanpa gaya dengan memulihkan .overflow-tabs-pop, .chat-diff*, gaya option <select>, dan kelas .ag-*, serta mem-portal modal sidebar keluar dari backdrop-filter Aurora Glass.",
+      "Menyuntikkan tema inline --vscode-* langsung, menambal nonce style-src, dan mengatur latar body webview opaque agar panel ekstensi tidak transparan.",
+      "Memperkeras pembersihan PTY, validasi ulang URL SSE MCP, gerbang Workspace Trust, serta menyempurnakan situs (entity HTML5 nearr, opasitas navbar, visibilitas dropdown/drawer, tombol tutup Lightbox, dan pintasan akurat).",
+    ],
+  },
+  {
+    version: "v5.6.0",
+    dateEn: "Dec 27, 2026",
+    dateId: "27 Des 2026",
     tags: ["editor", "security", "mcp"],
     titleEn: "Pure Local-First Core, Open VSX / .vsix Host & Decoupled MCP Hub",
     titleId: "Core Lokal-Pertama Murni, Host Open VSX / .vsix & MCP Hub Terpisah",

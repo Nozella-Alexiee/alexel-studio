@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.6.1 — 2026-12-27
+
+Total backend, Extension Host, IDE UI/CSS, and website audit remediation:
+
+- **Extension Host & Official AI Extensions (Claude Code / Cline / Codex)**:
+  - Fixed `TypeError` Proxy invariant crash on locked `Module.createRequire` by replacing the direct `Module` Proxy with a callable shadow target (`wrapModuleBuiltin`).
+  - Generalized full-capability trusted extension exemptions (`hasFullUnrestrictedCaps`) to allow `vm`, `worker_threads`, `diagnostics_channel`, `v8`, and `sqlite` ONLY for full-cap non-allowlisted trusted extensions while keeping restricted/allowlisted extensions strictly blocked.
+  - Added `workspace.registerFileSystemProvider` integration into `workspace.fs.*`, `openTextDocument`, and `vscode.diff`, reactive `webviewView.webview.options` updates (`localResourceRoots`), `TabInputTextDiff`, stale `sharedEditors` refresh, ESM activation fallback, and real `ext.failError` propagation instead of misleading `"Tampilan ... belum terdaftar"` messages.
+  - Retained resolved sidebar `<WebviewFrame>` iframes across tab switches and fixed `evalWhen` with a recursive-descent parser supporting parentheses and numeric comparisons.
+- **IDE Menus, Surfaces, Modals & Contrast**:
+  - Restored `.cz-pop`/`.overflow-tabs-pop`, `.chat-diff*`, `.link-btn`, `select.input.select`, opaque `select.input option`, and surviving `.ag-*` styles in `src/styles/components/ecosystem-mcp.css` (fixing transparent menus/cards after the v5.6.0 cleanup).
+  - Portaled sidebar-mounted modals (`EcosystemHub`, `ConnectionDialog`, `InteractiveRebaseModal`) to `document.body` so Aurora Glass `backdrop-filter` no longer traps them inside the 248px sidebar.
+  - Fixed `.cm-content` editor context menu targeting, menu/command/TERMINAL_SAFE parity, `AuroraShell` default tab state, `SettingsView`/StatusBar responsiveness, WCAG contrast tokens, and removed stale v5.5 copy from source and `src/i18n/en.ts`.
+- **Backend, IPC & Security Hardening**:
+  - Added `devcontainer` + `workdir` and optional WSL `distro` support in `electron/pty.ts`, plus synchronous POSIX `SIGTERM`/`SIGKILL` shutdown cleanup in `killAllPtys()`.
+  - Made `assertScopedPath` fail-closed when no folders are open, re-validated SSE `postUrl` in `electron/agents/mcp.ts`, gated `fallbackCwd` with Workspace Trust, deduplicated `builtinMcp` startup, and added `ws://127.0.0.1:* http://127.0.0.1:*` to the `alexelweb://` CSP `connect-src`.
+  - Added `exthost_webview_theme` IPC syncing and removed dead `worktree_*` wrappers/mocks.
+- **Website (`site/`) Polish**:
+  - Replaced all 6 raw `&nearr;` HTML5 entities with Unicode `↗`, made `.navbg` opaque at `scrollY = 0`, added `visibility: hidden` and keyboard isolation to closed `.drop-menu`/`.drawer`, added visible `×` close button + focus trap to `Lightbox`, scoped macOS `xattr -cr` instructions to the macOS tab, deleted orphan `v5-ai.webp`, fixed hash-jump opacity & digit hotkey guards, and corrected docs/ecosystem shortcuts and navigation paths.
+
 ## 5.6.0 — 2026-12-27
 
 Major simplification, Extension Host upgrade for official AI extensions, and full website redesign:

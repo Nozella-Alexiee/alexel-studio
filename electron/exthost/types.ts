@@ -966,6 +966,9 @@ export enum NotebookControllerAffinity {
 export class TabInputText {
   constructor(public readonly uri: Uri) {}
 }
+export class TabInputTextDiff {
+  constructor(public readonly original: Uri, public readonly modified: Uri) {}
+}
 export class TabInputCustom {
   constructor(public readonly uri: Uri, public readonly viewType: string) {}
 }
@@ -974,6 +977,12 @@ export class TabInputWebview {
 }
 export class TabInputNotebook {
   constructor(public readonly uri: Uri, public readonly notebookType: string) {}
+}
+export class TabInputNotebookDiff {
+  constructor(public readonly original: Uri, public readonly modified: Uri, public readonly notebookType: string) {}
+}
+export class TabInputTerminal {
+  constructor() {}
 }
 
 export enum LanguageModelChatMessageRole {

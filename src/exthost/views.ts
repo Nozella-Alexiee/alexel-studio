@@ -62,7 +62,10 @@ export function useExtContainers(): ExtContainer[] {
     for (const [location, group] of Object.entries((c.viewsContainers ?? {}) as Record<string, ContainerDecl[]>)) {
       for (const k of Array.isArray(group) ? group : []) {
         if (!k?.id) continue;
-        const icon = typeof k.icon === "string" && /\.(svg|png)$/i.test(k.icon) ? `alexelext://icons/${encodeURIComponent(e.id)}/ext/${k.icon.replace(/^\.?\//, "")}` : undefined;
+        const icon =
+          typeof k.icon === "string" && /\.(svg|png)$/i.test(k.icon)
+            ? `alexelext://icons/${encodeURIComponent(e.id)}/ext/${k.icon.replace(/^\.?\//, "").split("/").map(encodeURIComponent).join("/")}`
+            : undefined;
         containers.set(k.id, { title: k.title || e.displayName, icon, when: k.when, ext: e.id, location });
       }
     }

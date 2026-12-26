@@ -3,6 +3,7 @@
 // (CLAUDE.md, AGENTS.md, .alexel/rules).
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -176,7 +177,11 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
   return new Promise((resolve, reject) => {
     const cmd = resolveStdioCommand(server.command!);
     const sp = spawnable(cmd, server.args ?? []);
-    const cwd = server.cwd && fs.existsSync(server.cwd) ? server.cwd : fallbackCwd && fs.existsSync(fallbackCwd) ? fallbackCwd : os.homedir();
+    const safeFallback =
+      fallbackCwd && (!ctx?.userData || isTrustedWorkspace(ctx, fallbackCwd)) && fs.existsSync(fallbackCwd)
+        ? fallbackCwd
+        : os.homedir();
+    const cwd = server.cwd && fs.existsSync(server.cwd) ? server.cwd : safeFallback;
     let child: ChildProcess;
     try {
       child = spawn(sp.cmd, sp.args, {
@@ -712,6 +717,7 @@ async function connectSseMcp(server: McpServerConfig, onClose?: () => void, ctx?
               if (resolved.origin !== new URL(sseUrl).origin) {
                 throw new Error("Endpoint SSE lintas origin tidak diizinkan.");
               }
+              await assertSafeRemoteMcpUrl(resolved.toString(), server.allowLocalNetwork === true);
               endpointResolve(resolved.toString());
             } catch (e) {
               endpointReject(e instanceof Error ? e : new Error(String(e)));
@@ -978,7 +984,12 @@ async function getPooledClient(ctx: Ctx, server: McpServerConfig, cwd?: string |
   const winId = ctx.windowId ?? 0;
   const normRoot = cwd ? path.resolve(cwd) : null;
   const scope = server.scope ?? "global";
-  const key = `${ctx.userData ?? ""}:${scope}:${normRoot ?? ""}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}`;
+  const cfgHash = createHash("sha256")
+    .update(JSON.stringify([server.args ?? [], server.env ?? {}, server.headers ?? {}, server.cwd ?? "", server.allowLocalNetwork === true]))
+    .digest("hex")
+    .slice(0, 12);
+  const rootPart = scope === "global" ? "global" : normRoot ?? "";
+  const key = `${ctx.userData ?? ""}:${scope}:${rootPart}:${server.id}:${server.transport}:${server.command ?? server.url ?? ""}:${cfgHash}`;
   const hit = clientPool.get(key);
   if (hit) {
     hit.winIds.add(winId);

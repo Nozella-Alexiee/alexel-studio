@@ -635,6 +635,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  row-gap: 8px;
   padding: 16px 0 12px;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -651,8 +652,18 @@
   flex: none;
 }
 .settings-search {
-  flex: 1 1 120px;
-  min-width: 0;
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+@media (max-width: 769px) {
+  .settings-top {
+    flex-wrap: wrap;
+  }
+  .settings-search {
+    order: 3;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
 }
 @media (max-width: 520px) {
   .settings-top {

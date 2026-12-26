@@ -26,6 +26,10 @@ export interface LoadedExt {
   active: boolean;
   /** Aktivasi gagal: tidak dicoba lagi otomatis (registrasi setengah jadi sudah dibersihkan). */
   failed?: boolean;
+  /** Ringkasan galat aktivasi terakhir untuk dilaporkan saat view/tree gagal dimuat. */
+  failError?: string;
+  /** Modul hasil aktivasi ekstensi (untuk `deactivate()` tanpa re-require). */
+  module?: { deactivate?: () => unknown };
   activating: Promise<void> | null;
   exports: unknown;
   context: unknown;
@@ -54,6 +58,8 @@ export interface TabSnapshot {
   id: string;
   label: string;
   uri?: string;
+  originalUri?: string;
+  modifiedUri?: string;
   kind: string;
   isActive: boolean;
   isDirty: boolean;
@@ -139,6 +145,8 @@ export interface HostCtx {
   customEditors: Map<string, { provider: Record<string, any>; ext: LoadedExt | null; make: (title: string, column: unknown) => Record<string, unknown> }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Panel webview yang hidup (id → penangan peristiwa dari renderer). */
   webviews: Map<number, { message: (m: unknown) => void; disposed: () => void; state: (s: { active: boolean; visible: boolean }) => void }>;
+  /** Callback visibilitas WebviewView per viewId (untuk `onDidChangeVisibility` dan `view.visible`). */
+  webviewViewMeta?: Map<string, { view: { visible: boolean }; onVisible: EventEmitter<void> }>;
   /** Fallback precomputed `alexelweb://` authority host for unowned webviews. */
   webviewHostFallback?: string;
   /** Peta kapabilitas per ekstensi (lowercase id -> set kapabilitas). */
@@ -165,6 +173,10 @@ export interface HostCtx {
   inputBoxSessions?: Map<number, InputSessionController>;
   /** Active stateful `window.createQuickPick()` sessions. */
   quickPickSessions?: Map<number, InputSessionController>;
+  /** Registered webview panel serializers (`window.registerWebviewPanelSerializer`). */
+  webviewSerializers?: Map<string, { serializer: { deserializeWebviewPanel(panel: unknown, state: unknown): unknown }; ext: LoadedExt | null }>;
+  /** Registered custom file system providers (`workspace.registerFileSystemProvider`). */
+  fsProviders?: Map<string, { scheme: string; provider: any; options?: { isCaseSensitive?: boolean; isReadonly?: boolean }; ext: LoadedExt | null }>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** Active virtual pseudoterminals (`tasks.CustomExecution` / `ExtensionTerminalOptions`). */
   virtualPtys?: Map<number, VirtualPtyController>;
   /** Synchronized live terminals tracked by `window.terminals` / `window.activeTerminal`. */

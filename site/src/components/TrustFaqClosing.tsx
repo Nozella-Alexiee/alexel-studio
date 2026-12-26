@@ -109,10 +109,10 @@ export function TrustFaqClosing() {
                 rel="noreferrer"
                 className="btn-ghost sm"
               >
-                {t("author.site")} &nearr;
+                {t("author.site")} ↗
               </a>
               <a href={REPO_URL} target="_blank" rel="noreferrer" className="btn-ghost sm">
-                {t("author.gh")} &nearr;
+                {t("author.gh")} ↗
               </a>
             </div>
           </div>

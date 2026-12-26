@@ -76,8 +76,9 @@ export function shellArgs(command?: string | null, win = isWin): string[] {
 }
 
 export type PtyTarget =
-  | { kind: "wsl"; distro: string; cwd?: string }
-  | { kind: "container"; containerId: string; cwd?: string; user?: string };
+  | { kind: "wsl"; distro?: string; cwd?: string }
+  | { kind: "container"; containerId: string; cwd?: string; workdir?: string; user?: string }
+  | { kind: "devcontainer"; containerId: string; cwd?: string; workdir?: string; user?: string };
 
 export function ptySpawn(
   ctx: Ctx,
@@ -93,11 +94,11 @@ export function ptySpawn(
   let shell = defaultShell();
   let args = shellArgs(command);
   if (target?.kind === "wsl") {
-    const cmd = buildWslPtyCommand(target.distro, target.cwd);
+    const cmd = buildWslPtyCommand(target.distro ?? "", target.cwd);
     shell = findExecutable(cmd.file) ?? cmd.file;
     args = cmd.args;
-  } else if (target?.kind === "container") {
-    const cmd = buildDockerExecPtyCommand(target.containerId, target.cwd, target.user);
+  } else if (target?.kind === "container" || target?.kind === "devcontainer") {
+    const cmd = buildDockerExecPtyCommand(target.containerId, target.cwd ?? target.workdir, target.user);
     shell = findExecutable(cmd.file) ?? cmd.file;
     args = cmd.args;
   }
@@ -208,6 +209,24 @@ function killSession(id: number, s: Session, immediate = false) {
       } catch {
         /* sudah mati */
       }
+    }
+    return;
+  }
+  if (immediate) {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      /* bukan grup proses atau sudah mati */
+    }
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      /* bukan grup proses atau sudah mati */
+    }
+    try {
+      s.pty.kill("SIGKILL");
+    } catch {
+      /* sudah mati */
     }
     return;
   }

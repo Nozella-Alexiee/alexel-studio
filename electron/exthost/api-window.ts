@@ -18,6 +18,7 @@ import {
   TabInputCustom,
   TabInputNotebook,
   TabInputText,
+  TabInputTextDiff,
   TabInputWebview,
   TerminalExitReason,
   TextEdit,
@@ -30,6 +31,14 @@ let seq = 0;
 const nextId = () => ++seq;
 /** Satu peta editor per host: semua ekstensi melihat objek TextEditor yang sama (seleksi ikut kursor). */
 const sharedEditors = new WeakMap<object, Map<string, unknown>>();
+
+/** Hapus editor yang sudah ditutup agar tidak menahan HostDocument basi atau bocor memori. */
+export function clearSharedEditor(hc: object, uri?: string): void {
+  const m = sharedEditors.get(hc);
+  if (!m) return;
+  if (uri) m.delete(uri);
+  else m.clear();
+}
 
 type Thenable<T> = PromiseLike<T>;
 type MessageItem = string | { title: string; isCloseAffordance?: boolean; [k: string]: unknown };
@@ -61,7 +70,9 @@ function serializeValidation(v: unknown): { message?: string; severity?: number 
 
 export function buildTabObject(tab: TabSnapshot, group: Record<string, unknown>) {
   let input: unknown;
-  if (tab.uri) {
+  if (tab.kind === "compare" && tab.originalUri && tab.modifiedUri) {
+    input = new TabInputTextDiff(Uri.parse(tab.originalUri), Uri.parse(tab.modifiedUri));
+  } else if (tab.uri) {
     const u = Uri.parse(tab.uri);
     if (tab.kind === "notebook" || /\.ipynb$/i.test(u.path)) input = new TabInputNotebook(u, "jupyter-notebook");
     else if (tab.kind === "webview") input = new TabInputWebview(tab.viewType ?? "webview");
@@ -99,17 +110,18 @@ export function buildTabGroups(snapshots: TabGroupSnapshot[] = []) {
 
 export function makeHostTerminalObj(
   hc: HostCtx,
-  init: { key: string; name: string; id?: number; pid?: number; exitCode?: number; ready?: Promise<unknown> }
+  init: { key: string; name: string; id?: number; pid?: number; exitCode?: number; ready?: Promise<unknown>; creationOptions?: Record<string, unknown> }
 ): HostTerminalObj {
   let resolvePid!: (pid: number | undefined) => void;
   const processId = new Promise<number | undefined>((resolve) => {
     resolvePid = resolve;
   });
-  const obj: HostTerminalObj = {
+  const obj: HostTerminalObj & { creationOptions: Record<string, unknown> } = {
     key: init.key,
     ...(init.id !== undefined ? { id: init.id } : {}),
     name: init.name || "Terminal",
     pid: init.pid,
+    creationOptions: init.creationOptions ?? { name: init.name || "Terminal" },
     exitStatus: init.exitCode !== undefined ? { code: init.exitCode, reason: TerminalExitReason.Process } : undefined,
     processId,
     _pidResolved: false,
@@ -163,7 +175,7 @@ const createTerminalFallback = (hc: HostCtx, ext: LoadedExt | null, a?: string |
   }
   const id = nextId();
   const created = hc.rpc.request<{ key?: string; pid?: number | null } | null>("ui/terminalCreate", { id, name: o.name, shellPath: o.shellPath, shellArgs: o.shellArgs, cwd: o.cwd instanceof Uri ? o.cwd.fsPath : o.cwd, env: o.env });
-  const term = makeHostTerminalObj(hc, { key: "", name: o.name ?? "Terminal", id, ready: created });
+  const term = makeHostTerminalObj(hc, { key: "", name: o.name ?? "Terminal", id, ready: created, creationOptions: o as Record<string, unknown> });
   void created.then(
     (res) => {
       if (!hc.terminals) hc.terminals = new Map();
@@ -175,12 +187,12 @@ const createTerminalFallback = (hc: HostCtx, ext: LoadedExt | null, a?: string |
         if (!existing) {
           hc.terminals.set(key, term);
           hc.events.openTerminal.fire(term);
-        } else {
-          existing.id = id;
-          if (term.name) existing.name = term.name;
-          if (pid !== undefined) existing.resolveProcessId(pid);
+        } else if (existing !== term) {
+          // Reconcile object identity: replace auto-synced placeholder with returned `term`.
           if (existing.exitStatus && !term.exitStatus) term.exitStatus = existing.exitStatus;
           if (existing.pid !== undefined && pid === undefined) term.resolveProcessId(existing.pid);
+          hc.terminals.set(key, term);
+          if (hc.activeTerminalKey === key) hc.events.activeTerminal.fire(term);
         }
       }
       term.resolveProcessId(pid ?? term.pid);
@@ -257,7 +269,10 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
   const editorFor = (doc: HostDocument): TextEditorImpl => {
     const k = doc.uri.toString();
     let e = editors.get(k);
-    if (!e) editors.set(k, (e = new TextEditorImpl(doc, hc.activeEditor?.uri === k ? hc.activeEditor : undefined)));
+    if (!e || e.document !== doc || e.document.isClosed) {
+      e = new TextEditorImpl(doc, hc.activeEditor?.uri === k ? hc.activeEditor : undefined);
+      editors.set(k, e);
+    }
     return e;
   };
 
@@ -725,15 +740,18 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       const disposeEv = new EventEmitter<void>();
       const stateEv = new EventEmitter<{ webviewPanel: unknown }>();
       // Honor explicit localResourceRoots (including empty array []) per VS Code contract.
-      const roots = Array.isArray(options.localResourceRoots)
-        ? options.localResourceRoots.map((u) => u.fsPath).filter((x): x is string => !!x)
-        : [ext?.dir, hc.root].filter((x): x is string => !!x);
+      const resolveRoots = (opts: { localResourceRoots?: Uri[] }) =>
+        Array.isArray(opts.localResourceRoots)
+          ? opts.localResourceRoots.map((u) => u.fsPath).filter((x): x is string => !!x)
+          : [ext?.dir, hc.root, ...hc.extraFolders].filter((x): x is string => !!x);
+      let currentOptions: { localResourceRoots?: Uri[]; enableScripts?: boolean; retainContextWhenHidden?: boolean } = { ...options };
+      const roots = resolveRoots(currentOptions);
       let html = "";
       let curTitle = title;
       let icon: unknown;
       let isDisposed = false;
       const column = typeof showOptions === "number" ? showOptions : (showOptions as { viewColumn?: number } | undefined)?.viewColumn ?? ViewColumn.Beside;
-      rpc.notify("ui/webview", { op: "create", id, viewType, viewId, title, roots, owner: ext?.id, column, preserveFocus: !!(showOptions as { preserveFocus?: boolean } | undefined)?.preserveFocus });
+      rpc.notify("ui/webview", { op: "create", id, viewType, viewId, title, roots, owner: ext?.id, column, isSidebarView: Boolean(viewId), preserveFocus: !!(showOptions as { preserveFocus?: boolean } | undefined)?.preserveFocus });
       const panel: Record<string, unknown> = {
         __id: id,
         viewType,
@@ -767,7 +785,14 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
           rpc.notify("ui/webview", { op: "icon", id, icon: dark, iconLight: light });
         },
         webview: {
-          options,
+          get options() {
+            return currentOptions;
+          },
+          set options(next: { localResourceRoots?: Uri[]; enableScripts?: boolean; retainContextWhenHidden?: boolean }) {
+            currentOptions = next && typeof next === "object" ? { ...next } : {};
+            const nextRoots = resolveRoots(currentOptions);
+            rpc.notify("ui/webview", { op: "options", id, roots: nextRoots });
+          },
           cspSource: "alexelweb:",
           get html() {
             return html;
@@ -783,7 +808,14 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
             return true;
           },
           // alexelweb://r/<id>/<path absolut tanpa "/" awal>; tiap segmen di-encode oleh Uri.toString().
-          asWebviewUri: (u: Uri) => Uri.from({ scheme: "alexelweb", authority: ext?.webviewHost ?? hc.webviewHostFallback ?? "webview", path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}` }),
+          asWebviewUri: (u: Uri) =>
+            Uri.from({
+              scheme: "alexelweb",
+              authority: ext?.webviewHost ?? hc.webviewHostFallback ?? "webview",
+              path: `/r/${id}/${u.fsPath.replace(/\\/g, "/").replace(/^\//, "")}`,
+              query: u.query,
+              fragment: u.fragment,
+            }),
         },
         reveal: () => rpc.notify("ui/webview", { op: "reveal", id }),
         dispose: () => {
@@ -926,15 +958,24 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       });
     },
     createWebviewPanel: (viewType: string, title: string, showOptions: unknown, options: { localResourceRoots?: Uri[]; enableScripts?: boolean; retainContextWhenHidden?: boolean } = {}) => makeWebview(viewType, title, showOptions, options),
-    registerWebviewViewProvider: (viewId: string, provider: { resolveWebviewView(view: unknown, ctx: unknown, token: unknown): unknown }, _options?: unknown) => {
-      hc.webviewViews.set(viewId, { provider, ext, make: (title: string) => makeWebview(viewId, title, -1, {}, viewId) });
-      rpc.notify("ui/webviewViewRegistered", { viewId, owner: ext?.id });
+    registerWebviewViewProvider: (viewId: string, provider: { resolveWebviewView(view: unknown, ctx: unknown, token: unknown): unknown }, options?: { webviewOptions?: { retainContextWhenHidden?: boolean } }) => {
+      const retainContextWhenHidden = Boolean(options?.webviewOptions?.retainContextWhenHidden);
+      hc.webviewViews.set(viewId, { provider, ext, make: (title: string) => makeWebview(viewId, title, -1, { retainContextWhenHidden }, viewId) });
+      rpc.notify("ui/webviewViewRegistered", { viewId, owner: ext?.id, retainContextWhenHidden });
       return new Disposable(() => {
         hc.webviewViews.delete(viewId);
         rpc.notify("ui/webviewViewRegistered", { viewId, removed: true });
       });
     },
-    registerWebviewPanelSerializer: () => new Disposable(() => {}),
+    registerWebviewPanelSerializer: (viewType: string, serializer: { deserializeWebviewPanel(panel: unknown, state: unknown): unknown }) => {
+      hc.webviewSerializers ??= new Map();
+      hc.webviewSerializers.set(viewType, { serializer, ext });
+      return new Disposable(() => {
+        if (hc.webviewSerializers?.get(viewType)?.serializer === serializer) {
+          hc.webviewSerializers.delete(viewType);
+        }
+      });
+    },
     registerCustomEditorProvider: (viewType: string, provider: Record<string, unknown>, _options?: unknown) => {
       hc.customEditors.set(viewType, { provider, ext, make: (title: string, column: unknown) => makeWebview(viewType, title, column) });
       return new Disposable(() => hc.customEditors.delete(viewType));
@@ -999,7 +1040,8 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
     },
     tabGroups: {
       get all() {
-        return buildTabGroups(hc.tabGroups ?? []);
+        const groups = buildTabGroups(hc.tabGroups ?? []);
+        return groups.length > 0 ? groups : [{ isActive: true, viewColumn: ViewColumn.One, tabs: [], activeTab: undefined }];
       },
       get activeTabGroup() {
         const groups = buildTabGroups(hc.tabGroups ?? []);

@@ -1,7 +1,7 @@
 // Sidebar Database: koneksi → schema → tabel/koleksi/key → kolom. Saran koneksi dari project
 // (.env, Prisma, docker-compose, berkas SQLite) bisa disambungkan sekali klik.
 
-import { ChevronDown, ChevronRight, Columns3, Database, Eye, KeyRound, Network, Pencil, Plug, Plus, RefreshCw, Sparkles, SquareTerminal, Table2, Trash2, Unplug } from "lucide-react";
+import { ChevronDown, ChevronRight, Columns3, Database, Eye, KeyRound, Network, Pencil, Plug, Plus, RefreshCw, SquareTerminal, Table2, Trash2, Unplug } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { DbSchema, DbTable } from "../../electron/db/types";
 import { Empty, IconButton, Spinner } from "../components/ui";
@@ -149,9 +149,6 @@ export default function DatabasePanel() {
       <div className="side-head">
         <span className="side-title">{tl("Database")}</span>
         <div className="side-actions">
-          <IconButton label={tl("Tanya data dengan AI")} onClick={() => conns[0] && openDbTab("console", (conns.find((c) => c.connected) ?? conns[0]).id, null, null, (conns.find((c) => c.connected) ?? conns[0]).name, { ai: true })} disabled={!conns.length}>
-            <Sparkles size={13} />
-          </IconButton>
           <IconButton label={tl("Muat ulang")} onClick={() => void refreshConns().then(refreshDetected)}>
             <RefreshCw size={13} />
           </IconButton>
