@@ -131,8 +131,11 @@ describe("v5.6.0 Extension Host vscode.diff & window.terminals", () => {
       text: "VIRTUAL:/old/app.ts:rev=HEAD",
       label: "app.ts",
     });
-    expect(diffReq!.p.args[1]).toMatchObject({
-      fsPath: rightFile,
+    const rightArg = diffReq!.p.args[1] as { fsPath: string; text: string; label: string };
+    expect(process.platform === "win32" ? rightArg.fsPath.toLowerCase() : rightArg.fsPath).toBe(
+      process.platform === "win32" ? rightFile.toLowerCase() : rightFile,
+    );
+    expect(rightArg).toMatchObject({
       text: "export const v = 2;\n",
       label: "app.ts",
     });
