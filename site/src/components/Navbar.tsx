@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Menu } from "lucide-react";
 import { AxLogo } from "./AxLogo";
-import { useRouter, type RoutePath } from "../lib/router";
+import { useRouter, handleNavClick, type RoutePath } from "../lib/router";
 import { useApp } from "../lib/appContext";
 import { RELEASE_VERSION } from "../data/releases";
 
@@ -66,15 +66,18 @@ export function Navbar() {
     };
   }, []);
 
-  const go = (to: RoutePath, hash?: string) => {
+  const closeMenus = () => {
     setDropOpen(false);
     setDrawerOpen(false);
-    navigate(to, hash);
   };
 
-  const jump = (id: string) => {
-    setDropOpen(false);
-    setDrawerOpen(false);
+  const navLink = (to: RoutePath, hash?: string) => (e: React.MouseEvent<HTMLAnchorElement>) =>
+    handleNavClick(e, navigate, to, hash, closeMenus);
+
+  const jumpLink = (id: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    closeMenus();
     if (route !== "/") {
       navigate("/", `#${id}`);
     } else {
@@ -86,10 +89,10 @@ export function Navbar() {
     <>
       <div className="navbg" aria-hidden="true" />
       <header className="site-header">
-        <button type="button" className="brand" onClick={() => go("/")} aria-label="Alexel Studio home">
+        <a href="/" className="brand" onClick={navLink("/")} aria-label="Alexel Studio home">
           <AxLogo className="" />
           <span>Alexel Studio</span>
-        </button>
+        </a>
 
         <nav className="nav-primary" aria-label="Primary">
           <div className={dropOpen ? "drop open" : "drop"} ref={dropRef}>
@@ -103,53 +106,53 @@ export function Navbar() {
               <ChevronDown aria-hidden="true" />
             </button>
             <div className="drop-menu" role="menu" aria-hidden={!dropOpen}>
-              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-consol")}>
+              <a href="/#sec-consol" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-consol")}>
                 <strong>Six tools in one</strong>
                 <span>Consolidation architecture</span>
-              </button>
-              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-wb")}>
+              </a>
+              <a href="/#sec-wb" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-wb")}>
                 <strong>Interactive workbench</strong>
                 <span>CM6, 3-way merge, terminal, SQL &amp; MCP</span>
-              </button>
-              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-bento")}>
+              </a>
+              <a href="/#sec-bento" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-bento")}>
                 <strong>Capability matrix</strong>
                 <span>CM6, Merge, Docker, DAP, MCP</span>
-              </button>
-              <button type="button" tabIndex={dropOpen ? undefined : -1} onClick={() => jump("sec-security")}>
+              </a>
+              <a href="/#sec-security" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-security")}>
                 <strong>Security &amp; Remote v4</strong>
                 <span>Secret Guard &amp; SSH/WSL/Docker</span>
-              </button>
+              </a>
             </div>
           </div>
 
-          <button
-            type="button"
-            className={route === "/ecosystem" ? "nav-link-btn active" : "nav-link-btn"}
-            onClick={() => go("/ecosystem")}
+          <a
+            href="/ecosystem"
+            className={route === "/ecosystem" ? "active" : undefined}
+            onClick={navLink("/ecosystem")}
           >
             {t("nav.ecosystem")}
-          </button>
-          <button
-            type="button"
-            className={route === "/docs" ? "nav-link-btn active" : "nav-link-btn"}
-            onClick={() => go("/docs")}
+          </a>
+          <a
+            href="/docs"
+            className={route === "/docs" ? "active" : undefined}
+            onClick={navLink("/docs")}
           >
             {t("nav.docs")}
-          </button>
-          <button
-            type="button"
-            className={route === "/changelog" ? "nav-link-btn active" : "nav-link-btn"}
-            onClick={() => go("/changelog")}
+          </a>
+          <a
+            href="/changelog"
+            className={route === "/changelog" ? "active" : undefined}
+            onClick={navLink("/changelog")}
           >
             {t("nav.changelog")}
-          </button>
-          <button
-            type="button"
-            className={route === "/help" ? "nav-link-btn active" : "nav-link-btn"}
-            onClick={() => go("/help")}
+          </a>
+          <a
+            href="/help"
+            className={route === "/help" ? "active" : undefined}
+            onClick={navLink("/help")}
           >
             {t("nav.help")}
-          </button>
+          </a>
         </nav>
 
         <div className="nav-r">
@@ -161,9 +164,9 @@ export function Navbar() {
           >
             ⌘K
           </button>
-          <button type="button" className="btn-white" onClick={() => go("/download")}>
+          <a href="/download" className="btn-white" onClick={navLink("/download")}>
             {t("nav.download")}
-          </button>
+          </a>
           <button
             type="button"
             className="burger"
@@ -190,24 +193,24 @@ export function Navbar() {
             &times;
           </button>
         </div>
-        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/")}>
+        <a href="/" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={navLink("/")}>
           {t("nav.overview")}
-        </button>
-        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/ecosystem")}>
+        </a>
+        <a href="/ecosystem" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={navLink("/ecosystem")}>
           {t("nav.ecosystem")}
-        </button>
-        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/docs")}>
+        </a>
+        <a href="/docs" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={navLink("/docs")}>
           {t("nav.docs")}
-        </button>
-        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/changelog")}>
+        </a>
+        <a href="/changelog" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={navLink("/changelog")}>
           {t("nav.changelog")}
-        </button>
-        <button type="button" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/help")}>
+        </a>
+        <a href="/help" className="drawer-link" tabIndex={drawerOpen ? undefined : -1} onClick={navLink("/help")}>
           {t("nav.help")}
-        </button>
-        <button type="button" className="drawer-link accent" tabIndex={drawerOpen ? undefined : -1} onClick={() => go("/download")}>
+        </a>
+        <a href="/download" className="drawer-link accent" tabIndex={drawerOpen ? undefined : -1} onClick={navLink("/download")}>
           {t("nav.download")} {RELEASE_VERSION}
-        </button>
+        </a>
       </div>
     </>
   );

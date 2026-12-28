@@ -1,4 +1,4 @@
-import { RouterProvider, useRouter } from "./lib/router";
+import { RouterProvider, useRouter, type RoutePath } from "./lib/router";
 import { AppProvider } from "./lib/appContext";
 import { AxBackdropShader } from "./components/AxBackdropShader";
 import { Navbar } from "./components/Navbar";
@@ -31,9 +31,9 @@ function Shell() {
   );
 }
 
-export function App() {
+export function App({ initialRoute }: { initialRoute?: RoutePath }) {
   return (
-    <RouterProvider>
+    <RouterProvider initialRoute={initialRoute}>
       <AppProvider>
         <Shell />
       </AppProvider>

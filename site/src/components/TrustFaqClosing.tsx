@@ -1,29 +1,7 @@
 import { RELEASE_VERSION, REPO_URL } from "../data/releases";
+import { HOME_FAQS } from "../data/seo";
 import { useApp } from "../lib/appContext";
-import { useRouter } from "../lib/router";
-
-const FAQS = [
-  [
-    "Is Alexel Studio really free and open source?",
-    "Yes. Released 100% under the MIT license with zero paid tiers, zero telemetry, and zero account walls.",
-  ],
-  [
-    "Does it work without an internet connection?",
-    "Yes. Editor, terminal, 3-way Git merge, local databases, Jupyter notebooks, Docker, and offline .vsix extensions all run locally.",
-  ],
-  [
-    "Why were custom built-in AI agents removed in v5.6.0?",
-    "To keep the core IDE fast, lean, and unbiased. Install official Open VSX / .vsix extensions or connect external tools via the decoupled loopback MCP Server and ~/.claude/ide WebSocket bridge.",
-  ],
-  [
-    "Why does macOS flag unsigned builds?",
-    "Community builds currently ship without a paid Apple Developer ID certificate. Verify the SHA-256 digest, then run xattr -cr once.",
-  ],
-  [
-    "Are VS Code extensions supported?",
-    "Yes. Install themes, grammars, and compatible extensions from Open VSX or offline .vsix inside the Node capability sandbox with native vscode.diff, window.terminals, and ExtContainerTabs.",
-  ],
-] as const;
+import { handleNavClick, useRouter } from "../lib/router";
 
 export function TrustFaqClosing() {
   const { t } = useApp();
@@ -127,7 +105,7 @@ export function TrustFaqClosing() {
               <h2 className="h2">{t("faq.h2")}</h2>
             </div>
             <div className="faq">
-              {FAQS.map(([q, a]) => (
+              {HOME_FAQS.map(([q, a]) => (
                 <details key={q}>
                   <summary>{q}</summary>
                   <p>{a}</p>
@@ -144,12 +122,20 @@ export function TrustFaqClosing() {
           <h2 className="h2 closing-h2">{t("cta.h2")}</h2>
           <p className="lead center">{t("cta.sub")}</p>
           <div className="hero-ctas">
-            <button type="button" className="btn-white lg" onClick={() => navigate("/download")}>
+            <a
+              href="/download"
+              className="btn-white lg"
+              onClick={(e) => handleNavClick(e, navigate, "/download")}
+            >
               Download {RELEASE_VERSION}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => navigate("/docs")}>
+            </a>
+            <a
+              href="/docs"
+              className="btn-ghost"
+              onClick={(e) => handleNavClick(e, navigate, "/docs")}
+            >
               {t("cta.docs")}
-            </button>
+            </a>
           </div>
         </div>
       </section>

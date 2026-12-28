@@ -9,7 +9,7 @@ import {
   type PlatformId,
 } from "../data/releases";
 import { useApp } from "../lib/appContext";
-import { useRouter } from "../lib/router";
+import { handleNavClick, useRouter } from "../lib/router";
 
 export function DownloadPage() {
   const { lang, t, platform, copyText } = useApp();
@@ -172,13 +172,13 @@ export function DownloadPage() {
                 {RELEASE_VERSION} &middot; {lang === "en" ? group.requirementEn : group.requirementId}
               </span>
               <div className="dl-actions">
-                <button
-                  type="button"
+                <a
+                  href="/docs#quickstart"
                   className="text-link"
-                  onClick={() => navigate("/docs", "#quickstart")}
+                  onClick={(e) => handleNavClick(e, navigate, "/docs", "#quickstart")}
                 >
                   Quickstart docs
-                </button>
+                </a>
                 <a className="text-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
                   {t("dl.allReleases")} ↗
                 </a>

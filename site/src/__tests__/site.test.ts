@@ -11,6 +11,7 @@ import { DESIGN_THEMES, ECOSYSTEM_ITEMS, KEYCAP_SLIDES } from "../data/ecosystem
 import { CHANGELOG_RELEASES } from "../data/changelog";
 import { HELP_GUIDES, SUPPORT_EMAIL } from "../data/help";
 import { buildBugReportMailto, validateBugReport } from "../lib/helpReport";
+import { buildJsonLd, buildSitemapXml, HOME_FAQS, ROUTE_SEO, SEO_ROUTES } from "../data/seo";
 
 describe("safeSandbox zero-eval evaluator", () => {
   it("computes initial coffee shop cart totals accurately", () => {
@@ -237,5 +238,50 @@ describe("router, v5.6.0 ecosystem & command palette", () => {
     };
     walk(srcDir);
     expect(hits).toEqual([]);
+  });
+});
+
+describe("SEO metadata, structured data & crawlability", () => {
+  it("defines unique title, description, and canonical URL for every public route", () => {
+    const titles = new Set<string>();
+    const canonicals = new Set<string>();
+    for (const route of SEO_ROUTES) {
+      const meta = ROUTE_SEO[route];
+      expect(meta.title).toContain("Alexel Studio");
+      expect(meta.description.length).toBeGreaterThan(60);
+      expect(meta.canonical.startsWith("https://alexel-studio.netlify.app/")).toBe(true);
+      expect(titles.has(meta.title)).toBe(false);
+      expect(canonicals.has(meta.canonical)).toBe(false);
+      titles.add(meta.title);
+      canonicals.add(meta.canonical);
+    }
+  });
+
+  it("emits valid JSON-LD graphs including SoftwareApplication, FAQPage, and BreadcrumbList", () => {
+    const homeLd = buildJsonLd("/");
+    const homeGraph = homeLd["@graph"] as Array<Record<string, unknown>>;
+    expect(homeGraph.some((n) => n["@type"] === "WebSite")).toBe(true);
+    expect(homeGraph.some((n) => n["@type"] === "SoftwareApplication")).toBe(true);
+    const faq = homeGraph.find((n) => n["@type"] === "FAQPage");
+    expect(faq).toBeDefined();
+    expect((faq?.mainEntity as unknown[]).length).toBe(HOME_FAQS.length);
+
+    const dlLd = buildJsonLd("/download");
+    const dlGraph = dlLd["@graph"] as Array<Record<string, unknown>>;
+    expect(dlGraph.some((n) => n["@type"] === "BreadcrumbList")).toBe(true);
+    expect(dlGraph.some((n) => n["@type"] === "FAQPage")).toBe(true);
+  });
+
+  it("ships matching robots.txt and sitemap.xml in public/", () => {
+    const robotsPath = path.resolve(process.cwd(), "public/robots.txt");
+    const sitemapPath = path.resolve(process.cwd(), "public/sitemap.xml");
+    const robots = fs.readFileSync(robotsPath, "utf8");
+    const sitemap = fs.readFileSync(sitemapPath, "utf8");
+    expect(robots).toContain("Allow: /");
+    expect(robots).toContain("Sitemap: https://alexel-studio.netlify.app/sitemap.xml");
+    expect(sitemap).toBe(buildSitemapXml());
+    for (const route of SEO_ROUTES) {
+      expect(sitemap).toContain(`<loc>${ROUTE_SEO[route].canonical}</loc>`);
+    }
   });
 });
