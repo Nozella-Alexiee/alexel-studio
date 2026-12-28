@@ -249,7 +249,7 @@ describe("SEO metadata, structured data & crawlability", () => {
       const meta = ROUTE_SEO[route];
       expect(meta.title).toContain("Alexel Studio");
       expect(meta.description.length).toBeGreaterThan(60);
-      expect(meta.canonical.startsWith("https://alexel-studio.netlify.app/")).toBe(true);
+      expect(meta.canonical.startsWith("https://alexel-studio.vercel.app/")).toBe(true);
       expect(titles.has(meta.title)).toBe(false);
       expect(canonicals.has(meta.canonical)).toBe(false);
       titles.add(meta.title);
@@ -278,7 +278,7 @@ describe("SEO metadata, structured data & crawlability", () => {
     const robots = fs.readFileSync(robotsPath, "utf8");
     const sitemap = fs.readFileSync(sitemapPath, "utf8");
     expect(robots).toContain("Allow: /");
-    expect(robots).toContain("Sitemap: https://alexel-studio.netlify.app/sitemap.xml");
+    expect(robots).toContain("Sitemap: https://alexel-studio.vercel.app/sitemap.xml");
     expect(sitemap).toBe(buildSitemapXml());
     for (const route of SEO_ROUTES) {
       expect(sitemap).toContain(`<loc>${ROUTE_SEO[route].canonical}</loc>`);

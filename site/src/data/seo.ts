@@ -2,10 +2,10 @@ import { RELEASE_VERSION, REPO_URL } from "./releases";
 
 export type SeoRoutePath = "/" | "/download" | "/ecosystem" | "/changelog" | "/docs" | "/help";
 
-export const SITE_URL = "https://alexel-studio.netlify.app";
+export const SITE_URL = "https://alexel-studio.vercel.app";
 export const SITE_NAME = "Alexel Studio";
 export const SITE_OG_IMAGE = `${SITE_URL}/img/og-ax.png`;
-export const RELEASE_DATE_ISO = "2026-12-27";
+export const RELEASE_DATE_ISO = "2026-12-28";
 
 export interface RouteSeoMeta {
   readonly path: SeoRoutePath;

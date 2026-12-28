@@ -44,7 +44,7 @@ jobs:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Draft otomatis dari CI. Unduh melalui https://alexel-studio.netlify.app/ atau halaman Releases."
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Draft otomatis dari CI. Unduh melalui https://alexel-studio.vercel.app/ atau halaman Releases."
           fi
 
   build:
