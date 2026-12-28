@@ -201,7 +201,7 @@ describe("CSP font webview", () => {
     const { allowDataFonts } = await import("./webviews");
     const html = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src alexelweb:; script-src 'nonce-x'">`;
     const out = allowDataFonts(html);
-    expect(out).toContain("font-src alexelweb: data: ;");
+    expect(out).toContain("font-src alexelweb: data:;");
     expect(out).toContain("script-src 'nonce-x'");
     expect(allowDataFonts(out)).toBe(out);
   });

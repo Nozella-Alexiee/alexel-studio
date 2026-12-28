@@ -18,6 +18,11 @@ export function setGrammarReader(r: Reader, inj?: (scopeName: string) => string[
   if (inj) injections = inj;
 }
 
+/** Drop cached TextMate registry after extensions are installed, updated, removed, or toggled. */
+export function resetGrammarRegistry() {
+  registryP = null;
+}
+
 async function registry() {
   if (!registryP) {
     registryP = (async () => {

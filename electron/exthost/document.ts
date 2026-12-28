@@ -15,7 +15,6 @@ export interface TextLine {
 const LINE_BREAK = /\r\n|\r|\n/;
 
 export class HostDocument {
-  readonly isUntitled = false;
   isClosed = false;
   /** Dokumen yang sedang tampil di editor (bukan sekadar dibaca dari disk). */
   isOpenInEditor = false;
@@ -29,6 +28,10 @@ export class HostDocument {
     private text: string,
     public eol: 1 | 2 = 1
   ) {}
+
+  get isUntitled(): boolean {
+    return this.uri.scheme === "untitled";
+  }
 
   get fileName(): string {
     return this.uri.fsPath;

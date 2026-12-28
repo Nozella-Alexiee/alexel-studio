@@ -107,7 +107,7 @@ export function ExtensionSettings() {
   const settings = useStore((s) => s.settings.extSettings);
   const disabled = useStore((s) => s.settings.disabledExts);
   const groups = list
-    .filter((e) => !disabled.includes(e.id))
+    .filter((e) => !disabled.some((x) => x.toLowerCase() === e.id.toLowerCase()))
     .map((e) => ({ ext: e, props: configProperties(e.contributes) }))
     .filter((g) => g.props.length);
   if (!groups.length) return null;

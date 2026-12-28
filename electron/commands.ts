@@ -9,7 +9,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, powerMonitor, she
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getBuiltinMcpStatus } from "./agents/builtinMcp";
+import { getBuiltinMcpStatus, startBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import * as CT from "./containers";
 import * as HTTP from "./http";
 import * as DK from "./docker";
@@ -164,7 +164,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     // Git
     git_status: (a) => G.gitStatus(a.projectDir),
     git_has_head: (a) => G.gitHasHead(a.projectDir),
-    git_clone: (a) => G.gitClone(String(a.url ?? ""), String(a.parent ?? "")),
+    git_clone: (a, w) => GH.withGitAuthEnv(ctxOf(w), (env) => G.gitClone(String(a.url ?? ""), String(a.parent ?? ""), env)),
     git_stage: (a, w) => G.gitStage(requireTrusted(w, a.projectDir, "git stage"), a.paths),
     git_unstage: (a, w) => G.gitUnstage(requireTrusted(w, a.projectDir, "git unstage"), a.paths),
     git_discard: (a, w) => G.gitDiscard(ctxOf(w), requireTrusted(w, a.projectDir, "git discard"), a.paths, a.untracked),
@@ -177,13 +177,19 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       const dir = requireTrusted(w, a.projectDir, "git pull");
       return GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPull(dir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined, env));
     },
-    git_pull_safe: (a, w) => G.gitPullSafe(requireTrusted(w, a.projectDir, "git pull"), typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined),
+    git_pull_safe: (a, w) => {
+      const dir = requireTrusted(w, a.projectDir, "git pull");
+      return GH.withGitAuthEnv(ctxOf(w), (env) => G.gitPullSafe(dir, typeof a.strategy === "string" ? (a.strategy as G.PullStrategy) : undefined, env));
+    },
     git_log: (a) => G.gitLog(a.projectDir, a.limit ?? 50, !!a.all),
     git_stash_list: (a) => G.gitStashList(a.projectDir),
     git_stash_push: (a, w) => G.gitStashPush(requireTrusted(w, a.projectDir, "git stash"), String(a.message ?? ""), !!a.untracked),
     git_stash_apply: (a, w) => G.gitStashApply(requireTrusted(w, a.projectDir, "git stash apply/pop"), String(a.ref ?? ""), !!a.pop),
     git_stash_drop: (a, w) => G.gitStashDrop(requireTrusted(w, a.projectDir, "git stash drop"), String(a.ref ?? "")),
-    git_fetch: (a, w) => G.gitFetch(requireTrusted(w, a.projectDir, "git fetch")),
+    git_fetch: (a, w) => {
+      const dir = requireTrusted(w, a.projectDir, "git fetch");
+      return GH.withGitAuthEnv(ctxOf(w), (env) => G.gitFetch(dir, env));
+    },
     git_branch_delete: (a, w) => G.gitBranchDelete(requireTrusted(w, a.projectDir, "hapus branch"), String(a.name ?? ""), !!a.force),
     git_branch_rename: (a, w) => G.gitBranchRename(requireTrusted(w, a.projectDir, "ubah nama branch"), String(a.from ?? ""), String(a.to ?? "")),
     git_remote_branches: (a) => G.gitRemoteBranches(a.projectDir),
@@ -210,7 +216,10 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     git_head_content: (a) => G.gitHeadContent(a.path, typeof a.projectDir === "string" ? a.projectDir : undefined),
     git_show_index: (a) => G.gitShowIndex(String(a.projectDir ?? ""), String(a.path ?? "")),
     git_diff_file: (a) => G.gitDiffFile(a.projectDir, a.path, !!a.staged),
-    git_auto_commit_file: (a, w) => G.gitAutoCommitFile(requireTrusted(w, a.projectDir, "auto-commit git"), a.path, !!a.push),
+    git_auto_commit_file: (a, w) => {
+      const dir = requireTrusted(w, a.projectDir, "auto-commit git");
+      return GH.withGitAuthEnv(ctxOf(w), (env) => G.gitAutoCommitFile(dir, a.path, !!a.push, env));
+    },
 
     // Terminal & run
     pty_spawn: (a, w) =>
@@ -221,7 +230,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     pty_resize: (a, w) => pty.ptyResize(a.id, a.cols, a.rows, winIdOf(w)),
     pty_kill: (a, w) => pty.ptyKill(a.id, winIdOf(w)),
     pty_pid: (a, w) => pty.ptyPid(Number(a.id), winIdOf(w)),
-    command_for_file: (a) => runner.commandForFile(a.filePath, a.projectDir),
+    command_for_file: (a, w) => runner.commandForFile(a.filePath, a.projectDir, process.platform, ctxOf(w)),
     detect_run_targets: (a, w) => runner.detectTargets(a.projectDir, process.platform, ctxOf(w)),
     test_detect: (a) => TR.detectTestFrameworks(String(a.root ?? "")),
     test_run: (a, w) => TR.runBuiltInTests(ctxOf(w), String(a.root ?? ""), a.opts ?? undefined),
@@ -319,6 +328,7 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
       );
     },
     mcp_builtin_status: () => getBuiltinMcpStatus(),
+    mcp_builtin_start: (a, w) => startBuiltinMcpHttpServer(() => ctxOf(w), () => (typeof a.root === "string" ? a.root : null)),
     mcp_registry_list: async (_a, w) => (await getMcpRegistry()).getMcpRegistries(ctxOf(w)),
     mcp_registry_save: async (a, w) => saveMcpRegistries(ctxOf(w), Array.isArray(a.registries) ? a.registries : []),
     mcp_registry_search: async (a, w) =>
@@ -432,11 +442,17 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     ext_details: (a, w) =>
       X.extDetails(ctxOf(w), String(a.namespace ?? ""), String(a.name ?? ""), typeof a.registryId === "string" ? a.registryId : null),
     ext_updates: (_a, w) => X.extUpdates(ctxOf(w)),
-    ext_install: (a, w) =>
-      X.extInstall(ctxOf(w), String(a.namespace ?? ""), String(a.name ?? ""), a.version ?? null, {
+    ext_install: async (a, w) => {
+      const ctx = ctxOf(w);
+      const id = `${String(a.namespace ?? "")}.${String(a.name ?? "")}`.toLowerCase();
+      if (X.extList(ctx).some((e) => e.id.toLowerCase() === id && e.hasCode)) {
+        await stopAllExtHostsAndWait();
+      }
+      return X.extInstall(ctx, String(a.namespace ?? ""), String(a.name ?? ""), a.version ?? null, {
         registryId: typeof a.registryId === "string" ? a.registryId : null,
         installDependencies: !!a.installDependencies,
-      }),
+      });
+    },
     ext_registries_list: (_a, w) => listExtRegistries(ctxOf(w)),
     ext_registries_save: (a, w) => saveExtRegistries(ctxOf(w), Array.isArray(a.registries) ? a.registries : []),
     ext_inspect_vsix: (a, w) => X.extInspectVsix(ctxOf(w), a.source as X.VsixSource),
@@ -768,13 +784,13 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
         }
         await mgr.call("capabilities/update", { capabilities: diskCaps, networkAllowlist: readExtNetworkAllowlist(ctx) }).catch(() => {});
       }
-      if (a.extId) {
+      if (a.extId && !a.skipAudit && typeof a.cap === "string") {
         recordSecurityAudit(ctx, {
           category: "extension",
           action: "capability-update",
           target: String(a.extId),
           decision: a.granted ? "allowed" : "revoked",
-          detail: typeof a.cap === "string" ? a.cap : undefined,
+          detail: a.cap,
         });
       }
       return { ok: true };

@@ -39,6 +39,34 @@ const EXTHOST_SAFE_ENV_KEYS = new Set([
   "XDG_DATA_HOME",
   "XDG_CACHE_HOME",
   "XDG_RUNTIME_DIR",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "SSH_AUTH_SOCK",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "XAUTHORITY",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "VIRTUAL_ENV",
+  "CONDA_PREFIX",
+  "PYENV_ROOT",
+  "GOPATH",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
+  "JAVA_HOME",
+  "DOTNET_ROOT",
+  "NVM_DIR",
+  "NO_COLOR",
+  "FORCE_COLOR",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
 ]);
 
 /** Build a minimal allowlisted environment for the Extension Host child process (never leaks host secrets). */
@@ -363,9 +391,12 @@ export function bundledNodePty(): string | null {
 
 /** Ekstensi yang boleh dijalankan: punya kode, dipercaya, dan tidak dimatikan. */
 export function runnableExtensions(ctx: Ctx, trusted: string[], disabled: string[]): { id: string; dir: string; manifest: unknown; meta: InstalledExt }[] {
+  const trustedSet = new Set(trusted.map((id) => id.toLowerCase()));
+  const disabledSet = new Set(disabled.map((id) => id.toLowerCase()));
   const out: { id: string; dir: string; manifest: unknown; meta: InstalledExt }[] = [];
   for (const e of extList(ctx)) {
-    if (!e.hasCode || !trusted.includes(e.id) || disabled.includes(e.id)) continue;
+    const low = e.id.toLowerCase();
+    if (!e.hasCode || !trustedSet.has(low) || disabledSet.has(low)) continue;
     const dir = extCodeDir(ctx, e.id);
     try {
       out.push({ id: e.id, dir, manifest: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")), meta: e });
@@ -892,12 +923,33 @@ export class ExtHostManager {
       }
       case "ui/openDialog": {
         if (!win) return null;
-        const r = await dialog.showOpenDialog(win, { title: a.title, defaultPath: a.defaultUri?.path, properties: [a.canSelectFiles === false ? undefined : "openFile", a.canSelectFolders ? "openDirectory" : undefined, a.canSelectMany ? "multiSelections" : undefined].filter(Boolean) as ("openFile" | "openDirectory" | "multiSelections")[] });
+        const filters = Array.isArray(a.filters)
+          ? a.filters
+          : a.filters && typeof a.filters === "object"
+            ? Object.entries(a.filters as Record<string, string[]>).map(([name, extensions]) => ({ name, extensions: Array.isArray(extensions) ? extensions.map(String) : [] }))
+            : undefined;
+        const r = await dialog.showOpenDialog(win, {
+          title: a.title,
+          defaultPath: a.defaultUri?.fsPath ?? a.defaultUri?.path,
+          buttonLabel: a.openLabel,
+          filters,
+          properties: [a.canSelectFiles === false ? undefined : "openFile", a.canSelectFolders ? "openDirectory" : undefined, a.canSelectMany ? "multiSelections" : undefined].filter(Boolean) as ("openFile" | "openDirectory" | "multiSelections")[],
+        });
         return r.canceled ? null : r.filePaths;
       }
       case "ui/saveDialog": {
         if (!win) return null;
-        const r = await dialog.showSaveDialog(win, { title: a.title, defaultPath: a.defaultUri?.path });
+        const filters = Array.isArray(a.filters)
+          ? a.filters
+          : a.filters && typeof a.filters === "object"
+            ? Object.entries(a.filters as Record<string, string[]>).map(([name, extensions]) => ({ name, extensions: Array.isArray(extensions) ? extensions.map(String) : [] }))
+            : undefined;
+        const r = await dialog.showSaveDialog(win, {
+          title: a.title,
+          defaultPath: a.defaultUri?.fsPath ?? a.defaultUri?.path,
+          buttonLabel: a.saveLabel,
+          filters,
+        });
         return r.canceled || !r.filePath ? null : r.filePath;
       }
       default:

@@ -14,6 +14,8 @@ export interface WebviewPanelMeta {
   host?: string;
   icon?: string;
   iconLight?: string;
+  hasHtml?: boolean;
+  retainContextWhenHidden?: boolean;
 }
 
 export const useWebviews = create<{

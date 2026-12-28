@@ -38,7 +38,8 @@ let debugProviderSeq = 0;
 
 export function authenticationApi(hc: HostCtx, ext: LoadedExt | null) {
   hc.authProviders ??= new Map();
-  const onDidChangeSessions = new T.EventEmitter<{ provider: { id: string; label: string } }>();
+  hc.events.authSessionsChanged ??= new T.EventEmitter<{ provider: { id: string; label: string } }>();
+  const onDidChangeSessions = hc.events.authSessionsChanged;
   const consentedCrossExt = new Set<string>();
 
   return {
@@ -379,11 +380,16 @@ export function commentsApi(hc: HostCtx, ext: LoadedExt | null) {
 export function debugApi(hc: HostCtx, ext: LoadedExt | null) {
   hc.debugProviders ??= new Map();
   hc.debugBreakpoints ??= [];
-  const onDidChangeBreakpoints = new T.EventEmitter<{ added: unknown[]; removed: unknown[]; changed: unknown[] }>();
-  const onDidStartDebugSession = new T.EventEmitter<unknown>();
-  const onDidTerminateDebugSession = new T.EventEmitter<unknown>();
-  const onDidChangeActiveDebugSession = new T.EventEmitter<unknown>();
-  const onDidReceiveDebugSessionCustomEvent = new T.EventEmitter<unknown>();
+  hc.events.debugBreakpointsChanged ??= new T.EventEmitter<{ added: unknown[]; removed: unknown[]; changed: unknown[] }>();
+  hc.events.debugSessionStarted ??= new T.EventEmitter<unknown>();
+  hc.events.debugSessionTerminated ??= new T.EventEmitter<unknown>();
+  hc.events.debugActiveSessionChanged ??= new T.EventEmitter<unknown>();
+  hc.events.debugCustomEvent ??= new T.EventEmitter<unknown>();
+  const onDidChangeBreakpoints = hc.events.debugBreakpointsChanged;
+  const onDidStartDebugSession = hc.events.debugSessionStarted;
+  const onDidTerminateDebugSession = hc.events.debugSessionTerminated;
+  const onDidChangeActiveDebugSession = hc.events.debugActiveSessionChanged;
+  const onDidReceiveDebugSessionCustomEvent = hc.events.debugCustomEvent;
 
   const reg = (kind: "config" | "descriptor" | "tracker", debugType: string, provider: unknown, extra?: unknown) => {
     const id = ++debugProviderSeq;
@@ -636,7 +642,8 @@ export function serializeToolResult(raw: unknown): { text: string; parts: { type
 export function lmApi(hc: HostCtx, ext: LoadedExt | null) {
   hc.lmTools ??= new Map();
   hc.mcpDefProviders ??= new Map();
-  const onDidChangeChatModels = new T.EventEmitter<void>();
+  hc.events.lmChatModelsChanged ??= new T.EventEmitter<void>();
+  const onDidChangeChatModels = hc.events.lmChatModelsChanged;
 
   return {
     get tools() {

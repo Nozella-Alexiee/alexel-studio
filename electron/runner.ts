@@ -45,11 +45,13 @@ const INSTALL: Record<string, Record<"win32" | "darwin" | "linux", string>> = {
 const installHint = (key: string, platform: Platform) => INSTALL[key]?.[platform === "win32" ? "win32" : platform === "darwin" ? "darwin" : "linux"] ?? "";
 
 /** Python 3 yang dipakai Run: venv project, lalu `py -3` / python asli (bukan stub Microsoft Store) / python3. */
-export function pythonFor(platform: Platform, root: string, has: (name: string) => string | null = (n) => findExecutable(n)): { cmd: string; missing?: MissingTool } {
+export function pythonFor(platform: Platform, root: string, has: (name: string) => string | null = (n) => findExecutable(n), ctx?: Ctx): { cmd: string; missing?: MissingTool } {
   const ops = shellOps(platform);
-  for (const v of [".venv", "venv", "env"]) {
-    const bin = ops.win ? path.join(root, v, "Scripts", "python.exe") : path.join(root, v, "bin", "python");
-    if (root && fs.existsSync(bin)) return { cmd: ops.exec(ops.sq(bin)) };
+  if (!ctx || isTrustedWorkspace(ctx, root)) {
+    for (const v of [".venv", "venv", "env"]) {
+      const bin = ops.win ? path.join(root, v, "Scripts", "python.exe") : path.join(root, v, "bin", "python");
+      if (root && fs.existsSync(bin)) return { cmd: ops.exec(ops.sq(bin)) };
+    }
   }
   if (ops.win) {
     if (has("py")) return { cmd: "py -3" };
@@ -147,7 +149,7 @@ export function packageManager(dir: string): "bun" | "pnpm" | "yarn" | "npm" {
 }
 
 /** Perintah untuk menjalankan satu berkas. Semua path di-quote (aman dari injeksi lewat nama berkas). */
-export function commandForFile(file: string, project?: string | null, platform: Platform = process.platform): RunTarget {
+export function commandForFile(file: string, project?: string | null, platform: Platform = process.platform, ctx?: Ctx): RunTarget {
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error("Simpan berkas dulu sebelum dijalankan.");
   const ops = shellOps(platform);
   const { sq, andThen, exec } = ops;
@@ -166,7 +168,7 @@ export function commandForFile(file: string, project?: string | null, platform: 
   };
   switch (ext) {
     case "py": {
-      const py = pythonFor(platform, root);
+      const py = pythonFor(platform, root, undefined, ctx);
       command = `${py.cmd} ${q}`;
       missing = py.missing;
       break;
@@ -342,7 +344,7 @@ export function configuredTargets(root: string, platform: Platform = process.pla
     if (c?.request !== "launch" || typeof c.name !== "string" || typeof c.program !== "string") continue;
     const prog = sq(sub(c.program));
     const args = (Array.isArray(c.args) ? c.args : []).filter((a): a is string => typeof a === "string").map((a) => sq(sub(a)));
-    const runner = c.type === "node" ? "node" : c.type === "python" || c.type === "debugpy" ? pythonFor(platform, root).cmd : null;
+    const runner = c.type === "node" ? "node" : c.type === "python" || c.type === "debugpy" ? pythonFor(platform, root, undefined, ctx).cmd : null;
     if (!runner) continue;
     out.push(target("launch", `${c.name} (launch.json)`, withEnv(c.env, [runner, prog, ...args].join(" "), platform), cwdOf(c.cwd), ".vscode/launch.json"));
   }
@@ -362,7 +364,7 @@ export function withEnv(env: unknown, command: string, platform: Platform): stri
 
 export function detectTargets(root: string, platform: Platform = process.platform, ctx?: Ctx): RunTarget[] {
   const { sq } = shellOps(platform);
-  const python = () => pythonFor(platform, root).cmd;
+  const python = () => pythonFor(platform, root, undefined, ctx).cmd;
   const out: RunTarget[] = [];
   const pkg = readJson(path.join(root, "package.json"));
   const scripts = pkg?.scripts as Record<string, string> | undefined;

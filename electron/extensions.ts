@@ -36,6 +36,34 @@ const MAX_ICON_FILES = 5000;
 const MAX_ICON_BYTES = 40 * 1024 * 1024;
 const MAX_GRAPH_NODES = 50;
 
+const STRUCTURAL_CONTRIB_KEYS = [
+  "views",
+  "viewsContainers",
+  "viewsWelcome",
+  "menus",
+  "submenus",
+  "commands",
+  "keybindings",
+  "languages",
+  "themes",
+  "iconThemes",
+  "customEditors",
+  "chatParticipants",
+  "languageModelTools",
+  "mcpServerDefinitionProviders",
+  "notebooks",
+  "grammars",
+  "snippets",
+];
+
+function pickStructuralContributes(c: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of STRUCTURAL_CONTRIB_KEYS) {
+    if (k in c) out[k] = c[k];
+  }
+  return out;
+}
+
 export interface ExtSummary {
   id: string;
   namespace: string;
@@ -428,19 +456,33 @@ export async function extDetails(
   let usedReg: ExtRegistryConfig | null = null;
   let lastErr: unknown = null;
 
+  const target = `${process.platform}-${process.arch}`;
   for (let idx = 0; idx < regs.length; idx++) {
     const reg = regs[idx];
+    const base = `${reg.apiBaseUrl}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
+    const headers = registryHeaders(ctx, reg);
+    const selfHosted = reg.kind === "openvsx-selfhosted";
+    let regMeta: Record<string, any> | null = null; // eslint-disable-line @typescript-eslint/no-explicit-any
     try {
-      m = (await getJson(`${reg.apiBaseUrl}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`, registryHeaders(ctx, reg), reg.name, reg.kind === "openvsx-selfhosted")) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-      usedReg = reg;
-      break;
-    } catch (err) {
-      lastErr = err;
-      if (err instanceof HttpStatusError && err.status === 404 && reg.federateUpstream !== false && idx < regs.length - 1) {
-        continue;
-      }
-      throw err;
+      const platMeta = (await getJson(`${base}/${target}`, headers, reg.name, selfHosted)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (platMeta.targetPlatform === target) regMeta = platMeta;
+    } catch (e) {
+      if (!(e instanceof HttpStatusError && e.status === 404)) throw e;
     }
+    if (!regMeta) {
+      try {
+        regMeta = (await getJson(base, headers, reg.name, selfHosted)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      } catch (err) {
+        lastErr = err;
+        if (err instanceof HttpStatusError && err.status === 404 && reg.federateUpstream !== false && idx < regs.length - 1) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    m = regMeta;
+    usedReg = reg;
+    break;
   }
   if (!m || !usedReg) throw lastErr ?? new Error("Ekstensi tidak ditemukan.");
 
@@ -454,10 +496,10 @@ export async function extDetails(
   let compat: Compatibility = { level: "none", data: [], code: false, needs: [], alt: null, server: null };
   let contributes: Record<string, unknown> | null = null;
   try {
-    const pkg = JSON.parse(manifest);
+    const pkg = JSON.parse(manifest.replace(/^\uFEFF/, ""));
     compat = classifyManifest(pkg, `${namespace}.${name}`);
     const c = pkg.contributes ?? null;
-    contributes = c && JSON.stringify(c).length < 300_000 ? c : null;
+    contributes = c && JSON.stringify(c).length < 300_000 ? c : c ? pickStructuralContributes(c) : null;
   } catch {
     /* manifest tidak terbaca */
   }
@@ -519,6 +561,7 @@ export async function extUpdates(ctx: Ctx): Promise<ExtUpdate[]> {
     return !!(e.namespace && e.name && e.namespace !== "vscode");
   });
   const out: ExtUpdate[] = [];
+  const target = `${process.platform}-${process.arch}`;
   let i = 0;
   const worker = async () => {
     while (i < list.length) {
@@ -526,8 +569,18 @@ export async function extUpdates(ctx: Ctx): Promise<ExtUpdate[]> {
       const regId = (e.registryId ?? DEFAULT_EXT_REGISTRY_ID).toLowerCase();
       const reg = regMap.get(regId);
       if (!reg || !reg.enabled) continue;
+      const base = `${reg.apiBaseUrl}/${encodeURIComponent(e.namespace!)}/${encodeURIComponent(e.name!)}`;
+      const headers = registryHeaders(ctx, reg);
+      const selfHosted = reg.kind === "openvsx-selfhosted";
       try {
-        const m = (await getJson(`${reg.apiBaseUrl}/${encodeURIComponent(e.namespace!)}/${encodeURIComponent(e.name!)}`, registryHeaders(ctx, reg), reg.name, reg.kind === "openvsx-selfhosted")) as { version?: string };
+        let m: { version?: string; targetPlatform?: string } | null = null;
+        try {
+          const plat = (await getJson(`${base}/${target}`, headers, reg.name, selfHosted)) as { version?: string; targetPlatform?: string };
+          if (plat.targetPlatform === target) m = plat;
+        } catch (err) {
+          if (!(err instanceof HttpStatusError && err.status === 404)) throw err;
+        }
+        if (!m) m = (await getJson(base, headers, reg.name, selfHosted)) as { version?: string };
         if (m.version && cmpVersion(m.version, e.version) > 0) {
           out.push({ id: e.id, installed: e.version, latest: m.version, registryId: reg.id });
         }
@@ -1275,6 +1328,9 @@ async function installFromRegistryInto(
 
   // Checksum diambil sebelum mengunduh (berkasnya kecil): kalau gagal, pemasangan batal tanpa membuang waktu mengunduh vsix.
   const expectSha = await expectedSha256(meta.files, SHA_TIMEOUT_MS, shaHeaders, usedReg.kind === "openvsx-selfhosted" && shaSameOrigin);
+  if (!expectSha && usedReg.requireSha256) {
+    throw new Error(`Registry "${usedReg.name}" mewajibkan verifikasi SHA-256, tetapi checksum tidak tersedia.`);
+  }
   const buf = await downloadVsix(url, DOWNLOAD_TIMEOUT_MS, MAX_VSIX, {
     headers: dlHeaders,
     allowPrivateLan: usedReg.kind === "openvsx-selfhosted" && dlOrigin === regOrigin,
@@ -1356,7 +1412,8 @@ async function installBufferInto(dir: string, buf: Uint8Array, meta: InstallMeta
     if (!t.path || !files[inPkg(t.path)]) continue;
     let json: { iconDefinitions?: Record<string, { iconPath?: string }> };
     try {
-      json = JSON.parse(new TextDecoder().decode(files[inPkg(t.path)]));
+      const rawJson = new TextDecoder().decode(files[inPkg(t.path)]).replace(/^\uFEFF/, "");
+      json = parseJsonc(rawJson) as { iconDefinitions?: Record<string, { iconPath?: string }> };
     } catch {
       continue;
     }
@@ -1443,7 +1500,7 @@ async function installBufferInto(dir: string, buf: Uint8Array, meta: InstallMeta
     installedAt: Date.now(),
     hasCode,
     icon,
-    contributes: JSON.stringify(c).length < 300_000 ? c : undefined,
+    contributes: JSON.stringify(c).length < 300_000 ? c : pickStructuralContributes(c),
     publisher: pkg.publisher,
     activationEvents: pkg.activationEvents,
     commands: Array.isArray(c.commands) ? c.commands.filter((x: { command?: string; title?: unknown }) => x?.command && typeof x.title === "string") : undefined,

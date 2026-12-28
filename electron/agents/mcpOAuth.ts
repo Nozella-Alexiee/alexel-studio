@@ -395,7 +395,14 @@ async function startLoopbackCallbackServer(expectedState: string): Promise<{
   let closed = false;
 
   const server = http.createServer((req, res) => {
-    const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad Request");
+      return;
+    }
     if (req.method !== "GET" || reqUrl.pathname !== "/callback") {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not Found");
@@ -587,6 +594,7 @@ export async function startMcpOAuthFlow(
           }, timeoutMs);
         });
 
+    callbackPromise.catch(() => {});
     await openExternalBrowser(authUrl.toString(), opts?.openUrl);
     const { code } = await callbackPromise;
 
@@ -766,7 +774,7 @@ async function performTokenRefresh(
     if (!nextAccess) return null;
     const nextRefresh = typeof json.refresh_token === "string" && json.refresh_token.trim() ? json.refresh_token.trim() : stored.refreshToken;
     const nextExpiresAt =
-      typeof json.expires_in === "number" && Number.isFinite(json.expires_in) ? Date.now() + json.expires_in * 1000 : stored.expiresAt;
+      typeof json.expires_in === "number" && Number.isFinite(json.expires_in) && json.expires_in > 0 ? Date.now() + json.expires_in * 1000 : undefined;
     const updated: StoredMcpOAuthToken = {
       ...stored,
       accessToken: nextAccess,

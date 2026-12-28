@@ -85,7 +85,11 @@ export default function LiveShareModal() {
     setLiveShareFollowHandler((file, line) => {
       if (!file) return;
       const root = getState().root;
-      const target = root && !/^([A-Za-z]:\/|\/)/.test(file) ? normalizePath(join(root, file)) : file;
+      if (!root) return;
+      const norm = file.replace(/\\/g, "/");
+      if (/^([A-Za-z]:\/|\/\/|\/)/.test(norm)) return;
+      const target = normalizePath(join(root.replace(/\\/g, "/"), norm));
+      if (!isInside(root.replace(/\\/g, "/"), target)) return;
       void A.openFile(target, { line });
     });
   };

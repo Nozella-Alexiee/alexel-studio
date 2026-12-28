@@ -322,9 +322,10 @@ export function VsixInstallerModal({
     if (!source) return;
     setInstalling(true);
     try {
+      const pinnedSha = expectedSha.trim() ? expectedSha.trim().toLowerCase() : preview.sha256Computed;
       const res = await installFromVsix(source, {
         confirmUnverified: preview.checksumStatus === "unavailable" ? confirmUnverified : undefined,
-        expectedSha256: expectedSha.trim() ? expectedSha.trim().toLowerCase() : undefined,
+        expectedSha256: pinnedSha || undefined,
         installDependencies: installDeps && !offlineMode && (graph?.missing.length ?? 0) > 0,
       });
       if (res) onClose();
@@ -346,10 +347,10 @@ export function VsixInstallerModal({
         </div>
         <div className="security-body">
           <div className="ag-form-actions">
-            <button type="button" className={`chip ${mode === "file" ? "is-on" : ""}`} onClick={() => { setMode("file"); setPreview(null); }}>
+            <button type="button" className={`chip ${mode === "file" ? "is-on" : ""}`} onClick={() => { setMode("file"); setPreview(null); setGraph(null); setConfirmUnverified(false); }}>
               <FolderOpen size={12} aria-hidden /> {tl("Berkas Lokal (.vsix)")}
             </button>
-            <button type="button" className={`chip ${mode === "url" ? "is-on" : ""}`} onClick={() => { setMode("url"); setPreview(null); }}>
+            <button type="button" className={`chip ${mode === "url" ? "is-on" : ""}`} onClick={() => { setMode("url"); setPreview(null); setGraph(null); setConfirmUnverified(false); }}>
               <Globe size={12} aria-hidden /> {tl("URL HTTPS (.vsix)")}
             </button>
           </div>
@@ -361,7 +362,7 @@ export function VsixInstallerModal({
                 <input
                   className="input mono"
                   value={filePath}
-                  onChange={(e) => setFilePath(e.target.value)}
+                  onChange={(e) => { setFilePath(e.target.value); setPreview(null); setGraph(null); setConfirmUnverified(false); }}
                   placeholder="/path/to/extension.vsix"
                   aria-label={tl("Path berkas .vsix")}
                 />
@@ -377,7 +378,7 @@ export function VsixInstallerModal({
                 <input
                   className="input mono"
                   value={url}
-                  onChange={(e) => setUrl(e.target.value)}
+                  onChange={(e) => { setUrl(e.target.value); setPreview(null); setGraph(null); setConfirmUnverified(false); }}
                   placeholder="https://github.com/owner/repo/releases/download/v1.0.0/ext.vsix"
                   aria-label={tl("URL berkas .vsix")}
                 />
@@ -387,7 +388,7 @@ export function VsixInstallerModal({
                 <input
                   className="input mono"
                   value={expectedSha}
-                  onChange={(e) => setExpectedSha(e.target.value)}
+                  onChange={(e) => { setExpectedSha(e.target.value); setPreview(null); setGraph(null); setConfirmUnverified(false); }}
                   placeholder="64 karakter hex sha256…"
                   aria-label={tl("Checksum SHA-256")}
                 />

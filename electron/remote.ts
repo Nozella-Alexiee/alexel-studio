@@ -343,7 +343,7 @@ export function buildForwardSpec(localPort: number, remoteHost: string, remotePo
   return `127.0.0.1:${lp}:${hostSpec}:${rp}`;
 }
 
-function toPublicForward(f: ActiveForward): RemoteForward {
+function toPublicForward(f: ActiveForward): RemoteForward & { status: "active" } {
   return {
     id: f.id,
     hostId: f.hostId,
@@ -352,6 +352,7 @@ function toPublicForward(f: ActiveForward): RemoteForward {
     remotePort: f.remotePort,
     mode: f.mode,
     createdAt: f.createdAt,
+    status: "active",
   };
 }
 
@@ -638,7 +639,7 @@ export function parseRemoteGitStatus(stdout: string, remoteRoot: string) {
       const parts = line.split(" ");
       files.push({ path: parts.slice(10).join(" "), xy: parts[1] ?? "UU", staged: false, unstaged: true, untracked: false, conflicted: true });
     } else if (line.startsWith("? ")) {
-      files.push({ path: line.slice(2), xy: "??", staged: false, unstaged: false, untracked: true, conflicted: false });
+      files.push({ path: line.slice(2), xy: "??", staged: false, unstaged: true, untracked: true, conflicted: false });
     }
   }
   return { is_repo: true, root: remoteRoot, branch, upstream, ahead, behind, files };
@@ -661,7 +662,7 @@ export function parseRemoteGitBranches(stdout: string): { current: string; local
 export async function remoteGitStatus(target: string, remoteRoot: string) {
   if (!validTarget(target)) throw new Error("Host tidak valid.");
   try {
-    const out = await ssh(target, `git -c core.fsmonitor=false -C ${sq(remoteRoot)} status --porcelain=v2 --branch`);
+    const out = await ssh(target, `git -c core.fsmonitor=false -c core.quotePath=false -C ${sq(remoteRoot)} status --porcelain=v2 --branch`);
     return parseRemoteGitStatus(out, remoteRoot);
   } catch {
     return { is_repo: false, root: remoteRoot, branch: "", upstream: null, ahead: 0, behind: 0, files: [] };

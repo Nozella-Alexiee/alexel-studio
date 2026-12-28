@@ -120,7 +120,7 @@ export const COMMANDS: Command[] = [
     group: "MCP",
     run: () => {
       setState({ ecosystemTab: "mcp", ecosystemAction: "mcp-live-registry" });
-      setLayout({ sidebar: true, sideView: "ext" });
+      A.openSideView("ext");
     },
   },
   {
@@ -130,7 +130,7 @@ export const COMMANDS: Command[] = [
     keywords: ["ekosistem", "ecosystem"],
     run: () => {
       setState({ ecosystemTab: "extensions" });
-      setLayout({ sidebar: true, sideView: "ext" });
+      A.openSideView("ext");
     },
   },
   {
@@ -139,7 +139,7 @@ export const COMMANDS: Command[] = [
     group: tl("Ekstensi"),
     run: () => {
       setState({ ecosystemTab: "extensions", ecosystemAction: "install-vsix" });
-      setLayout({ sidebar: true, sideView: "ext" });
+      A.openSideView("ext");
     },
   },
   {
@@ -148,7 +148,7 @@ export const COMMANDS: Command[] = [
     group: tl("Ekstensi"),
     run: () => {
       setState({ ecosystemTab: "extensions", ecosystemAction: "manage-registries" });
-      setLayout({ sidebar: true, sideView: "ext" });
+      A.openSideView("ext");
     },
   },
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
@@ -282,7 +282,7 @@ export const COMMANDS: Command[] = [
 
   { id: "sidebar", label: tl("Tampilkan/sembunyikan sidebar"), group: tl("Tampilan"), keys: "Mod+B", run: () => A.toggleSidebar() },
   { id: "explorer", label: "Explorer", group: tl("Tampilan"), keys: "Mod+Shift+E", run: () => A.toggleSidebar("files") },
-  { id: "search", label: tl("Cari di seluruh project"), group: tl("Tampilan"), keys: "Mod+Shift+F", run: () => { setLayout({ sidebar: true, sideView: "search" }); requestAnimationFrame(() => document.getElementById("search-input")?.focus()); } },
+  { id: "search", label: tl("Cari di seluruh project"), group: tl("Tampilan"), keys: "Mod+Shift+F", run: () => { A.openSideView("search"); requestAnimationFrame(() => document.getElementById("search-input")?.focus()); } },
   { id: "git", label: tl("Source control (Git)"), group: tl("Tampilan"), keys: "Ctrl+Shift+G", run: () => (designById(getState().settings.design).shell === "control" ? A.toggleRight("git") : A.toggleSidebar("git")) },
   { id: "todo", label: tl("Papan TODO"), group: tl("Tampilan"), run: () => A.togglePanel("todo") },
   { id: "extensions", label: tl("Ekstensi (tema, snippet, bahasa dari Open VSX)"), group: tl("Tampilan"), keys: "Mod+Shift+X", run: () => A.toggleSidebar("ext") },
@@ -503,7 +503,7 @@ export function handleGlobalKey(e: KeyboardEvent) {
   if (document.querySelector(".kbd.is-recording")) return;
   if (!(e.metaKey || e.ctrlKey || e.altKey || /^F\d{1,2}$/.test(e.key))) return;
   const s = getState();
-  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen || s.liveShareOpen || document.querySelector(".snippet-modal, .type-hierarchy-modal")) return; // dialog menangani tombolnya sendiri
+  if (s.dialog || s.compare || s.snapshotOpen || s.securityCenterOpen || s.liveShareOpen || document.querySelector(".scrim, .tour, .snippet-modal, .type-hierarchy-modal")) return; // dialog menangani tombolnya sendiri
   const combo = comboOf(e);
   const el = e.target as HTMLElement | null;
   const inTerminal = !!el?.closest?.(".xterm");

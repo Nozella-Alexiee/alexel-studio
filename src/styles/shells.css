@@ -1120,8 +1120,8 @@ button.status-item:hover {
   max-width: 520px;
   margin: 0 auto;
 }
-.shell-studio.is-debugging.is-debugging .statusbar,
-.shell-studio.is-debugging.is-debugging .statusbar * {
+.shell-studio.is-debugging .statusbar,
+.shell-studio.is-debugging .statusbar * {
   color: #fff;
 }
 
@@ -1149,10 +1149,6 @@ button.status-item:hover {
 .mb-burger-btn.is-open {
   background: var(--surface-hover);
   color: var(--fg);
-}
-.mb-burger > .mb-menu {
-  left: 0;
-  top: calc(100% - 4px);
 }
 /* Studio menampilkan menu penuh; hamburger hanya menggantikannya di jendela sempit. */
 .mb-burger.mb-compact {

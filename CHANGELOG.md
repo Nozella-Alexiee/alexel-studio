@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.6.2 — 2026-12-28
+
+Deep multi-round adversarial audit and hardening across Extension Host, webview CSP parsing, Electron backend/IPC/services, IDE UI/UX, and website:
+
+- **Extension Host, Sandbox & Webview Runtime**:
+  - Assigned collision-proof `__alexel_sb_*` wrapper names via `tagSandboxWrapper` and normalized `SANDBOX_FILE_PATH` + `selfFilePath` checks in `resolveCallerExt()`, eliminating minified 1–2 letter wrapper name collisions in bundled `dist-electron/exthost.cjs`.
+  - Scoped `createRequire` strictly to extension directories, tracked owned child PIDs (`extChildPids`) for `hardenedProcessKill`, preserved trailing callbacks on 3-arg and 4-arg `execFile` `ELECTRON_RUN_AS_NODE` rewrites (`rewriteExecArgs`) and wrapped `util.promisify.custom`, added `"wasi"` to full-cap exemptions, and exported `DebugConfigurationProviderTriggerKind` plus `vscode.tests.testResults` (fixing `ms-python.python` `updateTestResultMap` crash).
+  - Preserved `Uri.parse()` raw query/fragment delimiters, guarded configuration lookups/inspects against `__proto__`/`constructor`/`prototype` traversal and flat polluted keys (`hasProtoSegment`), and fixed `retainContextWhenHidden` tab retention plus `ExtViews` slot layout and resolver ref guards.
+  - Replaced regex `<meta>` CSP inspection with a strict fail-closed HTML5 `<head>`-only tokenizer (`parseMetaTags`, `metaAllowsUnsafeEval`) enforcing exact case-sensitive named entities, bogus comment handling, raw-text & foreign-content fail-closed rules, unclosed tag discard, ASCII-only whitespace/lowercasing (no `/i` `U+017F` folding), and CSP3 `script-src`/`default-src` comma-policy intersection.
+  - Verified live against 10 installed extensions: 9/10 activated (`Anthropic.claude-code`, `saoudrizwan.claude-dev`, `openai.chatgpt`, `dbaeumer.vscode-eslint`, `PKief.material-icon-theme`, `ms-python.python`, `ms-vscode.powershell`, `GitHub.vscode-github-actions`, `sst-dev.opencode`) and 6/6 webviews resolved cleanly.
+- **Electron Backend, IPC & Services**:
+  - Preserved machine-local trust lists during `applySyncBundle`, enforced `requireSha256` on extension installs, scoped MCP Keychain secrets separately for global vs project configs, fixed SQLite/MySQL/Mongo/Postgres driver edge cases, and tightened SQL write detection (`AS into` / `SELECT into` vs `SELECT * INTO`).
+  - Added `GH.withGitAuthEnv` around remote git ops, fixed `gitInteractiveRebase` temp dir retention, hardened DAP/Jupyter/TestRunner cancellation and buffer caps, passed command args to WSL/Docker exec, and wired `mcp_builtin_start`.
+- **IDE Frontend & Website (`site/`)**:
+  - Fixed lazy `codeAction/resolve`, `Overlays` Escape propagation, SettingsView sync hydration & Reset confirmation, theme accent/contrast tokens across all 8 designs, `EditorGroups` split drag scaling, remote SSH search opens, `BrowserTab` overlay clipping, and mobile lightbox/hash/keyboard UX on `site/`.
+  - Passed full typecheck, ESLint, 95/96 Vitest suites (644 passed), static regression/UI surface auditors, and live desktop/mobile browser QA.
+
 ## 5.6.1 — 2026-12-27
 
 Total backend, Extension Host, IDE UI/CSS, and website audit remediation:

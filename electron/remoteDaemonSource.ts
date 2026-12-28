@@ -198,6 +198,7 @@ function spawnChannel(params) {
     env: { ...process.env, ...extraEnv },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  child.stdin?.on("error", () => {});
 
   channels.set(channelId, { child, kind });
 
@@ -410,8 +411,12 @@ async function handle(method, params) {
     case "proc.write": {
       const ch = channels.get(String(p.channelId || ""));
       if (!ch || !ch.child.stdin || ch.child.stdin.destroyed) return { ok: false };
-      ch.child.stdin.write(String(p.data ?? ""));
-      return { ok: true };
+      try {
+        ch.child.stdin.write(String(p.data ?? ""));
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
     }
     case "proc.eof": {
       const ch = channels.get(String(p.channelId || ""));

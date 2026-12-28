@@ -159,6 +159,8 @@ function isSymlinkTarget(p: string): boolean {
   return !!st?.isSymbolicLink();
 }
 
+const MACHINE_LOCAL_SECURITY_KEYS = ["trustedFolders", "trustedExts", "extCapabilities", "extNetworkAllowlist"] as const;
+
 export function applySyncBundle(ctx: Ctx, bundle: SyncBundle): { settingsApplied: boolean; skillsRestored: number; commandsRestored: number } {
   if (!isPlainObject(bundle) || bundle.version !== 1 || !isPlainObject(bundle.settings)) {
     throw new Error("Format bundle sync tidak valid.");
@@ -171,8 +173,21 @@ export function applySyncBundle(ctx: Ctx, bundle: SyncBundle): { settingsApplied
   if (isSymlinkTarget(settingsPath) || !isRealPathWithin(ctx.userData, settingsPath)) {
     throw new Error("Target settings.json tidak valid.");
   }
-  const safeSettings = redactSyncData(bundle.settings);
-  fs.writeFileSync(settingsPath, JSON.stringify(safeSettings, null, 2) + "\n", "utf8");
+  let existingLocal: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    if (isPlainObject(parsed)) existingLocal = parsed;
+  } catch {
+    /* fresh settings */
+  }
+  const safeSettings = redactSyncData(bundle.settings) as Record<string, unknown>;
+  for (const k of MACHINE_LOCAL_SECURITY_KEYS) {
+    if (k in existingLocal) safeSettings[k] = existingLocal[k];
+    else delete safeSettings[k];
+  }
+  const tmpSettings = `${settingsPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpSettings, JSON.stringify(safeSettings, null, 2) + "\n", "utf8");
+  fs.renameSync(tmpSettings, settingsPath);
   if (bundle.profiles) {
     const profilesPath = path.join(ctx.userData, "profiles.json");
     if (isSymlinkTarget(profilesPath) || !isRealPathWithin(ctx.userData, profilesPath)) {
@@ -331,37 +346,54 @@ async function ensureSyncOrigin(syncDir: string, repoUrl: string, env: NodeJS.Pr
 export async function syncPushGit(ctx: Ctx, repoUrlRaw: string, passphrase?: string): Promise<{ ok: boolean }> {
   const repoUrl = validateSyncGitUrl(repoUrlRaw);
   const syncDir = path.join(ctx.userData, "sync-repo");
-  const env = gitEnv();
-  if (!fs.existsSync(path.join(syncDir, ".git"))) {
-    fs.rmSync(syncDir, { recursive: true, force: true });
-    const cl = await runCapture("git", gitHardenedArgs(["clone", "--", repoUrl, syncDir]), { env, timeoutMs: 30_000 });
-    if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
-  } else {
-    await ensureSyncOrigin(syncDir, repoUrl, env);
-    await runCapture("git", gitHardenedArgs(["pull", "--ff-only"]), { cwd: syncDir, env, timeoutMs: 30_000 }).catch(() => null);
-  }
-  fs.writeFileSync(path.join(syncDir, GIST_FILENAME), syncExportBundle(ctx, passphrase), { encoding: "utf8", mode: 0o600 });
-  await runCapture("git", gitHardenedArgs(["add", GIST_FILENAME]), { cwd: syncDir, env });
-  await runCapture("git", gitHardenedArgs(["commit", "-m", "chore(sync): update Alexel Studio settings"]), { cwd: syncDir, env });
-  const push = await runCapture("git", gitHardenedArgs(["push"]), { cwd: syncDir, env, timeoutMs: 30_000 });
-  if (!push.success) throw new Error(push.stderr.trim() || "Gagal push ke repo sync.");
-  return { ok: true };
+  const { withGitAuthEnv } = await import("./github");
+  return withGitAuthEnv(ctx, async (authEnv) => {
+    const env = { ...gitEnv(), ...authEnv };
+    if (!fs.existsSync(path.join(syncDir, ".git"))) {
+      fs.rmSync(syncDir, { recursive: true, force: true });
+      const cl = await runCapture("git", gitHardenedArgs(["clone", "--", repoUrl, syncDir]), { env, timeoutMs: 30_000 });
+      if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
+    } else {
+      await ensureSyncOrigin(syncDir, repoUrl, env);
+      await runCapture("git", gitHardenedArgs(["pull", "--ff-only"]), { cwd: syncDir, env, timeoutMs: 30_000 }).catch(() => null);
+    }
+    fs.writeFileSync(path.join(syncDir, GIST_FILENAME), syncExportBundle(ctx, passphrase), { encoding: "utf8", mode: 0o600 });
+    await runCapture("git", gitHardenedArgs(["add", GIST_FILENAME]), { cwd: syncDir, env });
+    const diff = await runCapture("git", gitHardenedArgs(["diff", "--cached", "--quiet"]), { cwd: syncDir, env });
+    if (!diff.success) {
+      const commit = await runCapture(
+        "git",
+        gitHardenedArgs(["-c", "user.name=Alexel Studio", "-c", "user.email=sync@alexel.local", "commit", "-m", "chore(sync): update Alexel Studio settings"]),
+        { cwd: syncDir, env }
+      );
+      if (!commit.success) throw new Error(commit.stderr.trim() || "Gagal commit bundle sync.");
+    }
+    let push = await runCapture("git", gitHardenedArgs(["push"]), { cwd: syncDir, env, timeoutMs: 30_000 });
+    if (!push.success && /no upstream branch/i.test(push.stderr)) {
+      push = await runCapture("git", gitHardenedArgs(["push", "-u", "origin", "HEAD"]), { cwd: syncDir, env, timeoutMs: 30_000 });
+    }
+    if (!push.success) throw new Error(push.stderr.trim() || "Gagal push ke repo sync.");
+    return { ok: true };
+  });
 }
 
 export async function syncPullGit(ctx: Ctx, repoUrlRaw: string, passphrase?: string) {
   const repoUrl = validateSyncGitUrl(repoUrlRaw);
   const syncDir = path.join(ctx.userData, "sync-repo");
-  const env = gitEnv();
-  if (!fs.existsSync(path.join(syncDir, ".git"))) {
-    fs.rmSync(syncDir, { recursive: true, force: true });
-    const cl = await runCapture("git", gitHardenedArgs(["clone", "--", repoUrl, syncDir]), { env, timeoutMs: 30_000 });
-    if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
-  } else {
-    await ensureSyncOrigin(syncDir, repoUrl, env);
-    const pull = await runCapture("git", gitHardenedArgs(["pull", "--ff-only"]), { cwd: syncDir, env, timeoutMs: 30_000 });
-    if (!pull.success) throw new Error(pull.stderr.trim() || "Gagal pull repo sync.");
-  }
-  const file = path.join(syncDir, GIST_FILENAME);
-  if (!fs.existsSync(file)) throw new Error("Berkas sync belum ada di repositori ini.");
-  return syncImportBundle(ctx, fs.readFileSync(file, "utf8"), passphrase);
+  const { withGitAuthEnv } = await import("./github");
+  return withGitAuthEnv(ctx, async (authEnv) => {
+    const env = { ...gitEnv(), ...authEnv };
+    if (!fs.existsSync(path.join(syncDir, ".git"))) {
+      fs.rmSync(syncDir, { recursive: true, force: true });
+      const cl = await runCapture("git", gitHardenedArgs(["clone", "--", repoUrl, syncDir]), { env, timeoutMs: 30_000 });
+      if (!cl.success) throw new Error(cl.stderr.trim() || "Gagal clone repo sync.");
+    } else {
+      await ensureSyncOrigin(syncDir, repoUrl, env);
+      const pull = await runCapture("git", gitHardenedArgs(["pull", "--ff-only"]), { cwd: syncDir, env, timeoutMs: 30_000 });
+      if (!pull.success) throw new Error(pull.stderr.trim() || "Gagal pull repo sync.");
+    }
+    const file = path.join(syncDir, GIST_FILENAME);
+    if (!fs.existsSync(file)) throw new Error("Berkas sync belum ada di repositori ini.");
+    return syncImportBundle(ctx, fs.readFileSync(file, "utf8"), passphrase);
+  });
 }

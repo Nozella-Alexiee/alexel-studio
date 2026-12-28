@@ -44,13 +44,13 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
     id: "vscode-api-host",
     category: "ext",
     name: "VS Code Compat API Surface",
-    badge: "v5.6.1 Hardened",
+    badge: "v5.6.2 Hardened",
     descEn: "Native vscode.diff, window.terminals, and un-hidden ExtContainerTabs inside the Extension Host.",
     descId: "Dukungan native vscode.diff, window.terminals, dan ExtContainerTabs terbuka di Extension Host.",
     detailsEn:
-      "v5.6.1 hardens the Extension Host sandbox and webview theming so official Open VSX / .vsix extensions (such as Claude Code, Codex, and Cline) activate and render cleanly inside sidebar container tabs, diffs, and terminals.",
+      "v5.6.2 hardens the Extension Host sandbox and webview theming so official Open VSX / .vsix extensions (such as Claude Code, Codex, and Cline) activate and render cleanly inside sidebar container tabs, diffs, and terminals.",
     detailsId:
-      "v5.6.1 memperkeras sandbox Extension Host dan tema webview agar ekstensi Open VSX / .vsix resmi (seperti Claude Code, Codex, dan Cline) aktif dan tampil rapi di sidebar, diff, dan terminal.",
+      "v5.6.2 memperkeras sandbox Extension Host dan tema webview agar ekstensi Open VSX / .vsix resmi (seperti Claude Code, Codex, dan Cline) aktif dan tampil rapi di sidebar, diff, dan terminal.",
     uri: "Ecosystem Hub → Extensions (ExtHost)",
   },
   {
@@ -148,8 +148,8 @@ export const DESIGN_THEMES: readonly DesignEntry[] = [
     id: "studio",
     label: "Studio Dark",
     src: "/img/v5/v5-editor.webp",
-    captionEn: "Studio Dark — Default v5.6.1 shell with CodeMirror 6 and real terminal",
-    captionId: "Studio Dark — Shell default v5.6.1 dengan CodeMirror 6 dan terminal nyata",
+    captionEn: "Studio Dark — Default v5.6.2 shell with CodeMirror 6 and real terminal",
+    captionId: "Studio Dark — Shell default v5.6.2 dengan CodeMirror 6 dan terminal nyata",
   },
   {
     id: "antartika",
@@ -226,7 +226,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "AST sticky scroll, virtual-scroll minimap, multi-location Peek Definition, and atomic linked tags.",
     descId: "AST sticky scroll, minimap virtual-scroll, Peek Definition multi-lokasi, dan linked tags atomik.",
     src: "/img/v5/v5-editor.webp",
-    alt: "Alexel Studio v5.6.1 CodeMirror 6 editor workspace",
+    alt: "Alexel Studio v5.6.2 CodeMirror 6 editor workspace",
   },
   {
     id: "merge",
@@ -238,7 +238,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Resolve conflicts side-by-side in the Antartika shell with pre-push secret scanning built in.",
     descId: "Selesaikan konflik berdampingan di shell Antartika lengkap dengan pemindai rahasia pra-push.",
     src: "/img/v5/v5-antartika.webp",
-    alt: "Alexel Studio v5.6.1 Git workflow in the Antartika shell",
+    alt: "Alexel Studio v5.6.2 Git workflow in the Antartika shell",
   },
   {
     id: "db",
@@ -250,7 +250,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Native .http client with Keychain secrets plus PostgreSQL, MySQL, SQLite, Redis, and MongoDB.",
     descId: "Klien .http native dengan rahasia Keychain plus PostgreSQL, MySQL, SQLite, Redis, dan MongoDB.",
     src: "/img/v5/v5-http.webp",
-    alt: "Alexel Studio v5.6.1 built-in HTTP and database client",
+    alt: "Alexel Studio v5.6.2 built-in HTTP and database client",
   },
   {
     id: "debug",
@@ -262,7 +262,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Multi-language breakpoints, Smart Run presets, watch expressions, and AST workspace symbols.",
     descId: "Breakpoint multi-bahasa, preset Smart Run, watch, dan pencarian simbol AST.",
     src: "/img/v5/v5-debug.webp",
-    alt: "Alexel Studio v5.6.1 run and debug workspace",
+    alt: "Alexel Studio v5.6.2 run and debug workspace",
   },
   {
     id: "ext",
@@ -274,6 +274,6 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Sandboxed Open VSX / offline .vsix extensions alongside live MCP Registry and Tool Playground.",
     descId: "Ekstensi Open VSX / .vsix ter-sandbox bersama live MCP Registry dan Tool Playground.",
     src: "/img/v5/v5-mcp.webp",
-    alt: "Alexel Studio v5.6.1 Open VSX and MCP Ecosystem Hub",
+    alt: "Alexel Studio v5.6.2 Open VSX and MCP Ecosystem Hub",
   },
 ];

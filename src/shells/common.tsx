@@ -1,7 +1,7 @@
 import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { trustCurrentWorkspace } from "../app/workspaceTrust";
 import { useDebug } from "../debug/state";
-import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as A from "../app/actions";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { NoziStatus } from "../components/PenguinMascot";
@@ -54,12 +54,23 @@ export function EditorGroups({ tabs = true, breadcrumb = true }: { tabs?: boolea
   const count = useStore((s) => s.groups.length);
   const focused = useStore((s) => s.focusedGroup);
   const [split, setSplit] = useState(50);
+  const ref = useRef<HTMLDivElement>(null);
   return (
-    <div className="editor-groups" style={{ gridTemplateColumns: count > 1 ? `${split}% 4px minmax(0,1fr)` : "minmax(0,1fr)" }}>
+    <div ref={ref} className="editor-groups" style={{ gridTemplateColumns: count > 1 ? `${split}% 4px minmax(0,1fr)` : "minmax(0,1fr)" }}>
       <LazyDebugToolbar />
       {Array.from({ length: count }, (_, g) => (
         <React.Fragment key={g}>
-          {g === 1 && <Resizer axis="x" value={split} min={20} max={80} onChange={(v) => setSplit(v)} className="group-resizer" />}
+          {g === 1 && (
+            <Resizer
+              axis="x"
+              value={split}
+              min={20}
+              max={80}
+              scale={() => (ref.current?.clientWidth || window.innerWidth || 1000) / 100}
+              onChange={(v) => setSplit(v)}
+              className="group-resizer"
+            />
+          )}
           <div className={`editor-group ${count > 1 && focused === g ? "is-focused" : ""}`} onMouseDown={() => focused !== g && setState({ focusedGroup: g })}>
             {tabs && <TabStrip group={g} extra={<EditorActions group={g} />} />}
             <ErrorBoundary label={tl("Editor mengalami error")}>

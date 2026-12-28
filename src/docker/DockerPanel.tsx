@@ -3,12 +3,12 @@
 
 import { Boxes, ChevronDown, ChevronRight, Container as Box, Database, ExternalLink, FileCode2, Gauge, Pause, Play, RefreshCw, RotateCw, ScrollText, Square, SquareTerminal, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { openFile } from "../app/actions";
+import { openFile, openSideView } from "../app/actions";
 import { runInTerminal } from "../app/run";
 import { Empty, IconButton, Spinner } from "../components/ui";
 import { api, errMsg, isWindows, openExternal, type DockerContainer, type DockerImage } from "../lib/ipc";
 import { join, relative } from "../lib/paths";
-import { confirmDialog, setLayout, toast, useStore } from "../state/store";
+import { confirmDialog, toast, useStore } from "../state/store";
 import { tl } from "../i18n";
 
 // Terminal memakai PowerShell di Windows (kutip tunggal digandakan), sh di macOS/Linux.
@@ -23,7 +23,7 @@ function ContainerRow({ c, stats, busy, act }: { c: DockerContainer; stats?: { c
       const D = await import("../db/state");
       await D.refreshConns();
       void D.loadSchema(conn.id, true);
-      setLayout({ sidebar: true, sideView: "db" });
+      openSideView("db");
       toast(tl("Koneksi {name} ditambahkan", { name: conn.name }), "success");
     } catch (e) {
       toast(errMsg(e), "error");

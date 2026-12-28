@@ -4,7 +4,6 @@
 
 import { findExecutable, runCapture } from "./util";
 import type { Ctx } from "./util";
-import * as DB from "./db";
 import type { DbConnection, DbKind } from "./db/types";
 
 export interface Container {
@@ -173,6 +172,7 @@ export async function connectContainerDb(ctx: Ctx, id: string): Promise<DbConnec
     password = e.MONGO_INITDB_ROOT_PASSWORD || "";
     database = e.MONGO_INITDB_DATABASE || "";
   } else if (c.db === "redis") password = e.REDIS_PASSWORD || "";
+  const DB = await import("./db");
   const existing = DB.listConnections(ctx).find((x) => x.kind === c.db && x.host === "localhost" && x.port === pub.host);
   return DB.saveConnection(ctx, { ...(existing ? { id: existing.id } : {}), kind: c.db, name: `${c.name} (docker)`, host: "localhost", port: pub.host, user: user || undefined, database: database || undefined, password: password || undefined, env: "dev" });
 }

@@ -782,9 +782,10 @@ export class CodebaseStore {
     const symBoost = new Map<string, number>();
     const rawLower = query.trim().toLowerCase();
     if (rawLower.length > 0 && rawLower.length <= 200) {
+      const escaped = rawLower.replace(/[%_\\]/g, "\\$&");
       const symRows = this.db
-        .prepare("SELECT rel, name_lower FROM symbols WHERE name_lower LIKE ? LIMIT 80")
-        .all(`%${rawLower.replace(/[%_]/g, "")}%`) as { rel: string; name_lower: string }[];
+        .prepare("SELECT rel, name_lower FROM symbols WHERE name_lower LIKE ? ESCAPE '\\' LIMIT 80")
+        .all(`%${escaped}%`) as { rel: string; name_lower: string }[];
       for (const s of symRows) {
         const boost = s.name_lower === rawLower ? 0.5 : 0.2;
         symBoost.set(s.rel, Math.max(symBoost.get(s.rel) ?? 0, boost));

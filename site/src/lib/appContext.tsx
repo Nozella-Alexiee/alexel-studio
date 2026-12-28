@@ -49,11 +49,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = lang;
-    try {
-      localStorage.setItem("alexel.lang", lang);
-    } catch {
-      // Ignore restricted storage
-    }
   }, [lang]);
 
   useEffect(() => {

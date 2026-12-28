@@ -146,7 +146,7 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
         try {
           await old.terminate().catch(() => {});
         } finally {
-          spawn();
+          if (!closing) spawn();
           restarting = null;
         }
       })();
@@ -238,6 +238,7 @@ export async function sqliteDriver(file: string, readOnly: boolean): Promise<Dri
       closing = true;
       for (const p of pending.values()) p.rej(new Error("Koneksi SQLite ditutup."));
       pending.clear();
+      if (restarting) await restarting.catch(() => {});
       await worker.terminate();
     },
   };

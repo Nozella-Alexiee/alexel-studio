@@ -205,9 +205,16 @@ export class LiveShareRelayServer {
   private host = "127.0.0.1";
 
   async start(opts?: { host?: string; port?: number }): Promise<{ host: string; port: number; url: string }> {
-    if (this.wss) return { host: this.host, port: this.port, url: `ws://${this.host}:${this.port}` };
-    this.host = opts?.host ?? "127.0.0.1";
-    const desiredPort = opts?.port ?? 0;
+    const wantHost = opts?.host ?? "127.0.0.1";
+    const wantPort = opts?.port ?? 0;
+    if (this.wss) {
+      if (this.host === wantHost && (wantPort === 0 || this.port === wantPort)) {
+        return { host: this.host, port: this.port, url: `ws://${this.host}:${this.port}` };
+      }
+      await this.stop();
+    }
+    this.host = wantHost;
+    const desiredPort = wantPort;
 
     const server = new WebSocketServer({ host: this.host, port: desiredPort, maxPayload: 2 * 1024 * 1024 });
     this.wss = server;
@@ -325,6 +332,12 @@ export class LiveShareRelayServer {
     const cleanupPeer = () => {
       clearAuthTimer();
       if (joinedRoom && joinedPeerId) {
+        for (const [termId, term] of joinedRoom.terminals) {
+          if (term.ownerPeerId === joinedPeerId) {
+            joinedRoom.terminals.delete(termId);
+            broadcast(joinedRoom, { t: "term.unshared", terminalId: termId });
+          }
+        }
         if (joinedRoom.peers.delete(joinedPeerId)) {
           broadcast(joinedRoom, { t: "peer.left", peerId: joinedPeerId });
         }
@@ -699,6 +712,14 @@ export class LiveShareRelayServer {
         } catch {
           /* ignore */
         }
+      }
+    }
+    for (const client of server.clients) {
+      try {
+        client.close(1001, "Server stopped");
+        client.terminate();
+      } catch {
+        /* ignore */
       }
     }
     this.rooms.clear();

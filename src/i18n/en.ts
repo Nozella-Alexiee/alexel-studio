@@ -2547,4 +2547,13 @@ export const EN: Record<string, string> = {
   "OpenAI (API Key)": "OpenAI (API Key)",
   "Voyage AI (API Key)": "Voyage AI (API Key)",
   "Google Gemini (API Key)": "Google Gemini (API Key)",
+  "Tautan Live Share diterima.": "Live Share link received.",
+  "Koneksi Remote Server terputus: {reason}": "Remote Server disconnected: {reason}",
+  "Koneksi Remote Server terputus.": "Remote Server disconnected.",
+  "Pembaruan siap dipasang.": "Update is ready to install.",
+  "Gagal mengurai aksi cepat: {error}": "Failed to resolve quick fix: {error}",
+  "Tidak tersedia": "Unavailable",
+  "Kembalikan semua pengaturan?": "Reset all settings?",
+  "Seluruh preferensi, tema, dan shortcut kustom akan direset ke bawaan.": "All preferences, themes, and custom shortcuts will be reset to defaults.",
+  "Reset": "Reset",
 };

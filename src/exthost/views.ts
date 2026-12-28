@@ -45,6 +45,8 @@ export function useExtContainers(): ExtContainer[] {
   const running = useExtHost((s) => s.running);
   const trusted = useStore((s) => s.settings.trustedExts);
   const disabled = useStore((s) => s.settings.disabledExts);
+  const trustedSet = new Set(trusted.map((x) => x.toLowerCase()));
+  const disabledSet = new Set(disabled.map((x) => x.toLowerCase()));
   // Subscribe to workspace root, active tab, and active tab language so `when` clauses re-evaluate reactively.
   useStore((s) => s.root);
   useStore((s) => s.groups[s.focusedGroup]?.active ?? null);
@@ -58,12 +60,13 @@ export function useExtContainers(): ExtContainer[] {
   const decl = new Map<string, Decl>();
   const containers = new Map<string, { title: string; icon?: string; when?: string; ext: string; location: string }>();
   for (const e of list) {
+    if (disabledSet.has(e.id.toLowerCase())) continue;
     const c = e.contributes ?? {};
     for (const [location, group] of Object.entries((c.viewsContainers ?? {}) as Record<string, ContainerDecl[]>)) {
       for (const k of Array.isArray(group) ? group : []) {
         if (!k?.id) continue;
         const icon =
-          typeof k.icon === "string" && /\.(svg|png)$/i.test(k.icon)
+          typeof k.icon === "string" && /\.(svg|png|webp)$/i.test(k.icon)
             ? `alexelext://icons/${encodeURIComponent(e.id)}/ext/${k.icon.replace(/^\.?\//, "").split("/").map(encodeURIComponent).join("/")}`
             : undefined;
         containers.set(k.id, { title: k.title || e.displayName, icon, when: k.when, ext: e.id, location });
@@ -92,7 +95,7 @@ export function useExtContainers(): ExtContainer[] {
   // Tampilan yang dideklarasikan ekstensi tepercaya tetapi belum didaftarkan (menunggu `onView:`): tampilkan agar dibuka → host mengaktifkannya.
   if (running) {
     for (const [id, d] of decl) {
-      if (trees[id] || webs[id] || !trusted.includes(d.ext) || disabled.includes(d.ext) || !visible(id)) continue;
+      if (trees[id] || webs[id] || !trustedSet.has(d.ext.toLowerCase()) || disabledSet.has(d.ext.toLowerCase()) || !visible(id)) continue;
       push(id, d.type === "webview" ? "webview" : "tree", d.ext);
     }
   }

@@ -261,8 +261,8 @@ export class WorkspaceEdit {
     this.entry(uri).edits.push(TextEdit.delete(range));
   }
   /** Operasi berkas yang dicatat (dijalankan applyEdit sebelum edit teks). */
-  readonly fileOps: { op: "create" | "delete" | "rename"; uri: Uri; to?: Uri; overwrite?: boolean; ignoreIfExists?: boolean; ignoreIfNotExists?: boolean; recursive?: boolean }[] = [];
-  createFile(uri: Uri, options?: { overwrite?: boolean; ignoreIfExists?: boolean }) {
+  readonly fileOps: { op: "create" | "delete" | "rename"; uri: Uri; to?: Uri; overwrite?: boolean; ignoreIfExists?: boolean; ignoreIfNotExists?: boolean; recursive?: boolean; contents?: Uint8Array }[] = [];
+  createFile(uri: Uri, options?: { overwrite?: boolean; ignoreIfExists?: boolean; contents?: Uint8Array }) {
     this.fileOps.push({ op: "create", uri, ...options });
   }
   deleteFile(uri: Uri, options?: { recursive?: boolean; ignoreIfNotExists?: boolean }) {
@@ -983,6 +983,11 @@ export class TabInputNotebookDiff {
 }
 export class TabInputTerminal {
   constructor() {}
+}
+
+export enum DebugConfigurationProviderTriggerKind {
+  Initial = 1,
+  Dynamic = 2,
 }
 
 export enum LanguageModelChatMessageRole {

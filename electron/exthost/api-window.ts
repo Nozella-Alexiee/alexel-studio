@@ -122,6 +122,8 @@ export function makeHostTerminalObj(
     name: init.name || "Terminal",
     pid: init.pid,
     creationOptions: init.creationOptions ?? { name: init.name || "Terminal" },
+    state: { isInteractedWith: false },
+    shellIntegration: undefined,
     exitStatus: init.exitCode !== undefined ? { code: init.exitCode, reason: TerminalExitReason.Process } : undefined,
     processId,
     _pidResolved: false,
@@ -154,7 +156,7 @@ export function makeHostTerminalObj(
   return obj;
 }
 
-const createTerminalFallback = (hc: HostCtx, ext: LoadedExt | null, a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[]) => {
+const createTerminalFallback = (hc: HostCtx, ext: LoadedExt | null, a?: string | { name?: string; shellPath?: string; shellArgs?: string[] | string; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[] | string) => {
   const o = typeof a === "object" && a !== null ? a : { name: a, shellPath, shellArgs };
   if ("pty" in o && o.pty) {
     let closePty: (() => void) | null = null;
@@ -212,7 +214,7 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
     const options = rest.find((x) => x && typeof x === "object" && !("title" in (x as object)) && !Array.isArray(x)) as { modal?: boolean } | undefined;
     const labels = items.map((i) => (typeof i === "string" ? i : i.title));
     // Tanpa batas waktu: pemakai boleh menjawab kapan saja (default RPC 120 dtk akan menolak janji ekstensi).
-    const picked = await rpc.request<number | null>("ui/message", { level, text: String(text), items: labels, modal: !!options?.modal, source: ext?.manifest.displayName ?? ext?.id }, 0);
+    const picked = await rpc.request<number | null>("ui/message", { level, text: String(text), detail: options && "detail" in options ? String((options as { detail?: unknown }).detail ?? "") : undefined, items: labels, modal: !!options?.modal, source: ext?.manifest.displayName ?? ext?.id }, 0);
     return picked == null || picked < 0 ? undefined : items[picked];
   };
 
@@ -287,13 +289,34 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       appendLine: (v: string) => send(String(v) + "\n"),
       replace: (v: string) => send(String(v), true),
       clear: () => send("", true),
-      show: (_c?: unknown, _preserve?: boolean) => rpc.notify("ui/outputShow", { channel: name }),
+      show: (_c?: unknown, preserve?: boolean) => rpc.notify("ui/outputShow", { channel: name, preserveFocus: Boolean(preserve) }),
       hide: () => {},
-      dispose: () => {},
+      dispose: () => {
+        channels.delete(id);
+      },
     };
     if (opts && typeof opts === "object" && opts.log) {
-      const lvl = (l: string) => (v: unknown, ...a: unknown[]) => send(`[${l}] ${[v, ...a].map((x) => (x instanceof Error ? x.stack ?? x.message : typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
-      return Object.assign(ch, { logLevel: 2, onDidChangeLogLevel: new EventEmitter<number>().event, trace: lvl("trace"), debug: lvl("debug"), info: lvl("info"), warn: lvl("warn"), error: lvl("error") });
+      let curLevel = 2;
+      const lvlEv = new EventEmitter<number>();
+      const fmt = (x: unknown) => {
+        if (x instanceof Error) return x.stack ?? x.message;
+        if (typeof x === "string") return x;
+        try { return JSON.stringify(x); } catch { return String(x); }
+      };
+      const lvl = (l: string, n: number) => (v: unknown, ...a: unknown[]) => {
+        if (n < curLevel) return;
+        send(`[${l}] ${[v, ...a].map(fmt).join(" ")}\n`);
+      };
+      return Object.assign(ch, {
+        get logLevel() { return curLevel; },
+        set logLevel(v: number) { curLevel = v; lvlEv.fire(v); },
+        onDidChangeLogLevel: lvlEv.event,
+        trace: lvl("trace", 1),
+        debug: lvl("debug", 2),
+        info: lvl("info", 3),
+        warn: lvl("warn", 4),
+        error: lvl("error", 5),
+      });
     }
     return ch;
   };
@@ -573,6 +596,7 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
         picked: it.picked,
         separator: it.kind === -1,
         alwaysShow: !!it.alwaysShow,
+        buttons: Array.isArray(it.buttons) && it.buttons.length ? serializeQuickButtons(it.buttons) : undefined,
       })),
       activeIndices: indicesOf(activeItems),
       selectedIndices: indicesOf(selectedItems),
@@ -619,6 +643,12 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
           const idx = Number(ev.buttonIndex);
           const btn = Number.isInteger(idx) ? buttons[idx] : undefined;
           if (btn) onDidTriggerButton.fire(btn);
+        } else if (kind === "itemButton") {
+          const itemIdx = Number(ev.itemIndex);
+          const btnIdx = Number(ev.buttonIndex);
+          const item = Number.isInteger(itemIdx) ? items[itemIdx] : undefined;
+          const button = item && Array.isArray(item.buttons) && Number.isInteger(btnIdx) ? item.buttons[btnIdx] : undefined;
+          if (item && button) onDidTriggerItemButton.fire({ item, button });
         } else if (kind === "hide") {
           if (visible) {
             visible = false;
@@ -751,7 +781,7 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       let icon: unknown;
       let isDisposed = false;
       const column = typeof showOptions === "number" ? showOptions : (showOptions as { viewColumn?: number } | undefined)?.viewColumn ?? ViewColumn.Beside;
-      rpc.notify("ui/webview", { op: "create", id, viewType, viewId, title, roots, owner: ext?.id, column, isSidebarView: Boolean(viewId), preserveFocus: !!(showOptions as { preserveFocus?: boolean } | undefined)?.preserveFocus });
+      rpc.notify("ui/webview", { op: "create", id, viewType, viewId, title, roots, owner: ext?.id, column, isSidebarView: Boolean(viewId), retainContextWhenHidden: Boolean(currentOptions.retainContextWhenHidden), preserveFocus: !!(showOptions as { preserveFocus?: boolean } | undefined)?.preserveFocus });
       const panel: Record<string, unknown> = {
         __id: id,
         viewType,
@@ -907,10 +937,19 @@ export function windowApi(hc: HostCtx, ext: LoadedExt | null) {
       const uri = arg instanceof Uri ? arg : arg.uri;
       await rpc.request("ui/showDocument", { uri: uri.toString(), selection: opts?.selection ? jRange(opts.selection) : null, preserveFocus: !!opts?.preserveFocus });
       const doc = hc.docs.get(uri.toString()) ?? (await (await import("./api-workspace")).workspaceApi(hc, ext).openTextDocument(uri));
-      return editorFor(doc);
+      const ed = editorFor(doc);
+      if (opts?.selection) ed.selections = [new Selection(opts.selection.start, opts.selection.end)];
+      if (!opts?.preserveFocus) {
+        hc.activeEditor = {
+          uri: doc.uri.toString(),
+          selections: ed.selections.map((s) => ({ anchor: { l: s.anchor.line, c: s.anchor.character }, active: { l: s.active.line, c: s.active.character } })),
+          options: ed.options,
+        };
+      }
+      return ed;
     },
     createTextEditorDecorationType,
-    createTerminal: (a?: string | { name?: string; shellPath?: string; shellArgs?: string[]; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[]) => {
+    createTerminal: (a?: string | { name?: string; shellPath?: string; shellArgs?: string[] | string; cwd?: string | Uri; env?: Record<string, string | null>; pty?: PseudoterminalLike }, shellPath?: string, shellArgs?: string[] | string) => {
       requireCapability(hc, ext, "terminal");
       return createTerminalFallback(hc, ext, a, shellPath, shellArgs);
     },

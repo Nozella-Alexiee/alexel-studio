@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Ctx } from "../util";
+import { ensureCleanPath, type Ctx } from "../util";
 import { getSecret, setSecret } from "../secrets";
 import type { Driver } from "./driver";
 import { decodeHexBlobDisplay, isBinaryColumnType, isTruncatedBlobDisplay, placeholder, quoteIdent } from "./driver";
@@ -29,7 +29,7 @@ export function listConnections(ctx: Ctx): DbConnection[] {
 
 function writeConnections(ctx: Ctx, list: DbConnection[]) {
   fs.mkdirSync(ctx.userData, { recursive: true });
-  const tmp = file(ctx) + ".tmp";
+  const tmp = `${file(ctx)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(list.map(({ hasPassword: _h, ...c }) => c), null, 2), { mode: 0o600 });
   fs.renameSync(tmp, file(ctx));
 }
@@ -95,7 +95,7 @@ export function saveConnection(ctx: Ctx, input: Partial<DbConnection> & { passwo
     rest.url = s.url;
     if (s.password && pw === undefined) pw = s.password;
   }
-  if (rest.kind === "sqlite" && !rest.file && rest.url) rest.file = rest.url.replace(/^(file|sqlite):(\/\/)?/i, "");
+  if (rest.kind === "sqlite" && !rest.file && rest.url) rest.file = rest.url.replace(/^(file|sqlite):(\/\/)?/i, "").split(/[?#]/)[0];
   const list = listConnections(ctx);
   const prev = rest.id ? list.find((c) => c.id === rest.id) : undefined;
   const id = prev ? prev.id : randomUUID();
@@ -192,7 +192,8 @@ async function makeDriver(ctx: Ctx, c: DbConnection, opts?: { password?: string 
       const conf = c.url
         ? { uri: fullUrl(c, pw), ...(db ? { database: db } : {}) }
         : { host: c.host || "localhost", port: c.port || 3306, user: c.user, password: pw ?? undefined, database: c.database };
-      return mysqlDriver({ ...conf, ...(c.ssl ? { ssl: { rejectUnauthorized: c.sslVerify !== false } } : {}) }, ro, onError);
+      const ssl = postgresSslConfig(c);
+      return mysqlDriver({ ...conf, ...(ssl ? { ssl } : {}) }, ro, onError);
     }
     case "sqlite": {
       const { sqliteDriver } = await import("./drivers/sqlite");
@@ -585,6 +586,7 @@ export async function exportQuery(ctx: Ctx, id: string, text: string, format: "c
   // Ekspor menjalankan query tanpa konfirmasi: perintah tulis MongoDB/Redis juga ditolak, bukan hanya SQL.
   const writes = await isWriteFor(c.kind, text);
   if (writes) throw new Error("Ekspor hanya untuk query baca.");
+  ensureCleanPath(target);
   const drv = await driverFor(ctx, id);
   const ws = fs.createWriteStream(target, { encoding: "utf8" });
   const done = new Promise<void>((res, rej) => {

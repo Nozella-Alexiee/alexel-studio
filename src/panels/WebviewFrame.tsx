@@ -11,7 +11,7 @@ import {
 import { useWebviews, webviewSrc, webviewTabId } from "../exthost/webviewState";
 import { useStore } from "../state/store";
 
-export default function WebviewFrame({ id, className = "webview-frame" }: { id: number; className?: string }) {
+export default function WebviewFrame({ id, className = "webview-frame", visible: visibleProp = true }: { id: number; className?: string; visible?: boolean }) {
   const panel = useWebviews((s) => s.panels[id]);
   const tid = webviewTabId(id);
   const isTab = useStore((s) => Boolean(s.tabs[tid]));
@@ -26,9 +26,10 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
   }, []);
 
   useEffect(() => {
-    registerFrame(id, ref.current);
-    return () => registerFrame(id, null);
-  }, [id, panel?.host]);
+    const el = ref.current;
+    registerFrame(id, el);
+    return () => registerFrame(id, null, el);
+  }, [id, panel?.host, panel?.hasHtml]);
 
   useEffect(() => {
     if (panel && prevRev.current !== undefined && prevRev.current !== panel.rev) {
@@ -43,8 +44,8 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  const visible = Boolean(panel?.host) && docVisible;
-  const active = visible && (isTab ? isActiveTab || focused : focused || true);
+  const visible = Boolean(panel?.host) && docVisible && visibleProp && (isTab ? isActiveTab : true);
+  const active = visible && (isTab ? isActiveTab || focused : true);
 
   useEffect(() => {
     if (!panel?.host) return;
@@ -57,7 +58,7 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
     };
   }, [id]);
 
-  if (!panel || !panel.host) return null;
+  if (!panel || !panel.host || panel.hasHtml === false) return null;
   const src = webviewSrc(id, panel.owner, panel.host, panel.rev);
   return (
     <iframe
@@ -68,7 +69,8 @@ export default function WebviewFrame({ id, className = "webview-frame" }: { id: 
       className={className}
       title={panel.title}
       src={src}
-      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
+      allow="clipboard-read; clipboard-write"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
     />
   );
 }

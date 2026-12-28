@@ -18,7 +18,7 @@ export const DEVICES: Record<string, { label: string; width: number; height: num
   laptop: { label: "Laptop 1280", width: 1280, height: 800, mobile: false, scale: 1 },
 };
 
-const OVERLAY = ".scrim, .palette, .ctx-menu, .mb-menu, .tour, .overflow-tabs-pop, .ch-suggest, .toasts:not(:empty), .drop-overlay, .nozi-bubble, [role='dialog'][aria-modal='true']";
+const OVERLAY = ".scrim, .palette, .ctx-menu, .mb-menu, .tour, .overflow-tabs-pop, .ch-suggest, .toasts:not(:empty), .drop-overlay, .nozi-bubble, .dbg-toolbar, .cm-tooltip, .is-drawer-open, .narrow-drawer, [role='dialog'][aria-modal='true']";
 
 function hasVisibleOverlay(): boolean {
   const nodes = document.querySelectorAll(OVERLAY);
@@ -57,7 +57,13 @@ export default function BrowserTab({ tabId, group }: { tabId: string; group?: nu
     check();
     const mo = new MutationObserver(check);
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
-    return () => mo.disconnect();
+    window.addEventListener("scroll", check, true);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      mo.disconnect();
+      window.removeEventListener("scroll", check, true);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, []);
 
   // Tempel view ke area tab: hanya pane aktif/pemilik yang menyinkronkan bounds (cegah konflik split).

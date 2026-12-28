@@ -127,7 +127,7 @@ describe("v5.6.0 Extension Host vscode.diff & window.terminals", () => {
     const diffReq = uiRequests.find((r) => r.m === "ui/executeCommand" && r.p.command === "vscode.diff");
     expect(diffReq).toBeDefined();
     expect(diffReq!.p.args[0]).toMatchObject({
-      $uri: "mygit:/old/app.ts?rev%3DHEAD",
+      $uri: "mygit:/old/app.ts?rev=HEAD",
       text: "VIRTUAL:/old/app.ts:rev=HEAD",
       label: "app.ts",
     });

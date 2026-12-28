@@ -394,7 +394,14 @@ export async function startBuiltinMcpHttpServer(
       return;
     }
 
-    const reqUrl = new URL(req.url || "/mcp", "http://127.0.0.1");
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url || "/mcp", "http://127.0.0.1");
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Bad Request" }));
+      return;
+    }
     const pathname = reqUrl.pathname.replace(/\/+$/, "") || "/";
     if (pathname !== "/mcp") {
       res.writeHead(404, { "Content-Type": "application/json" });

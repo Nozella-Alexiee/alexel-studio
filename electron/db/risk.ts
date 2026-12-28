@@ -210,8 +210,9 @@ function stmtIsWrite(s: string): boolean {
   const ex = unwrapExplain(s);
   if (ex) return ex.executes && (ex.inner ? stmtIsWrite(ex.inner) : false);
   if (/^SELECT\b/.test(s)) {
-    // Postgres `SELECT ... INTO [TEMP|UNLOGGED] <table>` and MySQL `SELECT ... INTO OUTFILE/DUMPFILE` mutate state/files.
-    if (/\bINTO\s+(?:OUTFILE|DUMPFILE|TEMP|TEMPORARY|UNLOGGED|TABLE)?\b/.test(s) && /\bINTO\b/.test(s)) {
+    // Postgres `SELECT ... INTO [TEMP|TEMPORARY|UNLOGGED] [TABLE] <table>` and MySQL `SELECT ... INTO OUTFILE/DUMPFILE` mutate state/files,
+    // while ignoring column aliases/identifiers named `into` (e.g. `AS into`, `SELECT into FROM t`).
+    if (/(?<!\bAS\s)\bINTO\s+(?:OUTFILE|DUMPFILE|(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?(?:TABLE\s+)?(?!(?:FROM|WHERE|GROUP|ORDER|HAVING|LIMIT|OFFSET|UNION|INTERSECT|EXCEPT|VALUES|SELECT|AS|END|ELSE|THEN)\b)[A-Z_"])/.test(s)) {
       return true;
     }
     return false;

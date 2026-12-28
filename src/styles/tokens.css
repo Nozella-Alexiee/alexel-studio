@@ -107,7 +107,7 @@
 
 /* ───────────────────────── B · Zen Paper ───────────────────────── */
 [data-design="zen"] {
-  --accent-text: #be4f2b;
+  --accent-text: #ad4422;
   color-scheme: light;
   --font-ui: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "SF Pro Text", "Helvetica Neue", sans-serif;
   --ui-size: 13.5px;
@@ -121,8 +121,8 @@
   --scrim: rgba(61, 61, 58, 0.28);
   --accent: #d97757;
   --accent-fg: #2a1205;
-  --claude: #d97757;
-  --claude-fg: #2a1205;
+  --claude: #ad4422;
+  --claude-fg: #ffffff;
   --bg: #faf9f5;
   --surface-1: #f6f4ee;
   --surface-2: #faf9f5;
@@ -459,7 +459,7 @@
 
 /* ───────────────────────── 6 · Kawanan (pinguin) ───────────────────────── */
 [data-design="kawanan"] {
-  --accent-text: #bf4c00;
+  --accent-text: #a84300;
   color-scheme: light;
   --font-ui: "Nunito Variable", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
   --font-voice: "Nunito Variable", system-ui, "Segoe UI", sans-serif;
@@ -597,7 +597,7 @@
   --code-pad-y: 4px;
 }
 [data-design="studio"] {
-  --accent-text: #0084e8;
+  --accent-text: #4ea8ff;
   color-scheme: dark;
   --accent: #0078d4;
   --accent-fg: #ffffff;
@@ -677,7 +677,7 @@
   --scrim: rgba(0, 0, 0, 0.25);
   --accent: #005fb8;
   --accent-fg: #ffffff;
-  --claude: #b85b3b;
+  --claude: #a84b2c;
   --claude-fg: #ffffff;
   --bg: #f8f8f8;
   --surface-1: #f8f8f8;

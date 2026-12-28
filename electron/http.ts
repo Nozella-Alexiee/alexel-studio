@@ -244,6 +244,7 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
     for (const v of sorted) out = out.split(v).join("***");
     return out;
   };
+  if (typeof req?.url !== "string" || !req.url.trim()) throw new Error("URL tidak valid.");
   const url = fill(req.url.trim());
   let parsed: URL;
   try {
@@ -256,7 +257,7 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
   if (!/^[A-Z]{3,10}$/.test(method)) throw new Error(`Method tidak valid: ${method}`);
   const headers = new Headers();
   const secretHeaders = new Set<string>();
-  for (const [k, v] of req.headers) {
+  for (const [k, v] of Array.isArray(req.headers) ? req.headers : []) {
     const name = k.trim();
     if (!name) continue;
     if (PRIVATE_PLACEHOLDER_RE.test(v)) secretHeaders.add(name.toLowerCase());
@@ -348,12 +349,27 @@ export async function sendHttp(ctx: Ctx, id: string, req: HttpRequest & { truste
     const buf = Buffer.concat(chunks);
     const contentType = res.headers.get("content-type") ?? "";
     const isText = TEXT_TYPE.test(contentType) || (!contentType && !buf.subarray(0, 512).includes(0));
+    const redactBuf = (raw: Buffer): Buffer => {
+      if (!redactedSet.size || !raw.length) return raw;
+      const out = Buffer.from(raw);
+      const sorted = [...redactedSet].sort((a, b) => b.length - a.length);
+      for (const secret of sorted) {
+        const needle = Buffer.from(secret, "utf8");
+        if (!needle.length) continue;
+        let idx = out.indexOf(needle);
+        while (idx !== -1) {
+          out.fill(0x2a, idx, idx + needle.length);
+          idx = out.indexOf(needle, idx + needle.length);
+        }
+      }
+      return out;
+    };
     return {
       status: res.status,
       statusText: redact(res.statusText),
       headers: [...res.headers.entries()].map(([k, v]) => [k, redact(v)] as [string, string]),
       text: isText ? redact(buf.toString("utf8")) : null,
-      base64: isText ? null : buf.toString("base64"),
+      base64: isText ? null : redactBuf(buf).toString("base64"),
       contentType,
       size,
       truncated,

@@ -3,9 +3,10 @@
 
 import { Database, Play, Square } from "lucide-react";
 import { useEffect } from "react";
+import { openSideView } from "../app/actions";
 import { IconButton } from "../components/ui";
 import * as docs from "../editor/documents";
-import { getState, setLayout } from "../state/store";
+import { getState } from "../state/store";
 import { tl } from "../i18n";
 import { fileSchemaCompletion, kindHint, statementAt } from "./sqlText";
 import { cancelQuery, connById, isSql, loadSchema, refreshConns, runQuery, setFileConn, useDb } from "./state";
@@ -81,7 +82,7 @@ export function SqlBar({ path, group }: { path: string; group: number }) {
         onChange={(e) => {
           if (e.target.value === "__new") {
             useDb.setState({ editing: {} });
-            setLayout({ sidebar: true, sideView: "db" });
+            openSideView("db");
             return;
           }
           setFileConn(path, e.target.value);

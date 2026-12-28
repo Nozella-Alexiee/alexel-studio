@@ -136,11 +136,16 @@ export async function launchVirtualPty(
 }
 
 export function tasksApi(hc: HostCtx, ext: LoadedExt | null) {
-  const started = new T.EventEmitter<Any>();
-  const ended = new T.EventEmitter<Any>();
-  const startedProcess = new T.EventEmitter<Any>();
-  const endedProcess = new T.EventEmitter<Any>();
-  const taskExecutions: Any[] = [];
+  hc.events.taskStarted ??= new T.EventEmitter<Any>();
+  hc.events.taskEnded ??= new T.EventEmitter<Any>();
+  hc.events.taskProcessStarted ??= new T.EventEmitter<Any>();
+  hc.events.taskProcessEnded ??= new T.EventEmitter<Any>();
+  hc.taskExecutions ??= [];
+  const started = hc.events.taskStarted;
+  const ended = hc.events.taskEnded;
+  const startedProcess = hc.events.taskProcessStarted;
+  const endedProcess = hc.events.taskProcessEnded;
+  const taskExecutions = hc.taskExecutions as Any[];
 
   const api = {
     taskExecutions,

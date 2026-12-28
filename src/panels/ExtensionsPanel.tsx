@@ -120,8 +120,8 @@ function ResultItem({ r, installed, onInstall, busy }: { r: Result; installed: b
 function InstalledItem({ ext, update }: { ext: InstalledExt; update?: Update }) {
   const active = useStore((s) => s.settings.extTheme);
   const activeIcons = useStore((s) => s.settings.iconTheme);
-  const disabled = useStore((s) => s.settings.disabledExts.includes(ext.id));
-  const trusted = useStore((s) => s.settings.trustedExts.includes(ext.id));
+  const disabled = useStore((s) => s.settings.disabledExts.some((x) => x.toLowerCase() === ext.id.toLowerCase()));
+  const trusted = useStore((s) => s.settings.trustedExts.some((x) => x.toLowerCase() === ext.id.toLowerCase()));
   const activated = useExtHost((s) => s.activated[ext.id]);
   const failed = useExtHost((s) => s.failed[ext.id]);
   const [busy, setBusy] = useState(false);

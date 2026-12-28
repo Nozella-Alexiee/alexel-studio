@@ -1607,8 +1607,8 @@ h1, h2, h3 {
 .lb-wrap { position: relative; text-align: center; }
 .lb-close {
   position: absolute;
-  top: -14px;
-  right: -14px;
+  top: 8px;
+  right: 8px;
   min-width: 36px;
   height: 36px;
   border-radius: 999px;
@@ -1630,7 +1630,7 @@ h1, h2, h3 {
   border-color: rgba(255, 255, 255, 0.35);
   outline: none;
 }
-.lb-img { max-width: min(94vw, 1280px); max-height: 82vh; border-radius: 10px; border: 1px solid var(--line-hi); margin-inline: auto; }
+.lb-img { max-width: min(100%, 1280px); max-height: 82vh; border-radius: 10px; border: 1px solid var(--line-hi); margin-inline: auto; }
 .lb-cap { margin-top: 12px; font-size: 13px; color: var(--muted); }
 
 .toast {

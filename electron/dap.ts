@@ -179,6 +179,7 @@ interface DapSession {
   port?: number;
   buf: Buffer;
   stderr: string;
+  exited?: boolean;
 }
 
 const sessions = new Map<string, DapSession>();
@@ -196,7 +197,19 @@ function freePort(): Promise<number> {
   });
 }
 
+const MAX_DAP_BUF = 32 * 1024 * 1024;
+
 function onData(ctx: Ctx, s: DapSession, chunk: Buffer) {
+  if (s.buf.length + chunk.length > MAX_DAP_BUF) {
+    s.stderr += "\nDAP frame buffer exceeded 32 MiB limit.";
+    s.conn?.close();
+    if (!s.exited) {
+      s.exited = true;
+      if (sessions.get(s.key) === s) sessions.delete(s.key);
+      ctx.emit("dap-exit", { id: s.id, code: -1, stderr: s.stderr.slice(0, 4000) });
+    }
+    return;
+  }
   const { messages, rest } = parseFrames(Buffer.concat([s.buf, chunk]));
   s.buf = rest;
   for (const message of messages) ctx.emit("dap-message", { id: s.id, message });
@@ -205,20 +218,31 @@ function onData(ctx: Ctx, s: DapSession, chunk: Buffer) {
 function connectTcp(ctx: Ctx, s: DapSession, port: number, tries = 40): Promise<void> {
   return new Promise((resolve, reject) => {
     const attempt = (n: number) => {
+      if (sessions.get(s.key) !== s || s.exited) {
+        reject(new Error("Sesi debug dihentikan."));
+        return;
+      }
       const sock = net.connect(port, "127.0.0.1");
       const onError = (e: Error) => {
         sock.destroy();
-        if (n <= 0) reject(e);
+        if (sessions.get(s.key) !== s || s.exited) reject(new Error("Sesi debug dihentikan."));
+        else if (n <= 0) reject(e);
         else setTimeout(() => attempt(n - 1), 150);
       };
       sock.once("connect", () => {
+        if (sessions.get(s.key) !== s || s.exited) {
+          sock.destroy();
+          reject(new Error("Sesi debug dihentikan."));
+          return;
+        }
         // Listener percobaan dilepas: ECONNRESET setelah tersambung tidak boleh memicu sambung ulang.
         sock.off("error", onError);
         sock.on("error", () => sock.destroy());
         s.conn = { write: (x) => sock.write(x), close: () => sock.destroy() };
         sock.on("data", (c: Buffer) => onData(ctx, s, c));
         sock.on("close", () => {
-          if (sessions.get(s.key) === s && !s.proc && !s.worker) {
+          if (sessions.get(s.key) === s && !s.proc && !s.worker && !s.exited) {
+            s.exited = true;
             sessions.delete(s.key);
             ctx.emit("dap-exit", { id: s.id, code: 0, stderr: "" });
           }
@@ -232,9 +256,12 @@ function connectTcp(ctx: Ctx, s: DapSession, port: number, tries = 40): Promise<
 }
 
 function finalizeProcExit(ctx: Ctx, s: DapSession, code: number | null) {
+  if (s.exited) return;
+  s.exited = true;
   if (sessions.get(s.key) === s) sessions.delete(s.key);
   // Sesi anak yang memakai adapter ini ikut berakhir (hanya milik jendela ini).
-  for (const [k, c] of sessions) if (c.winId === s.winId && c.port && c.port === s.port && !c.proc && !c.worker) {
+  for (const [k, c] of sessions) if (c.winId === s.winId && c.port && c.port === s.port && !c.proc && !c.worker && !c.exited) {
+    c.exited = true;
     c.conn?.close();
     sessions.delete(k);
     ctx.emit("dap-exit", { id: c.id, code, stderr: "" });
@@ -268,7 +295,7 @@ export async function dapStart(ctx: Ctx, id: string, kind: AdapterKind, cwd: str
   const winId = ctx.windowId ?? 0;
   const key = sessionKey(winId, id);
   if (sessions.has(key)) throw new Error("Sesi debug sudah berjalan.");
-  const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
+  const dir = cwd && fs.existsSync(cwd) && fs.statSync(cwd).isDirectory() ? cwd : os.homedir();
   const s: DapSession = { id, key, winId, buf: Buffer.alloc(0), stderr: "" };
   sessions.set(key, s);
   try {

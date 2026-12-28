@@ -19,12 +19,16 @@ export class Uri implements UriComponents {
   readonly path: string;
   readonly query: string;
   readonly fragment: string;
+  private readonly rawQuery?: string;
+  private readonly rawFragment?: string;
 
-  private constructor(c: UriComponents) {
+  private constructor(c: UriComponents & { rawQuery?: string; rawFragment?: string }) {
     this.scheme = c.scheme || "file";
     this.authority = c.authority ?? "";
     this.query = c.query ?? "";
     this.fragment = c.fragment ?? "";
+    this.rawQuery = c.rawQuery;
+    this.rawFragment = c.rawFragment;
     let p = c.path ?? "";
     // Seperti VS Code: path selalu diawali "/" bila ada authority atau skema berhierarki.
     if (this.scheme === "file" || this.scheme === "http" || this.scheme === "https") if (p && p[0] !== "/") p = "/" + p;
@@ -59,7 +63,15 @@ export class Uri implements UriComponents {
         return s;
       }
     };
-    return new Uri({ scheme: m[1] ?? "file", authority: dec(m[2]), path: dec(m[3]), query: dec(m[4]), fragment: dec(m[5]) });
+    return new Uri({
+      scheme: m[1] ?? "file",
+      authority: dec(m[2]),
+      path: dec(m[3]),
+      query: dec(m[4]),
+      fragment: dec(m[5]),
+      rawQuery: m[4],
+      rawFragment: m[5],
+    });
   }
 
   static joinPath(base: Uri, ...segments: string[]): Uri {
@@ -94,16 +106,21 @@ export class Uri implements UriComponents {
       path: change.path ?? this.path,
       query: change.query ?? this.query,
       fragment: change.fragment ?? this.fragment,
+      rawQuery: change.query !== undefined ? undefined : this.rawQuery,
+      rawFragment: change.fragment !== undefined ? undefined : this.rawFragment,
     });
   }
 
-  toString(): string {
+  toString(skipEncoding = false): string {
     let out = this.scheme + ":";
-    if (this.authority || this.scheme === "file") out += "//" + encodeURIComponent(this.authority).replace(/%3A/gi, ":").replace(/%40/g, "@");
+    if (this.authority || this.scheme === "file") {
+      out += "//" + (skipEncoding ? this.authority : encodeURIComponent(this.authority).replace(/%3A/gi, ":").replace(/%40/g, "@"));
+    }
     // Titik dua drive Windows di-encode (file:///c%3A/x), seperti VS Code.
-    out += encodePath(this.path);
-    if (this.query) out += "?" + encodeURIComponent(this.query);
-    if (this.fragment) out += "#" + encodeURIComponent(this.fragment);
+    out += skipEncoding ? this.path : encodePath(this.path);
+    const safeRaw = (s: string) => s.replace(/[\s"'<>]/g, encodeURIComponent);
+    if (this.query) out += "?" + (skipEncoding ? this.query : (this.rawQuery !== undefined ? safeRaw(this.rawQuery) : encodeURIComponent(this.query)));
+    if (this.fragment) out += "#" + (skipEncoding ? this.fragment : (this.rawFragment !== undefined ? safeRaw(this.rawFragment) : encodeURIComponent(this.fragment)));
     return out;
   }
 

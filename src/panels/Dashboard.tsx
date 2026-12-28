@@ -11,7 +11,7 @@ import { afterFirstPaint } from "../lib/idle";
 import { basename, dirname, shortenHome } from "../lib/paths";
 import { formatBytes, timeAgo } from "../lib/format";
 import type { FoundProject, ProjectOverview } from "../lib/types";
-import { setLayout, setState, useStore } from "../state/store";
+import { setState, useStore } from "../state/store";
 import { refreshTodos } from "./todoData";
 import { tl } from "../i18n";
 
@@ -215,7 +215,7 @@ export default function Dashboard() {
           <button className="btn" onClick={() => void openShell()}>
             <TerminalSquare size={14} /> {tl("Buka terminal")}
           </button>
-          <button className="btn" onClick={() => setLayout({ sidebar: true, sideView: "search" })}>
+          <button className="btn" onClick={() => A.openSideView("search")}>
             <Search size={14} /> {tl("Cari")}
           </button>
         </div>

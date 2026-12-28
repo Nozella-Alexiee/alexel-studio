@@ -202,9 +202,10 @@ export async function gitPull(dir: string, strategy: PullStrategy = "ff-only", e
 }
 
 /** Pull aman dengan dukungan fallback `rebase` / `merge` dan pelaporan konflik terstruktur. */
-export async function gitPullSafe(dir: string, strategy: PullStrategy = "ff-only"): Promise<OpResult & { needsStrategy?: boolean }> {
+export async function gitPullSafe(dir: string, strategy: PullStrategy = "ff-only", extraEnv?: NodeJS.ProcessEnv): Promise<OpResult & { needsStrategy?: boolean }> {
+  const env = extraEnv ? { ...gitEnv(), ...extraEnv } : gitEnv();
   if (strategy === "ff-only") {
-    const r = await runGitRaw(dir, ["pull", "--ff-only"], { timeoutMs: NETWORK });
+    const r = await runGitRaw(dir, ["pull", "--ff-only"], { env, timeoutMs: NETWORK });
     const output = (r.stdout + r.stderr).trim();
     if (r.timedOut) throw new Error("Pull terlalu lama dan dihentikan.");
     if (r.success) return { ok: true, conflicts: false, output };
@@ -214,7 +215,13 @@ export async function gitPullSafe(dir: string, strategy: PullStrategy = "ff-only
     throw new Error(`Pull gagal: ${output}`);
   }
   const args = strategy === "rebase" ? ["pull", "--rebase"] : ["pull", "--no-rebase", "--no-edit"];
-  return opRun(dir, args, strategy === "rebase" ? "Pull (rebase)" : "Pull (merge)", NETWORK);
+  const r = await runGitRaw(dir, args, { env: { ...env, ...noEditor() }, timeoutMs: NETWORK });
+  const output = (r.stdout + r.stderr).trim();
+  if (r.timedOut) throw new Error(`${strategy === "rebase" ? "Pull (rebase)" : "Pull (merge)"} terlalu lama dan dihentikan.`);
+  if (r.success) return { ok: true, conflicts: false, output };
+  const conf = await runGitRaw(dir, ["diff", "--name-only", "--diff-filter=U"]);
+  if (conf.stdout.trim() || /CONFLICT/i.test(output)) return { ok: false, conflicts: true, output };
+  throw new Error(`${strategy === "rebase" ? "Pull (rebase)" : "Pull (merge)"} gagal: ${output}`);
 }
 
 export async function gitLog(dir: string, limit: number, all = false) {
@@ -257,13 +264,14 @@ export async function gitCheckout(dir: string, branch: string, create: boolean, 
  * Clone repositori ke dalam folder `parent`. Hanya URL https://, ssh://, git@host:path, atau file://
  * yang diterima (tidak ada opsi git dari pengguna). Mengembalikan path folder hasil clone.
  */
-export async function gitClone(url: string, parent: string): Promise<string> {
+export async function gitClone(url: string, parent: string, extraEnv?: NodeJS.ProcessEnv): Promise<string> {
   const u = url.trim();
   if (!/^(https:\/\/|ssh:\/\/|git@[\w.-]+:|file:\/\/)[^\s]+$/.test(u)) throw new Error("URL repositori tidak valid. Pakai https://… atau git@host:user/repo.git");
   const name = (u.replace(/\/+$/, "").split(/[/:]/).pop() ?? "repo").replace(/\.git$/, "").replace(/[^\w.-]/g, "-") || "repo";
   let dest = path.join(parent, name);
   for (let i = 2; fs.existsSync(dest); i++) dest = path.join(parent, `${name}-${i}`);
-  await git(parent, ["clone", "--", u, dest], "git clone", 10 * 60_000);
+  const env = extraEnv ? { ...gitEnv(), ...extraEnv } : gitEnv();
+  orErr(await runGitRaw(parent, ["clone", "--", u, dest], { env, timeoutMs: 10 * 60_000 }), "git clone");
   return dest;
 }
 
@@ -399,7 +407,7 @@ export async function gitCommitContext(dir: string): Promise<{ staged: boolean; 
   return { staged, files: [...files, ...untracked], diff, truncated, recent };
 }
 
-export async function gitAutoCommitFile(dir: string, file: string, push: boolean): Promise<string> {
+export async function gitAutoCommitFile(dir: string, file: string, push: boolean, extraEnv?: NodeJS.ProcessEnv): Promise<string> {
   const gitDir = path.resolve(dir, (await git(dir, ["rev-parse", "--git-dir"], "rev-parse")).trim());
   for (const m of ["MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply"]) {
     if (fs.existsSync(path.join(gitDir, m))) throw new Error("Git Bot dilewati: sedang ada merge/rebase.");
@@ -421,15 +429,16 @@ export async function gitAutoCommitFile(dir: string, file: string, push: boolean
     () => true,
     () => false
   );
+  const env = extraEnv ? { ...gitEnv(), ...extraEnv } : gitEnv();
   let r: Captured;
   if (hasUpstream) {
-    r = await runGitRaw(dir, ["push"], { timeoutMs: NETWORK });
+    r = await runGitRaw(dir, ["push"], { env, timeoutMs: NETWORK });
   } else {
     const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"], "branch")).trim();
     if (!branch || branch === "HEAD") throw new Error(`Commit ${short} dibuat, tapi push gagal: HEAD terlepas (detached HEAD).`);
     const remote = remotes.includes("origin") ? "origin" : remotes[0];
     if (remote.startsWith("-")) throw new Error("Nama remote tidak valid.");
-    r = await runGitRaw(dir, ["push", "-u", "--", remote, branch], { timeoutMs: NETWORK });
+    r = await runGitRaw(dir, ["push", "-u", "--", remote, branch], { env, timeoutMs: NETWORK });
   }
   if (!r.success) throw new Error(`Commit ${short} dibuat, tapi push gagal: ${(r.stderr.trim() || r.stdout.trim())}`);
   return `Commit ${short} dan push berhasil`;
@@ -484,8 +493,9 @@ export async function gitStashDrop(dir: string, ref: string) {
   await git(dir, ["stash", "drop", ref], "Stash drop");
 }
 
-export async function gitFetch(dir: string): Promise<string> {
-  const r = await runGitRaw(dir, ["fetch", "--all", "--prune"], { timeoutMs: NETWORK });
+export async function gitFetch(dir: string, extraEnv?: NodeJS.ProcessEnv): Promise<string> {
+  const env = extraEnv ? { ...gitEnv(), ...extraEnv } : gitEnv();
+  const r = await runGitRaw(dir, ["fetch", "--all", "--prune"], { env, timeoutMs: NETWORK });
   orErr(r, "Fetch");
   return (r.stdout + r.stderr).trim();
 }
@@ -845,6 +855,8 @@ export async function gitInteractiveRebase(
       keepTmp = true;
       return { ok: false, conflicts: true, output };
     }
+    const opState = await gitOpState(dir).catch(() => ({ op: null, conflicts: 0 }));
+    if (opState.op === "rebase") keepTmp = true;
     throw new Error(`Interactive rebase gagal: ${output}`);
   } finally {
     if (!keepTmp) fs.rmSync(tmpDir, { recursive: true, force: true });

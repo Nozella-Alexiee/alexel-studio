@@ -178,8 +178,11 @@ export async function mongoDriver(url: string, database: string | undefined, rea
         let lim = limit + 1;
         for (const ch of c.chain) {
           if (ch.method === "sort") cur = cur.sort(parse(ch.args[0]) as Sort);
-          else if (ch.method === "skip") cur = cur.skip(Number(ch.args[0]) || 0);
-          else if (ch.method === "limit") lim = Math.min(lim, (Number(ch.args[0]) || limit) + 1);
+          else if (ch.method === "skip") cur = cur.skip(Math.max(0, Math.floor(Number(ch.args[0]) || 0)));
+          else if (ch.method === "limit") {
+            const n = Number(ch.args[0]);
+            if (Number.isFinite(n) && n > 0) lim = Math.min(lim, Math.floor(n) + 1);
+          }
           else if (ch.method === "project") cur = cur.project(parse(ch.args[0]));
         }
         return toRows(await cur.limit(lim).toArray(), Math.min(limit, lim - 1), t0);
@@ -194,7 +197,7 @@ export async function mongoDriver(url: string, database: string | undefined, rea
       case "count":
         return { columns: [{ name: "count" }], rows: [[await col.countDocuments(parse(c.args[0]))]], truncated: false, ms: Date.now() - t0 };
       case "distinct": {
-        const rawField = JSON.parse(looseToJson(c.args[0]));
+        const rawField = JSON.parse(looseToJson(stripMongoComments(c.args[0] ?? "")));
         if (typeof rawField !== "string" || !rawField) throw new Error("Field distinct harus string.");
         const vals = await col.distinct(rawField, parse(c.args[1]));
         return { columns: [{ name: "value" }], rows: vals.slice(0, limit).map((v) => [cell(v)]), truncated: vals.length > limit, ms: Date.now() - t0 };
@@ -202,7 +205,7 @@ export async function mongoDriver(url: string, database: string | undefined, rea
       case "insertOne":
         return msg(`Disisipkan: ${String((await col.insertOne(parse(c.args[0]))).insertedId)}`, 1, t0);
       case "insertMany": {
-        const docs = BSON.EJSON.parse(looseToJson(c.args[0] || "[]"), { relaxed: true }) as Document[];
+        const docs = BSON.EJSON.parse(looseToJson(stripMongoComments(c.args[0] || "[]")), { relaxed: true }) as Document[];
         return msg("Disisipkan", (await col.insertMany(docs)).insertedCount, t0);
       }
       case "updateOne":
@@ -258,8 +261,11 @@ export async function mongoDriver(url: string, database: string | undefined, rea
             let lim = o.limit + 1;
             for (const ch of c.chain) {
               if (ch.method === "sort") findCur = findCur.sort(parse(ch.args[0]) as Sort);
-              else if (ch.method === "skip") findCur = findCur.skip(Number(ch.args[0]) || 0);
-              else if (ch.method === "limit") lim = Math.min(lim, (Number(ch.args[0]) || o.limit) + 1);
+              else if (ch.method === "skip") findCur = findCur.skip(Math.max(0, Math.floor(Number(ch.args[0]) || 0)));
+              else if (ch.method === "limit") {
+                const n = Number(ch.args[0]);
+                if (Number.isFinite(n) && n > 0) lim = Math.min(lim, Math.floor(n) + 1);
+              }
               else if (ch.method === "project") findCur = findCur.project(parse(ch.args[0]));
             }
             effLimit = Math.min(o.limit, lim - 1);

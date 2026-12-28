@@ -418,7 +418,7 @@ export async function ghLogout(ctx: Ctx): Promise<GitHubAuthStatus> {
   setSecret(ctx, GITHUB_SECRET_KEY, null);
   const ghBin = findExecutable("gh");
   if (ghBin) {
-    await runCapture(ghBin, ["auth", "logout", "--hostname", "github.com"], { timeoutMs: 10_000 }).catch(() => null);
+    await runCapture(ghBin, ["auth", "logout", "--hostname", "github.com"], { timeoutMs: 10_000, input: "y\n" }).catch(() => null);
   }
   recordSecurityAudit(ctx, { category: "secret", action: "github.logout", target: "github.com", decision: "revoked" });
   return { authenticated: false, method: null, ghInstalled: !!ghBin, user: null, repo: null };

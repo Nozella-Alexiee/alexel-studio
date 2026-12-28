@@ -179,12 +179,16 @@ export function applyDesign(id: DesignId, accent?: string | null) {
   root.dataset.shell = info.shell;
   if (info.penguin) root.dataset.penguin = info.penguin;
   else delete root.dataset.penguin;
-  if (accent) root.style.setProperty("--accent", accent);
-  else root.style.removeProperty("--accent");
-  const effectiveHex = accent || info.swatch.accent;
-  const { fg, text } = computeAccentTokens(effectiveHex, info.scheme);
-  root.style.setProperty("--accent-fg", fg);
-  root.style.setProperty("--accent-text", text);
+  if (accent) {
+    root.style.setProperty("--accent", accent);
+    const { fg, text } = computeAccentTokens(accent, info.scheme);
+    root.style.setProperty("--accent-fg", fg);
+    root.style.setProperty("--accent-text", text);
+  } else {
+    root.style.removeProperty("--accent");
+    root.style.removeProperty("--accent-fg");
+    root.style.removeProperty("--accent-text");
+  }
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({ id, accent: accent ?? null }));
   } catch {

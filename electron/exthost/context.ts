@@ -110,6 +110,8 @@ export interface HostTerminalObj {
   id?: number;
   name: string;
   pid?: number;
+  state?: { isInteractedWith: boolean; shell?: string };
+  shellIntegration?: unknown;
   exitStatus?: { code: number | undefined; reason: number };
   processId: Promise<number | undefined>;
   resolveProcessId: (pid: number | undefined) => void;
@@ -167,6 +169,8 @@ export interface HostCtx {
   debugBreakpoints?: unknown[];
   /** Active debug session shared across extensions (`vscode.debug.activeDebugSession`). */
   activeDebugSession?: Record<string, unknown>;
+  /** Shared active task executions across extensions (`vscode.tasks.taskExecutions`). */
+  taskExecutions?: unknown[];
   /** Per-extension environmentVariableCollection entries (`context.environmentVariableCollection`). */
   envCollections?: Map<string, { variable: string; type: 1 | 2 | 3; value: string; options?: unknown }[]>;
   /** Active stateful `window.createInputBox()` sessions. */
@@ -229,6 +233,17 @@ export interface HostCtx {
     openTerminal: EventEmitter<HostTerminalObj>;
     closeTerminal: EventEmitter<HostTerminalObj>;
     activeTerminal: EventEmitter<HostTerminalObj | undefined>;
+    authSessionsChanged?: EventEmitter<{ provider: { id: string; label: string } }>;
+    debugBreakpointsChanged?: EventEmitter<{ added: unknown[]; removed: unknown[]; changed: unknown[] }>;
+    debugSessionStarted?: EventEmitter<unknown>;
+    debugSessionTerminated?: EventEmitter<unknown>;
+    debugActiveSessionChanged?: EventEmitter<unknown>;
+    debugCustomEvent?: EventEmitter<unknown>;
+    lmChatModelsChanged?: EventEmitter<void>;
+    taskStarted?: EventEmitter<unknown>;
+    taskEnded?: EventEmitter<unknown>;
+    taskProcessStarted?: EventEmitter<unknown>;
+    taskProcessEnded?: EventEmitter<unknown>;
   };
   activate(id: string, reason?: string): Promise<void>;
   activateByEvent(event: string): Promise<void>;
@@ -356,5 +371,16 @@ export function newEvents(): HostCtx["events"] {
     openTerminal: new EventEmitter(),
     closeTerminal: new EventEmitter(),
     activeTerminal: new EventEmitter(),
+    authSessionsChanged: new EventEmitter(),
+    debugBreakpointsChanged: new EventEmitter(),
+    debugSessionStarted: new EventEmitter(),
+    debugSessionTerminated: new EventEmitter(),
+    debugActiveSessionChanged: new EventEmitter(),
+    debugCustomEvent: new EventEmitter(),
+    lmChatModelsChanged: new EventEmitter(),
+    taskStarted: new EventEmitter(),
+    taskEnded: new EventEmitter(),
+    taskProcessStarted: new EventEmitter(),
+    taskProcessEnded: new EventEmitter(),
   };
 }

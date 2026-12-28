@@ -132,12 +132,12 @@ describe("pty lifecycle and ownership cleanup", () => {
       containerId: "ctr123",
       workdir: "/workspaces/app",
     });
-    expect(buildDockerExecPtyCommand).toHaveBeenCalledWith("ctr123", "/workspaces/app", undefined);
+    expect(buildDockerExecPtyCommand).toHaveBeenCalledWith("ctr123", "/workspaces/app", undefined, undefined);
 
     ptySpawn(makeCtx(1) as never, "/tmp", 80, 24, undefined, undefined, {
       kind: "wsl",
       cwd: "/home/dev",
     });
-    expect(buildWslPtyCommand).toHaveBeenCalledWith("", "/home/dev");
+    expect(buildWslPtyCommand).toHaveBeenCalledWith("", "/home/dev", undefined);
   });
 });

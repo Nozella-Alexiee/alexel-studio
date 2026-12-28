@@ -13,7 +13,7 @@ import { BUILTIN_DEFAULTS } from "./builtin";
 import { buildApi, buildContext, clearHostApis, runCommand } from "./api";
 import { buildNotebookDocument, buildNotebookEditor, lmApi, serializeMcpServerDef, serializeToolResult } from "./api-parity";
 import { buildTabGroups, clearSharedEditor, makeHostTerminalObj } from "./api-window";
-import { installProcessSandbox, configureSandboxHooks, hasFullUnrestrictedCaps, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, wrapNodeModuleForExtension } from "./sandbox";
+import { SANDBOX_FILE_PATH, installProcessSandbox, configureSandboxHooks, hasFullUnrestrictedCaps, isBlockedBuiltin, isGatedBuiltin, isPathInsideDir, isWithinOwnExtensionDirs, normalizeBuiltin, tagSandboxWrapper, wrapNodeModuleForExtension } from "./sandbox";
 import { languageFromPath } from "./api-workspace";
 import { newEvents, requireNetworkDomain, type EditorInfo, type ExtManifest, type HostCtx, type HostTerminalObj, type LoadedExt, type NotebookCellSnapshot, type NotebookDocState, type TabGroupSnapshot } from "./context";
 import * as C from "./convert";
@@ -177,6 +177,7 @@ function resolveCallerExt(
 ): { ext: LoadedExt | null; hasHostFrame: boolean; stackExt: LoadedExt | null; isNodeInternalOnly: boolean; directNodeInternal: boolean } {
   const frames = getStackScripts();
   const normSelf = normCase(selfFilePath);
+  const normSandbox = normCase(SANDBOX_FILE_PATH);
   let sawNodeInternal = false;
   let sawUnknownScript = false;
   let firstNonWrapperFrameSeen = false;
@@ -184,7 +185,8 @@ function resolveCallerExt(
   // Skip frames 0..2: getStackScripts -> resolveCallerExt -> immediate sandbox wrapper hook (immune to bundler renaming).
   for (let i = 3; i < frames.length; i++) {
     const frame = frames[i];
-    if (SANDBOX_WRAPPER_FNS.has(frame.fn)) continue;
+    const frameFs = frame.script ? normCase(toFsPath(frame.script)) : "";
+    if ((frameFs === normSelf || frameFs === normSandbox) && SANDBOX_WRAPPER_FNS.has(frame.fn)) continue;
     const raw = frame.script;
     if (!firstNonWrapperFrameSeen) {
       firstNonWrapperFrameSeen = true;
@@ -266,7 +268,7 @@ function hardenedLoad(this: unknown, request: string, parent: { filename?: strin
   const loaded = origLoad.call(this, request, parent, isMain);
   return wrapNodeModuleForExtension(hc, callerExt, request, loaded);
 }
-registerWrapperName(hardenedLoad.name);
+tagSandboxWrapper(hardenedLoad, "hardenedLoad", registerWrapperName);
 lockProp(M, "_load", hardenedLoad);
 
 function hardenedCreateRequire(filename: string | URL): NodeRequire {
@@ -276,21 +278,24 @@ function hardenedCreateRequire(filename: string | URL): NodeRequire {
     if (!effExt.dir || !isWithinOwnExtensionDirs(hc, effExt, filename)) {
       throw new Error(`Permission denied: extension '${effExt.id}' cannot call 'Module.createRequire' outside its extension directory.`);
     }
+    const targetExt = effExt;
     const rawReq = origCreateRequire.call(M, filename);
-    const wrappedReq = ((id: string) => {
-      if (id === "vscode") return buildApi(hc, effExt);
-      if (isBlockedBuiltin(id, hc, effExt)) {
-        throw new Error(`Permission denied: extension '${effExt.id}' cannot load restricted module '${id}'.`);
+    function hostCreateRequireLoader(id: string): unknown {
+      if (id === "vscode") return buildApi(hc, targetExt);
+      if (isBlockedBuiltin(id, hc, targetExt)) {
+        throw new Error(`Permission denied: extension '${targetExt.id}' cannot load restricted module '${id}'.`);
       }
-      return wrapNodeModuleForExtension(hc, effExt, id, rawReq(id));
-    }) as NodeRequire;
+      return wrapNodeModuleForExtension(hc, targetExt, id, rawReq(id));
+    }
+    tagSandboxWrapper(hostCreateRequireLoader, "hostCreateRequireLoader", registerWrapperName);
+    const wrappedReq = hostCreateRequireLoader as NodeRequire;
     Object.assign(wrappedReq, rawReq);
     wrappedReq.resolve = rawReq.resolve;
     return wrappedReq;
   }
   return origCreateRequire.call(M, filename);
 }
-registerWrapperName(hardenedCreateRequire.name);
+tagSandboxWrapper(hardenedCreateRequire, "hardenedCreateRequire", registerWrapperName);
 lockProp(M, "createRequire", hardenedCreateRequire);
 configureSandboxHooks({
   origCreateRequire: (filename) => origCreateRequire.call(M, filename),
@@ -445,7 +450,7 @@ if (typeof proc.getBuiltinModule === "function") {
     }
     return origGetBuiltinModule(id);
   }
-  registerWrapperName(hardenedGetBuiltinModule.name);
+  tagSandboxWrapper(hardenedGetBuiltinModule, "hardenedGetBuiltinModule", registerWrapperName);
   lockProp(proc, "getBuiltinModule", hardenedGetBuiltinModule);
 }
 
@@ -458,7 +463,7 @@ if (typeof proc.binding === "function") {
     }
     return origBinding(name);
   }
-  registerWrapperName(hardenedBinding.name);
+  tagSandboxWrapper(hardenedBinding, "hardenedBinding", registerWrapperName);
   lockProp(proc, "binding", hardenedBinding);
 }
 
@@ -471,7 +476,7 @@ if (typeof proc._linkedBinding === "function") {
     }
     return origLinkedBinding(name);
   }
-  registerWrapperName(hardenedLinkedBinding.name);
+  tagSandboxWrapper(hardenedLinkedBinding, "hardenedLinkedBinding", registerWrapperName);
   lockProp(proc, "_linkedBinding", hardenedLinkedBinding);
 }
 
@@ -488,7 +493,7 @@ if (typeof proc.dlopen === "function") {
         (!hc.capabilities || !!hc.capabilities.get(effExt.id.toLowerCase())?.has("terminal"));
       const allowedOwnNative =
         Boolean(effExt.dir) &&
-        isPathInsideDir(effExt.dir, filename) &&
+        isWithinOwnExtensionDirs(hc, effExt, filename) &&
         hasFullUnrestrictedCaps(hc, effExt);
       if (!allowedPty && !allowedOwnNative) {
         throw new Error(`Permission denied: extension '${effExt.id}' cannot call 'process.dlopen'.`);
@@ -496,7 +501,7 @@ if (typeof proc.dlopen === "function") {
     }
     return origDlopen(mod, filename, flags);
   }
-  registerWrapperName(hardenedDlopen.name);
+  tagSandboxWrapper(hardenedDlopen, "hardenedDlopen", registerWrapperName);
   lockProp(proc, "dlopen", hardenedDlopen);
 }
 
@@ -508,7 +513,7 @@ if (origProcessSend) {
     }
     return (origProcessSend as (...a: unknown[]) => boolean)(message, ...rest);
   }
-  registerWrapperName(hardenedProcessSend.name);
+  tagSandboxWrapper(hardenedProcessSend, "hardenedProcessSend", registerWrapperName);
   lockProp(proc, "send", hardenedProcessSend);
 }
 
@@ -520,7 +525,7 @@ if (parentPort && origParentPost) {
     }
     origParentPost!(message);
   }
-  registerWrapperName(hardenedParentPost.name);
+  tagSandboxWrapper(hardenedParentPost, "hardenedParentPost", registerWrapperName);
   lockProp(parentPort, "postMessage", hardenedParentPost);
 }
 
@@ -606,8 +611,8 @@ if (origFetch) {
     }
     return origFetch!(...args);
   }
-  registerWrapperName(fetchWithAllowlistRedirects.name);
-  registerWrapperName(hardenedFetch.name);
+  tagSandboxWrapper(fetchWithAllowlistRedirects, "fetchWithAllowlistRedirects", registerWrapperName);
+  tagSandboxWrapper(hardenedFetch, "hardenedFetch", registerWrapperName);
   lockProp(globalThis, "fetch", hardenedFetch);
 }
 
@@ -708,7 +713,9 @@ async function activate(id: string, reason = "manual", chain: string[] = []): Pr
       } catch (reqErr) {
         const code = (reqErr as NodeJS.ErrnoException)?.code;
         if (code === "ERR_REQUIRE_ASYNC_MODULE" || code === "ERR_REQUIRE_ESM") {
-          mod = (await import(pathToFileURL(mainFile).href)) as { activate?: (ctx: unknown) => unknown; deactivate?: () => unknown };
+          const candidates = [mainFile, `${mainFile}.js`, `${mainFile}.mjs`, `${mainFile}.cjs`, path.join(mainFile, "index.js"), path.join(mainFile, "index.mjs")];
+          const resolvedMain = candidates.find((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } }) ?? mainFile;
+          mod = (await import(pathToFileURL(resolvedMain).href)) as { activate?: (ctx: unknown) => unknown; deactivate?: () => unknown };
         } else {
           throw reqErr;
         }
@@ -1559,6 +1566,17 @@ rpc.requests.set("provide", async (p: { kind: string; uri: string; pos?: C.JPos;
       const lists = await collect<{ position: T.Position; label: string | { value: string }[]; kind?: number; paddingLeft?: boolean; paddingRight?: boolean }[]>("inlayHints", doc, (pr) => pr.provideInlayHints?.(doc, range, token));
       return lists.flat().map((h) => ({ pos: C.pos(h.position), label: typeof h.label === "string" ? h.label : h.label.map((x) => x.value).join(""), kind: h.kind, left: !!h.paddingLeft, right: !!h.paddingRight }));
     }
+    case "semanticTokens": {
+      const lists = await collect<{ data?: Uint32Array | number[] }>("semanticTokens", doc, (pr) => pr.provideDocumentSemanticTokens?.(doc, token));
+      const first = lists.find((x) => x?.data);
+      return first?.data ? { data: Array.from(first.data) } : null;
+    }
+    case "semanticTokensRange": {
+      const range = p.range ? C.toRange(p.range) : new T.Range(0, 0, doc.lineCount, 0);
+      const lists = await collect<{ data?: Uint32Array | number[] }>("semanticTokensRange", doc, (pr) => pr.provideDocumentRangeSemanticTokens?.(doc, range, token));
+      const first = lists.find((x) => x?.data);
+      return first?.data ? { data: Array.from(first.data) } : null;
+    }
     default:
       return null;
   }
@@ -1600,7 +1618,25 @@ rpc.requests.set("tree/children", async (p: { viewId: string; element?: string }
     const label = typeof item.label === "string" ? item.label : item.label?.label ?? "";
     const key: string = item.id ?? `${p.element ?? ""}/${label}/${out.length}`;
     elements.set(key, el);
-    out.push({ key, label, description: typeof item.description === "string" ? item.description : undefined, collapsible: item.collapsibleState, command: item.command ? { command: item.command.command, arguments: item.command.arguments } : undefined, contextValue: item.contextValue, tooltip: typeof item.tooltip === "string" ? item.tooltip : (item.tooltip as { value?: string } | undefined)?.value, icon: typeof item.iconPath === "object" && item.iconPath && "id" in item.iconPath ? (item.iconPath as { id: string }).id : undefined, resource: item.resourceUri?.toString() });
+    const rawIcon = item.iconPath;
+    const icon =
+      typeof rawIcon === "object" && rawIcon && "id" in rawIcon
+        ? (rawIcon as { id: string }).id
+        : undefined;
+    const iconFile =
+      typeof rawIcon === "string"
+        ? rawIcon
+        : rawIcon instanceof Uri
+          ? rawIcon.fsPath
+          : typeof rawIcon === "object" && rawIcon && "dark" in rawIcon
+            ? (() => {
+                const pair = rawIcon as { light?: string | Uri; dark?: string | Uri };
+                const d = typeof pair.dark === "string" ? pair.dark : pair.dark instanceof Uri ? pair.dark.fsPath : undefined;
+                const l = typeof pair.light === "string" ? pair.light : pair.light instanceof Uri ? pair.light.fsPath : undefined;
+                return { light: l ?? d, dark: d ?? l };
+              })()
+            : undefined;
+    out.push({ key, label, description: typeof item.description === "string" ? item.description : undefined, collapsible: item.collapsibleState, command: item.command ? { command: item.command.command, arguments: item.command.arguments } : undefined, contextValue: item.contextValue, tooltip: typeof item.tooltip === "string" ? item.tooltip : (item.tooltip as { value?: string } | undefined)?.value, icon, iconFile, resource: item.resourceUri?.toString() });
   }
   return out;
 });

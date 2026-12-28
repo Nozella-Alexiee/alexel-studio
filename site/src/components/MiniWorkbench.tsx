@@ -67,24 +67,43 @@ export function MiniWorkbench() {
   const [mcpProbed, setMcpProbed] = useState(false);
   const [themeIdx, setThemeIdx] = useState(0);
 
+  const peekTouchedRef = useRef(peekTouched);
+  peekTouchedRef.current = peekTouched;
+
   // Auto-open Peek Definition once when scrolled into view
   useEffect(() => {
     const el = wbRef.current;
     if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (!("IntersectionObserver" in window)) return;
+    let timer = 0;
     const io = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
         io.disconnect();
-        window.setTimeout(() => {
-          if (!peekTouched) setPeekOpen(true);
+        timer = window.setTimeout(() => {
+          if (!peekTouchedRef.current) setPeekOpen(true);
         }, 600);
       },
       { threshold: 0.25 }
     );
     io.observe(el);
-    return () => io.disconnect();
-  }, [peekTouched]);
+    return () => {
+      io.disconnect();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!peekOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPeekTouched(true);
+        setPeekOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [peekOpen]);
 
   useEffect(() => {
     if (termLogRef.current) {
@@ -164,6 +183,8 @@ export function MiniWorkbench() {
             <div className="wb-act" role="tablist" aria-label="Workbench modes">
               <button
                 type="button"
+                role="tab"
+                aria-selected={workbenchTab === "editor"}
                 className={workbenchTab === "editor" ? "on" : undefined}
                 title="OrderSummary.tsx"
                 aria-label="Editor"
@@ -173,6 +194,8 @@ export function MiniWorkbench() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={workbenchTab === "merge"}
                 className={workbenchTab === "merge" ? "on" : undefined}
                 title="conflict.merge"
                 aria-label="3-Way Git Merge"
@@ -182,6 +205,8 @@ export function MiniWorkbench() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={workbenchTab === "term"}
                 className={workbenchTab === "term" ? "on" : undefined}
                 title="zsh — local"
                 aria-label="Terminal"
@@ -191,6 +216,8 @@ export function MiniWorkbench() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={workbenchTab === "db"}
                 className={workbenchTab === "db" ? "on" : undefined}
                 title="orders.db · api.http"
                 aria-label="Database and HTTP"
@@ -200,6 +227,8 @@ export function MiniWorkbench() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={workbenchTab === "ext"}
                 className={workbenchTab === "ext" ? "on" : undefined}
                 title="Open VSX & MCP"
                 aria-label="Open VSX and MCP"

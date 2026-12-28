@@ -44,7 +44,7 @@ function fromUrl(url: string, source: string, root: string): Full | null {
   const kind = kindFromUrl(url);
   if (!kind) return null;
   if (kind === "sqlite") {
-    const f = url.replace(/^(file|sqlite):(\/\/)?/i, "");
+    const f = url.replace(/^(file|sqlite):(\/\/)?/i, "").split(/[?#]/)[0];
     const file = path.resolve(root, f);
     return { key: keyOf(source + file), name: path.basename(file), kind, file, source, hasPassword: false };
   }

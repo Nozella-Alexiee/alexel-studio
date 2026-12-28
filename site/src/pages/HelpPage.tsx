@@ -30,6 +30,11 @@ export function HelpPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [environment, setEnvironment] = useState(defaultEnv);
+  const [envTouched, setEnvTouched] = useState(false);
+
+  useEffect(() => {
+    if (!envTouched) setEnvironment(`${platform.osName} (${platform.asset.arch}) · Alexel Studio ${RELEASE_VERSION}`);
+  }, [platform.osName, platform.asset.arch, envTouched]);
   const [summary, setSummary] = useState("");
   const [details, setDetails] = useState("");
   const [honey, setHoney] = useState("");
@@ -304,7 +309,10 @@ export function HelpPage() {
                       type="text"
                       className="help-input mono"
                       value={environment}
-                      onChange={(e) => setEnvironment(e.target.value)}
+                      onChange={(e) => {
+                        setEnvTouched(true);
+                        setEnvironment(e.target.value);
+                      }}
                     />
                   </div>
 

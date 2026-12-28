@@ -142,12 +142,16 @@ function useBackgroundTasks() {
     // Status baterai untuk mode hemat daya otomatis.
     let powerTimer = 0;
     const pollPower = async () => {
+      if (!mounted) return;
       const prevSaver = isSaver();
       try {
-        setState({ power: await api.power() });
+        const p = await api.power();
+        if (!mounted) return;
+        setState({ power: p });
       } catch {
         /* bukan MacBook / pmset tidak tersedia */
       }
+      if (!mounted) return;
       const saver = isSaver();
       document.documentElement.dataset.power = saver ? "saver" : "normal";
       if (saver !== prevSaver) {
@@ -187,6 +191,25 @@ function useBackgroundTasks() {
         if (await call<boolean>("path_is_dir", { path }).catch(() => false)) await A.openProject(path);
         else if (/\.code-workspace$/i.test(path)) await A.openWorkspaceFile(path);
         else await A.openFile(path);
+      })
+    );
+    offs.push(
+      on<{ uri: string }>("liveshare-open-uri", ({ uri }) => {
+        if (!uri) return;
+        setState({ liveShareOpen: true });
+        toast(tl("Tautan Live Share diterima."), "info");
+      })
+    );
+    offs.push(
+      on<{ sessionId?: string; method?: string; params?: { reason?: string } }>("remote-server-event", (ev) => {
+        if (ev?.method === "daemon.disconnected") {
+          toast(ev.params?.reason ? tl("Koneksi Remote Server terputus: {reason}", { reason: ev.params.reason }) : tl("Koneksi Remote Server terputus."), "error");
+        }
+      })
+    );
+    offs.push(
+      on<{ pct?: number }>("update-progress", (p) => {
+        if (p?.pct === 100) toast(tl("Pembaruan siap dipasang."), "success");
       })
     );
 

@@ -166,7 +166,10 @@ export async function trustExtension(ext: Pick<InstalledExt, "id" | "displayName
   );
   if (!ok) return false;
   const s = getState().settings;
-  if (!s.trustedExts.some((x) => sameExtId(x, ext.id))) A.updateSettings({ trustedExts: [...s.trustedExts, ext.id] });
+  if (!s.trustedExts.some((x) => sameExtId(x, ext.id))) {
+    A.updateSettings({ trustedExts: [...s.trustedExts, ext.id] });
+    await A.whenSettingsSynced();
+  }
   return true;
 }
 

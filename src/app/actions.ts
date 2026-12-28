@@ -891,16 +891,17 @@ export async function renamePathTo(path: string, rawName: string): Promise<strin
   const np = join(dirname(path), name);
   try {
     await api.rename(path, np);
+    const prevSel = getState().selectedTreePath;
     retargetTabs(path, np);
     pruneDirTree(path);
-    setState((s) => ({
+    setState({
       selectedTreePath:
-        s.selectedTreePath === path
+        prevSel === path
           ? np
-          : s.selectedTreePath && s.selectedTreePath.startsWith(path + "/")
-            ? np + s.selectedTreePath.slice(path.length)
-            : s.selectedTreePath,
-    }));
+          : prevSel && prevSel.startsWith(path + "/")
+            ? np + prevSel.slice(path.length)
+            : prevSel,
+    });
     await loadDir(dirname(path));
     persistSession();
     return null;
@@ -1174,8 +1175,15 @@ export function syncTrafficLights() {
 
 export function resetLayout() {
   const d = getState().settings.design;
-  setState((s) => ({ layouts: { ...s.layouts, [d]: DEFAULT_LAYOUTS[d] } }));
+  setState((s) => ({ layouts: { ...s.layouts, [d]: DEFAULT_LAYOUTS[d] }, narrowPanel: null }));
   persistSession();
+}
+
+export function openSideView(view: Layout["sideView"]) {
+  setLayout({ sidebar: true, sideView: view });
+  if (typeof window !== "undefined" && window.innerWidth < 960) {
+    setState({ narrowPanel: "side" });
+  }
 }
 
 export function togglePanel(tab?: Layout["panelTab"]) {

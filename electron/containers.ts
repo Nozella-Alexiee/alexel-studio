@@ -46,7 +46,7 @@ export async function detectWslDistros(): Promise<string[]> {
   return parseWslDistroList(r.stdout);
 }
 
-export function buildWslPtyCommand(distro?: string, linuxPath?: string): { file: string; args: string[] } {
+export function buildWslPtyCommand(distro?: string, linuxPath?: string, command?: string | null): { file: string; args: string[] } {
   const d = (distro ?? "").trim();
   const args: string[] = [];
   if (d) {
@@ -57,6 +57,9 @@ export function buildWslPtyCommand(distro?: string, linuxPath?: string): { file:
     const p = linuxPath.trim();
     if (/[\r\n\0]/.test(p) || p.startsWith("-")) throw new Error("Path WSL tidak valid.");
     args.push("--cd", p);
+  }
+  if (command?.trim()) {
+    args.push("--", "sh", "-lc", command);
   }
   return { file: "wsl.exe", args };
 }
@@ -173,7 +176,8 @@ export async function stopDevcontainer(containerId: string): Promise<boolean> {
 export function buildDockerExecPtyCommand(
   containerId: string,
   workspaceFolder?: string,
-  user?: string
+  user?: string,
+  command?: string | null
 ): { file: string; args: string[] } {
   const id = containerId.trim();
   if (!CONTAINER_ID_RE.test(id)) throw new Error("ID container tidak valid.");
@@ -188,6 +192,10 @@ export function buildDockerExecPtyCommand(
     if (u.startsWith("-") || !/^[A-Za-z0-9_.-]{1,64}$/.test(u)) throw new Error("Nama user container tidak valid.");
     args.push("-u", u);
   }
-  args.push(id, "/bin/sh");
+  if (command?.trim()) {
+    args.push(id, "/bin/sh", "-lc", command);
+  } else {
+    args.push(id, "/bin/sh");
+  }
   return { file: "docker", args };
 }

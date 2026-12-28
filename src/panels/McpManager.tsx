@@ -1039,7 +1039,10 @@ export function McpManager({
   };
 
   const openEcosystemHub = () => {
-    setState({ ecosystemTab: "mcp" });
+    setState({
+      ecosystemTab: "mcp",
+      ...(typeof window !== "undefined" && window.innerWidth < 960 ? { narrowPanel: "side" as const } : {}),
+    });
     setLayout({ sidebar: true, sideView: "ext" });
   };
 

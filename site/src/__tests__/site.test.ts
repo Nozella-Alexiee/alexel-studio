@@ -84,9 +84,9 @@ describe("i18n EN / ID key parity", () => {
 });
 
 describe("releases metadata & OS detection", () => {
-  it("contains valid 64-char SHA-256 hex digests for all 7 v5.6.1 installers", () => {
-    expect(RELEASE_VERSION).toBe("v5.6.1");
-    expect(CHANGELOG_RELEASES[0].version).toBe("v5.6.1");
+  it("contains valid 64-char SHA-256 hex digests for all 7 v5.6.2 installers", () => {
+    expect(RELEASE_VERSION).toBe("v5.6.2");
+    expect(CHANGELOG_RELEASES[0].version).toBe("v5.6.2");
     expect(CHANGELOG_RELEASES[0].latest).toBe(true);
     const allAssets = PLATFORM_GROUPS.flatMap((g) => g.assets);
     expect(allAssets.length).toBe(7);

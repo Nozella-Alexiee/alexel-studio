@@ -37,7 +37,7 @@ export async function mysqlDriver(config: ConnectionOptions, readOnly: boolean, 
   let busy = false;
 
   const cancel = async () => {
-    if (!busy) return;
+    if (!busy || !conn.threadId) return;
     const c2 = mysql.createConnection({ ...config, connectTimeout: 5000 });
     c2.on("error", () => {});
     await new Promise<void>((res) => c2.query(`KILL QUERY ${Number(conn.threadId)}`, () => res()));

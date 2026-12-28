@@ -85,7 +85,11 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
       if (!stmts.length) return { columns: [], rows: [], truncated: false, ms: 0, message: "Tidak ada statement." };
       busy = true;
       try {
-        await client.query(`SET statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`);
+        if (!/^\s*(?:ROLLBACK|ABORT|COMMIT)\b/i.test(stmts[0])) {
+          await client.query(`SET statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`).catch((e: { code?: string }) => {
+            if (e?.code !== "25P02") throw e;
+          });
+        }
         let last: QueryResult | null = null;
         for (const s of stmts) last = await withTimeout(runOne(s, o.limit), o.timeoutMs + 2000, cancel);
         return last!;
@@ -98,7 +102,11 @@ export async function postgresDriver(config: ClientConfig, readOnly: boolean, on
       if (!stmts.length) return { columns: [], rowCount: 0, truncated: false };
       busy = true;
       try {
-        await client.query(`SET statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`);
+        if (!/^\s*(?:ROLLBACK|ABORT|COMMIT)\b/i.test(stmts[0])) {
+          await client.query(`SET statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`).catch((e: { code?: string }) => {
+            if (e?.code !== "25P02") throw e;
+          });
+        }
         for (let i = 0; i < stmts.length - 1; i++) {
           await withTimeout(runOne(stmts[i], 1), o.timeoutMs + 2000, cancel);
         }

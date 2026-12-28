@@ -49,6 +49,7 @@ export function setSecret(ctx: Ctx, key: string, value: string | null) {
     else memory.set(key, value);
     return;
   }
+  memory.delete(key);
   const all = readAll(ctx);
   if (value === null) delete all[key];
   else all[key] = storage!.encryptString(value).toString("base64");

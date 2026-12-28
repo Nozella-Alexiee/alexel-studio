@@ -46,7 +46,7 @@ const REMOTE_MODES: Record<
 
 export function GalleryShowcases() {
   const { navigate } = useRouter();
-  const [secState, setSecState] = useState<"idle" | "scan" | "done">("idle");
+  const [secState, setSecState] = useState<"idle" | "scan" | "done" | "pushed">("idle");
   const [scanStep, setScanStep] = useState(-1);
   const timersRef = useRef<number[]>([]);
   const [remoteMode, setRemoteMode] = useState<RemoteMode>("ssh");
@@ -59,6 +59,14 @@ export function GalleryShowcases() {
 
   const runScan = () => {
     if (secState === "scan") return;
+    if (secState === "done") {
+      setSecState("pushed");
+      return;
+    }
+    if (secState === "pushed") {
+      resetScan();
+      return;
+    }
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current = [];
     setSecState("scan");
@@ -132,9 +140,9 @@ export function GalleryShowcases() {
                     if (secState === "scan" && idx === scanStep) {
                       cls += " scan";
                       txt = "scanning…";
-                    } else if ((secState === "scan" && idx < scanStep) || secState === "done") {
+                    } else if ((secState === "scan" && idx < scanStep) || secState === "done" || secState === "pushed") {
                       cls += file.bad ? " bad" : " ok";
-                      txt = file.bad ? `skipped · ${file.reason}` : "clean";
+                      txt = file.bad ? `skipped · ${file.reason}` : secState === "pushed" ? "pushed" : "clean";
                     }
                     return (
                       <div className="g-row" key={file.f}>
@@ -146,9 +154,16 @@ export function GalleryShowcases() {
                   <button
                     type="button"
                     className="btn-white full g-btn-gap"
+                    disabled={secState === "scan"}
                     onClick={runScan}
                   >
-                    {secState === "done" ? "Push clean files (2)" : "Scan staged files & push"}
+                    {secState === "pushed"
+                      ? "Pushed 2 clean files — Scan again"
+                      : secState === "done"
+                        ? "Push clean files (2)"
+                        : secState === "scan"
+                          ? "Scanning…"
+                          : "Scan staged files & push"}
                   </button>
                   <p className="g-note">
                     {secState === "idle" && (
@@ -162,6 +177,12 @@ export function GalleryShowcases() {
                       <>
                         <span className="tok-amber">Blocked 2 sensitive files</span> (.env.local,
                         keys/id_ed25519). 2 clean files eligible to push.
+                      </>
+                    )}
+                    {secState === "pushed" && (
+                      <>
+                        <span className="tok-ok">Pushed 2 clean files</span> to <code>main</code>.
+                        Blocked 2 sensitive files locally before any bytes left your machine.
                       </>
                     )}
                   </p>

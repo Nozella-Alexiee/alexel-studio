@@ -30,6 +30,7 @@ export function DocsPage() {
 
   const selectDoc = (id: string) => {
     setActiveId(id);
+    navigate("/docs", `#${id}`);
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   };
 

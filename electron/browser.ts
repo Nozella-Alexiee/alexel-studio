@@ -419,7 +419,7 @@ function resolveEntry(id?: string | number | null, winId?: number): { id: number
 /** Bounds dalam piksel CSS renderer; dikali zoom jendela supaya pas saat aplikasi di-zoom. */
 export function setBounds(id: number, b: { x: number; y: number; width: number; height: number; visible: boolean }, winId?: number) {
   const e = views.get(id);
-  if (!e || e.view.webContents.isDestroyed()) return;
+  if (!e || e.view.webContents.isDestroyed() || e.win.isDestroyed?.()) return;
   if (winId && winId > 0 && e.ctx?.windowId && e.ctx.windowId !== winId) return;
   const z = e.win.webContents.getZoomFactor();
   const r = { x: Math.round(b.x * z), y: Math.round(b.y * z), width: Math.max(0, Math.round(b.width * z)), height: Math.max(0, Math.round(b.height * z)) };

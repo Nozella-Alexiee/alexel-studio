@@ -14,10 +14,30 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    version: "v5.6.2",
+    dateEn: "Dec 28, 2026",
+    dateId: "28 Des 2026",
+    latest: true,
+    tags: ["editor", "security", "mcp"],
+    titleEn: "Deep Total Audit Hardening, Fail-Closed CSP3 & 10-Extension Live QA",
+    titleId: "Penguatan Audit Total Mendalam, CSP3 Fail-Closed & QA Live 10 Ekstensi",
+    itemsEn: [
+      "Hardened Extension Host wrapper attribution with collision-proof __alexel_sb_* names, callback-safe ELECTRON_RUN_AS_NODE rewrites, owned child PID tracking, Uri.parse query preservation, prototype-key blocking, and vscode.tests.testResults support.",
+      "Replaced regex meta-CSP scanning with a strict fail-closed HTML5 <head>-only tokenizer enforcing CSP3 script-src/default-src intersection, exact case-sensitive entities, and ASCII-only whitespace/casing.",
+      "Preserved local trust lists during Sync, enforced SHA-256 verification on installs, scoped global/project MCP Keychain secrets, refined SQL write detection, and fixed Git/DAP/Jupyter/DB edge cases.",
+      "Polished IDE themes, split drag scaling, Reset confirmation, remote search opens, retained webview tabs, and website mobile lightbox/docs UX — verified across 9/10 live extensions, 6/6 webviews, and 644 passing tests.",
+    ],
+    itemsId: [
+      "Memperkeras atribusi wrapper Extension Host dengan nama __alexel_sb_* anti-tabrakan, rewrite ELECTRON_RUN_AS_NODE aman callback, pelacakan PID anak, preservasi query Uri.parse, blokir kunci prototype, dan dukungan vscode.tests.testResults.",
+      "Mengganti pemindaian regex meta-CSP dengan tokenizer HTML5 <head>-only fail-closed ketat sesuai CSP3 (interseksi script-src/default-src, entitas case-sensitive eksak, dan whitespace/huruf kecil ASCII murni).",
+      "Mempertahankan daftar trust lokal saat Sync, mewajibkan verifikasi SHA-256 instalasi, memisahkan secret Keychain MCP global vs proyek, memperketat deteksi tulis SQL, serta memperbaiki edge case Git/DAP/Jupyter/DB.",
+      "Menyempurnakan tema IDE, skala seret split editor, konfirmasi Reset, buka hasil pencarian remote, tab webview persisten, serta UX lightbox/dokumen mobile situs — terverifikasi pada 9/10 ekstensi live, 6/6 webview, dan 644 tes lulus.",
+    ],
+  },
+  {
     version: "v5.6.1",
     dateEn: "Dec 27, 2026",
     dateId: "27 Des 2026",
-    latest: true,
     tags: ["editor", "security", "mcp"],
     titleEn: "Extension Host Sandbox Fix, Opaque Surfaces & Total Audit Hardening",
     titleId: "Perbaikan Sandbox Extension Host, Menu Opaque & Audit Total",

@@ -58,7 +58,7 @@ export default function ExtensionDetail({ id }: { id: string }) {
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(false);
   const installed = useExtensions((s) => s.list.find((e) => e.id === extId));
-  const trusted = useStore((s) => s.settings.trustedExts.includes(extId));
+  const trusted = useStore((s) => s.settings.trustedExts.some((x) => x.toLowerCase() === extId.toLowerCase()));
   const activated = useExtHost((s) => s.activated[extId]);
   const failed = useExtHost((s) => s.failed[extId]);
   const effectiveRegistryId = tabRegistryId ?? (installed?.sourceKind === "registry" ? installed.registryId ?? null : null);

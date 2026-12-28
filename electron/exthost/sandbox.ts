@@ -12,6 +12,17 @@ import { requireCapability, requireNetworkDomain, type HostCtx, type LoadedExt }
 type Capability = "filesystem" | "network" | "terminal" | "env";
 
 const IS_WIN = process.platform === "win32";
+export const SANDBOX_FILE_PATH = __filename;
+
+export function tagSandboxWrapper(fn: object, tag: string, register?: (name: string) => void): void {
+  const unique = `__alexel_sb_${tag}`;
+  try {
+    Object.defineProperty(fn, "name", { value: unique, configurable: true });
+  } catch {
+    /* ignore */
+  }
+  register?.(unique);
+}
 
 /** Built-in modules completely blocked for extension code (escape / cross-realm / native inspection). */
 const BLOCKED_MODULES = new Set([
@@ -163,6 +174,7 @@ const FULL_CAP_EXEMPT_MODULES = new Set([
   "diagnostics_channel",
   "v8",
   "sqlite",
+  "wasi",
 ]);
 
 const MODULE_BLOCKED_PROPS = new Set([
@@ -258,7 +270,7 @@ export function isPathInsideDir(dir: string, targetPath: string): boolean {
   return a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
 }
 
-export function isWithinOwnExtensionDirs(hc: HostCtx, ext: LoadedExt, rawTarget: unknown): boolean {
+export function isWithinOwnExtensionDirs(hc: HostCtx, ext: LoadedExt, rawTarget: unknown, allowWorkspace = false): boolean {
   let target: string;
   if (typeof rawTarget === "string") {
     if (rawTarget.startsWith("file:")) {
@@ -284,6 +296,10 @@ export function isWithinOwnExtensionDirs(hc: HostCtx, ext: LoadedExt, rawTarget:
   if (ext.dir) allowedRoots.push(ext.dir);
   if (hc.userData && ext.id && ext.id !== "<unattributed>") {
     allowedRoots.push(path.join(hc.userData, "exthost", ext.id));
+  }
+  if (allowWorkspace && (!hc.capabilities || hc.capabilities.get(ext.id.toLowerCase())?.has("filesystem"))) {
+    if (hc.root) allowedRoots.push(hc.root);
+    for (const f of hc.extraFolders ?? []) allowedRoots.push(f);
   }
   return allowedRoots.some((root) => isPathInsideDir(root, target));
 }
@@ -845,6 +861,8 @@ export function forkViaSpawn(
     }
   } else if (silent) {
     stdio = ["pipe", "pipe", "pipe", "ipc"];
+  } else if ((process as { parentPort?: unknown }).parentPort) {
+    stdio = ["ignore", "pipe", "pipe", "ipc"];
   } else {
     stdio = ["inherit", "inherit", "inherit", "ipc"];
   }
@@ -863,6 +881,28 @@ export function forkViaSpawn(
   }
 
   return rawSpawn(nodeBin, [...execArgv, resolvedModule, ...args], spawnOpts);
+}
+
+const extChildPids = new WeakMap<LoadedExt, Set<number>>();
+
+function trackChildProcess(ext: LoadedExt, result: unknown): unknown {
+  if (!result || typeof result !== "object") return result;
+  const cp = result as { pid?: unknown; once?: (ev: string, cb: () => void) => unknown };
+  const pid = typeof cp.pid === "number" && Number.isInteger(cp.pid) && cp.pid > 0 ? cp.pid : 0;
+  if (!pid) return result;
+  let set = extChildPids.get(ext);
+  if (!set) {
+    set = new Set();
+    extChildPids.set(ext, set);
+  }
+  set.add(pid);
+  if (typeof cp.once === "function") {
+    const drop = () => set!.delete(pid);
+    cp.once("exit", drop);
+    cp.once("close", drop);
+    cp.once("error", drop);
+  }
+  return result;
 }
 
 function wrapChildProcessModule<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod: T): T {
@@ -885,7 +925,7 @@ function wrapChildProcessModule<T extends object>(hc: HostCtx, ext: LoadedExt, r
               const origSpawn = inst.spawn.bind(inst);
               inst.spawn = (...sArgs: unknown[]) => {
                 enforce(hc, ext, "terminal", "child_process", "ChildProcess.spawn");
-                return origSpawn(...sArgs);
+                return trackChildProcess(ext, origSpawn(...sArgs));
               };
             }
             return inst;
@@ -918,13 +958,13 @@ function wrapChildProcessModule<T extends object>(hc: HostCtx, ext: LoadedExt, r
             const explicitExec = typeof opts?.execPath === "string" && opts.execPath ? opts.execPath : undefined;
             const isElectronDefault = Boolean(process.versions?.electron) && (!explicitExec || explicitExec === process.execPath);
             if (isElectronDefault) {
-              if (cachedSystemNode === undefined) cachedSystemNode = findSystemNodeBinary();
+              if (!cachedSystemNode) cachedSystemNode = findSystemNodeBinary();
               if (!cachedSystemNode) {
                 throw new Error("Node.js runtime ('node') was not found in PATH. Install Node.js to run extensions that use child_process.fork().");
               }
-              return forkViaSpawn(rawSpawn.bind(target), cachedSystemNode, modulePath as string | URL, argsOrOpts as readonly string[] | Record<string, unknown> | undefined, maybeOpts as Record<string, unknown> | undefined);
+              return trackChildProcess(ext, forkViaSpawn(rawSpawn.bind(target), cachedSystemNode, modulePath as string | URL, argsOrOpts as readonly string[] | Record<string, unknown> | undefined, maybeOpts as Record<string, unknown> | undefined));
             }
-            return (val as (...a: unknown[]) => unknown).call(target, modulePath, argsOrOpts, maybeOpts);
+            return trackChildProcess(ext, (val as (...a: unknown[]) => unknown).call(target, modulePath, argsOrOpts, maybeOpts));
           }) as (...a: unknown[]) => unknown,
           () => {
             enforce(hc, ext, "terminal", "child_process", "fork");
@@ -933,7 +973,64 @@ function wrapChildProcessModule<T extends object>(hc: HostCtx, ext: LoadedExt, r
         fnCache.set(prop, wrappedFork);
         return wrappedFork;
       }
-      const wrapped = wrapCallable(val as (...a: unknown[]) => unknown, () => {
+      if ((prop === "spawn" || prop === "execFile" || prop === "spawnSync" || prop === "execFileSync") && process.versions?.electron) {
+        const rewriteExecArgs = (args: unknown[]): unknown[] => {
+          const [command, argsOrOpts, maybeOpts] = args;
+          const hasArgsArr = Array.isArray(argsOrOpts);
+          const opts = (hasArgsArr ? maybeOpts : argsOrOpts) as Record<string, unknown> | undefined;
+          const envObj = opts && typeof opts === "object" ? (opts.env as Record<string, unknown> | undefined) : undefined;
+          const runAsNode = envObj && typeof envObj === "object" ? envObj["ELECTRON_RUN_AS_NODE"] : undefined;
+          if (command === process.execPath && runAsNode && runAsNode !== "0" && runAsNode !== "false") {
+            if (!cachedSystemNode) cachedSystemNode = findSystemNodeBinary();
+            if (cachedSystemNode) {
+              const cleanEnv = { ...envObj };
+              delete cleanEnv.ELECTRON_RUN_AS_NODE;
+              const nextOpts = { ...opts, env: cleanEnv };
+              const tail = args.slice(hasArgsArr ? 3 : 2);
+              return hasArgsArr ? [cachedSystemNode, argsOrOpts, nextOpts, ...tail] : [cachedSystemNode, nextOpts, ...tail];
+            }
+          }
+          return args;
+        };
+        const innerRunAsNode = ((...args: unknown[]) => {
+          const nextArgs = rewriteExecArgs(args);
+          const res = (val as (...a: unknown[]) => unknown).apply(target, nextArgs);
+          return prop === "spawn" || prop === "execFile" ? trackChildProcess(ext, res) : res;
+        }) as (...a: unknown[]) => unknown;
+        const customRun = (val as unknown as Record<symbol, unknown>)[PROMISIFY_CUSTOM];
+        if (typeof customRun === "function") {
+          const wrappedCustomRun = (...args: unknown[]) => {
+            const nextArgs = rewriteExecArgs(args);
+            const p = (customRun as (...a: unknown[]) => unknown).apply(target, nextArgs);
+            if (p && typeof p === "object" && "child" in p) {
+              trackChildProcess(ext, (p as { child: unknown }).child);
+            }
+            return p;
+          };
+          Object.defineProperty(innerRunAsNode, PROMISIFY_CUSTOM, { value: wrappedCustomRun, configurable: true });
+        }
+        const wrappedRunAsNode = wrapCallable(innerRunAsNode, () => {
+          enforce(hc, ext, "terminal", "child_process", prop);
+        });
+        fnCache.set(prop, wrappedRunAsNode);
+        return wrappedRunAsNode;
+      }
+      const inner = ((...a: unknown[]) => {
+        const res = (val as (...args: unknown[]) => unknown).apply(target, a);
+        return prop.endsWith("Sync") ? res : trackChildProcess(ext, res);
+      }) as (...a: unknown[]) => unknown;
+      const customFn = (val as unknown as Record<symbol, unknown>)[PROMISIFY_CUSTOM];
+      if (typeof customFn === "function") {
+        const wrappedCustom = (...args: unknown[]) => {
+          const p = (customFn as (...a: unknown[]) => unknown).apply(target, args);
+          if (p && typeof p === "object" && "child" in p) {
+            trackChildProcess(ext, (p as { child: unknown }).child);
+          }
+          return p;
+        };
+        Object.defineProperty(inner, PROMISIFY_CUSTOM, { value: wrappedCustom, configurable: true });
+      }
+      const wrapped = wrapCallable(inner, () => {
         enforce(hc, ext, "terminal", "child_process", prop);
       });
       fnCache.set(prop, wrapped);
@@ -1025,27 +1122,29 @@ function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod
         const loaded = rawReq(id);
         return wrapNodeModuleForExtension(hc, ext, id, loaded);
       }
-      sandboxHooks.registerWrapperName?.(sandboxedCreateRequireLoader.name);
+      tagSandboxWrapper(sandboxedCreateRequireLoader, "sandboxedCreateRequireLoader", sandboxHooks.registerWrapperName);
       const wrappedReq = sandboxedCreateRequireLoader as NodeRequire;
       Object.assign(wrappedReq, rawReq);
       wrappedReq.resolve = rawReq.resolve;
       return wrappedReq;
     }
-    sandboxHooks.registerWrapperName?.(sandboxedModuleCreateRequire.name);
+    tagSandboxWrapper(sandboxedModuleCreateRequire, "sandboxedModuleCreateRequire", sandboxHooks.registerWrapperName);
     wrappedCreateRequire = sandboxedModuleCreateRequire;
   }
 
   const blockedFns = new Map<string, (...args: unknown[]) => never>();
+  const isFullTrust = hasFullUnrestrictedCaps(hc, ext);
+  const fullTrustAllowedModProps = new Set(["_nodeModulePaths", "_findPath", "_resolveLookupPaths"]);
   // Use a clean shadow target so non-configurable read-only properties locked on Node's `Module`
   // (`createRequire`, `_load`, `register`, `registerHooks`) never trigger JS Proxy invariant TypeErrors.
   function ModuleShadow() {}
   const shadow = ModuleShadow as unknown as T;
   return new Proxy(shadow, {
     get(_target, prop, receiver) {
-      if (typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return undefined;
+      if (!isFullTrust && typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return undefined;
       if (prop === "createRequire" && wrappedCreateRequire) return wrappedCreateRequire;
       if (prop === "Module") return receiver;
-      if (typeof prop === "string" && MODULE_BLOCKED_PROPS.has(prop)) {
+      if (typeof prop === "string" && MODULE_BLOCKED_PROPS.has(prop) && !(isFullTrust && fullTrustAllowedModProps.has(prop))) {
         let stub = blockedFns.get(prop);
         if (!stub) {
           stub = () => {
@@ -1058,14 +1157,14 @@ function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod
       return Reflect.get(rawMod, prop, rawMod);
     },
     has(_target, prop) {
-      if (typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return false;
+      if (!isFullTrust && typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return false;
       return Reflect.has(rawMod, prop);
     },
     ownKeys() {
-      return Reflect.ownKeys(rawMod).filter((k) => !(typeof k === "string" && MODULE_HIDDEN_INTERNALS.has(k)));
+      return Reflect.ownKeys(rawMod).filter((k) => isFullTrust || !(typeof k === "string" && MODULE_HIDDEN_INTERNALS.has(k)));
     },
     getOwnPropertyDescriptor(_target, prop) {
-      if (typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return undefined;
+      if (!isFullTrust && typeof prop === "string" && MODULE_HIDDEN_INTERNALS.has(prop)) return undefined;
       const desc = Reflect.getOwnPropertyDescriptor(rawMod, prop);
       if (!desc) return undefined;
       const value =
@@ -1073,7 +1172,7 @@ function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod
           ? wrappedCreateRequire
           : prop === "Module"
             ? rawMod
-            : typeof prop === "string" && MODULE_BLOCKED_PROPS.has(prop)
+            : typeof prop === "string" && MODULE_BLOCKED_PROPS.has(prop) && !(isFullTrust && fullTrustAllowedModProps.has(prop))
               ? (() => {
                   let stub = blockedFns.get(prop);
                   if (!stub) {
@@ -1133,6 +1232,7 @@ export function wrapNodeModuleForExtension<T>(hc: HostCtx, ext: LoadedExt | null
   } else if (norm === "module") {
     wrapped = wrapModuleBuiltin(hc, ext, rawMod as object);
   } else if (norm === "async_hooks") {
+    if (hasFullUnrestrictedCaps(hc, ext)) return rawMod;
     wrapped = wrapBlockedProps(ext, "node:async_hooks", rawMod as object, ASYNC_HOOKS_BLOCKED_PROPS);
   } else {
     return rawMod;
@@ -1234,16 +1334,26 @@ export function installProcessSandbox(
     return Reflect.has(rawEnv, prop);
   }
   function envProxyOwnKeys() {
-    const { ext: effExt } = resolveEnvCaller();
+    const { ext: effExt, directNodeInternal } = resolveEnvCaller();
     if (effExt) {
+      if (directNodeInternal && !hasEnvCapability(effExt)) {
+        return Reflect.ownKeys(rawEnv).filter((k) => typeof k === "string" && (NODE_RUNTIME_ENV_KEYS.has(k) || k.toUpperCase() === "PATH") && !isHiddenEnvKey(k));
+      }
       requireCapability(hc, effExt, "env");
       return Reflect.ownKeys(rawEnv).filter((k) => !isHiddenEnvKey(k));
     }
     return Reflect.ownKeys(rawEnv).filter((k) => !isHiddenEnvKey(k));
   }
   function envProxyGetOwnPropertyDescriptor(_target: NodeJS.ProcessEnv, prop: string | symbol) {
-    const { ext: effExt } = resolveEnvCaller();
+    const { ext: effExt, directNodeInternal } = resolveEnvCaller();
     if (effExt) {
+      if (directNodeInternal && !hasEnvCapability(effExt)) {
+        if (typeof prop !== "string" || (!NODE_RUNTIME_ENV_KEYS.has(prop) && prop.toUpperCase() !== "PATH") || isHiddenEnvKey(prop)) {
+          return undefined;
+        }
+        const desc = Reflect.getOwnPropertyDescriptor(rawEnv, prop);
+        return desc ? { ...desc, configurable: true } : undefined;
+      }
       requireCapability(hc, effExt, "env");
       if (isHiddenEnvKey(prop)) return undefined;
     } else if (isHiddenEnvKey(prop)) {
@@ -1277,17 +1387,17 @@ export function installProcessSandbox(
     return Reflect.defineProperty(rawEnv, prop, descriptor);
   }
 
-  for (const fn of [
-    resolveEnvCaller,
-    envProxyGet,
-    envProxyHas,
-    envProxyOwnKeys,
-    envProxyGetOwnPropertyDescriptor,
-    envProxySet,
-    envProxyDeleteProperty,
-    envProxyDefineProperty,
-  ]) {
-    registerWrapperName(fn.name);
+  for (const [fn, tag] of [
+    [resolveEnvCaller, "resolveEnvCaller"],
+    [envProxyGet, "envProxyGet"],
+    [envProxyHas, "envProxyHas"],
+    [envProxyOwnKeys, "envProxyOwnKeys"],
+    [envProxyGetOwnPropertyDescriptor, "envProxyGetOwnPropertyDescriptor"],
+    [envProxySet, "envProxySet"],
+    [envProxyDeleteProperty, "envProxyDeleteProperty"],
+    [envProxyDefineProperty, "envProxyDefineProperty"],
+  ] as const) {
+    tagSandboxWrapper(fn, tag, registerWrapperName);
   }
 
   // Use a blank target object so Node's C++ `util.inspect` (`getProxyDetails`) cannot unwrap `rawEnv`.
@@ -1308,11 +1418,28 @@ export function installProcessSandbox(
   function hardenedProcessKill(pid: number, signal?: string | number): true {
     const { ext, hasHostFrame } = resolveCaller();
     if (ext || (hc.extensions.size > 0 && !hasHostFrame)) {
-      throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.kill'.`);
+      const targetPid = Number(pid);
+      const isDangerousTarget =
+        !Number.isInteger(targetPid) ||
+        targetPid === 0 ||
+        targetPid === -1 ||
+        Math.abs(targetPid) === process.pid ||
+        Math.abs(targetPid) === process.ppid;
+      const owned = ext ? extChildPids.get(ext) : undefined;
+      const ownsTarget = Boolean(owned && (owned.has(targetPid) || (targetPid < 0 && owned.has(-targetPid))));
+      const canKillChild =
+        Boolean(ext) &&
+        ext!.id !== "<unattributed>" &&
+        !isDangerousTarget &&
+        ownsTarget &&
+        (!hc.capabilities || Boolean(hc.capabilities.get(ext!.id.toLowerCase())?.has("terminal")));
+      if (!canKillChild) {
+        throw new Error(`Permission denied: extension '${ext?.id ?? "<unattributed>"}' cannot call 'process.kill'.`);
+      }
     }
     return origKill(pid, signal);
   }
-  registerWrapperName(hardenedProcessKill.name);
+  tagSandboxWrapper(hardenedProcessKill, "hardenedProcessKill", registerWrapperName);
   lockProp(targetProc, "kill", hardenedProcessKill);
 
   function hardenedProcessExit(code?: number): never {
@@ -1322,7 +1449,7 @@ export function installProcessSandbox(
     }
     return origExit(code);
   }
-  registerWrapperName(hardenedProcessExit.name);
+  tagSandboxWrapper(hardenedProcessExit, "hardenedProcessExit", registerWrapperName);
   lockProp(targetProc, "exit", hardenedProcessExit);
 
   if (typeof targetProc.abort === "function") {
@@ -1334,7 +1461,7 @@ export function installProcessSandbox(
       }
       return origAbort();
     }
-    registerWrapperName(hardenedProcessAbort.name);
+    tagSandboxWrapper(hardenedProcessAbort, "hardenedProcessAbort", registerWrapperName);
     lockProp(targetProc, "abort", hardenedProcessAbort);
   }
 
@@ -1348,7 +1475,7 @@ export function installProcessSandbox(
         }
         return impl.call(targetProc, directory);
       }
-      registerWrapperName(hardenedProcessChdir.name);
+      tagSandboxWrapper(hardenedProcessChdir, "hardenedProcessChdir", registerWrapperName);
       return hardenedProcessChdir;
     };
     // Non-configurable accessor: still blocks every extension call to `process.chdir()`,

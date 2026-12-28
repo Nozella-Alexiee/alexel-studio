@@ -139,7 +139,7 @@ export interface ExtHostState {
   status: Record<number, StatusItem>;
   commands: Record<string, HostCommand>;
   providers: Record<number, HostProvider>;
-  treeViews: Record<string, { owner?: string; version: number }>;
+  treeViews: Record<string, { owner?: string; version: number; title?: string; description?: string; message?: string }>;
   /** Tampilan webview di sidebar yang sudah didaftarkan ekstensi (viewId → pemilik). */
   webviewViews: Record<string, { owner?: string }>;
   progress: Record<number, { title?: string; message?: string; percent?: number; location: number }>;

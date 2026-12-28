@@ -19,6 +19,8 @@ export interface CodeActionItem {
   preferred?: boolean;
   edit?: unknown;
   command?: { command: string; arguments?: unknown[] };
+  /** Original LSP payload kept for lazy `codeAction/resolve`. */
+  raw?: Record<string, unknown>;
   /** Aksi lokal dari diagnostik CodeMirror (mis. "Perbaiki dengan AI"). */
   local?: { name: string; from: number; to: number; apply: (view: EditorView, from: number, to: number) => void };
 }
@@ -79,12 +81,13 @@ export function normalizeCodeActions(result: unknown): CodeActionItem[] {
       if (typeof c.command === "string") command = { command: c.command, arguments: Array.isArray(c.arguments) ? c.arguments : undefined };
     }
     const edit = r.edit && typeof r.edit === "object" ? r.edit : undefined;
-    if (!edit && !command) continue;
+    const hasLazyData = r.data !== undefined;
+    if (!edit && !command && !hasLazyData) continue;
     const kind = typeof r.kind === "string" ? r.kind : undefined;
     const key = `${kind ?? ""}|${r.title}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ title: r.title, kind, preferred: r.isPreferred === true, edit, command });
+    out.push({ title: r.title, kind, preferred: r.isPreferred === true, edit, command, ...(hasLazyData ? { raw: r } : {}) });
   }
   return out;
 }
@@ -217,8 +220,34 @@ export async function applyCodeAction(view: EditorView, item: CodeActionItem): P
     return true;
   }
   let ok = true;
-  if (item.edit) {
-    const files = workspaceEditToEdits(item.edit);
+  let edit = item.edit;
+  let command = item.command;
+  if (!edit && !command && item.raw) {
+    const plugin = LSPPlugin.get(view);
+    const caps = plugin?.client.serverCapabilities as { codeActionProvider?: { resolveProvider?: boolean } | boolean } | null | undefined;
+    const canResolve = typeof caps?.codeActionProvider === "object" && caps.codeActionProvider?.resolveProvider === true;
+    if (plugin && canResolve) {
+      try {
+        plugin.client.sync();
+        const resolved = await plugin.client.request<unknown, unknown>("codeAction/resolve", item.raw);
+        if (resolved && typeof resolved === "object") {
+          const r = resolved as Record<string, unknown>;
+          if (r.edit && typeof r.edit === "object") edit = r.edit;
+          if (typeof r.command === "string") command = { command: r.command, arguments: Array.isArray(r.arguments) ? r.arguments : undefined };
+          else if (r.command && typeof r.command === "object") {
+            const c = r.command as { command?: unknown; arguments?: unknown };
+            if (typeof c.command === "string") command = { command: c.command, arguments: Array.isArray(c.arguments) ? c.arguments : undefined };
+          }
+        }
+      } catch (e) {
+        ok = false;
+        toast(tl("Gagal mengurai aksi cepat: {error}", { error: e instanceof Error ? e.message : String(e) }), "error");
+        return ok;
+      }
+    }
+  }
+  if (edit) {
+    const files = workspaceEditToEdits(edit);
     if (files.length) {
       const docs = await import("./documents");
       for (const f of files) {
@@ -232,14 +261,14 @@ export async function applyCodeAction(view: EditorView, item: CodeActionItem): P
       }
     }
   }
-  if (item.command) {
+  if (command) {
     const plugin = LSPPlugin.get(view);
     if (plugin) {
       try {
         plugin.client.sync();
         await plugin.client.request<unknown, unknown>("workspace/executeCommand", {
-          command: item.command.command,
-          arguments: item.command.arguments ?? [],
+          command: command.command,
+          arguments: command.arguments ?? [],
         });
       } catch (e) {
         ok = false;

@@ -163,6 +163,10 @@ export async function startHost(): Promise<void> {
     if (hostRunning()) await stopHost();
     return;
   }
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
   wire();
   const gen = ++hostGen;
   const s = getState();

@@ -71,10 +71,8 @@ const BRIDGED_CONTRIBS = new Set([
 
 /** Pola panggilan API vscode.* khusus yang belum dijembatani secara penuh. */
 const UNBRIDGED_API_PATTERNS: { name: string; re: RegExp }[] = [
-  { name: "workspace.registerFileSystemProvider", re: /\bworkspace\.registerFileSystemProvider\b/ },
   { name: "workspace.registerTimelineProvider", re: /\bworkspace\.registerTimelineProvider\b/ },
   { name: "workspace.registerPortAttributesProvider", re: /\bworkspace\.registerPortAttributesProvider\b/ },
-  { name: "window.registerWebviewPanelSerializer", re: /\bwindow\.registerWebviewPanelSerializer\b/ },
   { name: "window.registerFileSearchProvider", re: /\bwindow\.registerFileSearchProvider\b/ },
   { name: "window.registerTextSearchProvider", re: /\bwindow\.registerTextSearchProvider\b/ },
   { name: "env.registerExternalUriOpener", re: /\benv\.registerExternalUriOpener\b/ },

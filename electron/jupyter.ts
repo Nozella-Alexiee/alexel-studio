@@ -50,7 +50,7 @@ function assertTrustedRoot(ctx: Ctx | undefined, root: string) {
 
 /** Cari `jupyter`: setelan pengguna, venv project (hanya workspace tepercaya), lalu PATH. */
 export function findJupyter(root: string, configured?: string | null, ctx?: Ctx): string | null {
-  if (configured && fs.existsSync(configured)) return configured;
+  if (configured && fs.existsSync(configured) && fs.statSync(configured).isFile()) return configured;
   if (!ctx || isTrustedWorkspace(ctx, root)) {
     const bin = isWin ? path.join("Scripts", "jupyter.exe") : path.join("bin", "jupyter");
     for (const v of [".venv", "venv", "env", ".env-py"]) {
@@ -75,6 +75,7 @@ function freePort(): Promise<number> {
 
 /** Server yang sedang dinyalakan per root: panggilan bersamaan (daftar kernel + mulai kernel) memakai satu proses. */
 const starting = new Map<string, Promise<Server>>();
+const winEpoch = new Map<number, number>();
 
 async function startServer(root: string, configured?: string | null, ctx?: Ctx): Promise<Server> {
   const key = rootKey(root);
@@ -100,10 +101,14 @@ async function launchServer(root: string, key: string, configured?: string | nul
   assertTrustedRoot(ctx, root);
   const exe = findJupyter(root, configured, ctx);
   if (!exe) throw new Error("JUPYTER_MISSING");
+  const winId = ctx?.windowId ?? 0;
+  const epoch = winEpoch.get(winId) ?? 0;
   const port = await freePort();
+  if ((winEpoch.get(winId) ?? 0) !== epoch) {
+    throw new Error("Jupyter Server dihentikan.");
+  }
   const token = randomBytes(24).toString("hex");
   const realRoot = resolveRealPath(root);
-  const winId = ctx?.windowId ?? 0;
   // Windows: jupyter bisa berupa shim .cmd (conda/pipx) yang tidak bisa di-spawn langsung.
   // Token dikirim lewat env `JUPYTER_TOKEN` agar tidak terlihat di daftar argumen proses OS.
   const sp = spawnable(exe, ["server", "--no-browser", `--port=${port}`, "--ip=127.0.0.1", `--ServerApp.root_dir=${realRoot}`, "--ServerApp.port_retries=0"]);
@@ -304,6 +309,7 @@ export async function shutdownKernel(id: string, ctx?: Ctx, winId?: number) {
 
 /** Hentikan semua kernel & server Jupyter milik satu jendela (dipakai saat reload / tutup jendela). */
 export function stopWindowJupyter(winId: number) {
+  winEpoch.set(winId, (winEpoch.get(winId) ?? 0) + 1);
   const touchedServers = new Set<Server>();
   for (const [id, k] of [...kernels.entries()]) {
     if (k.winId !== winId) continue;
@@ -330,6 +336,8 @@ export function stopWindowJupyter(winId: number) {
 }
 
 export function stopAllJupyter() {
+  for (const k of winEpoch.keys()) winEpoch.set(k, (winEpoch.get(k) ?? 0) + 1);
+  winEpoch.set(0, (winEpoch.get(0) ?? 0) + 1);
   for (const k of kernels.values()) k.ws.close();
   kernels.clear();
   for (const s of servers.values()) {

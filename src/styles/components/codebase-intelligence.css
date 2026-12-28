@@ -44,7 +44,7 @@
 
 .pal-action:hover {
   background: var(--surface-hover);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 /* Call Hierarchy */

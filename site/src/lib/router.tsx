@@ -111,7 +111,8 @@ export function RouterProvider({ children, initialRoute, initialHash }: RouterPr
       setHash(resolvedHash);
       if (resolvedHash) {
         requestAnimationFrame(() => {
-          const el = document.querySelector(resolvedHash);
+          const id = resolvedHash.slice(1);
+          const el = id ? document.getElementById(id) : null;
           if (el) el.scrollIntoView({ behavior: "smooth" });
         });
       } else {

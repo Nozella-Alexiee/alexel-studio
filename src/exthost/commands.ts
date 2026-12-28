@@ -58,7 +58,7 @@ export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>)
     while (i < s.length) {
       const ch = s[i++];
       if (ch === "\\" && i < s.length) {
-        out += ch + s[i++];
+        out += q === "/" ? ch + s[i++] : s[i++];
         continue;
       }
       if (ch === q) break;
@@ -140,11 +140,23 @@ export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>)
         break;
       }
     }
+    if (!op && s.startsWith("not", i) && /\s+in[\s'"]/.test(s.slice(i + 3, i + 8))) {
+      const m = /^not\s+in\b/.exec(s.slice(i));
+      if (m) {
+        op = "not in";
+        i += m[0].length;
+      }
+    }
     if (!op && s.startsWith("in", i) && /[\s'"]/.test(s[i + 2] ?? "")) {
       op = "in";
       i += 2;
     }
-    if (!op) return lhsLiteral !== undefined ? Boolean(lhsLiteral) : Boolean(ctx[key]);
+    if (!op) {
+      if (lhsLiteral !== undefined) return Boolean(lhsLiteral);
+      if (key === "true") return true;
+      if (key === "false") return false;
+      return Boolean(ctx[key]);
+    }
     const rawVal = lhsLiteral !== undefined ? lhsLiteral : ctx[key];
     if (op === "=~") {
       skipWs();
@@ -165,12 +177,13 @@ export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>)
       }
     }
     const rhs = readValue();
-    if (op === "in") {
+    if (op === "in" || op === "not in") {
       const container = ctx[rhs];
       const needle = String(rawVal ?? "");
-      if (Array.isArray(container)) return container.map(String).includes(needle);
-      if (container && typeof container === "object") return needle in (container as Record<string, unknown>);
-      return false;
+      const found = Array.isArray(container)
+        ? container.map(String).includes(needle)
+        : Boolean(container && typeof container === "object" && needle in (container as Record<string, unknown>));
+      return op === "in" ? found : !found;
     }
     if (op === "==") return String(rawVal ?? "") === rhs;
     if (op === "!=") return String(rawVal ?? "") !== rhs;
@@ -189,22 +202,33 @@ export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>)
 
 /** Kunci konteks standar VS Code yang tersedia dari keadaan editor. */
 export function whenContext(): Record<string, unknown> {
-  const tab = activeTab();
-  const ed = document.activeElement?.closest?.(".cm-editor");
+  const st = getState();
+  const tab = activeTab(st);
+  const ed = typeof document !== "undefined" ? document.activeElement?.closest?.(".cm-editor") : null;
   const path = tab?.kind === "text" ? tab.id : "";
+  const extraCount = st.extraRoots?.length ?? 0;
+  const folderCount = (st.root ? 1 : 0) + extraCount;
+  const configCtx: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(st.settings.extSettings ?? {})) configCtx[`config.${k}`] = v;
   return {
+    ...configCtx,
     ...useExtHost.getState().contexts,
     editorTextFocus: !!ed,
     editorFocus: !!ed,
     textInputFocus: !!ed,
+    editorIsOpen: tab?.kind === "text",
     editorLangId: tab?.lang ?? "",
     resourceExtname: path.includes(".") ? "." + path.split(".").pop() : "",
-    resourceFilename: path.split("/").pop() ?? "",
+    resourceFilename: path.split(/[\\/]/).pop() ?? "",
     resourceLangId: tab?.lang ?? "",
     isMac,
-    isWindows: navigator.platform.startsWith("Win"),
-    isLinux: !isMac && !navigator.platform.startsWith("Win"),
-    workspaceFolderCount: getState().root ? 1 : 0,
+    isWindows: typeof navigator !== "undefined" && navigator.platform.startsWith("Win"),
+    isLinux: typeof navigator !== "undefined" && !isMac && !navigator.platform.startsWith("Win"),
+    isDesktop: true,
+    isWeb: false,
+    isWorkspaceTrusted: !st.restricted,
+    workbenchState: folderCount > 1 ? "workspace" : folderCount === 1 ? "folder" : "empty",
+    workspaceFolderCount: folderCount,
     sideBarVisible: true,
     editorHasSelection: false,
   };
@@ -213,9 +237,11 @@ export function whenContext(): Record<string, unknown> {
 /** Bangun ulang daftar perintah ekstensi dari ekstensi yang terpasang, dipercaya, dan aktif. */
 export function syncExtensionCommands() {
   const s = getState().settings;
+  const trustedSet = new Set(s.trustedExts.map((x) => x.toLowerCase()));
+  const disabledSet = new Set(s.disabledExts.map((x) => x.toLowerCase()));
   const list: Command[] = [];
   for (const e of useExtensions.getState().list) {
-    if (!e.hasCode || !s.trustedExts.includes(e.id) || s.disabledExts.includes(e.id)) continue;
+    if (!e.hasCode || !trustedSet.has(e.id.toLowerCase()) || disabledSet.has(e.id.toLowerCase())) continue;
     const kbs = (e.keybindings ?? []).filter((k) => k.command);
     for (const c of e.commands ?? []) {
       const kb = kbs.find((k) => k.command === c.command);

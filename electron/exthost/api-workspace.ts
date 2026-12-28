@@ -12,32 +12,100 @@ import { CancellationToken, Disposable, EventEmitter, FileSystemError, FileType,
 import { Uri } from "./uri";
 
 /** `p` ada di dalam (atau sama dengan) folder `dir`; "/proj" tidak cocok dengan "/proj2". */
-const within = (dir: string, p: string) => p === dir || p.startsWith(dir.replace(/[\\/]+$/, "") + path.sep);
+const normWin = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+const within = (dir: string, p: string) => {
+  const a = normWin(path.resolve(p));
+  const b = normWin(path.resolve(dir).replace(/[\\/]+$/, ""));
+  return a === b || a.startsWith(b + path.sep);
+};
 
 let untitledSeq = 0;
-const deepClone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+const deepClone = <T>(v: T): T => {
+  if (v === undefined || v === null || typeof v !== "object") return v;
+  try {
+    return JSON.parse(JSON.stringify(v)) as T;
+  } catch {
+    return v;
+  }
+};
 
 export function configurationApi(hc: HostCtx, _ext: LoadedExt | null) {
+  const allLayers = () => [hc.defaults, hc.core, hc.settings] as const;
   const keysUnder = (prefix: string): string[] => {
     const all = new Set<string>([...hc.defaults.keys(), ...Object.keys(hc.core), ...Object.keys(hc.settings)]);
+    if (!prefix) return [...all];
     return [...all].filter((k) => k === prefix || k.startsWith(prefix + "."));
   };
-  const lookup = (key: string): unknown => (key in hc.settings ? hc.settings[key] : key in hc.core ? hc.core[key] : hc.defaults.get(key));
+  const hasProtoSegment = (key: string) => key.split(".").some((p) => PROTO_KEYS.has(p));
+  const lookupNested = (obj: Record<string, unknown>, full: string): unknown => {
+    if (!full || hasProtoSegment(full)) return undefined;
+    if (hasOwn(obj, full)) return obj[full];
+    const parts = full.split(".");
+    let cur: unknown = obj;
+    for (const part of parts) {
+      if (PROTO_KEYS.has(part) || !cur || typeof cur !== "object" || Array.isArray(cur) || !hasOwn(cur, part)) return undefined;
+      cur = (cur as Record<string, unknown>)[part];
+    }
+    return cur;
+  };
+  const lookup = (key: string): unknown => {
+    if (!key || hasProtoSegment(key)) return undefined;
+    const fromSettings = lookupNested(hc.settings, key);
+    if (fromSettings !== undefined) return fromSettings;
+    const fromCore = lookupNested(hc.core, key);
+    if (fromCore !== undefined) return fromCore;
+    if (hc.defaults.has(key)) return hc.defaults.get(key);
+    const parts = key.split(".");
+    for (let i = parts.length - 1; i > 0; i--) {
+      const parentKey = parts.slice(0, i).join(".");
+      const parentVal = hc.defaults.get(parentKey);
+      if (parentVal && typeof parentVal === "object" && !Array.isArray(parentVal)) {
+        const sub = lookupNested(parentVal as Record<string, unknown>, parts.slice(i).join("."));
+        if (sub !== undefined) return sub;
+      }
+    }
+    return undefined;
+  };
+  const deepMerge = (base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...base };
+    for (const [k, v] of Object.entries(override)) {
+      if (PROTO_KEYS.has(k)) continue;
+      if (v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k])) {
+        out[k] = deepMerge(out[k] as Record<string, unknown>, v as Record<string, unknown>);
+      } else {
+        out[k] = deepClone(v);
+      }
+    }
+    return out;
+  };
+  void allLayers;
 
   const get = (section: string | undefined, key: string): unknown => {
-    const full = section ? `${section}.${key}` : key;
+    const full = section ? (key ? `${section}.${key}` : section) : key;
+    if (!full || hasProtoSegment(full)) return undefined;
     const direct = lookup(full);
-    if (direct !== undefined) return deepClone(direct);
-    // Objek bersarang dari kunci datar: get("a") saat ada a.b dan a.c.
-    const children = keysUnder(full).filter((k) => k !== full);
-    if (!children.length) return undefined;
-    const out: Record<string, unknown> = {};
+    const children = keysUnder(full).filter((k) => k !== full && !hasProtoSegment(k));
+    if (direct !== undefined && (!direct || typeof direct !== "object" || Array.isArray(direct) || !children.length)) {
+      return deepClone(direct);
+    }
+    if (!children.length && direct === undefined) return undefined;
+    const out: Record<string, unknown> = direct && typeof direct === "object" && !Array.isArray(direct) ? (deepClone(direct) as Record<string, unknown>) : {};
     for (const k of children) {
       const parts = k.slice(full.length + 1).split(".");
+      if (parts.some((p) => PROTO_KEYS.has(p))) continue;
+      const val = deepClone(lookup(k));
+      if (val === undefined) continue;
       let cur = out;
       parts.forEach((p, i) => {
-        if (i === parts.length - 1) cur[p] = deepClone(lookup(k));
-        else cur = (cur[p] = (cur[p] as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+        if (i === parts.length - 1) {
+          cur[p] = val && typeof val === "object" && !Array.isArray(val) && cur[p] && typeof cur[p] === "object" && !Array.isArray(cur[p])
+            ? deepMerge(cur[p] as Record<string, unknown>, val as Record<string, unknown>)
+            : val;
+        } else {
+          cur = (cur[p] = (cur[p] && typeof cur[p] === "object" && !Array.isArray(cur[p]) ? cur[p] : {}) as Record<string, unknown>);
+        }
       });
     }
     return out;
@@ -53,14 +121,32 @@ export function configurationApi(hc: HostCtx, _ext: LoadedExt | null) {
         return get(section, key) !== undefined;
       },
       inspect<T>(key: string) {
-        const full = section ? `${section}.${key}` : key;
-        return { key: full, defaultValue: hc.defaults.get(full) as T | undefined, globalValue: hc.settings[full] as T | undefined, workspaceValue: undefined, workspaceFolderValue: undefined };
+        const full = section ? (key ? `${section}.${key}` : section) : key;
+        if (!full || hasProtoSegment(full)) {
+          return {
+            key: full,
+            defaultValue: undefined,
+            globalValue: undefined,
+            workspaceValue: undefined,
+            workspaceFolderValue: undefined,
+          };
+        }
+        const gVal = lookupNested(hc.settings, full) ?? lookupNested(hc.core, full);
+        const dVal = hc.defaults.get(full);
+        return {
+          key: full,
+          defaultValue: deepClone(dVal) as T | undefined,
+          globalValue: deepClone(gVal) as T | undefined,
+          workspaceValue: undefined,
+          workspaceFolderValue: undefined,
+        };
       },
       async update(key: string, value: unknown, _target?: unknown) {
-        const full = section ? `${section}.${key}` : key;
+        const full = section ? (key ? `${section}.${key}` : section) : key;
+        if (!full || hasProtoSegment(full)) return;
         if (value === undefined) delete hc.settings[full];
         else hc.settings[full] = value;
-        void hc.rpc.request("ui/configUpdate", { key: full, value: value === undefined ? null : value }).catch(() => {});
+        await hc.rpc.request("ui/configUpdate", { key: full, value: value === undefined ? null : value }).catch(() => {});
         hc.events.config.fire({ affectsConfiguration: (s: string) => full === s || full.startsWith(s + ".") || s.startsWith(full + ".") });
       },
     };
@@ -290,7 +376,7 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
               if (!o.overwrite) return false;
             }
             fs.mkdirSync(path.dirname(o.uri.fsPath), { recursive: true });
-            fs.writeFileSync(o.uri.fsPath, "");
+            fs.writeFileSync(o.uri.fsPath, o.contents ?? "");
           } else if (o.op === "delete") {
             if (!fs.existsSync(o.uri.fsPath) && o.ignoreIfNotExists) continue;
             fs.rmSync(o.uri.fsPath, { recursive: !!o.recursive, force: !!o.ignoreIfNotExists });
@@ -329,8 +415,10 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
       const change = new EventEmitter<Uri>();
       const del = new EventEmitter<Uri>();
       const matches = (u: Uri) => {
-        if (glob instanceof RelativePattern) return u.fsPath.startsWith(glob.baseUri.fsPath) && globMatch(glob.pattern, path.relative(glob.baseUri.fsPath, u.fsPath));
-        const rel = hc.root && u.fsPath.startsWith(hc.root) ? path.relative(hc.root, u.fsPath) : u.fsPath;
+        if (glob instanceof RelativePattern) return within(glob.baseUri.fsPath, u.fsPath) && globMatch(glob.pattern, path.relative(glob.baseUri.fsPath, u.fsPath).replace(/\\/g, "/"));
+        const allRoots = hc.root ? [hc.root, ...(hc.extraFolders ?? [])] : [];
+        const base = allRoots.find((r) => within(r, u.fsPath));
+        const rel = base ? path.relative(base, u.fsPath).replace(/\\/g, "/") : u.fsPath.replace(/\\/g, "/");
         return globMatch(glob, rel);
       };
       const sub = hc.events.fsChanged.event((e) => {

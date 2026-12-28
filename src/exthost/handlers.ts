@@ -176,6 +176,7 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
         message: p.title && p.prompt ? String(p.prompt) : undefined,
         defaultValue: p.value,
         placeholder: p.placeHolder,
+        password: Boolean(p.password),
         validate: () => (first && p.error ? ((first = false), String(p.error)) : null),
       });
       return r;
@@ -232,9 +233,13 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
           : /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`;
       const env =
         p.env && typeof p.env === "object"
-          ? Object.fromEntries(Object.entries(p.env as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][])
+          ? Object.fromEntries(Object.entries(p.env as Record<string, unknown>).filter(([, v]) => typeof v === "string" || v === null).map(([k, v]) => [k, v === null ? "" : (v as string)]))
           : undefined;
-      const argsList = Array.isArray(p.shellArgs) ? p.shellArgs.map(String) : [];
+      const argsList = Array.isArray(p.shellArgs)
+        ? p.shellArgs.map(String)
+        : typeof p.shellArgs === "string" && p.shellArgs.trim()
+          ? [p.shellArgs]
+          : [];
       const cmd = p.shellPath ? [quoteArg(String(p.shellPath)), ...argsList.map(quoteArg)].join(" ") : undefined;
       const key = await newTerminal({
         kind: "shell",
@@ -418,12 +423,31 @@ export function handleEvent(e: string, p: Any) {
     case "ui/treeChanged":
       host.setState((s) => (s.treeViews[p.viewId] ? { treeViews: { ...s.treeViews, [p.viewId]: { ...s.treeViews[p.viewId], version: s.treeViews[p.viewId].version + 1 } } } : {}));
       break;
+    case "ui/treeViewMeta":
+      host.setState((s) =>
+        s.treeViews[p.viewId]
+          ? {
+              treeViews: {
+                ...s.treeViews,
+                [p.viewId]: {
+                  ...s.treeViews[p.viewId],
+                  ...(p.title !== undefined ? { title: String(p.title) } : {}),
+                  ...(p.description !== undefined ? { description: String(p.description) } : {}),
+                  ...(p.message !== undefined ? { message: String(p.message) } : {}),
+                },
+              },
+            }
+          : {}
+      );
+      break;
     case "ui/webview": {
-      if (p.op === "create" && p.viewId) wv.registerViewWebview(p.id, p.viewId, p.title, p.viewType, p.owner, p.host);
-      else if (p.op === "create") wv.openWebviewTab(p.id, p.title, p.viewType, p.owner, p.column, p.host);
+      if (p.op === "create" && p.viewId) wv.registerViewWebview(p.id, p.viewId, p.title, p.viewType, p.owner, p.host, p.retainContextWhenHidden !== false);
+      else if (p.op === "create") wv.openWebviewTab(p.id, p.title, p.viewType, p.owner, p.column, p.host, Boolean(p.retainContextWhenHidden));
       else if (p.op === "html") {
-        wv.markWebviewReloading(p.id);
-        wv.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], rev: s.panels[p.id].rev + 1 } } } : {}));
+        const curRev = wv.useWebviews.getState().panels[p.id]?.rev ?? 0;
+        const nextRev = curRev + 1;
+        wv.markWebviewReloading(p.id, nextRev);
+        wv.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], rev: nextRev, hasHtml: true } } } : {}));
       } else if (p.op === "title") {
         wv.useWebviews.setState((s) => (s.panels[p.id] ? { panels: { ...s.panels, [p.id]: { ...s.panels[p.id], title: p.title } } } : {}));
         const tid = wv.webviewTabId(p.id);

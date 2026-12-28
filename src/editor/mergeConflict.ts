@@ -391,9 +391,13 @@ class ConflictActionWidget extends WidgetType {
     sep1.className = "cm-mc-sep";
     sep1.textContent = "|";
     const sep2 = sep1.cloneNode(true);
-    const sep3 = sep1.cloneNode(true);
-
-    bar.append(btnCurrent, sep1, btnIncoming, sep2, btnBoth, sep3, btnAi);
+    const hasAi = Boolean(view.state.facet(mergeConflictAiResolver));
+    if (hasAi) {
+      const sep3 = sep1.cloneNode(true);
+      bar.append(btnCurrent, sep1, btnIncoming, sep2, btnBoth, sep3, btnAi);
+    } else {
+      bar.append(btnCurrent, sep1, btnIncoming, sep2, btnBoth);
+    }
     return bar;
   }
 

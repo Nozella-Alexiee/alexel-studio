@@ -57,7 +57,8 @@ export function cmpVersion(a: string, b: string): number {
 /** Ekstensi yang aktif: terpasang dan tidak dimatikan di Pengaturan. */
 export const isExtDisabled = (id: string) => {
   const d = getState().settings.disabledExts;
-  return Array.isArray(d) && d.includes(id);
+  const lower = id.toLowerCase();
+  return Array.isArray(d) && d.some((x) => x.toLowerCase() === lower);
 };
 const activeExts = () => useExtensions.getState().list.filter((e) => !isExtDisabled(e.id));
 
@@ -240,6 +241,7 @@ export async function loadExtensions() {
   useExtensions.setState({ list, loaded: true });
   const tm = await import("./textmate");
   tm.setGrammarReader(grammarReader, injectionsFor);
+  tm.resetGrammarRegistry();
   await applySavedIconTheme();
   // Tab yang dipulihkan sebelum daftar ekstensi siap perlu dideteksi ulang bahasanya.
   docs.redetectLanguages();
@@ -257,6 +259,8 @@ function themeChanged() {
 /** Setelah ekstensi dimatikan/dihidupkan: terapkan ulang tema, ikon, snippet, dan deteksi bahasa. */
 export async function reapplyExtensions() {
   await applySavedIconTheme();
+  const tm = await import("./textmate");
+  tm.resetGrammarRegistry();
   docs.redetectLanguages();
   await loadSnippets(useExtensions.getState().list);
   await applySavedTheme();

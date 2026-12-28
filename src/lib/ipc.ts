@@ -210,7 +210,8 @@ export const api = {
   gitDiscard: (projectDir: string, paths: string[], untracked: string[]) => call<void>("git_discard", { projectDir, paths, untracked }),
   gitCommit: (projectDir: string, message: string, amend = false) => call<string>("git_commit", { projectDir, message, amend }),
   gitPush: (projectDir: string) => call<string>("git_push", { projectDir }),
-  gitPull: (projectDir: string) => call<string>("git_pull", { projectDir }),
+  gitPull: (projectDir: string, strategy?: "ff-only" | "rebase" | "merge") => call<string>("git_pull", strategy ? { projectDir, strategy } : { projectDir }),
+  gitPullSafe: (projectDir: string, strategy?: "ff-only" | "rebase" | "merge") => call<GitOpResult & { needsStrategy?: boolean }>("git_pull_safe", strategy ? { projectDir, strategy } : { projectDir }),
   gitLog: (projectDir: string, limit = 50, all = false) => call<Commit[]>("git_log", { projectDir, limit, all }),
   gitStashList: (projectDir: string) => call<StashEntry[]>("git_stash_list", { projectDir }),
   gitStashPush: (projectDir: string, message: string, untracked: boolean) => call<void>("git_stash_push", { projectDir, message, untracked }),
@@ -374,7 +375,11 @@ export const api = {
   mcpSaveGlobal: (servers: unknown[]) => call<unknown[]>("mcp_save_global", { servers }),
   mcpSaveProject: (root: string, servers: unknown[]) => call<unknown[]>("mcp_save_project", { root, servers }),
   mcpProbe: (server: Record<string, unknown>, cwd?: string | null) => call<{ ok: boolean; tools: { name: string; description?: string; inputSchema?: Record<string, unknown> }[]; error?: string }>("mcp_probe", { server, cwd: cwd ?? null }),
-  mcpTools: (cwd?: string | null) => call<{ tools: { serverId: string; serverName: string; tool: { name: string; description?: string; inputSchema?: Record<string, unknown> } }[]; errors: { serverId: string; error: string }[] }>("mcp_tools", { cwd: cwd ?? null }),
+  mcpTools: (cwd?: string | null, opts?: { includeBuiltin?: boolean }) =>
+    call<{ tools: { serverId: string; serverName: string; tool: { name: string; description?: string; inputSchema?: Record<string, unknown> } }[]; errors: { serverId: string; error: string }[] }>(
+      "mcp_tools",
+      { cwd: cwd ?? null, ...(opts?.includeBuiltin !== undefined ? { includeBuiltin: opts.includeBuiltin } : {}) }
+    ),
   mcpCallTool: (serverId: string, toolName: string, args: Record<string, unknown>, cwd?: string | null) =>
     call<{ content: { type: string; text?: string }[]; isError?: boolean }>("mcp_call_tool", { serverId, toolName, args, cwd: cwd ?? null }),
   mcpResources: (cwd?: string | null) =>
@@ -391,6 +396,7 @@ export const api = {
       cwd: cwd ?? null,
     }),
   mcpBuiltinStatus: () => call<{ running: boolean; url: string | null; tools: number; resources: number; prompts: number }>("mcp_builtin_status"),
+  mcpBuiltinStart: (root?: string | null) => call<{ running: boolean; url: string; tools: number; resources: number; prompts: number }>("mcp_builtin_start", { root: root ?? null }),
   // Remote SSH
   remoteHosts: () => call<{ target: string; hostname?: string; user?: string; port?: number; source: "config" | "saved" }[]>("remote_hosts"),
   remoteSaveHost: (target: string, remove = false) => call<void>("remote_save_host", { target, remove }),
@@ -414,8 +420,8 @@ export const api = {
     call<string>("remote_git_diff", { target, remoteRoot, relPath: relPath ?? null, staged }),
   remoteGitBranches: (target: string, remoteRoot: string) => call<Branches>("remote_git_branches", { target, remoteRoot }),
   // Remote Server v4 (multiplexed daemon over SSH / WSL / Devcontainer)
-  remoteServerConnect: (target: { kind: "ssh"; target: string } | { kind: "wsl"; distro: string } | { kind: "docker"; containerId: string }) =>
-    call<{ sessionId: string; info: { version: string; pid: number; platform: string; arch: string; nodeVersion: string; hostname: string; capabilities: string[] } }>("remote_server_connect", { target }),
+  remoteServerConnect: (target: { kind: "ssh"; target: string } | { kind: "wsl"; distro: string } | { kind: "docker"; containerId: string }, dir?: string | null) =>
+    call<{ sessionId: string; info: { version: string; pid: number; platform: string; arch: string; nodeVersion: string; hostname: string; capabilities: string[] } }>("remote_server_connect", { target, ...(dir !== undefined ? { dir } : {}) }),
   remoteServerList: () =>
     call<{ sessionId: string; target: Record<string, unknown>; info: { version: string; pid: number; platform: string; arch: string; hostname: string; capabilities: string[] }; connectedAt: number }[]>("remote_server_list"),
   remoteServerDisconnect: (sessionId: string) => call<boolean>("remote_server_disconnect", { sessionId }),
@@ -428,8 +434,8 @@ export const api = {
   remoteServerWatch: (sessionId: string, dir: string) => call<{ watchId: string; root: string; backend: string }>("remote_server_watch", { sessionId, dir }),
   remoteServerUnwatch: (sessionId: string, watchId: string) => call<{ ok: boolean }>("remote_server_unwatch", { sessionId, watchId }),
   // Real-Time Multiplayer Collaboration (CRDT Live Share)
-  liveShareHostStart: (opts?: { host?: string; port?: number; iceServers?: { urls: string | string[]; username?: string; credential?: string }[] }) =>
-    call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] }>("liveshare_host_start", { opts: opts ?? null }),
+  liveShareHostStart: (opts?: { host?: string; port?: number; iceServers?: { urls: string | string[]; username?: string; credential?: string }[] }, dir?: string | null) =>
+    call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] }>("liveshare_host_start", { opts: opts ?? null, ...(dir !== undefined ? { dir } : {}) }),
   liveShareHostStatus: () =>
     call<{ roomId: string; token: string; relayUrl: string; port: number; joinUrl: string; iceServers: { urls: string | string[]; username?: string; credential?: string }[]; peers: unknown[] } | null>("liveshare_host_status"),
   liveShareHostStop: () => call<boolean>("liveshare_host_stop"),

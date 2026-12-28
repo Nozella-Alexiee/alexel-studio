@@ -404,7 +404,7 @@ export function QuickPickHost() {
     if (!qp) return [];
     const all = qp.items.map((it, i) => ({ it, i }));
     if (!value) return all.map((r) => ({ ...r, positions: undefined as number[] | undefined }));
-    return fuzzyFilter(value, all, (r) => `${r.it.label} ${r.it.description ?? ""}`, 100).map(({ item, positions }) => ({ ...item, positions: positions.filter((p) => p < item.it.label.length) }));
+    return fuzzyFilter(value, all.filter((r) => !r.it.separator), (r) => `${r.it.label} ${r.it.description ?? ""}`, 100).map(({ item, positions }) => ({ ...item, positions: positions.filter((p) => p < item.it.label.length) }));
   }, [qp, value]);
 
   useEffect(() => setSel(firstSelectable(rows)), [value, rows]);

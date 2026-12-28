@@ -71,8 +71,9 @@ function sendTheme(id: number) {
   f.contentWindow.postMessage({ __alexelTheme: true, ...t }, targetOrigin);
 }
 
-export function registerFrame(id: number, frame: HTMLIFrameElement | null) {
+export function registerFrame(id: number, frame: HTMLIFrameElement | null, expected?: HTMLIFrameElement | null) {
   if (!frame) {
+    if (expected && frames.get(id) && frames.get(id) !== expected) return;
     frames.delete(id);
     loaded.delete(id);
     return;
@@ -136,6 +137,9 @@ export function handleWebviewMessageEvent(e: Pick<MessageEvent, "data" | "origin
     names.forEach((n) => set.add(n));
     extraVars.set(id, set);
     sendTheme(id);
+  } else if (d.type === "ready") {
+    const r = (d as unknown as { rev?: number }).rev;
+    frameLoaded(id, f, typeof r === "number" ? r : undefined);
   } else if (d.type === "log") {
     const m = d as unknown as { level: string; text: string };
     void import("../app/output").then((o) => o.logOutput("Webview", `[${panels(id)}] ${m.level}: ${String(m.text).slice(0, 2000)}`));
@@ -151,12 +155,12 @@ export function listenWebviewMessages() {
 }
 
 /** Webview untuk tampilan sidebar (tanpa tab): hanya dicatat; iframe-nya dirender panel Tampilan ekstensi. */
-export function registerViewWebview(id: number, viewId: string, title: string, viewType: string, owner?: string, host?: string) {
-  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host } }, views: { ...s.views, [viewId]: id } }));
+export function registerViewWebview(id: number, viewId: string, title: string, viewType: string, owner?: string, host?: string, retainContextWhenHidden = true) {
+  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host, hasHtml: false, retainContextWhenHidden } }, views: { ...s.views, [viewId]: id } }));
 }
 
-export function openWebviewTab(id: number, title: string, viewType: string, owner: string | undefined, column: number, host?: string) {
-  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host } } }));
+export function openWebviewTab(id: number, title: string, viewType: string, owner: string | undefined, column: number, host?: string, retainContextWhenHidden = false) {
+  useWebviews.setState((s) => ({ panels: { ...s.panels, [id]: { title, rev: 0, viewType, owner, host, hasHtml: false, retainContextWhenHidden } } }));
   const tid = webviewTabId(id);
   setState((s) => ({ tabs: { ...s.tabs, [tid]: { id: tid, name: title, kind: "webview", dirty: false, lang: "", preview: "code" } } }));
   A.showTab(tid, column === -2 || column === 2 ? 1 : getState().focusedGroup);

@@ -323,6 +323,9 @@ export function extractServerTar(buf: Buffer, dest: string): number {
     if (h.every((b) => b === 0)) break;
     const str = (a: number, b: number) => h.subarray(a, b).toString("utf8").replace(/\0.*$/s, "");
     const size = parseInt(str(124, 136).trim() || "0", 8);
+    if (!Number.isFinite(size) || size < 0 || p + 512 + size > buf.length) {
+      throw new Error("Entri arsip tar tidak valid.");
+    }
     const type = String.fromCharCode(h[156] || 48);
     const prefix = str(345, 500);
     let name = longName ?? (prefix ? `${prefix}/${str(0, 100)}` : str(0, 100));

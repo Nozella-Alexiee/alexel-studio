@@ -49,10 +49,10 @@ describe("kecocokan ekstensi", () => {
     const c2 = classifyManifest(
       { main: "./out/ext.js", contributes: { commands: [{ command: "x" }] } },
       "pub.ext",
-      { entrySource: "const vscode = require('vscode'); vscode.workspace.registerFileSystemProvider('x', p);" }
+      { entrySource: "const vscode = require('vscode'); vscode.workspace.registerTimelineProvider('x', p);" }
     );
     expect(c2.level).toBe("host-partial");
-    expect(c2.unsupported).toContain("workspace.registerFileSystemProvider");
+    expect(c2.unsupported).toContain("workspace.registerTimelineProvider");
   });
 
   it("ekstensi proprietary Microsoft ditandai none + proprietary + alternatif bawaan", () => {
@@ -87,11 +87,21 @@ const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "
 const ctxFor = (userData: string) => ({ userData }) as unknown as Ctx;
 
 function stubOpenVsx(vsix: Uint8Array, version = "1.0.0") {
+  const sum = createHash("sha256").update(vsix).digest("hex");
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       if (url.endsWith(".vsix")) return new Response(new Blob([vsix as Uint8Array<ArrayBuffer>]));
-      return new Response(JSON.stringify({ version, files: { download: `https://open-vsx.org/api/pub/ext/${version}/file/pub.ext-${version}.vsix` } }));
+      if (url.endsWith(".sha256")) return new Response(`${sum}  pub.ext-${version}.vsix\n`);
+      return new Response(
+        JSON.stringify({
+          version,
+          files: {
+            download: `https://open-vsx.org/api/pub/ext/${version}/file/pub.ext-${version}.vsix`,
+            sha256: `https://open-vsx.org/api/pub/ext/${version}/file/pub.ext-${version}.sha256`,
+          },
+        })
+      );
     })
   );
 }
@@ -191,12 +201,21 @@ describe("checksum vsix", () => {
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 
-  it("(c) registry tidak menyediakan checksum: tetap terpasang, ditandai tanpa verifikasi", async () => {
+  it("(c) registry tidak menyediakan checksum: ditolak bila requireSha256=true, diterima bila false", async () => {
     stubWithSha(themeVsix(), null);
+    const strictUd = tmp();
+    await expect(extInstall(ctxFor(strictUd), "pub", "ext")).rejects.toThrow(/SHA-256/);
+    expect(fs.readdirSync(path.join(strictUd, "extensions"))).toEqual([]);
+
     const userData = tmp();
-    const m = await extInstall(ctxFor(userData), "pub", "ext");
+    const laxCtx = ctxFor(userData);
+    saveExtRegistries(laxCtx, [
+      { id: "openvsx-lax", name: "Open VSX Lax", kind: "openvsx", apiBaseUrl: "https://open-vsx.org/api", enabled: true, priority: 10, trustLevel: "public", requireSha256: false, federateUpstream: false },
+    ]);
+    stubWithSha(themeVsix(), null);
+    const m = await extInstall(laxCtx, "pub", "ext");
     expect(m.checksum).toBe("unavailable");
-    expect(extList(ctxFor(userData))[0].checksum).toBe("unavailable");
+    expect(extList(laxCtx)[0].checksum).toBe("unavailable");
     expect(await expectedSha256(undefined)).toBeNull();
     expect(await expectedSha256({})).toBeNull();
   });

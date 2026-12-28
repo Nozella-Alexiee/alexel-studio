@@ -6,7 +6,7 @@ import * as A from "../app/actions";
 import { PenguinMascot, showNoziPeek } from "../components/PenguinMascot";
 import { IconButton, Segmented } from "../components/ui";
 import { ACCENTS, DESIGNS, type DesignInfo } from "../design/designs";
-import { confirmDialog, isSaver, promptDialog, toast, toastOnError, useStore, type Settings } from "../state/store";
+import { DEFAULT_SETTINGS, confirmDialog, isSaver, promptDialog, setState, toast, toastOnError, useStore, type Settings } from "../state/store";
 import { api, errMsg, isMac, on, openExternal, type CodebaseIndexStats, type EmbeddingConfigView, type EmbeddingProvider } from "../lib/ipc";
 import { lang, tl } from "../i18n";
 import { ExtensionSettings } from "./ExtensionSettings";
@@ -92,7 +92,7 @@ function LanguageServers() {
               )
             ) : s.available ? (
               <span className="tone-success-fg">{tl("Aktif")}</span>
-            ) : (
+            ) : s.install ? (
               <button
                 className="btn btn-sm"
                 onClick={() =>
@@ -103,6 +103,8 @@ function LanguageServers() {
               >
                 {tl("Pasang")}
               </button>
+            ) : (
+              <span className="hint">{tl("Tidak tersedia")}</span>
             )}
           </Row>
         ))
@@ -562,7 +564,19 @@ export default function SettingsView() {
       </section>
 
       <section className="set-section">
-        <button className="btn btn-danger btn-sm" onClick={A.resetSettings}>
+        <button
+          className="btn btn-danger btn-sm"
+          onClick={() => {
+            void confirmDialog(
+              tl("Kembalikan semua pengaturan?"),
+              tl("Seluruh preferensi, tema, dan shortcut kustom akan direset ke bawaan."),
+              tl("Reset"),
+              true
+            ).then((ok) => {
+              if (ok) A.resetSettings();
+            });
+          }}
+        >
           {tl("Kembalikan semua pengaturan")}
         </button>
       </section>
@@ -573,6 +587,28 @@ export default function SettingsView() {
 function SyncAndGitHubSettings() {
   const [ghUser, setGhUser] = useState<string | null>(null);
   const [ghBusy, setGhBusy] = useState(false);
+  const hydratePulledSettings = async () => {
+    try {
+      const raw = await api.storeLoad("settings");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<Settings>;
+      if (!parsed || typeof parsed !== "object") return;
+      const merged: Settings = { ...DEFAULT_SETTINGS, ...parsed };
+      setState({ settings: merged });
+      const { applyDesign } = await import("../design/designs");
+      applyDesign(merged.design, merged.accent);
+      const { applyKeybindings } = await import("../app/commands");
+      applyKeybindings(merged.keybindings);
+      if (merged.language) {
+        const { setLanguage } = await import("../i18n");
+        setLanguage(merged.language);
+      }
+      const { reapplyExtensions } = await import("../extensions/registry");
+      await reapplyExtensions().catch(() => {});
+    } catch {
+      /* ignore hydration error */
+    }
+  };
   const [deviceCode, setDeviceCode] = useState<{ userCode: string; verificationUri: string } | null>(null);
   const [pat, setPat] = useState("");
   const [passphrase, setPassphrase] = useState("");
@@ -790,7 +826,10 @@ function SyncAndGitHubSettings() {
             onClick={() =>
               void api
                 .syncPullGist(gistId, passphrase || undefined)
-                .then((r) => toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success"))
+                .then(async (r) => {
+                  await hydratePulledSettings();
+                  toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success");
+                })
                 .catch((e) => toast(errMsg(e), "error"))
             }
           >
@@ -819,7 +858,15 @@ function SyncAndGitHubSettings() {
             type="button"
             className="btn btn-sm"
             disabled={!gitUrl.trim()}
-            onClick={() => void api.syncPullGit(gitUrl, passphrase || undefined).then(() => toast(tl("Pull Git sync berhasil"), "success")).catch((e) => toast(errMsg(e), "error"))}
+            onClick={() =>
+              void api
+                .syncPullGit(gitUrl, passphrase || undefined)
+                .then(async () => {
+                  await hydratePulledSettings();
+                  toast(tl("Pull Git sync berhasil"), "success");
+                })
+                .catch((e) => toast(errMsg(e), "error"))
+            }
           >
             {tl("Pull Git")}
           </button>
@@ -854,7 +901,10 @@ function SyncAndGitHubSettings() {
                 if (!txt) return;
                 return api
                   .syncImport(txt, passphrase || undefined)
-                  .then((r) => toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success"))
+                  .then(async (r) => {
+                    await hydratePulledSettings();
+                    toast(tl("Sync dipulihkan ({n} skills)", { n: r.skillsRestored }), "success");
+                  })
                   .catch((e) => toast(errMsg(e), "error"));
               })
             }

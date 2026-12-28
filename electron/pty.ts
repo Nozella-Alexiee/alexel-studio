@@ -94,11 +94,11 @@ export function ptySpawn(
   let shell = defaultShell();
   let args = shellArgs(command);
   if (target?.kind === "wsl") {
-    const cmd = buildWslPtyCommand(target.distro ?? "", target.cwd);
+    const cmd = buildWslPtyCommand(target.distro ?? "", target.cwd, command);
     shell = findExecutable(cmd.file) ?? cmd.file;
     args = cmd.args;
   } else if (target?.kind === "container" || target?.kind === "devcontainer") {
-    const cmd = buildDockerExecPtyCommand(target.containerId, target.cwd ?? target.workdir, target.user);
+    const cmd = buildDockerExecPtyCommand(target.containerId, target.cwd ?? target.workdir, target.user, command);
     shell = findExecutable(cmd.file) ?? cmd.file;
     args = cmd.args;
   }

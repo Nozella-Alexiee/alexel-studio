@@ -13,7 +13,7 @@ import { CodeEditor } from "./CodeEditor";
 import { getCursor, subscribeCursor } from "./cursorStore";
 import * as docs from "./documents";
 import { findMergeConflicts, nextConflictLine, prevConflictLine, resolveAllConflicts, resolveAllConflictsWithAi } from "./mergeConflict";
-import { useWebviews } from "../exthost/webviewState";
+import { useWebviews, webviewIdOf } from "../exthost/webviewState";
 import { HtmlPreview, ImageViewer, MarkdownPreview } from "./Previews";
 import { tl } from "../i18n";
 import { isQueryFile } from "../db/sqlText";
@@ -41,7 +41,8 @@ let dragTab: { id: string; group: number } | null = null;
 /** Ikon tab webview: iconPath panel dari ekstensi bila ada (mis. logo Claude Code), selain itu ikon puzzle. */
 function WebviewTabIcon({ tabId }: { tabId: string }) {
   const id = Number(tabId.slice(tabId.lastIndexOf(":") + 1));
-  const light = useStore((s) => s.layouts && document.documentElement.dataset.scheme === "light");
+  useStore((s) => s.settings.design);
+  const light = document.documentElement.dataset.scheme === "light";
   const icon = useWebviews((s) => (light ? s.panels[id]?.iconLight : s.panels[id]?.icon) ?? s.panels[id]?.icon);
   return icon ? <img src={icon} width={14} height={14} alt="" aria-hidden /> : <Puzzle size={14} aria-hidden />;
 }
@@ -233,12 +234,15 @@ export function TabStrip({ group, extra }: { group: number; extra?: React.ReactN
 
 export function Breadcrumb({ path }: { path: string }) {
   const root = useStore((s) => s.root) ?? "";
-  const rel = relative(root, path);
+  const extraRoots = useStore((s) => s.extraRoots);
+  const allRoots = [root, ...extraRoots].filter(Boolean);
+  const matchedRoot = allRoots.find((r) => path === r || path.startsWith(r.replace(/[\\/]+$/, "") + "/") || path.startsWith(r.replace(/[\\/]+$/, "") + "\\")) ?? "";
+  const rel = matchedRoot ? relative(matchedRoot, path) : relative(root, path);
   const parts = rel.split(/[\\/]/);
-  const rootName = root ? basename(root) : "";
+  const rootName = matchedRoot ? basename(matchedRoot) : "";
   return (
     <nav className="crumbs" aria-label={tl("Lokasi berkas")}>
-      {root && path.startsWith(root) && (
+      {matchedRoot && (
         <>
           <span className="crumb">{rootName}</span>
           <ChevronRight size={12} className="crumb-sep" aria-hidden />
@@ -505,11 +509,56 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
   useLiveSharePresence(group === 0);
   const drop = useDropZone(group);
   const activeId = useStore((s) => s.groups[group]?.active ?? null);
+  const groupTabs = useStore((s) => s.groups[group]?.tabs ?? []);
   const tab = useStore((s) => (activeId ? s.tabs[activeId] : undefined));
   const root = useStore((s) => s.root);
+  const panels = useWebviews((s) => s.panels);
+  const retainedWebviewTabIds = groupTabs.filter((id) => {
+    const wvId = webviewIdOf(id);
+    return wvId !== null && panels[wvId]?.retainContextWhenHidden === true;
+  });
+  const activeIsRetained = Boolean(activeId && retainedWebviewTabIds.includes(activeId));
+  const retainedLayer = retainedWebviewTabIds.length > 0 ? (
+    <div
+      className="retained-webview-layer"
+      style={
+        activeIsRetained
+          ? { position: "absolute", inset: 0, display: "flex", flexDirection: "column", zIndex: 1 }
+          : { position: "absolute", inset: 0, display: "flex", flexDirection: "column", visibility: "hidden", pointerEvents: "none", zIndex: -1 }
+      }
+    >
+      {retainedWebviewTabIds.map((id) => {
+        const isVis = id === activeId;
+        return (
+          <div
+            key={id}
+            aria-hidden={!isVis}
+            style={
+              isVis
+                ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative", visibility: "visible", pointerEvents: "auto" }
+                : { position: "absolute", inset: 0, display: "flex", flexDirection: "column", visibility: "hidden", pointerEvents: "none", zIndex: -1 }
+            }
+          >
+            <Suspense fallback={null}>
+              <WebviewTab tabId={id} visible={isVis} />
+            </Suspense>
+          </div>
+        );
+      })}
+    </div>
+  ) : null;
+  const wrapRetained = (body: React.ReactNode) =>
+    retainedLayer ? (
+      <div className="editor-body-wrap" style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        {body}
+        {retainedLayer}
+      </div>
+    ) : (
+      body
+    );
 
   if (!tab) {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <Dashboard />
@@ -519,7 +568,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "welcome") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <WelcomePage />
@@ -529,17 +578,19 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "webview") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
-        <Suspense fallback={null}>
-          <WebviewTab tabId={tab.id} />
-        </Suspense>
+        {!activeIsRetained && (
+          <Suspense fallback={null}>
+            <WebviewTab tabId={tab.id} />
+          </Suspense>
+        )}
         {drop.overlay}
       </div>
     );
   }
   if (tab.kind === "review") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <ReviewMode />
@@ -549,7 +600,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "browser") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <BrowserTab tabId={tab.id} group={group} />
@@ -559,7 +610,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "env") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <EnvTab tabId={tab.id} />
@@ -569,7 +620,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "http") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <HttpTab tabId={tab.id} />
@@ -579,7 +630,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "db") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <DbTab tabId={tab.id} />
@@ -589,7 +640,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "extension") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <ExtensionDetail key={tab.id} id={tab.id.replace(/^alexel:ext:/, "")} />
@@ -599,7 +650,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "settings") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         <Suspense fallback={null}>
           <SettingsView />
@@ -609,7 +660,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "pdf" || tab.kind === "binary") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         {breadcrumb && root && <Breadcrumb path={tab.id} />}
         <Suspense fallback={null}>{tab.kind === "pdf" ? <PdfViewer path={tab.id} /> : <HexViewer path={tab.id} />}</Suspense>
@@ -618,7 +669,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (tab.kind === "image") {
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         {breadcrumb && root && <Breadcrumb path={tab.id} />}
         <ImageViewer path={tab.id} />
@@ -627,7 +678,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
     );
   }
   if (/\.ipynb$/i.test(tab.id) && tab.preview !== "code")
-    return (
+    return wrapRetained(
       <div className="editor-body" {...drop.props}>
         {breadcrumb && <Breadcrumb path={tab.id} />}
         <ConflictBar tab={tab} />
@@ -640,7 +691,7 @@ export function EditorBody({ group, breadcrumb = true }: { group: number; breadc
   const isMd = /\.(md|markdown|mdx)$/i.test(tab.id);
   const isHtml = /\.html?$/i.test(tab.id);
   const mode = isMd || isHtml ? tab.preview : "code";
-  return (
+  return wrapRetained(
     <div className="editor-body" {...drop.props}>
       {breadcrumb && <Breadcrumb path={tab.id} />}
       <ConflictBar tab={tab} />

@@ -35,7 +35,20 @@ function commandsApi(hc: HostCtx, ext: LoadedExt | null) {
       return runCommand(hc, id, args, ext) as Promise<R>;
     },
     async getCommands(filterInternal?: boolean) {
-      const own = [...hc.commands.keys()];
+      const builtins = [
+        "vscode.open",
+        "vscode.openWith",
+        "vscode.diff",
+        "setContext",
+        "vscode.executeDocumentSymbolProvider",
+        "vscode.executeDefinitionProvider",
+        "vscode.executeReferenceProvider",
+        "vscode.executeHoverProvider",
+        "vscode.executeCompletionItemProvider",
+        "vscode.executeCodeActionProvider",
+        "vscode.executeFormatDocumentProvider",
+      ];
+      const own = [...new Set([...hc.commands.keys(), ...builtins])];
       return filterInternal ? own.filter((c) => !c.startsWith("_")) : own;
     },
   };
@@ -142,6 +155,22 @@ export async function runCommand(hc: HostCtx, id: string, args: unknown[], calle
   if (id === "setContext") {
     hc.rpc.notify("ui/setContext", { key: args[0], value: args[1] });
     return undefined;
+  }
+  const BUILTIN_PROVIDER_CMDS: Record<string, string> = {
+    "vscode.executeDocumentSymbolProvider": "symbols",
+    "vscode.executeDefinitionProvider": "definition",
+    "vscode.executeReferenceProvider": "references",
+    "vscode.executeHoverProvider": "hover",
+    "vscode.executeCompletionItemProvider": "completions",
+    "vscode.executeCodeActionProvider": "codeActions",
+    "vscode.executeFormatDocumentProvider": "format",
+  };
+  if (id in BUILTIN_PROVIDER_CMDS) {
+    const rawUri = args[0] instanceof Uri ? args[0].toString() : typeof args[0] === "string" ? args[0] : (args[0] as { $uri?: string } | undefined)?.$uri;
+    if (!rawUri) return [];
+    const pos = args[1] && typeof args[1] === "object" && "line" in (args[1] as object) ? { l: (args[1] as { line: number }).line, c: (args[1] as { character: number }).character } : undefined;
+    const range = args[1] && typeof args[1] === "object" && "start" in (args[1] as object) ? { s: { l: (args[1] as { start: { line: number; character: number } }).start.line, c: (args[1] as { start: { line: number; character: number } }).start.character }, e: { l: (args[1] as { end: { line: number; character: number } }).end.line, c: (args[1] as { end: { line: number; character: number } }).end.character } } : undefined;
+    return hc.rpc.request("ui/executeCommand", { command: id, args: [{ $uri: rawUri }, pos, range].filter((x) => x !== undefined) }).catch(() => []);
   }
   return hc.rpc.request("ui/executeCommand", { command: id, args: args.map((a) => (a instanceof Uri ? { $uri: a.toString() } : a)) });
 }
@@ -336,7 +365,11 @@ export function buildApi(hc: HostCtx, ext: LoadedExt | null): Record<string, unk
     authentication: lenient(hc, ext, "authentication", authenticationApi(hc, ext)),
     comments: lenient(hc, ext, "comments", commentsApi(hc, ext)),
     notebooks: lenient(hc, ext, "notebooks", notebooksApi(hc, ext)),
-    tests: lenient(hc, ext, "tests", { createTestController: (id: string, label: string) => createTestController(hc, id, label) }),
+    tests: lenient(hc, ext, "tests", {
+      testResults: [] as readonly unknown[],
+      onDidChangeTestResults: new T.EventEmitter<void>().event,
+      createTestController: (id: string, label: string) => createTestController(hc, id, label),
+    }),
     chat: lenient(hc, ext, "chat", chatApi(hc, ext)),
     lm: lenient(hc, ext, "lm", lmApi(hc, ext)),
     l10n: { t: (m: string | { message: string }, ...a: unknown[]) => String(typeof m === "string" ? m : m.message).replace(/\{(\d+)\}/g, (_m, i) => String(a[Number(i)] ?? "")), bundle: undefined, uri: undefined },
@@ -364,10 +397,13 @@ export function buildContext(hc: HostCtx, ext: LoadedExt): Record<string, unknow
   const wsKey = createHash("sha1").update(hc.root ?? "none").digest("hex").slice(0, 16);
   // Folder induk harus ada: ekstensi sering memanggil mkdir (tidak rekursif) pada globalStoragePath.
   try {
-    fs.mkdirSync(base, { recursive: true });
+    fs.mkdirSync(path.join(base, "global"), { recursive: true });
+    fs.mkdirSync(path.join(base, "log"), { recursive: true });
+    if (hc.root) fs.mkdirSync(path.join(base, `ws-${wsKey}`), { recursive: true });
   } catch {
     /* diabaikan */
   }
+  const wsStorage = hc.root ? path.join(base, `ws-${wsKey}`) : undefined;
   const globalState = new Memento(path.join(base, "global.json"));
   const workspaceState = new Memento(path.join(base, `ws-${wsKey}.json`));
   ext.mementos = [globalState, workspaceState];
@@ -377,9 +413,9 @@ export function buildContext(hc: HostCtx, ext: LoadedExt): Record<string, unknow
     subscriptions: ext.subscriptions,
     extensionPath: ext.dir,
     extensionUri: Uri.file(ext.dir),
-    storagePath: path.join(base, "ws"),
+    storagePath: wsStorage,
     globalStoragePath: path.join(base, "global"),
-    storageUri: Uri.file(path.join(base, "ws")),
+    storageUri: wsStorage ? Uri.file(wsStorage) : undefined,
     globalStorageUri: Uri.file(path.join(base, "global")),
     logPath: path.join(base, "log"),
     logUri: Uri.file(path.join(base, "log")),
@@ -389,6 +425,7 @@ export function buildContext(hc: HostCtx, ext: LoadedExt): Record<string, unknow
     globalState,
     workspaceState,
     secrets: {
+      keys: async () => [...secrets.keys()],
       get: async (k: string) => {
         try {
           const v = await hc.rpc.request<string | null>("secret/get", { extId: ext.id, key: String(k) });

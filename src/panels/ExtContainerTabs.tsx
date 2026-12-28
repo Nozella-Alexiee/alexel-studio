@@ -25,6 +25,9 @@ export function useActiveContainer(all = false): ExtContainer | null {
 
 export function ContainerIcon({ c, size = 14 }: { c: ExtContainer; size?: number }) {
   if (!c.icon) return <Layers size={size} aria-hidden />;
+  if (/\.(png|jpg|jpeg|webp)$/i.test(c.icon)) {
+    return <img className="ext-container-icon-img" src={c.icon} alt="" aria-hidden style={{ width: size, height: size, objectFit: "contain", flex: "none" }} />;
+  }
   // Ikon SVG ekstensi biasanya satu warna: dipakai sebagai mask supaya ikut warna teks.
   return <span className="ext-container-icon" aria-hidden style={{ width: size, height: size, WebkitMaskImage: `url("${c.icon}")`, maskImage: `url("${c.icon}")` }} />;
 }

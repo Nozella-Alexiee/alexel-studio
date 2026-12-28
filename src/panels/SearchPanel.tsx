@@ -427,7 +427,20 @@ export default function SearchPanel() {
                 const hit = outOfSnippet ? "" : m.text.slice(offset, offset + m.len);
                 const after = outOfSnippet ? m.text : m.text.slice(offset + m.len);
                 return (
-                  <button key={i} className="search-hit" onClick={() => void A.openFile(m.path, { line: m.line, col: m.col, len: m.len })}>
+                  <button
+                    key={i}
+                    className="search-hit"
+                    onClick={() => {
+                      if (isRemoteOnly && activeRemote) {
+                        void api
+                          .remoteOpen(activeRemote.target, m.path)
+                          .then((localPath) => A.openFile(localPath, { line: m.line, col: m.col, len: m.len }))
+                          .catch((e) => toast(tl(errMsg(e)), "error"));
+                      } else {
+                        void A.openFile(m.path, { line: m.line, col: m.col, len: m.len });
+                      }
+                    }}
+                  >
                     <span className="search-ln">{m.line}</span>
                     <span className="search-text">
                       {!before && !hit && !after ? "\u00a0" : (

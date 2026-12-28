@@ -473,7 +473,11 @@ function serveApp() {
         "Content-Type": r.mime,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        ...(r.csp ? { "Content-Security-Policy": `default-src 'self' alexelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' alexelweb: https: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; object-src 'none'; frame-ancestors 'self' ${parentOrigin}` } : {}),
+        ...(r.csp
+          ? {
+              "Content-Security-Policy": `default-src 'self' alexelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'; script-src 'self' alexelweb: https: data: blob: 'unsafe-inline' 'wasm-unsafe-eval'${r.allowUnsafeEval ? " 'unsafe-eval'" : ""}; connect-src 'self' alexelweb: https: wss: data: blob: http://127.0.0.1:* http://localhost:* http://[::1]:* ws://127.0.0.1:* ws://localhost:* ws://[::1]:*; object-src 'none'; frame-ancestors 'self' ${parentOrigin}`,
+            }
+          : {}),
       },
     });
   });
@@ -626,8 +630,8 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     id: winId,
     win: w,
     allowClose: false,
-    pendingOpen: opts.initialPath ? [opts.initialPath] : [],
-    pendingUris: [],
+    pendingOpen: [...(opts.initialPath ? [opts.initialPath] : []), ...earlyOpen.splice(0)],
+    pendingUris: earlyUris.splice(0),
     menuSpec: null,
     ctx: {
       userData: app.getPath("userData"),
@@ -787,6 +791,7 @@ app.on("open-url", (e, url) => {
     void routeAlexelUri(url);
   } else {
     earlyUris.push(url);
+    if (app.isReady() && !targetWindow()) createWindow();
   }
 });
 

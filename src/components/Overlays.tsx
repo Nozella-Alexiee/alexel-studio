@@ -132,7 +132,7 @@ export function DialogHost() {
 
   const submit = () => {
     if (d.kind === "prompt") {
-      const err = d.validate?.(value) ?? (value.trim() ? null : tl("Isi dulu."));
+      const err = d.validate ? d.validate(value) : value.trim() ? null : tl("Isi dulu.");
       if (err) return setError(err);
       close(value.trim());
     } else close(true);
@@ -271,7 +271,11 @@ export function ContextMenuHost() {
     if (!m.items) return;
     const close = () => useMenu.setState({ items: null });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];

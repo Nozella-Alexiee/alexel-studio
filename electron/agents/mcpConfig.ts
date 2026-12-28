@@ -1,6 +1,7 @@
 // Konfigurasi & penyimpanan server MCP (global & per-project), resolusi rahasia env/headers,
 // serta instalasi dari galeri MCP.
 
+import { createHash } from "node:crypto";
 import dns from "node:dns";
 import fs from "node:fs";
 import net from "node:net";
@@ -434,22 +435,31 @@ export function resolveServerEnv(ctx: Ctx | undefined, env?: Record<string, stri
 const SENSITIVE_MCP_KEY_RE = /(?:^|[_-])(auth(?:orization)?|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|password|passwd|credential|cookie|session[_-]?key)(?:$|[_-])/i;
 const SENSITIVE_MCP_VAL_RE = /^(?:Bearer\s+\S{8,}|Basic\s+[A-Za-z0-9+/=]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/;
 
+function scopedMcpSecretKey(serverId: string, keyName: string, scope: "global" | "project", root?: string | null): string {
+  const safeId = serverId.replace(/[^\w.-]/g, "_").slice(0, 64);
+  const safeKey = keyName.replace(/[^\w.-]/g, "_").slice(0, 64);
+  const scopeTag = scope === "project" && root ? `project:${createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 12)}` : "global";
+  return `mcp:${scopeTag}:${safeId}:${safeKey}`.slice(0, 195);
+}
+
 function migrateSensitiveRecord(
   ctx: Ctx | undefined,
   serverId: string,
-  map?: Record<string, string>
+  map: Record<string, string> | undefined,
+  scope: "global" | "project",
+  root?: string | null
 ): Record<string, string> | undefined {
   if (!map || !ctx) return map;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(map)) {
     if (typeof v === "string" && v.trim() && !v.startsWith("secret:") && (SENSITIVE_MCP_KEY_RE.test(k) || SENSITIVE_MCP_VAL_RE.test(v.trim()))) {
-      const secretKey = `mcp:${serverId}:${k}`;
+      const secretKey = scopedMcpSecretKey(serverId, k, scope, root);
       try {
         setSecret(ctx, secretKey, v);
         out[k] = `secret:${secretKey}`;
         continue;
       } catch {
-        /* fallback jika keychain gagal di lingkungan uji minimal */
+        throw new Error(`Gagal menyimpan rahasia MCP "${k}" ke OS Keychain (penulisan plaintext ke mcp.json dibatalkan).`);
       }
     }
     out[k] = v;
@@ -457,12 +467,13 @@ function migrateSensitiveRecord(
   return out;
 }
 
-function migrateServerSecrets(ctx: Ctx | undefined, server: McpServerConfig): McpServerConfig {
+function migrateServerSecrets(ctx: Ctx | undefined, server: McpServerConfig, root?: string | null): McpServerConfig {
   if (!ctx) return server;
+  const scope = server.scope === "project" ? "project" : "global";
   if (server.transport === "stdio") {
-    return { ...server, env: migrateSensitiveRecord(ctx, server.id, server.env) };
+    return { ...server, env: migrateSensitiveRecord(ctx, server.id, server.env, scope, root) };
   }
-  return { ...server, headers: migrateSensitiveRecord(ctx, server.id, server.headers) };
+  return { ...server, headers: migrateSensitiveRecord(ctx, server.id, server.headers, scope, root) };
 }
 
 export async function writeGlobalMcpServers(ctx: Ctx, raw: Partial<McpServerConfig>[]): Promise<McpServerConfig[]> {
@@ -492,7 +503,7 @@ export async function writeProjectMcpServers(root: string, raw: Partial<McpServe
   const servers = raw
     .map((s) => sanitizeMcpServer(s, "project"))
     .filter((s): s is McpServerConfig => !!s)
-    .map((s) => migrateServerSecrets(ctx, s));
+    .map((s) => migrateServerSecrets(ctx, s, root));
   await writeAtomic(projectMcpPath(root), JSON.stringify({ servers }, null, 2) + "\n");
   if (ctx) {
     try {

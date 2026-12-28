@@ -297,19 +297,42 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
     let last = 0;
     try {
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        if (writeErr) throw writeErr;
         got += chunk.length;
         // Server tidak boleh mengirim lebih dari ukuran di feed (cegah disk penuh sebelum checksum dicek).
         if (got > total) throw new Error("Berkas pembaruan lebih besar dari yang diumumkan; dibatalkan.");
         hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+        if (!out.write(chunk)) {
+          await new Promise<void>((resolve, reject) => {
+            const onDrain = () => { cleanup(); resolve(); };
+            const onErr = (e: Error) => { cleanup(); reject(e); };
+            const onClose = () => { cleanup(); reject(writeErr ?? new Error("Write stream ditutup saat mengunduh pembaruan.")); };
+            const cleanup = () => {
+              out.off("drain", onDrain);
+              out.off("error", onErr);
+              out.off("close", onClose);
+            };
+            out.once("drain", onDrain);
+            out.once("error", onErr);
+            out.once("close", onClose);
+          });
+        }
         const pct = Math.min(99, Math.floor((got / total) * 100));
         if (pct !== last) {
           last = pct;
           ctx.emit("update-progress", { pct });
         }
       }
-      await new Promise<void>((r, j) => out.end((e: unknown) => (e ? j(e) : r())));
       if (writeErr) throw writeErr;
+      await new Promise<void>((r, j) => {
+        const onErr = (e: Error) => j(e);
+        out.once("error", onErr);
+        out.end(() => {
+          out.off("error", onErr);
+          if (writeErr) j(writeErr);
+          else r();
+        });
+      });
     } catch (e) {
       out.destroy();
       throw e;

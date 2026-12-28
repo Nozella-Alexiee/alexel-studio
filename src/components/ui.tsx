@@ -67,6 +67,7 @@ export function Resizer({
   max,
   onChange,
   invert,
+  scale,
   className = "",
 }: {
   axis: "x" | "y";
@@ -75,9 +76,18 @@ export function Resizer({
   max: number;
   onChange: (v: number) => void;
   invert?: boolean;
+  scale?: () => number;
   className?: string;
 }) {
   const start = useRef<{ pos: number; val: number } | null>(null);
+  useEffect(() => {
+    return () => {
+      if (start.current) {
+        start.current = null;
+        document.body.classList.remove("resizing-x", "resizing-y");
+      }
+    };
+  }, []);
   const onDown = (e: React.PointerEvent) => {
     e.preventDefault();
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -86,7 +96,9 @@ export function Resizer({
   };
   const onMove = (e: React.PointerEvent) => {
     if (!start.current) return;
-    const d = (axis === "x" ? e.clientX : e.clientY) - start.current.pos;
+    const raw = (axis === "x" ? e.clientX : e.clientY) - start.current.pos;
+    const factor = scale ? Math.max(0.01, scale()) : 1;
+    const d = raw / factor;
     onChange(Math.round(Math.min(max, Math.max(min, start.current.val + (invert ? -d : d)))));
   };
   const onUp = () => {

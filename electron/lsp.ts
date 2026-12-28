@@ -238,9 +238,13 @@ export function lspStart(ctx: Ctx, serverId: string, root: string): { key: strin
     logBudget -= text.length;
     ctx.emit("lsp-log", { key, text });
   });
+  let exited = false;
   const gone = (code: number | null) => {
-    if (running.get(key) === r) running.delete(key);
-    ctx.emit("lsp-exit", { key, code });
+    if (exited) return;
+    exited = true;
+    const owned = running.get(key) === r;
+    if (owned) running.delete(key);
+    if (owned) ctx.emit("lsp-exit", { key, code });
   };
   proc.on("exit", gone);
   proc.on("error", () => gone(null));

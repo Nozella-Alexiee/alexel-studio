@@ -396,7 +396,12 @@ function buildCommand(
   if (framework === "go") {
     const args = ["test", "-json"];
     if (testName) args.push("-run", testName);
-    args.push("./...");
+    if (relFile) {
+      const pkgDir = path.posix.dirname(relFile.replace(/\\/g, "/"));
+      args.push(pkgDir === "." ? "." : `./${pkgDir}`);
+    } else {
+      args.push("./...");
+    }
     return { cmd: "go", args };
   }
   const args = ["test"];
@@ -425,6 +430,7 @@ export async function runBuiltInTests(
 
   const existing = activeRuns.get(normRoot);
   if (existing) {
+    cancelledRuns.add(existing);
     killTree(existing);
     activeRuns.delete(normRoot);
   }
@@ -439,6 +445,13 @@ export async function runBuiltInTests(
       windowsVerbatimArguments: sp.verbatim,
     });
     activeRuns.set(normRoot, child);
+    const timeoutTimer = setTimeout(() => {
+      if (activeRuns.get(normRoot) === child) {
+        cancelledRuns.add(child);
+        killTree(child);
+      }
+    }, 600_000);
+    timeoutTimer.unref?.();
     let stdout = "";
     let stderr = "";
     let stdoutTruncated = false;
@@ -465,10 +478,12 @@ export async function runBuiltInTests(
       }
     });
     child.on("error", (err) => {
+      clearTimeout(timeoutTimer);
       if (activeRuns.get(normRoot) === child) activeRuns.delete(normRoot);
       reject(err);
     });
     child.on("close", (_code, signal) => {
+      clearTimeout(timeoutTimer);
       if (activeRuns.get(normRoot) === child) activeRuns.delete(normRoot);
       if (signal === "SIGTERM" || signal === "SIGKILL" || cancelledRuns.has(child)) cancelled = true;
       const rawOutput = `${stdout}\n${stderr}`.trim();
