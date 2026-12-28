@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { KEYCAP_SLIDES } from "../data/ecosystem";
 import { useApp } from "../lib/appContext";
-import { useRouter } from "../lib/router";
+import { handleNavClick, useRouter } from "../lib/router";
 
 const HERO_CHARS = "Alexel Studio".split("");
 
@@ -125,12 +125,24 @@ export function HeroSection() {
           <h1 className="hero-h1">{t("hero.h1")}</h1>
           <p className="hero-sub">{t("hero.sub")}</p>
           <div className="hero-ctas">
-            <button type="button" className="btn-white lg" onClick={() => navigate("/download")}>
+            <a
+              href="/download"
+              className="btn-white lg"
+              onClick={(e) => handleNavClick(e, navigate, "/download")}
+            >
               {t("hero.downloadFor")} {platform.osName}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => jumpTo("sec-wb")}>
+            </a>
+            <a
+              href="#sec-wb"
+              className="btn-ghost"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                jumpTo("sec-wb");
+              }}
+            >
               {t("hero.tryLink")} &darr;
-            </button>
+            </a>
           </div>
           <p className="hero-meta">{t("hero.meta")}</p>
         </div>

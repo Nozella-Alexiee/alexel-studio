@@ -198,7 +198,8 @@ body.drop-open .navbg { opacity: 1; }
   transition: opacity 140ms ease, transform 140ms ease, visibility 140ms ease;
 }
 .drop.open .drop-menu { visibility: visible; opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
-.drop-menu button {
+.drop-menu button,
+.drop-menu a {
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -209,7 +210,8 @@ body.drop-open .navbg { opacity: 1; }
   text-align: left;
   transition: background-color 120ms ease;
 }
-.drop-menu button:hover { background: var(--surface-hi); }
+.drop-menu button:hover,
+.drop-menu a:hover { background: var(--surface-hi); }
 .drop-menu strong { font-size: 13px; font-weight: 500; color: var(--ink-bright); }
 .drop-menu span { font-size: 11.8px; color: var(--faint); }
 

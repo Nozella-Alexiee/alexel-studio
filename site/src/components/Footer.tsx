@@ -1,48 +1,50 @@
 import { AxLogo } from "./AxLogo";
-import { useRouter } from "../lib/router";
+import { handleNavClick, useRouter, type RoutePath } from "../lib/router";
 import { useApp } from "../lib/appContext";
 import { RELEASE_VERSION, RELEASES_URL, REPO_URL } from "../data/releases";
 
 export function Footer() {
   const { navigate } = useRouter();
   const { t, setCmdOpen } = useApp();
+  const navLink = (to: RoutePath) => (e: React.MouseEvent<HTMLAnchorElement>) =>
+    handleNavClick(e, navigate, to);
 
   return (
     <footer className="site-footer">
       <div className="container">
         <div className="fgrid">
           <div className="fcol">
-            <button type="button" className="brand" onClick={() => navigate("/")}>
+            <a href="/" className="brand" onClick={navLink("/")}>
               <AxLogo className="" />
               <span>Alexel Studio</span>
-            </button>
+            </a>
             <p className="fdesc">{t("footer.desc")}</p>
           </div>
 
           <div className="fcol">
             <h4>{t("footer.product")}</h4>
-            <button type="button" onClick={() => navigate("/")}>
+            <a href="/" onClick={navLink("/")}>
               {t("nav.overview")}
-            </button>
-            <button type="button" onClick={() => navigate("/download")}>
+            </a>
+            <a href="/download" onClick={navLink("/download")}>
               {t("nav.download")} {RELEASE_VERSION}
-            </button>
-            <button type="button" onClick={() => navigate("/ecosystem")}>
+            </a>
+            <a href="/ecosystem" onClick={navLink("/ecosystem")}>
               {t("nav.ecosystem")}
-            </button>
-            <button type="button" onClick={() => navigate("/changelog")}>
+            </a>
+            <a href="/changelog" onClick={navLink("/changelog")}>
               {t("nav.changelog")}
-            </button>
+            </a>
           </div>
 
           <div className="fcol">
             <h4>{t("footer.resources")}</h4>
-            <button type="button" onClick={() => navigate("/docs")}>
+            <a href="/docs" onClick={navLink("/docs")}>
               {t("nav.docs")}
-            </button>
-            <button type="button" onClick={() => navigate("/help")}>
+            </a>
+            <a href="/help" onClick={navLink("/help")}>
               {t("nav.help")}
-            </button>
+            </a>
             <button type="button" onClick={() => setCmdOpen(true)}>
               Command palette (⌘K)
             </button>
