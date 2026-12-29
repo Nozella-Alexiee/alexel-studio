@@ -18,7 +18,7 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="README.id.md">Bahasa Indonesia</a> ·
-  <a href="https://alexel-studio.vercel.app/">Website</a> ·
+  <a href="https://alexelstudio.my.id/">Website</a> ·
   <a href="#download">Download</a> ·
   <a href="#architecture">Architecture</a>
 </p>
@@ -227,7 +227,7 @@ alexel-studio/
 ├── electron/       # Electron main process (LSP, DAP, PTY, git, DB, ExtHost, remote, agents)
 ├── public/         # Static public assets
 ├── scripts/        # Build, verification, and release helper scripts
-├── site/           # Product website (alexel-studio.vercel.app — strict CSP)
+├── site/           # Product website (alexelstudio.my.id — strict CSP)
 ├── src/            # Renderer process (React 19, CodeMirror 6, Zustand)
 ├── package.json
 └── vite.config.ts
