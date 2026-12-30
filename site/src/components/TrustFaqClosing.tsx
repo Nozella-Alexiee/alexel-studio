@@ -51,7 +51,7 @@ export function TrustFaqClosing() {
                   <code>~/.claude/ide</code> WebSocket bridge
                 </li>
                 <li>
-                  Beyond-Monaco CodeMirror 6, interactive 3-way Git merge &amp; 8 WCAG AA shells
+                  Full Monaco Editor 0.58.0, Electron 45.8.2, Dark Modern UI, Seti icons &amp; 8 WCAG AA shells
                 </li>
               </ul>
             </div>

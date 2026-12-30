@@ -88,7 +88,33 @@ Executed via `exthost-compat-prober` (`runLiveProbe: true`, `6287 ms`) against r
   - Status Bar **`><` Remote SSH** quick toggle, **`{}`** language icon, and **Notification Bell** with opaque history popover (max 30 entries).
 
 ## 5. macOS `arm64` Packaging & Local Install
-*Pending user visual ACC at `http://localhost:4173` — will rebuild `/Applications/Alexel Studio.app` after visual approval (previous build `300M`, `codesign --verify --deep --strict` valid, Electron Fuses locked, `Info.plist` `dev.alexel.studio` `5.7.0`).*
+- **Old bundles & Dock entries removed**: Deleted old `/Applications/Alexel Studio.app` & `/Applications/Alexel Studio Pro.app`, removed both duplicate Dock icons (24 → 22), preserved `~/Library/Application Support/` userData.
+- **Installed app**: `/Applications/Alexel Studio.app` (`v5.7.0`, `dev.alexel.studio`, URL scheme `alexel`, `300M`), pinned to Dock slot **14** right after Visual Studio Code (`23` total Dock items).
+- **`codesign --verify --deep --strict`**: **PASS** (build & installed).
+- **Electron 45 Fuses**: `RunAsNode: Disabled`, `EnableCookieEncryption: Enabled`, `EnableNodeOptionsEnvironmentVariable: Disabled`, `EnableNodeCliInspectArguments: Disabled`, `EnableEmbeddedAsarIntegrityValidation: Enabled`, `OnlyLoadAppFromAsar: Enabled`.
 
-## 6. Published Cross-Platform Release Matrix (`v5.7.0` — 7 Installers)
-*Pending user visual ACC before pushing `main`, `v5.6.2-legacy`, and `v5.7.0` + 2-stage `site/` sync.*
+## 6. Published Cross-Platform Release Matrix (`v5.7.0` — `Latest`)
+Release URL: `https://github.com/Nozella-Alexiee/alexel-studio/releases/tag/v5.7.0` (`isDraft: false`, 18 total assets including 7 primary installers, 2 macOS zips, 6 blockmaps, and 3 `latest*.yml` feeds).
+
+- **Linux** (`ubuntu-latest` CI run `52707697162`): **PASS**
+- **Windows** (`windows-latest` CI rerun `52707697162`): **PASS** *(bumped `beforeAll` timeout in `src/test/documents.test.ts` to `30_000 ms` locally to prevent future cold-import flakes)*
+- **macOS** (`arm64` + `x64`): Built locally with exact CI flags (`-c.mac.identity=null`, dual `@parcel/watcher-darwin-*`, pinned `ripgrep mac-*`) after GitHub Actions `macos-latest` timed out in queue (`15m` capacity constraint: *"The job was not acquired by Runner of type hosted even after multiple attempts"*); zero repo signing secrets configured.
+
+| Platform | File | Size | SHA-256 |
+|---|---|---|---|
+| macOS ARM64 | `Alexel-Studio-mac-arm64.dmg` | `125.5 MB` (`131,590,717 B`) | `bbeb395003e697c79e68d60f4ff879906c86622f99a83bfc02193d9c4748a6bd` |
+| macOS Intel | `Alexel-Studio-mac-x64.dmg` | `132.4 MB` (`138,809,705 B`) | `c2423911d75b4168cc4aedef486eb7d134b579254846743c97d7250ca1c8b4b9` |
+| Windows x64 | `Alexel-Studio-win-x64.exe` | `120.4 MB` (`126,251,170 B`) | `8ff3b9f33dabd13c58da6ecf6db7b3d564492dc0a49481132446e1b792a0e5ce` |
+| Windows ARM64 | `Alexel-Studio-win-arm64.exe` | `114.6 MB` (`120,121,963 B`) | `6dac18d3cc4d9f7fe583281d820f7169d20b99124ad90fb6ae66e1b043748186` |
+| Linux `.deb` | `Alexel-Studio-linux-amd64.deb` | `105.7 MB` (`110,799,516 B`) | `a543f6e4ca4562da84a5dcc8f3a038c75ba9911bde418c140e503c2cea1364b7` |
+| Linux `.AppImage` | `Alexel-Studio-linux-x86_64.AppImage` | `131.5 MB` (`137,926,505 B`) | `7958714220f2538853e23ec2cd2fdde8acd7f2303eec4385d3f198f9268c97ac` |
+| Linux `.rpm` | `Alexel-Studio-linux-x86_64.rpm` | `92.9 MB` (`97,401,674 B`) | `3012b4629ac00596e7e2468fe7cdd57e84163e65f1cfb6255d8e85e2098a240b` |
+
+## 7. Web Downloader (`site/` — `https://alexelstudio.my.id/`) & Portfolio Verification
+- **`site/` build & tests**: `tsc --noEmit`, Vite client + SSR prerender (6 routes + `sitemap.xml` synced to `site/public/sitemap.xml`), **19/19 tests passed**.
+- **MCP auditors**: `alexel-studio-regression-auditor` **0/0/0/0/0/0/0**, `ui-surface-auditor` **0 transparentOverlays / 0 unportaledSidebarModals**.
+- **Live `/browser` audit (`http://localhost:4174/`)**:
+  - Zero console errors, zero failed network requests, zero broken images, zero `&nearr;` entities.
+  - All 7 `/download` URLs, MB sizes, and 64-char SHA-256 digests verified; `/changelog` (`v5.7.0 Latest`) & `/docs` clean; mobile `390x844` zero overflow & opaque drawer OK.
+  - **Caught & fixed**: Navbar Features `.drop-menu a` inherited `height: 32px` from `.nav-primary a`, causing vertical overlap. Fixed in `site/src/styles/global.css` (`height: auto`, `line-height: 1.35`, `width: 276px`), rebuilt, and re-verified via `/browser` (all 4 items `54.47px` tall, zero overlap, `7.25px` bottom clearance, opaque surface).
+- **`Portofolio-Alex`**: Updated `src/data/porto.js` & `src/data/en.js` to `v5.7.0` / `https://alexelstudio.my.id/` (commit `c83ed14`, fast-forward pushed on top of `f1011d6`). Left remote branches `origin/seo/person-schema-and-crawlability` & `origin/redesign/neo-alexel-verse` untouched per user instruction.

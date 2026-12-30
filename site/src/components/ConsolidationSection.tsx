@@ -4,9 +4,9 @@ import { useApp } from "../lib/appContext";
 const TOOLS = [
   {
     old: "Editor + 18 plugins",
-    name: "Beyond-Monaco CM6",
+    name: "Full Monaco Editor 0.58.0",
     target: 0,
-    note: "AST sticky scroll, virtual minimap, Peek Definition, and SQLite FTS5 search run natively off the UI thread.",
+    note: "Bundled MIT TextMate grammars, sticky scroll, minimap, Peek Definition, Seti icons, and off-thread SQLite FTS5 search.",
   },
   {
     old: "Postman / Insomnia",
@@ -41,7 +41,7 @@ const TOOLS = [
 ] as const;
 
 const CORE_NODES = [
-  { t: "CodeMirror 6 + FTS5", s: "AST symbols off main thread" },
+  { t: "Monaco 0.58.0 + FTS5", s: "TextMate grammars & AST symbols" },
   { t: "OS Keychain safeStorage", s: "Encrypted DB, HTTP & Git secrets" },
   { t: "Live MCP Bridge", s: "127.0.0.1 JSON-RPC + ~/.claude/ide" },
   { t: "Zero-Leak PTY Manager", s: "Clean shell & Docker teardown" },

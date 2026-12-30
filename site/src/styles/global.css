@@ -1,5 +1,5 @@
 /* =====================================================================
-   Alexel Studio v5.6.0 — Geist Obsidian Precision Stylesheet
+   Alexel Studio v5.7.0 — Geist Obsidian Precision Stylesheet
    Zero backdrop-filter · Zero filter: blur · Zero Lenis · CSP 'self'
    ===================================================================== */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -185,7 +185,7 @@ body.drop-open .navbg { opacity: 1; }
   top: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%) translateY(4px);
-  width: 256px;
+  width: 276px;
   padding: 6px;
   border-radius: var(--r-md);
   background: #0e1015;
@@ -201,13 +201,15 @@ body.drop-open .navbg { opacity: 1; }
 .drop-menu button,
 .drop-menu a {
   width: 100%;
+  height: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: 3px;
+  padding: 9px 11px;
   border-radius: var(--r-sm);
   text-align: left;
+  line-height: 1.35;
   transition: background-color 120ms ease;
 }
 .drop-menu button:hover,

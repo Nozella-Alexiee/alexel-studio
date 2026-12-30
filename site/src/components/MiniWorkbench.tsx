@@ -54,7 +54,7 @@ export function MiniWorkbench() {
   const [termStatus, setTermStatus] = useState<string | null>(null);
   const [termLogs, setTermLogs] = useState<TermEntry[]>([
     { kind: "cmd", text: "$ ax --version" },
-    { kind: "accent", text: `Alexel Studio ${RELEASE_VERSION} · CodeMirror 6 · MIT` },
+    { kind: "accent", text: `Alexel Studio ${RELEASE_VERSION} · Monaco 0.58.0 · MIT` },
   ]);
   const termLogRef = useRef<HTMLDivElement>(null);
 
@@ -120,7 +120,7 @@ export function MiniWorkbench() {
     }
     const next: TermEntry[] = [{ kind: "cmd", text: `$ ${c}` }];
     if (c === "ax --version") {
-      next.push({ kind: "accent", text: `Alexel Studio ${RELEASE_VERSION} · CodeMirror 6 · MIT` });
+      next.push({ kind: "accent", text: `Alexel Studio ${RELEASE_VERSION} · Monaco 0.58.0 · MIT` });
       setTermStatus("exit 0 · 8 ms");
     } else if (c === "git status") {
       next.push({ kind: "plain", text: "On branch main · nothing to commit, working tree clean" });
@@ -385,7 +385,7 @@ export function MiniWorkbench() {
                     <div className="ln">
                       <i>11</i>
                       <span className="tok-c">
-                        // Toggle buttons above to test real CM6 Peek &amp; atomic linked tag sync
+                        // Toggle buttons above to test Monaco Peek &amp; atomic linked tag sync
                       </span>
                     </div>
                   </div>

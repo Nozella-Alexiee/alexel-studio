@@ -112,11 +112,11 @@ export function Navbar() {
               </a>
               <a href="/#sec-wb" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-wb")}>
                 <strong>Interactive workbench</strong>
-                <span>CM6, 3-way merge, terminal, SQL &amp; MCP</span>
+                <span>Monaco, 3-way merge, terminal, SQL &amp; MCP</span>
               </a>
               <a href="/#sec-bento" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-bento")}>
                 <strong>Capability matrix</strong>
-                <span>CM6, Merge, Docker, DAP, MCP</span>
+                <span>Monaco, Merge, Docker, DAP, MCP</span>
               </a>
               <a href="/#sec-security" tabIndex={dropOpen ? undefined : -1} onClick={jumpLink("sec-security")}>
                 <strong>Security &amp; Remote v4</strong>

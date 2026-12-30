@@ -63,7 +63,7 @@ export function CommandPalette() {
         id: "go-changelog",
         label: "Changelog",
         badge: "Page",
-        keywords: "changelog updates releases v5.6.0",
+        keywords: "changelog updates releases v5.7.0",
         run: () => navigate("/changelog"),
       },
       {
@@ -77,7 +77,7 @@ export function CommandPalette() {
         id: "wb-editor",
         label: "Try Editor & Peek demo",
         badge: "Workbench",
-        keywords: "editor peek linked rename cm6",
+        keywords: "editor peek linked rename monaco",
         run: () => {
           setWorkbenchTab("editor");
           navigate("/", "#sec-wb");

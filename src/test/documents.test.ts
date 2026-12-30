@@ -7,7 +7,7 @@ beforeAll(async () => {
   g.requestAnimationFrame ??= (cb: () => void) => setTimeout(cb, 0);
   const docs = await import("../editor/documents");
   await docs.ensureMonaco();
-});
+}, 30_000);
 
 afterEach(() => vi.restoreAllMocks());
 

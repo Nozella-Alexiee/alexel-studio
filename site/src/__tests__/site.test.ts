@@ -84,9 +84,9 @@ describe("i18n EN / ID key parity", () => {
 });
 
 describe("releases metadata & OS detection", () => {
-  it("contains valid 64-char SHA-256 hex digests for all 7 v5.6.2 installers", () => {
-    expect(RELEASE_VERSION).toBe("v5.6.2");
-    expect(CHANGELOG_RELEASES[0].version).toBe("v5.6.2");
+  it("contains valid 64-char SHA-256 hex digests for all 7 v5.7.0 installers", () => {
+    expect(RELEASE_VERSION).toBe("v5.7.0");
+    expect(CHANGELOG_RELEASES[0].version).toBe("v5.7.0");
     expect(CHANGELOG_RELEASES[0].latest).toBe(true);
     const allAssets = PLATFORM_GROUPS.flatMap((g) => g.assets);
     expect(allAssets.length).toBe(7);
@@ -154,7 +154,7 @@ describe("router, v5.6.0 ecosystem & command palette", () => {
           name: "Alex",
           email: "user@example.com",
           category: "bug",
-          environment: "macOS arm64 · v5.6.0",
+          environment: "macOS arm64 · v5.7.0",
           summary: "Crash when opening diff",
           details: "1. Open repo 2. Click diff panel 3. Window freezes.",
         },

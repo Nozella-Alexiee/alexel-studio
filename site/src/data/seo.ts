@@ -5,7 +5,7 @@ export type SeoRoutePath = "/" | "/download" | "/ecosystem" | "/changelog" | "/d
 export const SITE_URL = "https://alexelstudio.my.id";
 export const SITE_NAME = "Alexel Studio";
 export const SITE_OG_IMAGE = `${SITE_URL}/img/og-ax.png`;
-export const RELEASE_DATE_ISO = "2026-12-28";
+export const RELEASE_DATE_ISO = "2026-12-30";
 
 export interface RouteSeoMeta {
   readonly path: SeoRoutePath;
@@ -55,7 +55,7 @@ export const ROUTE_SEO: Record<SeoRoutePath, RouteSeoMeta> = {
     label: "Overview",
     title: "Alexel Studio — Free Local-First Open-Source Code Editor & IDE",
     description:
-      "Alexel Studio is a free, MIT open-source local-first desktop code editor and IDE for macOS, Windows, and Linux with CodeMirror 6, real PTY terminal, 3-way Git merge, 5 database engines, API client, Open VSX / .vsix sandbox, and decoupled MCP Hub.",
+      "Alexel Studio is a free, MIT open-source local-first desktop code editor and IDE for macOS, Windows, and Linux with Monaco Editor 0.58.0, Electron 45.8.2, real PTY terminal, 3-way Git merge, 5 database engines, API client, Open VSX / .vsix sandbox, and decoupled MCP Hub.",
     canonical: `${SITE_URL}/`,
     changefreq: "weekly",
     priority: "1.0",
@@ -84,7 +84,7 @@ export const ROUTE_SEO: Record<SeoRoutePath, RouteSeoMeta> = {
     label: "Docs",
     title: "Documentation · Alexel Studio",
     description:
-      "Official Alexel Studio guides covering quickstart installation, CodeMirror 6 editor workflows, 3-way Git merge, database & HTTP clients, Open VSX / .vsix extensions, MCP Hub, and Remote Server v4.",
+      "Official Alexel Studio guides covering quickstart installation, Monaco Editor 0.58.0 workflows, 3-way Git merge, database & HTTP clients, Open VSX / .vsix extensions, MCP Hub, and Remote Server v4.",
     canonical: `${SITE_URL}/docs`,
     changefreq: "weekly",
     priority: "0.8",
@@ -93,7 +93,7 @@ export const ROUTE_SEO: Record<SeoRoutePath, RouteSeoMeta> = {
     path: "/changelog",
     label: "Changelog",
     title: "Changelog · Alexel Studio",
-    description: `Release notes and history for Alexel Studio, including ${RELEASE_VERSION} Open VSX sandbox fixes, transparent native menus, backend hardening, and local-first IDE updates.`,
+    description: `Release notes and history for Alexel Studio, including ${RELEASE_VERSION} Monaco Editor 0.58.0, Electron 45.8.2, Dark Modern UI, Seti icons, and security hardening.`,
     canonical: `${SITE_URL}/changelog`,
     changefreq: "weekly",
     priority: "0.7",

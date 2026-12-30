@@ -68,8 +68,8 @@ export const HELP_GUIDES: readonly HelpGuide[] = [
   {
     id: "editor-navigation",
     category: "editor",
-    titleEn: "Master the Beyond-Monaco CM6 editor & 3-way merge",
-    titleId: "Kuasai editor Beyond-Monaco CM6 & merge 3-arah",
+    titleEn: "Master Monaco Editor 0.58.0 & 3-way merge",
+    titleId: "Kuasai Monaco Editor 0.58.0 & merge 3-arah",
     summaryEn:
       "Move faster with AST sticky scroll, virtual minimap, Peek Definition, multi-cursor, and side-by-side Git merge.",
     summaryId:

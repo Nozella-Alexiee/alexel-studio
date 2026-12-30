@@ -26,10 +26,10 @@ export function CapabilityBento() {
               <Layers size={17} aria-hidden="true" />
             </div>
             <div>
-              <h3>Beyond-Monaco CodeMirror 6</h3>
+              <h3>Full Monaco Editor 0.58.0</h3>
               <p>
-                AST sticky scroll keeps enclosing scopes pinned while you navigate large modules,
-                paired with a virtual-scroll minimap, column rulers, and off-thread FTS5 symbol
+                Bundled MIT TextMate grammars (JS/TS/JSX/TSX/Python/HTML/CSS), sticky scroll,
+                minimap, column rulers, Back/Forward navigation, and off-thread FTS5 symbol
                 search.
               </p>
             </div>

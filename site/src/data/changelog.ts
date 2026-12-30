@@ -14,10 +14,30 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    version: "v5.7.0",
+    dateEn: "Dec 30, 2026",
+    dateId: "30 Des 2026",
+    latest: true,
+    tags: ["editor", "security", "mcp"],
+    titleEn: "Full Monaco Editor 0.58.0, Electron 45.8.2, Dark Modern UI & Seti Icons",
+    titleId: "Monaco Editor 0.58.0 Penuh, Electron 45.8.2, UI Dark Modern & Ikon Seti",
+    itemsEn: [
+      "Migrated the entire editor core from CodeMirror 6 to full Monaco Editor 0.58.0 with bundled MIT TextMate grammars (JS/TS/JSX/TSX/Python/HTML/CSS), lazy loading, and Electron 45.8.2 runtime security.",
+      "Overhauled the Dark Modern workbench with true visual hierarchy (#151a1b recessed editor canvas, #202425 elevated sidebar/bars, #292d2f inactive tab strip, rounded active tab, 2px Git gutter bars) and zero !important overrides.",
+      "Added official MIT VS Code Seti file icons, Back/Forward editor navigation history (Ctrl+- / Ctrl+Shift+-), simplified 5-icon Activity Bar with Tools menu, Explorer Timeline accordion, Status Bar Remote SSH, and opaque Notification Center.",
+      "Passed zero-vulnerability production audit (DOMPurify 3.5.2), Electron Fuses integrity checks, 634/634 tests, 0 static regression issues, and live 10-extension Extension Host probe (9/10 activations, 6/6 webviews).",
+    ],
+    itemsId: [
+      "Memigrasikan seluruh inti editor dari CodeMirror 6 ke Monaco Editor 0.58.0 penuh lengkap dengan bundel grammar TextMate MIT (JS/TS/JSX/TSX/Python/HTML/CSS), lazy loading, dan runtime Electron 45.8.2.",
+      "Merombak tampilan Dark Modern dengan hierarki kontras autentik (kanvas editor #151a1b, sidebar/bar #202425, strip tab nonaktif #292d2f, tab aktif membulat, indikator gutter Git 2px) serta nol override !important.",
+      "Menambahkan ikon file resmi VS Code Seti (MIT), riwayat navigasi editor Mundur/Maju (Ctrl+- / Ctrl+Shift+-), Activity Bar ringkas 5 ikon + menu Tools, akordion Timeline Explorer, tombol Remote SSH di Status Bar, dan Notification Center opaque.",
+      "Lulus audit produksi nol kerentanan (DOMPurify 3.5.2), verifikasi Electron Fuses, 634/634 tes, 0 temuan regresi statis, dan probe live 10 ekstensi Extension Host (9/10 aktivasi, 6/6 webview).",
+    ],
+  },
+  {
     version: "v5.6.2",
     dateEn: "Dec 28, 2026",
     dateId: "28 Des 2026",
-    latest: true,
     tags: ["editor", "security", "mcp"],
     titleEn: "Deep Total Audit Hardening, Fail-Closed CSP3 & 10-Extension Live QA",
     titleId: "Penguatan Audit Total Mendalam, CSP3 Fail-Closed & QA Live 10 Ekstensi",
