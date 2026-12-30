@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 /// <reference types="node" />
 // Regression tests for the 12 Frontend & Live App UI/UX Beta Audit fixes.
 import fs from "node:fs";

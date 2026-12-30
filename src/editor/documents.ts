@@ -1,27 +1,9 @@
-// Manajemen dokumen terbuka. Tiap berkas punya satu "Doc" dengan EditorState per
-// grup editor (kiri/kanan). Pindah tab = view.setState(), jadi undo, kursor, fold,
-// dan scroll tetap utuh. Edit di satu grup disinkronkan ke grup lain.
+// Open document manager backed by Monaco ITextModel (shared natively across split editor groups).
+// Each group keeps its own ICodeEditorViewState (cursor, selection, folds, scroll) while edits
+// propagate immediately through the single underlying model. Falls back to an in-memory buffer in
+// headless Node test environments without a DOM.
 
-import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
-import { forceLinting, lintGutter, lintKeymap } from "@codemirror/lint";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { Annotation, ChangeSet, Compartment, EditorSelection, EditorState, Prec, Text, type Extension, type StateEffect, Transaction } from "@codemirror/state";
-import {
-  EditorView,
-  crosshairCursor,
-  drawSelection,
-  dropCursor,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  highlightSpecialChars,
-  highlightWhitespace,
-  keymap,
-  lineNumbers,
-  rectangularSelection,
-  type ViewUpdate,
-} from "@codemirror/view";
+import type * as Monaco from "monaco-editor";
 import * as A from "../app/actions";
 import {
   getLiveShareDoc,
@@ -33,58 +15,43 @@ import {
   sendPresence,
   useCollabStore,
 } from "../collab/liveShareClient";
-import { afterFirstPaint, isFirstPaintDone } from "../lib/idle";
+import { tl } from "../i18n";
 import { api, errMsg } from "../lib/ipc";
 import { basename, isInside, join, normalizePath, relative } from "../lib/paths";
-import { clearProblemsOf, getState, isSaver, setProblemsFrom, setState, toast, useStore, type Problem, type Settings } from "../state/store";
-import { setCursor } from "./cursorStore";
-import { blameExtension, refreshBlame } from "./blame";
-import { bracketColors } from "./bracketColors";
-import { colorSwatches } from "./colorPicker";
-import { emmetExtension } from "./emmet";
-import { indentGuides } from "./indentGuides";
-import { stickyScroll } from "./stickyScroll";
-import { hunkMenu } from "./gitHunks";
-import { gitGutter, refreshGitGutter } from "./gitGutter";
-import { testGutter } from "./testGutter";
-import { languageFor } from "./languages";
-import { closeLspDocument, lspFor, setDocOpenChecker } from "./lsp";
-import { codeActionsExtension } from "./codeActions";
-import { lspInlayHints, clearInlayHintsEffect } from "./inlayHints";
-import { occurrencesHighlight } from "./occurrences";
-import { semanticTokensExtension, clearSemanticTokensEffect } from "./semanticTokens";
-import { lspCodeLens, clearCodeLensEffect } from "./codeLens";
-import { peekDefinitionExtension } from "./peekDefinition";
-import { multiCursorExtension } from "./multiCursor";
-import { linkedEditingExtension } from "./linkedEditing";
-import { quickFixLightbulbExtension } from "./lightbulb";
-import { screenReaderExtension } from "./screenReader";
-import { smartSelectionExtension } from "./smartSelection";
-import { rulersExtension } from "./rulers";
-import { localHoverExtension } from "./localSymbols";
-import { mergeConflictExtension } from "./mergeConflict";
 import { detectIndent, minimalChange } from "../lib/text";
-import { alexelLinter } from "./lint";
-import { hostFeatures } from "../exthost/features";
-import { minimap } from "./minimap";
-import { snippetExtension } from "./snippets";
-import { alexelEditorTheme } from "./theme";
-import { debugExtension } from "../debug/editor";
-import { dbg, setDbg } from "../debug/state";
-import { tl } from "../i18n";
+import { clearProblemsOf, getState, isSaver, setState, toast, useStore, type Problem, type Settings } from "../state/store";
+import { setCursor } from "./cursorStore";
+import { builtinTextmateFor } from "./builtinGrammars";
+import { monacoLanguageFor, type MonacoLangInfo } from "./monacoLanguages";
 
-const syncAnno = Annotation.define<boolean>();
-const remoteCollabAnno = Annotation.define<boolean>();
+export type EditorInstance = Monaco.editor.IStandaloneCodeEditor;
 
-/** Peristiwa dokumen untuk jembatan extension host (src/exthost/sync.ts). */
+export interface Pos0 {
+  l: number;
+  c: number;
+}
+
+export interface Selection0 {
+  anchor: Pos0;
+  active: Pos0;
+}
+
+export interface FlatChange {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** Document events consumed by the extension host sync bridge (src/exthost/sync.ts) and UI bars. */
 export type DocEvent =
   | { type: "open"; doc: Doc }
-  | { type: "change"; path: string; update: ViewUpdate }
+  | { type: "change"; path: string; changes: FlatChange[] }
   | { type: "replace"; path: string; text: string }
-  | { type: "selection"; path: string; state: EditorState }
+  | { type: "selection"; path: string; selections: Selection0[] }
   | { type: "save"; path: string }
   | { type: "close"; path: string }
   | { type: "rename"; from: string; to: string };
+
 const docListeners = new Set<(e: DocEvent) => void>();
 export function onDocEvent(cb: (e: DocEvent) => void) {
   docListeners.add(cb);
@@ -100,61 +67,95 @@ const emitDoc = (e: DocEvent) => {
   }
 };
 
+export interface SavedTextLike {
+  toString(): string;
+  readonly length: number;
+}
+
+function makeSaved(text: string): SavedTextLike {
+  const norm = text.replace(/\r\n/g, "\n");
+  return {
+    toString: () => norm,
+    get length() {
+      return norm.length;
+    },
+  };
+}
+
+interface HeadlessBuffer {
+  value: string;
+}
+
 export interface Doc {
   path: string;
-  saved: Text;
+  saved: SavedTextLike;
   savedEol: "lf" | "crlf";
   mtime: number;
   eol: "lf" | "crlf";
-  /** Nama berkas contoh untuk bahasa yang dipilih manual (mis. "x.py"); null = dari nama berkas. */
+  /** Manual language override sample filename (e.g. "berkas.py"); null = auto from path. */
   langFile?: string | null;
   langId: string;
   langName: string;
-  language: Extension | null;
-  states: (EditorState | null)[];
+  monacoLangId: string;
+  model: Monaco.editor.ITextModel | null;
+  viewStates: (Monaco.editor.ICodeEditorViewState | null)[];
   scroll: number[];
   head: string | null | undefined;
-  /** Ekstensi language server (kalau ada server untuk bahasa ini). */
-  lsp: Extension | null;
-  /** Grup editor yang memegang koneksi LSP (satu view per berkas). */
+  /** Active Monaco LSP session handle. */
+  lsp: unknown | null;
   lspGroup: number;
   lspName?: string;
-  /** Indentasi yang terdeteksi dari isi berkas ("\t" atau sejumlah spasi); null = ikut Pengaturan. */
+  /** Detected or manually configured indentation unit ("\t" or spaces); null = Settings default. */
   indent: string | null;
-  /** Ukuran tab per dokumen (dipakai saat user memilih ukuran lewat Status Bar). */
   tabSize?: number;
-  /** True bila user mengatur indentasi dokumen secara manual lewat Status Bar. */
   indentManual?: boolean;
 }
 
+const hasDom = () => typeof document !== "undefined" && typeof document.createElement === "function";
+
+let monacoApi: typeof Monaco | null = null;
+let syncThemeFn: (() => void) | null = null;
+let monacoLoading: Promise<typeof Monaco | null> | null = null;
+
+/** Register the Monaco singleton + theme syncer directly (used by CodeEditor or tests). */
+export function registerMonaco(apiRef: typeof Monaco, syncTheme?: () => void) {
+  monacoApi = apiRef;
+  if (syncTheme) syncThemeFn = syncTheme;
+}
+
+/** Lazily load Monaco only in DOM environments so headless Node unit tests never fail importing workers. */
+export async function ensureMonaco(): Promise<typeof Monaco | null> {
+  if (!hasDom()) return null;
+  if (monacoApi) return monacoApi;
+  if (!monacoLoading) {
+    monacoLoading = Promise.all([import("./monacoSetup"), import("./monacoTheme")])
+      .then(([setup, theme]) => {
+        monacoApi = setup.monaco;
+        syncThemeFn = theme.syncMonacoTheme;
+        return monacoApi;
+      })
+      .catch((err) => {
+        monacoLoading = null;
+        console.warn("Failed to load Monaco Editor", err);
+        return null;
+      });
+  }
+  return monacoLoading;
+}
+
 const docs = new Map<string, Doc>();
-const views: (EditorView | null)[] = [null, null];
-/** Path yang sedang ditampilkan tiap view. */
+const buffers = new WeakMap<Doc, HeadlessBuffer>();
+const modelDisposables = new WeakMap<Doc, Monaco.IDisposable>();
+const views: (EditorInstance | null)[] = [null, null];
+/** Currently mounted document path per editor group. */
 const shown: (string | null)[] = [null, null];
-const langComp = new Compartment();
-const indentComp = new Compartment();
-const groupComp = new Compartment();
-const settingsComp = new Compartment();
-const lintComp = new Compartment();
-const lspComp = new Compartment();
-/** Tinjauan perubahan agen (diff per bagian) per berkas; diisi src/editor/agentReview.ts. */
-const reviewComp = new Compartment();
-const reviewExts = new Map<string, Extension>();
-/** Ekstensi tambahan per berkas (mis. autocomplete skema database untuk .sql). */
-const auxComp = new Compartment();
-const auxExts = new Map<string, Extension>();
-/**
- * Ekstensi yang menangkap path (atau bahasa) berkas saat dibuat. Dibungkus compartment supaya
- * bisa dibangun ulang saat berkas di-rename/dipindah tanpa kehilangan isi, seleksi, dan undo.
- */
-const debugComp = new Compartment();
-const editAidComp = new Compartment();
-const hostComp = new Compartment();
-const blameComp = new Compartment();
-/** Pemanggilan openDocument yang masih berjalan per path (supaya tidak terbentuk dua Doc). */
+/** Deduplicates concurrent openDocument() calls for the same path. */
 const opening = new Map<string, Promise<Doc>>();
-/** Generasi buka/tutup per path agar closeDocument saat openDocument masih await tidak membocorkan Doc. */
+/** Monotonic open/close counter so close during async read never leaks a Doc or model. */
 const openGen = new Map<string, number>();
+
+let suppressRemoteEcho = false;
+let suppressDocChange = false;
 
 let docMetaVersion = 0;
 const docMetaListeners = new Set<() => void>();
@@ -173,272 +174,301 @@ export function subscribeDocMeta(cb: () => void) {
 export const getDoc = (path: string) => docs.get(path);
 export const openDocs = () => [...docs.values()];
 export const viewOf = (group: number) => views[group];
+export const viewsShowing = (path: string) => views.filter((v, g): v is EditorInstance => !!v && shown[g] === path);
+export const shownPath = (group: number) => shown[group];
 
-function settingsExt(s: Settings, saver: boolean): Extension {
-  const ext: Extension[] = [
-    EditorState.tabSize.of(s.tabSize),
-    indentUnit.of(" ".repeat(s.tabSize)),
-    EditorView.theme({ "&": { fontSize: `${s.fontSize}px` } }),
-    EditorView.darkTheme.of(document.documentElement.dataset.scheme !== "light"),
-  ];
-  if (s.wordWrap) ext.push(EditorView.lineWrapping);
-  if (s.minimap && !saver) ext.push(minimap);
-  if (s.indentGuides) ext.push(indentGuides);
-  if (s.bracketColors) ext.push(bracketColors);
-  if (s.colorSwatches) ext.push(colorSwatches);
-  if (s.stickyScroll) ext.push(stickyScroll);
-  if (s.showWhitespace) ext.push(highlightWhitespace());
-  if (s.occurrencesHighlight !== false) ext.push(occurrencesHighlight());
-  if (s.rulers?.length) ext.push(rulersExtension(s.rulers));
-  return ext;
+function indentOptionsFor(doc: Doc): { tabSize: number; insertSpaces: boolean } {
+  const defaultTab = getState().settings.tabSize || 2;
+  const tabSize = doc.tabSize ?? (doc.indent && doc.indent !== "\t" ? doc.indent.length : defaultTab);
+  const insertSpaces = doc.indent !== "\t";
+  return { tabSize, insertSpaces };
 }
 
-function currentSettingsExt() {
-  const st = getState();
-  return settingsExt(st.settings, isSaver(st));
+export function editorOptionsFromSettings(s: Settings = getState().settings, saver = isSaver()): Monaco.editor.IStandaloneEditorConstructionOptions {
+  return {
+    fontSize: s.fontSize,
+    tabSize: s.tabSize,
+    wordWrap: s.wordWrap ? "on" : "off",
+    minimap: { enabled: Boolean(s.minimap && !saver) },
+    guides: { indentation: Boolean(s.indentGuides), bracketPairs: Boolean(s.bracketColors) },
+    bracketPairColorization: { enabled: Boolean(s.bracketColors) },
+    colorDecorators: Boolean(s.colorSwatches),
+    defaultColorDecorators: (s.colorSwatches ? "always" : "never") as "always" | "never",
+    stickyScroll: { enabled: Boolean(s.stickyScroll) },
+    renderWhitespace: s.showWhitespace ? "all" : "none",
+    occurrencesHighlight: s.occurrencesHighlight === false ? "off" : "singleFile",
+    rulers: s.rulers?.length ? [...s.rulers] : [],
+    lightbulb: { enabled: (s.quickFixLightbulb === false ? "off" : "on") as Monaco.editor.ShowLightbulbIconMode },
+    accessibilitySupport: s.screenReaderMode ? "on" : "auto",
+    linkedEditing: Boolean(s.linkedEditing),
+    multiCursorModifier: s.multiCursorModifier === "ctrlCmd" ? "ctrlCmd" : "alt",
+    "semanticHighlighting.enabled": s.semanticHighlighting !== false,
+    lineHeight: Math.round(s.fontSize * 1.55),
+    inlayHints: { enabled: s.inlayHints === false ? "off" : "on", fontSize: Math.max(10, s.fontSize - 2), padding: true },
+    codeLens: s.codeLens !== false,
+    fontFamily: "var(--font-mono)",
+    automaticLayout: true,
+    scrollBeyondLastLine: false,
+    smoothScrolling: !saver,
+    glyphMargin: true,
+    contextmenu: false,
+    padding: { top: 8, bottom: 8 },
+  };
 }
 
-function setProblems(path: string, list: Problem[]) {
-  setProblemsFrom("lint", path, list);
-}
-
-function baseExtensions(doc: Doc, group: number): Extension {
-  const saver = isSaver();
-  return [
-    Prec.high(keymap.of([{ key: "Tab", run: acceptCompletion }])),
-    mergeConflictExtension({
-      filePath: () => doc.path,
-    }),
-    debugComp.of(debugExtension(doc.path)),
-    indentComp.of(doc.indent ? Prec.highest(indentUnit.of(doc.indent)) : []),
-    lineNumbers(),
-    highlightActiveLineGutter(),
-    highlightSpecialChars(),
-    history(),
-    foldGutter({
-      markerDOM: (open) => {
-        const span = document.createElement("span");
-        span.className = "cm-fold-marker";
-        span.textContent = open ? "▾" : "▸";
-        span.setAttribute("role", "button");
-        span.setAttribute("aria-label", open ? tl("Lipat blok kode") : tl("Buka lipatan kode"));
-        return span;
-      },
-    }),
-    drawSelection(),
-    dropCursor(),
-    EditorState.allowMultipleSelections.of(true),
-    indentOnInput(),
-    bracketMatching(),
-    closeBrackets(),
-    autocompletion({ maxRenderedOptions: 40, icons: true }),
-    codeActionsExtension(),
-    lspInlayHints(),
-    semanticTokensExtension(),
-    lspCodeLens(),
-    peekDefinitionExtension(),
-    multiCursorExtension(),
-    smartSelectionExtension,
-    quickFixLightbulbExtension(),
-    screenReaderExtension,
-    localHoverExtension,
-    rectangularSelection(),
-    crosshairCursor(),
-    highlightActiveLine(),
-    highlightSelectionMatches(),
-    keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
-    alexelEditorTheme,
-    editAidComp.of(editAidExtensions(doc)),
-    lintGutter(),
-    hostComp.of(hostFeatures(doc)),
-    lintComp.of(doc.lsp ? [] : lezerLinter(doc, saver)),
-    lspComp.of(doc.lsp && group === doc.lspGroup ? doc.lsp : []),
-    gitGutter(() => doc.head, (view, line, ev) => (typeof doc.head === "string" ? hunkMenu(view, doc.path, doc.head, line, ev) : false)),
-    testGutter(() => doc.path, (filePath, testName) => {
-      const root = getState().root;
-      if (!root) return;
-      void import("../lib/ipc").then(({ api, errMsg }) =>
-        api.testRun(root, { filePath, testName }).then((res) => {
-          toast(`${testName}: ${res.passed} lulus, ${res.failed} gagal`, res.failed ? "error" : "success");
-        }).catch((e) => toast(errMsg(e), "error"))
-      );
-    }),
-    blameComp.of(blameExtension(doc.path)),
-    langComp.of(doc.language ?? []),
-    reviewComp.of(reviewExts.get(doc.path) ?? []),
-    auxComp.of(auxExts.get(doc.path) ?? []),
-    settingsComp.of(currentSettingsExt()),
-    groupComp.of(EditorView.updateListener.of((u) => {
-      const liveGroup = views[0] === u.view ? 0 : views[1] === u.view ? 1 : group;
-      onUpdate(doc, liveGroup, u);
-    })),
-  ];
-}
-
-function editAidExtensions(doc: Doc): Extension {
-  return [emmetExtension(doc.path), snippetExtension(doc.langId, doc.path), linkedEditingExtension(doc.langId)];
-}
-
-/**
- * Efek untuk menyambungkan ulang ekstensi berpath ke path dokumen saat ini (setelah rename).
- * Koneksi LSP dilepas (plugin lama dihancurkan → didClose URI lama); attachLsp memasangnya lagi
- * dengan URI baru (didOpen). Selama itu linter bawaan dipakai.
- */
-function pathEffects(doc: Doc): StateEffect<unknown>[] {
-  return [
-    debugComp.reconfigure(debugExtension(doc.path)),
-    editAidComp.reconfigure(editAidExtensions(doc)),
-    hostComp.reconfigure(hostFeatures(doc)),
-    blameComp.reconfigure(blameExtension(doc.path)),
-    lintComp.reconfigure(doc.lsp ? [] : lezerLinter(doc, isSaver())),
-    lspComp.reconfigure([]),
-  ];
-}
-
-function lezerLinter(doc: Doc, saver: boolean): Extension {
-  return alexelLinter(doc.langId, saver ? 1200 : 450, (d, state) => {
-    setProblems(
-      doc.path,
-      d.map((x) => {
-        const line = state.doc.lineAt(Math.min(x.from, state.doc.length));
-        return { line: line.number, col: x.from - line.from + 1, message: x.message, severity: x.severity as Problem["severity"], source: x.source };
-      })
-    );
-  }, () => []);
-}
-
-/** Sambungkan dokumen ke language server bila tersedia (async, tidak menahan pembukaan berkas). */
-async function attachLsp(doc: Doc) {
-  if (!isFirstPaintDone()) {
-    await new Promise<void>((resolve) => afterFirstPaint(resolve, 800));
-  }
-  // Path ditangkap di awal: kalau berkas di-rename selama menunggu, hasil untuk path lama dibuang.
-  const path = doc.path;
-  try {
-    setDocOpenChecker((p) => docs.has(p));
-    const r = await lspFor(path, doc.langId);
-    if (!r || doc.path !== path || docs.get(path) !== doc) return;
-    doc.lsp = r.extension;
-    doc.lspName = r.server.name;
-    bumpDocMeta();
-    const shownIn = shown.findIndex((p) => p === doc.path);
-    const tabGroup = getState().groups.findIndex((grp) => grp.tabs.includes(doc.path));
-    doc.lspGroup = shownIn >= 0 ? shownIn : doc.states.findIndex(Boolean) >= 0 ? doc.states.findIndex(Boolean) : tabGroup >= 0 ? tabGroup : 0;
-    for (let g = 0; g < doc.states.length; g++) {
-      const effects = [lintComp.reconfigure([]), lspComp.reconfigure(g === doc.lspGroup ? r.extension : [])];
-      const v = views[g];
-      if (v && shown[g] === doc.path) v.dispatch({ effects });
-      else if (doc.states[g]) doc.states[g] = doc.states[g]!.update({ effects }).state;
-    }
-  } catch (e) {
-    console.warn("LSP", doc.path, e);
-  }
-}
-
-function createState(doc: Doc, group: number, text: Text | string): EditorState {
-  return EditorState.create({ doc: text, extensions: baseExtensions(doc, group) });
-}
-
-/** State terbaru dokumen: yang sedang tampil di view didahulukan (state tersimpan bisa basi). */
-function anyState(doc: Doc): EditorState | null {
-  for (let g = 0; g < views.length; g++) {
-    if (views[g] && shown[g] === doc.path) return views[g]!.state;
-  }
-  return doc.states.find(Boolean) ?? null;
-}
-
-/** Pasang/lepas ekstensi tinjauan agen di semua grup yang membuka berkas ini. */
-export function setReviewExtension(path: string, ext: Extension | null) {
-  if (ext) reviewExts.set(path, ext);
-  else reviewExts.delete(path);
-  const doc = docs.get(path);
-  if (!doc) return;
-  for (let g = 0; g < doc.states.length; g++) {
-    const effects = reviewComp.reconfigure(ext ?? []);
-    const v = views[g];
-    if (v && shown[g] === path) v.dispatch({ effects });
-    else if (doc.states[g]) doc.states[g] = doc.states[g]!.update({ effects }).state;
-  }
-}
-
-/** Pasang/lepas ekstensi tambahan berkas (satu slot per berkas). */
-export function setAuxExtension(path: string, ext: Extension | null) {
-  if (ext) auxExts.set(path, ext);
-  else auxExts.delete(path);
-  const doc = docs.get(path);
-  if (!doc) return;
-  for (let g = 0; g < doc.states.length; g++) {
-    const effects = auxComp.reconfigure(ext ?? []);
-    const v = views[g];
-    if (v && shown[g] === path) v.dispatch({ effects });
-    else if (doc.states[g]) doc.states[g] = doc.states[g]!.update({ effects }).state;
-  }
-}
-
-/** View yang sedang menampilkan berkas ini. */
-export const viewsShowing = (path: string) => views.filter((v, g): v is EditorView => !!v && shown[g] === path);
-
-export function currentText(path: string): string | null {
-  const d = docs.get(path);
-  if (!d) return null;
-  const v = views.findIndex((v, i) => v && shown[i] === path);
-  const st = v >= 0 ? views[v]!.state : anyState(d);
-  return st ? st.doc.toString() : d.saved.toString();
-}
-
-function liveState(doc: Doc, group: number): EditorState | null {
-  const v = views[group];
-  if (v && shown[group] === doc.path) return v.state;
-  return doc.states[group];
-}
-
-function onUpdate(doc: Doc, group: number, u: ViewUpdate) {
-  if (u.selectionSet && !u.docChanged && getState().focusedGroup === group) emitDoc({ type: "selection", path: doc.path, state: u.state });
-  if (u.selectionSet || u.docChanged) {
-    if (getState().focusedGroup === group) {
-      const head = u.state.selection.main;
-      const line = u.state.doc.lineAt(head.head);
-      const col = head.head - line.from + 1;
-      setCursor({ line: line.number, col, sel: Math.abs(head.to - head.from) });
-      if (isLiveShareConnected()) {
-        sendPresence(toCollabPath(doc.path), line.number, col);
-      }
-    }
-  }
-  if (!u.docChanged) return;
-  const isSync = u.transactions.some((t: Transaction) => t.annotation(syncAnno));
-  const isRemoteCollab = u.transactions.some((t: Transaction) => t.annotation(remoteCollabAnno));
-  if (!isSync) emitDoc({ type: "change", path: doc.path, update: u });
-  if (!isSync) {
-    // Sinkronkan ke grup lain yang membuka berkas yang sama.
-    for (let g = 0; g < doc.states.length; g++) {
-      if (g === group) continue;
-      const other = liveState(doc, g);
-      if (!other) continue;
-      const v = views[g];
-      // addToHistory=false: undo di grup ini tidak ikut membatalkan ketikan dari grup lain.
-      const spec = {
-        changes: u.changes,
-        annotations: [syncAnno.of(true), ...(isRemoteCollab ? [remoteCollabAnno.of(true)] : []), Transaction.addToHistory.of(false)],
-      };
-      if (v && shown[g] === doc.path) v.dispatch(spec);
-      else doc.states[g] = other.update(spec).state;
-    }
+function attachModelListeners(doc: Doc, model: Monaco.editor.ITextModel) {
+  modelDisposables.get(doc)?.dispose();
+  const disp = model.onDidChangeContent((ev) => {
+    if (suppressDocChange) return;
+    const text = model.getValue();
+    const isRemoteCollab = suppressRemoteEcho;
+    const flatChanges: FlatChange[] = ev.changes.map((c) => ({
+      start: c.rangeOffset,
+      end: c.rangeOffset + c.rangeLength,
+      text: c.text,
+    }));
+    emitDoc({ type: "change", path: doc.path, changes: flatChanges });
     if (!isRemoteCollab && isLiveShareConnected()) {
       const collabPath = toCollabPath(doc.path);
       if (!hasLiveShareDoc(collabPath)) {
-        sendDocSnapshot(collabPath, u.startState.doc.toString());
+        // Reconstruct pre-edit snapshot best-effort when host starts editing before snapshot.
+        sendDocSnapshot(collabPath, doc.saved.toString());
       }
-      sendDocUpdate(collabPath, u.changes.toJSON(), u.state.doc.toString());
+      const ops = flatChanges.map((c) => ({ from: c.start, to: c.end, insert: c.text }));
+      sendDocUpdate(collabPath, ops, text);
     }
-  }
-  markDirty(doc, u.state.doc);
-  schedulePreview(doc.path);
-  scheduleAutoSave(doc.path);
-  if (u.transactions.some((t) => t.isUserEvent("input.type"))) trackTyping();
+    markDirty(doc, text);
+    schedulePreview(doc.path);
+    scheduleAutoSave(doc.path);
+    if (!isRemoteCollab && !ev.isFlush && ev.changes.some((c) => c.text.length > 0 && c.text.length <= 2)) {
+      trackTyping();
+    }
+  });
+  modelDisposables.set(doc, disp);
 }
 
-// Ngetik cepat beberapa detik → maskot ikut "semangat" (paling sering sekali per menit).
+function hasMonacoLang(id: string): boolean {
+  return !!monacoApi?.languages?.getLanguages?.().some((l) => l.id === id);
+}
+
+function syncFallbackMonacoLang(monacoId: string): string {
+  if (hasMonacoLang(monacoId)) return monacoId;
+  if (monacoId === "javascriptreact" && hasMonacoLang("javascript")) return "javascript";
+  if (monacoId === "typescriptreact" && hasMonacoLang("typescript")) return "typescript";
+  return "plaintext";
+}
+
+function ensureTextmateLanguage(doc: Doc, info: MonacoLangInfo): void {
+  if (!monacoApi || !hasDom()) return;
+  const builtin = info.extScope ? null : builtinTextmateFor(info.monacoId);
+  const scopeName = info.extScope ?? builtin?.scopeName;
+  if (!scopeName) return;
+  const apiRef = monacoApi;
+  const targetLang = info.monacoId;
+  const extConfig = info.extConfig;
+  void Promise.all([import("../extensions/textmate"), import("../extensions/registry")])
+    .then(async ([tm, reg]) => {
+      const cfg = extConfig ? await reg.languageConfig(extConfig) : builtin?.config ?? null;
+      const ok = await tm.registerTextmateLanguage(apiRef, targetLang, scopeName, cfg);
+      if (ok && doc.model && !doc.model.isDisposed() && doc.monacoLangId === targetLang) {
+        if (doc.model.getLanguageId() !== targetLang) {
+          apiRef.editor.setModelLanguage(doc.model, targetLang);
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+function createDocModel(doc: Doc, content: string, langInfo?: MonacoLangInfo): Monaco.editor.ITextModel | null {
+  if (!monacoApi) return null;
+  const uri = monacoApi.Uri.file(doc.path);
+  // Dispose any stale model occupying this URI so Monaco never throws "model already exists".
+  const existing = monacoApi.editor.getModel(uri);
+  if (existing && !existing.isDisposed()) {
+    existing.dispose();
+  }
+  const normalized = content.replace(/\r\n/g, "\n");
+  const initialLang = syncFallbackMonacoLang(doc.monacoLangId);
+  const model = monacoApi.editor.createModel(normalized, initialLang, uri);
+  // Enforce LF internally so offsets match WireEdit, LiveShare, and exthost expectations.
+  model.setEOL(monacoApi.editor.EndOfLineSequence.LF);
+  const { tabSize, insertSpaces } = indentOptionsFor(doc);
+  model.updateOptions({ tabSize, insertSpaces });
+  attachModelListeners(doc, model);
+  if (langInfo && (langInfo.extScope || builtinTextmateFor(langInfo.monacoId))) {
+    ensureTextmateLanguage(doc, langInfo);
+  }
+  return model;
+}
+
+function disposeDocModel(doc: Doc) {
+  modelDisposables.get(doc)?.dispose();
+  modelDisposables.delete(doc);
+  const model = doc.model;
+  doc.model = null;
+  if (!model || model.isDisposed()) return;
+  for (let g = 0; g < views.length; g++) {
+    const v = views[g];
+    if (v && v.getModel() === model) {
+      v.setModel(null);
+    }
+  }
+  model.dispose();
+}
+
+function getDocText(doc: Doc): string {
+  if (doc.model && !doc.model.isDisposed()) return doc.model.getValue();
+  return buffers.get(doc)?.value ?? doc.saved.toString();
+}
+
+function applyFullText(doc: Doc, nextText: string, opts?: { addToUndo?: boolean; remote?: boolean; preserveUnmounted?: boolean }): boolean {
+  const normalized = nextText.replace(/\r\n/g, "\n");
+  const cur = getDocText(doc);
+  if (normalized === cur) return false;
+  const prevRemote = suppressRemoteEcho;
+  if (opts?.remote) suppressRemoteEcho = true;
+  try {
+    if (doc.model && !doc.model.isDisposed()) {
+      const model = doc.model;
+      const diff = minimalChange(cur, normalized);
+      if (!diff) return false;
+      const start = model.getPositionAt(diff.from);
+      const end = model.getPositionAt(diff.to);
+      const range = {
+        startLineNumber: start.lineNumber,
+        startColumn: start.column,
+        endLineNumber: end.lineNumber,
+        endColumn: end.column,
+      };
+      if (opts?.addToUndo === false) {
+        model.applyEdits([{ range, text: diff.insert }]);
+      } else {
+        model.pushEditOperations([], [{ range, text: diff.insert }], () => null);
+      }
+      return true;
+    }
+    const buf = buffers.get(doc);
+    if (buf) {
+      buf.value = normalized;
+      markDirty(doc, normalized);
+      schedulePreview(doc.path);
+      scheduleAutoSave(doc.path);
+      return true;
+    }
+    if (!opts?.preserveUnmounted) {
+      buffers.set(doc, { value: normalized });
+      markDirty(doc, normalized);
+      return true;
+    }
+    return false;
+  } finally {
+    suppressRemoteEcho = prevRemote;
+  }
+}
+
+export function currentText(path: string): string | null {
+  const d = docs.get(path);
+  return d ? getDocText(d) : null;
+}
+
+// ---------- Live cursor & selection helpers ----------
+
+export function editorSelections(group: number): Selection0[] {
+  const v = views[group];
+  if (!v) return [];
+  const sels = v.getSelections();
+  if (!sels?.length) return [];
+  return sels.map((s) => ({
+    anchor: { l: s.selectionStartLineNumber - 1, c: s.selectionStartColumn - 1 },
+    active: { l: s.positionLineNumber - 1, c: s.positionColumn - 1 },
+  }));
+}
+
+export function cursorPosition(group: number): { line: number; col: number } {
+  const v = views[group];
+  const p = v?.getPosition();
+  return p ? { line: p.lineNumber, col: p.column } : { line: 1, col: 1 };
+}
+
+export function cursorOffset(group: number): number {
+  const v = views[group];
+  const model = v?.getModel();
+  const pos = v?.getPosition();
+  if (!model || !pos) return 0;
+  return model.getOffsetAt(pos);
+}
+
+export function symbolAtCursor(group: number): string {
+  const v = views[group];
+  const model = v?.getModel();
+  if (!v || !model) return "";
+  const sel = v.getSelection();
+  if (sel && !sel.isEmpty()) {
+    const picked = model.getValueInRange(sel).trim();
+    if (picked.length <= 100 && /^[A-Za-z_]\w*$/.test(picked)) return picked;
+  }
+  const pos = v.getPosition();
+  if (!pos) return "";
+  const word = model.getWordAtPosition(pos)?.word ?? "";
+  return /^[A-Za-z_]\w*$/.test(word) ? word : "";
+}
+
+export function hasEditorFocus(group: number): boolean {
+  return views[group]?.hasTextFocus() ?? false;
+}
+
+function stripSnippetPlaceholders(body: string): string {
+  return body
+    .replace(/\$\{\d+:([^}]*)\}/g, "$1")
+    .replace(/\$\{\d+\|([^}|]+)[^}]*\}/g, "$1")
+    .replace(/\$\d+/g, "");
+}
+
+export function insertSnippetIn(path: string, snippetBody: string, range?: { s: Pos0; e: Pos0 }): boolean {
+  const g = shown.findIndex((p) => p === path);
+  const v = g >= 0 ? views[g] : null;
+  const model = v?.getModel();
+  if (!v || !model) return false;
+  if (range) {
+    const target = {
+      startLineNumber: Math.max(1, Math.min(range.s.l + 1, model.getLineCount())),
+      startColumn: Math.max(1, range.s.c + 1),
+      endLineNumber: Math.max(1, Math.min(range.e.l + 1, model.getLineCount())),
+      endColumn: Math.max(1, range.e.c + 1),
+    };
+    v.setSelection(target);
+  }
+  const contrib = v.getContribution("snippetController2") as { insert?: (template: string) => void } | null;
+  if (contrib && typeof contrib.insert === "function") {
+    contrib.insert(snippetBody);
+    return true;
+  }
+  const sel = v.getSelection();
+  if (!sel) return false;
+  const text = stripSnippetPlaceholders(snippetBody);
+  v.executeEdits("exthost.snippet", [{ range: sel, text, forceMoveMarkers: true }]);
+  return true;
+}
+
+export function handleViewSelectionChange(group: number) {
+  const path = shown[group];
+  const v = views[group];
+  if (!path || !v) return;
+  const doc = docs.get(path);
+  if (!doc || getState().focusedGroup !== group) return;
+  const model = v.getModel();
+  const sel = v.getSelection();
+  const pos = v.getPosition();
+  if (!model || !pos) return;
+  const selLen = sel && !sel.isEmpty() ? Math.abs(model.getValueInRange(sel).length) : 0;
+  setCursor({ line: pos.lineNumber, col: pos.column, sel: selLen });
+  if (isLiveShareConnected()) {
+    sendPresence(toCollabPath(doc.path), pos.lineNumber, pos.column);
+  }
+  emitDoc({ type: "selection", path: doc.path, selections: editorSelections(group) });
+}
+
+// Fast typing cheers the mascot (at most once per minute).
 const typing: number[] = [];
 let lastCheer = 0;
 function trackTyping() {
@@ -451,15 +481,16 @@ function trackTyping() {
   }
 }
 
-function markDirty(doc: Doc, text: Text) {
-  const dirty = doc.eol !== doc.savedEol || text.length !== doc.saved.length || !text.eq(doc.saved);
+function markDirty(doc: Doc, text: string) {
+  const savedStr = doc.saved.toString();
+  const dirty = doc.eol !== doc.savedEol || text.length !== savedStr.length || text !== savedStr;
   const tab = getState().tabs[doc.path];
   if (tab && tab.dirty !== dirty) {
     setState((s) => (s.tabs[doc.path] ? { tabs: { ...s.tabs, [doc.path]: { ...s.tabs[doc.path], dirty } } } : {}));
   }
 }
 
-// ---------- Pratinjau & autosave ----------
+// ---------- Preview & autosave ----------
 
 const previewTimers = new Map<string, number>();
 const previewListeners = new Set<(path: string) => void>();
@@ -483,59 +514,35 @@ function scheduleAutoSave(path: string) {
   autoSaveTimers.set(path, window.setTimeout(() => void saveDocument(path, { quiet: true }), 1200));
 }
 
-// ---------- Bahasa ----------
+// ---------- Languages, indent, EOL, HEAD ----------
 
-async function loadLanguage(doc: Doc) {
-  try {
-    const ext = await languageFor(doc.langFile ?? doc.path).load();
-    if (docs.get(doc.path) !== doc) return; // dokumen sudah ditutup
-    doc.language = ext;
-    for (let g = 0; g < doc.states.length; g++) {
-      const v = views[g];
-      const effects = langComp.reconfigure(ext);
-      if (v && shown[g] === doc.path) {
-        v.dispatch({ effects });
-        forceLinting(v);
-      } else if (doc.states[g]) doc.states[g] = doc.states[g]!.update({ effects }).state;
-    }
-  } catch (e) {
-    console.warn("Gagal memuat bahasa", doc.path, e);
-  }
-}
-
-/**
- * Deteksi ulang bahasa semua dokumen terbuka (mis. setelah ekstensi grammar dimuat atau dipasang,
- * karena tab yang dipulihkan saat start dibuka sebelum daftar ekstensi siap).
- */
-/** Pilih bahasa secara manual dari status bar (ext contoh, mis. "py"); null = kembali otomatis. */
 export function setDocLanguage(path: string, ext: string | null) {
   const doc = docs.get(path);
   if (!doc) return;
   doc.langFile = ext ? `berkas.${ext}` : null;
-  const info = languageFor(doc.langFile ?? basename(doc.path));
+  const info = monacoLanguageFor(doc.langFile ?? basename(doc.path));
   doc.langId = info.id;
   doc.langName = info.name;
+  doc.monacoLangId = info.monacoId;
   doc.lsp = null;
   doc.lspName = undefined;
+  if (monacoApi && doc.model && !doc.model.isDisposed()) {
+    monacoApi.editor.setModelLanguage(doc.model, syncFallbackMonacoLang(info.monacoId));
+    if (info.extScope || builtinTextmateFor(info.monacoId)) {
+      ensureTextmateLanguage(doc, info);
+    }
+    void import("./monacoLsp")
+      .then((m) => {
+        m.detachLspForPath(path);
+        return m.attachLspForDoc(doc);
+      })
+      .catch(() => {});
+  }
   bumpDocMeta();
   const tab = getState().tabs[path];
   if (tab) setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], lang: info.name } } } : {}));
-  const saver = isSaver();
-  for (let g = 0; g < doc.states.length; g++) {
-    const effects = [
-      editAidComp.reconfigure(editAidExtensions(doc)),
-      lintComp.reconfigure(lezerLinter(doc, saver)),
-      lspComp.reconfigure([]),
-    ];
-    const v = views[g];
-    if (v && shown[g] === doc.path) v.dispatch({ effects });
-    else if (doc.states[g]) doc.states[g] = doc.states[g]!.update({ effects }).state;
-  }
-  void loadLanguage(doc);
-  void attachLsp(doc);
 }
 
-/** Ganti indentasi aktif dokumen (dan opsional konversi isi tab ↔ spasi). */
 export function setDocIndent(path: string, tabSize: number, useSpaces: boolean, convert = false) {
   const doc = docs.get(path);
   if (!doc) return;
@@ -544,69 +551,68 @@ export function setDocIndent(path: string, tabSize: number, useSpaces: boolean, 
   doc.indent = unit;
   doc.tabSize = safeSize;
   doc.indentManual = true;
-  const eff = indentComp.reconfigure([Prec.highest(indentUnit.of(unit)), Prec.highest(EditorState.tabSize.of(safeSize))]);
-  let convertedAny = false;
-  for (let g = 0; g < doc.states.length; g++) {
-    const st = liveState(doc, g);
-    if (!st) continue;
-    const changes: { from: number; to: number; insert: string }[] = [];
-    if (convert) {
-      for (let ln = 1; ln <= st.doc.lines; ln++) {
-        const lineObj = st.doc.line(ln);
-        const m = /^[ \t]+/.exec(lineObj.text);
-        if (!m) continue;
-        const lead = m[0];
-        const nextLead = useSpaces
-          ? lead.replace(/\t/g, " ".repeat(safeSize))
-          : (() => {
-              const spaces = lead.replace(/\t/g, " ".repeat(safeSize));
-              return "\t".repeat(Math.floor(spaces.length / safeSize)) + " ".repeat(spaces.length % safeSize);
-            })();
-        if (nextLead !== lead) changes.push({ from: lineObj.from, to: lineObj.from + lead.length, insert: nextLead });
-      }
-      if (changes.length) convertedAny = true;
-    }
-    const spec = {
-      ...(changes.length ? { changes } : {}),
-      effects: eff,
-      annotations: [syncAnno.of(true)],
-    };
-    const v = views[g];
-    if (v && shown[g] === doc.path) v.dispatch(spec);
-    else if (doc.states[g]) doc.states[g] = doc.states[g]!.update(spec).state;
+  if (doc.model && !doc.model.isDisposed()) {
+    doc.model.updateOptions({ tabSize: safeSize, insertSpaces: useSpaces });
   }
-  if (convertedAny) {
-    const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-    if (latest) markDirty(doc, latest.doc);
+  if (convert) {
+    const before = getDocText(doc);
+    const lines = before.split("\n");
+    let changed = false;
+    const nextLines = lines.map((line) => {
+      const m = /^[ \t]+/.exec(line);
+      if (!m) return line;
+      const lead = m[0];
+      const nextLead = useSpaces
+        ? lead.replace(/\t/g, " ".repeat(safeSize))
+        : (() => {
+            const spaces = lead.replace(/\t/g, " ".repeat(safeSize));
+            return "\t".repeat(Math.floor(spaces.length / safeSize)) + " ".repeat(spaces.length % safeSize);
+          })();
+      if (nextLead !== lead) {
+        changed = true;
+        return nextLead + line.slice(lead.length);
+      }
+      return line;
+    });
+    if (changed) {
+      applyFullText(doc, nextLines.join("\n"), { addToUndo: true, remote: false });
+      markDirty(doc, getDocText(doc));
+    }
   }
   bumpDocMeta();
 }
 
-/** Ganti akhir baris (LF/CRLF); berlaku saat berkas disimpan. */
 export function setDocEol(path: string, eol: "lf" | "crlf") {
   const doc = docs.get(path);
   if (!doc || doc.eol === eol) return;
   doc.eol = eol;
-  const st = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-  markDirty(doc, st ? st.doc : doc.saved);
+  markDirty(doc, getDocText(doc));
   bumpDocMeta();
 }
 
-/** Setelah server bahasa baru dipasang: dokumen yang terbuka ikut dihubungkan tanpa dibuka ulang. */
 export function reattachLsp() {
-  for (const doc of docs.values()) if (!doc.lsp) void attachLsp(doc);
+  if (hasDom()) {
+    void import("./monacoLsp").then((m) => m.reattachAllLsp()).catch(() => {});
+  }
+  bumpDocMeta();
 }
 
 export function redetectLanguages() {
   for (const doc of docs.values()) {
     if (doc.langFile) continue;
-    const info = languageFor(basename(doc.path));
-    if (info.id === doc.langId && info.name === doc.langName) continue;
+    const info = monacoLanguageFor(basename(doc.path));
+    if (info.id === doc.langId && info.name === doc.langName && info.monacoId === doc.monacoLangId) continue;
     doc.langId = info.id;
     doc.langName = info.name;
+    doc.monacoLangId = info.monacoId;
+    if (monacoApi && doc.model && !doc.model.isDisposed()) {
+      monacoApi.editor.setModelLanguage(doc.model, syncFallbackMonacoLang(info.monacoId));
+      if (info.extScope || builtinTextmateFor(info.monacoId)) {
+        ensureTextmateLanguage(doc, info);
+      }
+    }
     const tab = getState().tabs[doc.path];
     if (tab) setState((s) => (s.tabs[doc.path] ? { tabs: { ...s.tabs, [doc.path]: { ...s.tabs[doc.path], lang: info.name } } } : {}));
-    void loadLanguage(doc);
   }
 }
 
@@ -614,32 +620,27 @@ async function loadHead(doc: Doc) {
   const root = getState().root;
   if (!root || !getState().git?.is_repo || !isInside(root, doc.path)) {
     doc.head = null;
-    return;
-  }
-  try {
-    doc.head = await api.gitHead(root, doc.path);
-  } catch {
-    doc.head = null;
-  }
-  views.forEach((v, g) => {
-    if (v && shown[g] === doc.path) {
-      refreshGitGutter(v);
-      refreshBlame(v);
+  } else {
+    try {
+      doc.head = await api.gitHead(root, doc.path);
+    } catch {
+      doc.head = null;
     }
-  });
+  }
+  if (hasDom()) {
+    void import("./monacoDecorations").then((m) => m.refreshMonacoDecorations(doc.path)).catch(() => {});
+  }
 }
 
-/** Muat ulang isi HEAD untuk semua dokumen (setelah commit/checkout). */
 export function refreshHeads() {
   for (const d of docs.values()) void loadHead(d);
 }
 
-// ---------- Buka / simpan / tutup ----------
+// ---------- Open / view attach / settings ----------
 
 export function openDocument(path: string): Promise<Doc> {
   const existing = docs.get(path);
   if (existing) return Promise.resolve(existing);
-  // Pemanggilan bersamaan untuk path yang sama berbagi satu pembacaan (satu objek Doc).
   let p = opening.get(path);
   if (!p) {
     const gen = (openGen.get(path) ?? 0) + 1;
@@ -664,73 +665,53 @@ async function loadDocument(path: string, gen: number): Promise<Doc> {
   }
   const again = docs.get(path);
   if (again) return again;
+  if (hasDom() && !monacoApi) await ensureMonaco();
+  const againAfterMonaco = docs.get(path);
+  if (againAfterMonaco) return againAfterMonaco;
+
   const collab = useCollabStore.getState();
   const collabDoc = collab.connected ? getLiveShareDoc(collabPath) : undefined;
   const useCollab = !!collabDoc && (collab.role === "guest" || collabDoc.version > 0 || !file);
-  const content = useCollab ? collabDoc.content : file!.content;
-  const info = languageFor(basename(path));
+  const content = (useCollab ? collabDoc.content : file!.content).replace(/\r\n/g, "\n");
+  const info = monacoLanguageFor(basename(path));
   const eol = file?.eol ?? "lf";
   const doc: Doc = {
     path,
-    saved: Text.of(content.split(/\r?\n/)),
+    saved: makeSaved(content),
     savedEol: eol,
     mtime: file?.mtime_ms ?? 0,
     eol,
     langId: info.id,
     langName: info.name,
-    language: null,
-    states: [null, null],
+    monacoLangId: info.monacoId,
+    model: null,
+    viewStates: [null, null],
     scroll: [0, 0],
     head: undefined,
     lsp: null,
     lspGroup: 0,
     indent: detectIndent(content, basename(path)),
   };
-  // Ditutup selama api.readText masih berjalan: jangan daftarkan Doc atau nyalakan LSP/watcher.
   if (openGen.get(path) !== gen) return doc;
+  buffers.set(doc, { value: content });
+  if (monacoApi) {
+    doc.model = createDocModel(doc, content, info);
+  }
   docs.set(path, doc);
-  void loadLanguage(doc);
   void loadHead(doc);
-  void attachLsp(doc);
+  if (hasDom() && monacoApi && doc.model) {
+    void import("./monacoLsp").then((m) => m.attachLspForDoc(doc)).catch(() => {});
+  }
   emitDoc({ type: "open", doc });
   bumpDocMeta();
   return doc;
 }
 
-export function stateFor(doc: Doc, group: number): EditorState {
-  let st = doc.states[group];
-  if (!st) {
-    const other = anyState(doc);
-    st = createState(doc, group, other ? other.doc : doc.saved);
-    doc.states[group] = st;
-  }
-  return st;
-}
-
-export function attachView(group: number, view: EditorView | null) {
+export function attachView(group: number, view: EditorInstance | null) {
   views[group] = view;
   if (!view) shown[group] = null;
 }
 
-export const shownPath = (group: number) => shown[group];
-
-function migrateLspGroup(d: Doc, target: number) {
-  const prev = d.lspGroup;
-  if (prev === target) return;
-  d.lspGroup = target;
-  if (!d.lsp) return;
-  const prevView = views[prev];
-  const prevEffects = lspComp.reconfigure([]);
-  if (prevView && shown[prev] === d.path) prevView.dispatch({ effects: prevEffects });
-  else if (d.states[prev]) d.states[prev] = d.states[prev]!.update({ effects: prevEffects }).state;
-
-  const targetView = views[target];
-  const nextEffects = lspComp.reconfigure(d.lsp);
-  if (targetView && shown[target] === d.path) targetView.dispatch({ effects: nextEffects });
-  else if (d.states[target]) d.states[target] = d.states[target]!.update({ effects: nextEffects }).state;
-}
-
-/** Simpan state view yang sedang tampil sebelum pindah tab. */
 export function detachFromView(group: number, path: string | null) {
   const v = views[group];
   if (!v || !path) return;
@@ -739,10 +720,10 @@ export function detachFromView(group: number, path: string | null) {
   if (shown[group] === path) {
     const other = group === 0 ? 1 : 0;
     if (d.lsp && d.lspGroup === group && views[other] && shown[other] === path) {
-      migrateLspGroup(d, other);
+      d.lspGroup = other;
     }
-    d.states[group] = v.state;
-    d.scroll[group] = v.scrollDOM.scrollTop;
+    d.viewStates[group] = v.saveViewState();
+    d.scroll[group] = v.getScrollTop();
   }
   shown[group] = null;
 }
@@ -751,54 +732,50 @@ export function showInView(group: number, path: string) {
   const v = views[group];
   const d = docs.get(path);
   if (!v || !d) return;
-  // Sudah tampil (berkas baru saja di-rename): view dibiarkan, state hidupnya yang benar.
   const already = shown[group] === path;
   if (d.lsp && d.lspGroup !== group && shown[d.lspGroup] !== path) {
-    migrateLspGroup(d, group);
+    d.lspGroup = group;
   }
-  if (!already) v.setState(stateFor(d, group));
+  if (monacoApi && (!d.model || d.model.isDisposed())) {
+    d.model = createDocModel(d, getDocText(d));
+  }
+  if (!already && d.model && v.getModel() !== d.model) {
+    v.setModel(d.model);
+  }
   shown[group] = path;
-  v.dispatch({ effects: settingsComp.reconfigure(currentSettingsExt()) });
-  if (getState().focusedGroup === group && isLiveShareConnected()) {
-    const head = v.state.selection.main;
-    const line = v.state.doc.lineAt(head.head);
-    sendPresence(toCollabPath(path), line.number, head.head - line.from + 1);
+  v.updateOptions(editorOptionsFromSettings());
+  if (d.model) {
+    const { tabSize, insertSpaces } = indentOptionsFor(d);
+    d.model.updateOptions({ tabSize, insertSpaces });
   }
-  void import("../debug/debug").then((m) => m.onEditorShown(group, path));
-  if (already) return;
-  const top = d.scroll[group];
-  requestAnimationFrame(() => {
-    if (views[group] === v) v.scrollDOM.scrollTop = top;
-  });
+  if (!already) {
+    const vs = d.viewStates[group];
+    if (vs) v.restoreViewState(vs);
+    else if (d.scroll[group] > 0) v.setScrollTop(d.scroll[group]);
+  }
+  if (getState().focusedGroup === group && isLiveShareConnected()) {
+    const pos = v.getPosition();
+    if (pos) sendPresence(toCollabPath(path), pos.lineNumber, pos.column);
+  }
+  void import("../debug/debug").then((m) => m.onEditorShown(group, path)).catch(() => {});
+  if (hasDom()) {
+    void import("./monacoDecorations").then((m) => m.refreshMonacoDecorations(path)).catch(() => {});
+  }
 }
 
-let lastBlameSetting = getState().settings.gitBlame;
-
-/** Terapkan pengaturan editor baru ke semua view dan state tersimpan. */
 export function applyEditorSettings() {
-  const s = getState().settings;
-  const ext = currentSettingsExt();
-  const curBlame = s.gitBlame;
-  const blameChanged = curBlame !== lastBlameSetting;
-  lastBlameSetting = curBlame;
-  const clearEffects: StateEffect<unknown>[] = [];
-  if (s.inlayHints === false) clearEffects.push(clearInlayHintsEffect());
-  if (s.codeLens === false) clearEffects.push(clearCodeLensEffect());
-  if (s.semanticHighlighting === false) clearEffects.push(clearSemanticTokensEffect());
-  views.forEach((v) => {
-    if (!v) return;
-    v.dispatch({ effects: [settingsComp.reconfigure(ext), ...clearEffects] });
-    if (blameChanged) refreshBlame(v);
-  });
-  for (const d of docs.values()) {
-    d.states = d.states.map((st, g) => {
-      const v = views[g];
-      if (!st || (v && v.state === st)) return st;
-      return st.update({ effects: [settingsComp.reconfigure(ext), ...clearEffects] }).state;
-    });
+  syncThemeFn?.();
+  const opts = editorOptionsFromSettings();
+  for (const v of views) {
+    v?.updateOptions(opts);
+  }
+  if (hasDom()) {
+    void import("./monacoDecorations").then((m) => m.refreshMonacoDecorations()).catch(() => {});
   }
   bumpDocMeta();
 }
+
+// ---------- Save / external reload / replace / close ----------
 
 function withEol(doc: Doc, text: string) {
   return doc.eol === "crlf" ? text.replace(/\n/g, "\r\n") : text;
@@ -807,12 +784,9 @@ function withEol(doc: Doc, text: string) {
 const saveQueues = new WeakMap<Doc, Promise<boolean>>();
 const activeConflictDocs = new WeakSet<Doc>();
 
-/** Format-saat-simpan (Prettier) pada semua state berkas ini; aman jika pindah tab saat await. */
 async function formatBeforeSave(doc: Doc) {
-  const st = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-  if (!st) return;
   try {
-    const before = st.doc.toString();
+    const before = getDocText(doc);
     const { prettierParser, formatWithPrettier, projectPrettierOptions } = await import("./prettierFormat");
     if (docs.get(doc.path) !== doc) return;
     const targetPath = doc.path;
@@ -820,26 +794,10 @@ async function formatBeforeSave(doc: Doc) {
     const s = getState();
     const out = await formatWithPrettier(before, targetPath, { tabWidth: s.settings.tabSize, useTabs: false }, await projectPrettierOptions(s.root));
     if (docs.get(doc.path) !== doc || out == null || out === before) return;
-    const curSt = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-    if (!curSt || curSt.doc.toString() !== before) return;
-    const change = minimalChange(before, out);
-    if (!change) return;
-    for (let g = 0; g < doc.states.length; g++) {
-      const gst = liveState(doc, g);
-      if (!gst) continue;
-      const v = views[g];
-      const isShown = !!(v && shown[g] === doc.path);
-      const spec = {
-        changes: change,
-        ...(isShown ? { selection: { anchor: Math.min(gst.selection.main.head, out.length) } } : {}),
-        annotations: [syncAnno.of(true)],
-        userEvent: "format",
-      };
-      if (isShown) v!.dispatch(spec);
-      else doc.states[g] = gst.update(spec).state;
-    }
+    if (getDocText(doc) !== before) return;
+    applyFullText(doc, out, { addToUndo: true, remote: false });
   } catch {
-    /* sintaks salah: simpan apa adanya */
+    /* syntax error: save raw content */
   }
 }
 
@@ -849,12 +807,9 @@ async function runSaveDocument(doc: Doc, opts: { quiet?: boolean; force?: boolea
     await formatBeforeSave(doc);
     if (docs.get(doc.path) !== doc) return false;
   }
-  const st = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-  if (!st) return true;
-  const text = st.doc;
+  const text = getDocText(doc);
   const tab = getState().tabs[doc.path];
   if (tab?.conflict && !opts.force) {
-    // Simpan otomatis tidak membuka dialog konflik berulang (ketukan berikutnya akan memicunya lagi); tab sudah ditandai.
     if (opts.quiet) return false;
     const { resolveConflict } = await import("../app/conflicts");
     activeConflictDocs.add(doc);
@@ -865,7 +820,6 @@ async function runSaveDocument(doc: Doc, opts: { quiet?: boolean; force?: boolea
     }
   }
   try {
-    // Deteksi berkas diubah di luar sejak terakhir dibaca.
     if (!opts.force) {
       let checkedPath = doc.path;
       let disk = await api.mtime(checkedPath).catch(() => 0);
@@ -889,23 +843,23 @@ async function runSaveDocument(doc: Doc, opts: { quiet?: boolean; force?: boolea
       }
     }
     let writePath = doc.path;
-    let mtime = await api.writeText(writePath, withEol(doc, text.toString()));
+    let mtime = await api.writeText(writePath, withEol(doc, text));
     if (docs.get(doc.path) !== doc) return false;
-    // Jika berkas di-rename saat writeText sedang berjalan, tulis ke path barunya juga.
     if (doc.path !== writePath) {
       writePath = doc.path;
-      mtime = await api.writeText(writePath, withEol(doc, text.toString()));
+      mtime = await api.writeText(writePath, withEol(doc, text));
       if (docs.get(doc.path) !== doc) return false;
     }
-    doc.saved = text;
+    doc.saved = makeSaved(text);
     doc.savedEol = doc.eol;
     doc.mtime = mtime;
-    // Edit selama proses simpan tetap dianggap belum tersimpan.
-    const now = liveState(doc, 0) ?? liveState(doc, 1) ?? st;
-    markDirty(doc, now.doc);
+    markDirty(doc, getDocText(doc));
     setState((s) => (s.tabs[writePath] ? { tabs: { ...s.tabs, [writePath]: { ...s.tabs[writePath], conflict: false, missing: false } } } : {}));
     emitDoc({ type: "save", path: writePath });
-    for (const v of viewsShowing(writePath)) refreshBlame(v);
+    if (hasDom()) {
+      void import("./monacoLsp").then((m) => m.notifyLspSave(writePath)).catch(() => {});
+      void import("./monacoDecorations").then((m) => m.refreshMonacoDecorations(writePath, { reloadBlame: true })).catch(() => {});
+    }
     A.afterSave(writePath, opts.quiet);
     if (!opts.quiet) void import("../components/PenguinMascot").then((m) => m.flashPenguin("jempol", 2500));
     return true;
@@ -930,7 +884,6 @@ export function saveDocument(path: string, opts: { quiet?: boolean; force?: bool
   return next;
 }
 
-/** Isi berkas berubah di disk. Kalau tidak ada editan lokal, muat ulang (tetap bisa di-undo). */
 export async function externalChange(path: string): Promise<"reloaded" | "conflict" | "same" | "missing"> {
   const doc = docs.get(path);
   if (!doc) return "same";
@@ -955,46 +908,26 @@ export async function externalChange(path: string): Promise<"reloaded" | "confli
     return "conflict";
   }
   replaceAll(doc, incoming, { preserveUnmounted: true });
-  doc.saved = Text.of(incoming.split("\n"));
+  doc.saved = makeSaved(incoming);
   doc.mtime = file.mtime_ms;
   doc.eol = file.eol;
   doc.savedEol = file.eol;
-  markDirty(doc, doc.saved);
+  markDirty(doc, incoming);
   bumpDocMeta();
   return "reloaded";
 }
 
-/** Ganti seluruh isi dokumen (sebagai transaksi, jadi bisa di-undo). */
 export function replaceAll(doc: Doc, text: string, opts?: { preserveUnmounted?: boolean }) {
   const normalized = text.replace(/\r\n/g, "\n");
-  if (!anyState(doc) && !opts?.preserveUnmounted && normalized !== doc.saved.toString()) {
-    stateFor(doc, 0);
-  }
-  for (let g = 0; g < doc.states.length; g++) {
-    const st = liveState(doc, g);
-    if (!st) continue;
-    const change = minimalChange(st.doc.toString(), normalized);
-    if (!change) continue;
-    const spec = { changes: change, annotations: [syncAnno.of(true)] };
-    const v = views[g];
-    if (v && shown[g] === doc.path) v.dispatch(spec);
-    else doc.states[g] = st.update(spec).state;
-  }
-  const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-  if (latest) markDirty(doc, latest.doc);
-  else if (!opts?.preserveUnmounted) markDirty(doc, doc.saved);
+  applyFullText(doc, normalized, { addToUndo: true, remote: false, preserveUnmounted: opts?.preserveUnmounted });
+  const cur = getDocText(doc);
+  markDirty(doc, cur);
   emitDoc({ type: "replace", path: doc.path, text: normalized });
 }
 
-/**
- * Ganti isi dokumen dari tampilan non-teks (mis. notebook): seperti mengetik, dokumen jadi "belum
- * disimpan" dan disimpan lewat Mod+S. Dokumen yang belum pernah tampil di editor diberi state dulu
- * supaya perubahan tidak dianggap sudah tersimpan.
- */
 export function editDocumentText(path: string, text: string) {
   const d = docs.get(path);
   if (!d) return;
-  if (!anyState(d)) stateFor(d, 0);
   replaceAll(d, text);
 }
 
@@ -1011,7 +944,6 @@ export function discardChanges(path: string) {
   bumpDocMeta();
 }
 
-/** Paksa muat ulang dari disk, membuang editan lokal. */
 export async function reloadFromDisk(path: string) {
   const d = docs.get(path);
   if (!d) return;
@@ -1019,11 +951,11 @@ export async function reloadFromDisk(path: string) {
   if (docs.get(path) !== d) return;
   const text = file.content.replace(/\r\n/g, "\n");
   replaceAll(d, text, { preserveUnmounted: true });
-  d.saved = Text.of(text.split("\n"));
+  d.saved = makeSaved(text);
   d.mtime = file.mtime_ms;
   d.eol = file.eol;
   d.savedEol = file.eol;
-  markDirty(d, d.saved);
+  markDirty(d, text);
   bumpDocMeta();
   setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false, missing: false } } } : {}));
 }
@@ -1031,83 +963,66 @@ export async function reloadFromDisk(path: string) {
 export function closeDocument(path: string) {
   openGen.set(path, (openGen.get(path) ?? 0) + 1);
   opening.delete(path);
+  const d = docs.get(path);
   docs.delete(path);
-  // Tinjauan agen yang belum selesai tidak boleh muncul lagi (basi) saat berkas dibuka ulang.
-  reviewExts.delete(path);
-  auxExts.delete(path);
-  // Penanda view dilepas: kalau dibuka lagi, showInView wajib memasang state baru (bukan "sudah tampil").
-  for (let g = 0; g < shown.length; g++) if (shown[g] === path) shown[g] = null;
+  for (let g = 0; g < shown.length; g++) {
+    if (shown[g] === path) shown[g] = null;
+  }
+  if (d) {
+    if (hasDom()) {
+      void import("./monacoLsp").then((m) => m.detachLspForPath(path)).catch(() => {});
+    }
+    disposeDocModel(d);
+    buffers.delete(d);
+  }
   emitDoc({ type: "close", path });
   clearTimeout(previewTimers.get(path));
   previewTimers.delete(path);
   clearTimeout(autoSaveTimers.get(path));
   autoSaveTimers.delete(path);
   clearProblemsOf(path);
-  closeLspDocument(path);
 }
 
-/**
- * Pindahkan state editor (undo, kursor, fold, koneksi LSP) dari satu grup ke grup lain —
- * dipakai saat grup kiri kosong atau split digabung, supaya berkas tidak dibuka ulang dari nol.
- */
 export function moveGroupState(path: string, from: number, to: number) {
   const d = docs.get(path);
   if (!d || from === to) return;
   const v = views[from];
   const wasShown = !!(v && shown[from] === path);
-  const st = wasShown ? v!.state : d.states[from];
-  let moved = false;
-  if (st && !d.states[to]) {
-    d.states[to] = st;
-    d.scroll[to] = wasShown ? v!.scrollDOM.scrollTop : d.scroll[from];
-    moved = true;
+  if (wasShown && !d.viewStates[to]) {
+    d.viewStates[to] = v!.saveViewState();
+    d.scroll[to] = v!.getScrollTop();
+  } else if (d.viewStates[from] && !d.viewStates[to]) {
+    d.viewStates[to] = d.viewStates[from];
+    d.scroll[to] = d.scroll[from];
   }
-  if (wasShown) {
-    // Prevent detachFromView from resurrecting this state (and duplicate LSPPlugin) on group unmount.
-    shown[from] = null;
-    if (d.lsp) v!.dispatch({ effects: lspComp.reconfigure([]) });
-  }
-  d.states[from] = null;
-  const prevLspGroup = d.lspGroup;
+  if (wasShown) shown[from] = null;
+  d.viewStates[from] = null;
   if (d.lspGroup === from) d.lspGroup = to;
-  if (d.lsp && d.lspGroup === to && ((moved && prevLspGroup !== from) || (!moved && prevLspGroup === from))) {
-    const eff = lspComp.reconfigure(d.lsp);
-    const tv = views[to];
-    if (tv && shown[to] === path) tv.dispatch({ effects: eff });
-    else if (d.states[to]) d.states[to] = d.states[to]!.update({ effects: eff }).state;
-  }
-  if (moved) {
-    const grpEff = groupComp.reconfigure(
-      EditorView.updateListener.of((u) => {
-        const liveGroup = views[0] === u.view ? 0 : views[1] === u.view ? 1 : to;
-        onUpdate(d, liveGroup, u);
-      })
-    );
-    const tv = views[to];
-    if (tv && shown[to] === path) tv.dispatch({ effects: grpEff });
-    else if (d.states[to]) d.states[to] = d.states[to]!.update({ effects: grpEff }).state;
-  }
 }
 
 export function forgetGroupState(group: number, path: string) {
   const d = docs.get(path);
   if (!d) return;
   const other = group === 0 ? 1 : 0;
-  if (d.lspGroup === group && (d.states[other] || shown[other] === path || getState().groups[other]?.tabs.includes(path))) {
-    migrateLspGroup(d, other);
+  if (d.lspGroup === group && (d.viewStates[other] || shown[other] === path || getState().groups[other]?.tabs.includes(path))) {
+    d.lspGroup = other;
   }
-  d.states[group] = null;
+  d.viewStates[group] = null;
 }
 
-/** Pindahkan dokumen ke path baru (setelah rename/move). */
 export function renameDocument(oldPath: string, newPath: string) {
   const d = docs.get(oldPath);
   if (!d) return;
+  const curText = getDocText(d);
+  const mountedGroups: { group: number; viewState: Monaco.editor.ICodeEditorViewState | null }[] = [];
+  for (let g = 0; g < shown.length; g++) {
+    if (shown[g] === oldPath) {
+      mountedGroups.push({ group: g, viewState: views[g]?.saveViewState() ?? null });
+    }
+  }
   docs.delete(oldPath);
   d.path = newPath;
   docs.set(newPath, d);
-  // View yang sedang menampilkan berkas ini tetap memakai state hidupnya (editan belum disimpan, undo):
-  // tandai path baru. Tanpa ini CodeEditor memuat state lama saat tab berganti id → editan hilang.
   for (let g = 0; g < shown.length; g++) if (shown[g] === oldPath) shown[g] = newPath;
   for (const timers of [previewTimers, autoSaveTimers]) {
     const t = timers.get(oldPath);
@@ -1117,77 +1032,96 @@ export function renameDocument(oldPath: string, newPath: string) {
     if (timers === autoSaveTimers) scheduleAutoSave(newPath);
   }
   clearProblemsOf(oldPath);
-  // Tinjauan agen terikat ke path lama (checkpoint): akhiri saja.
-  if (reviewExts.delete(oldPath)) setReviewExtension(newPath, null);
+  const renameLangInfo = d.langFile ? monacoLanguageFor(d.langFile) : monacoLanguageFor(basename(newPath));
   if (!d.langFile) {
-    const info = languageFor(basename(newPath));
-    if (info.id !== d.langId) {
-      d.langId = info.id;
-      d.langName = info.name;
-      void loadLanguage(d);
-    }
+    d.langId = renameLangInfo.id;
+    d.langName = renameLangInfo.name;
+    d.monacoLangId = renameLangInfo.monacoId;
   }
-  // Breakpoint ikut pindah (gutter debug dibangun ulang dari store dengan path baru).
-  const bps = dbg().breakpoints[oldPath];
-  if (bps) {
+  // Recreate Monaco model at the new URI (URI is immutable on ITextModel).
+  if (monacoApi) {
+    void import("./monacoLsp").then((m) => m.detachLspForPath(oldPath)).catch(() => {});
+    disposeDocModel(d);
+    buffers.set(d, { value: curText });
+    d.model = createDocModel(d, curText, renameLangInfo);
+    for (const m of mountedGroups) {
+      const v = views[m.group];
+      if (v && d.model) {
+        v.setModel(d.model);
+        if (m.viewState) v.restoreViewState(m.viewState);
+      }
+    }
+    void import("./monacoLsp").then((m) => m.attachLspForDoc(d)).catch(() => {});
+  } else {
+    buffers.set(d, { value: curText });
+  }
+  // Migrate debugger breakpoints cleanly to the new path.
+  void import("../debug/state").then(({ dbg, setDbg }) => {
+    const bps = dbg().breakpoints[oldPath];
+    if (!bps) return;
     setDbg((s) => {
       const breakpoints = { ...s.breakpoints, [newPath]: bps };
       delete breakpoints[oldPath];
       return { breakpoints };
     });
-    if (bps.length)
+    if (bps.length) {
       void import("../debug/debug").then((m) => {
         m.setBreakpoints(oldPath, []);
+        setDbg((s) => {
+          const breakpoints = { ...s.breakpoints };
+          delete breakpoints[oldPath];
+          return { breakpoints };
+        });
         m.setBreakpoints(newPath, [...(dbg().breakpoints[newPath] ?? bps)]);
       });
-  }
-  // Ekstensi yang menangkap path lama (debug, emmet, snippet, ekstensi host, blame, LSP) disambung ulang.
-  closeLspDocument(oldPath);
+    }
+  });
   d.lsp = null;
   d.lspName = undefined;
   bumpDocMeta();
-  for (let g = 0; g < d.states.length; g++) {
-    const v = views[g];
-    if (v && shown[g] === newPath) v.dispatch({ effects: pathEffects(d) });
-    else if (d.states[g]) d.states[g] = d.states[g]!.update({ effects: pathEffects(d) }).state;
-  }
   void loadHead(d);
-  void attachLsp(d);
   emitDoc({ type: "rename", from: oldPath, to: newPath });
 }
 
 export function selectionText(group: number): string {
   const v = views[group];
-  if (!v) return "";
-  return v.state.selection.ranges.map((r) => v.state.sliceDoc(r.from, r.to)).join("\n");
+  const model = v?.getModel();
+  if (!v || !model) return "";
+  const sels = v.getSelections();
+  if (!sels?.length) return "";
+  return sels.map((r) => model.getValueInRange(r)).join("\n");
 }
 
-/** Seleksi utama di editor grup: teks dan rentang baris (1-based). null bila kosong. */
 export function selectionInfo(group: number): { text: string; from: number; to: number } | null {
   const v = views[group];
-  if (!v) return null;
-  const r = v.state.selection.main;
-  if (r.empty) return null;
-  const from = v.state.doc.lineAt(r.from).number;
-  const to = v.state.doc.lineAt(r.to).number;
-  return { text: v.state.sliceDoc(r.from, r.to), from, to };
+  const model = v?.getModel();
+  const sel = v?.getSelection();
+  if (!v || !model || !sel || sel.isEmpty()) return null;
+  return {
+    text: model.getValueInRange(sel),
+    from: sel.startLineNumber,
+    to: sel.endLineNumber,
+  };
 }
 
 export function revealPosition(group: number, line: number, col = 1, len = 0) {
   const v = views[group];
-  if (!v) return;
-  const doc = v.state.doc;
-  const l = doc.line(Math.min(Math.max(1, line), doc.lines));
-  const from = Math.min(l.from + Math.max(0, col - 1), l.to);
-  const to = Math.min(from + len, l.to);
-  v.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+  const model = v?.getModel();
+  if (!v || !model) return;
+  const ln = Math.min(Math.max(1, line), model.getLineCount());
+  const maxCol = model.getLineMaxColumn(ln);
+  const startCol = Math.min(Math.max(1, col), maxCol);
+  const endCol = Math.min(startCol + Math.max(0, len), maxCol);
+  v.setSelection({ startLineNumber: ln, startColumn: startCol, endLineNumber: ln, endColumn: endCol });
+  v.revealLineInCenter(ln);
   v.focus();
 }
 
 export function insertAtCursor(group: number, text: string) {
   const v = views[group];
-  if (!v) return false;
-  v.dispatch(v.state.replaceSelection(text));
+  const sel = v?.getSelection();
+  if (!v || !sel) return false;
+  v.executeEdits("insert", [{ range: sel, text, forceMoveMarkers: true }]);
   v.focus();
   return true;
 }
@@ -1196,27 +1130,24 @@ export function focusEditor(group: number) {
   views[group]?.focus();
 }
 
-/** Kunci dokumen terbuka yang ada di dalam folder `dir` (untuk hapus/rename folder). */
 export function docsUnder(dir: string): string[] {
   return [...docs.keys()].filter((p) => p === dir || p.startsWith(dir + "/"));
 }
 
-// ---------- Edit dari luar editor (extension host) ----------
+// ---------- External text edits (extension host) ----------
 
 export interface WireEdit {
-  range: { s: { l: number; c: number }; e: { l: number; c: number } };
+  range: { s: Pos0; e: Pos0 };
   newText: string;
 }
 
-/** Offset dalam teks dari posisi baris/kolom 0-based (dijepit ke batas teks). */
-function offsetIn(text: string, lineStarts: number[], p: { l: number; c: number }): number {
+function offsetIn(text: string, lineStarts: number[], p: Pos0): number {
   const line = Math.min(Math.max(p.l, 0), lineStarts.length - 1);
   const start = lineStarts[line];
   const end = line + 1 < lineStarts.length ? lineStarts[line + 1] - 1 : text.length;
   return Math.min(start + Math.max(p.c, 0), end);
 }
 
-/** Terapkan daftar TextEdit ke teks, mengembalikan teks baru. Rentang tumpang-tindih dilewati. */
 export function applyEditsToText(text: string, edits: WireEdit[]): string {
   const starts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
@@ -1233,12 +1164,10 @@ export function applyEditsToText(text: string, edits: WireEdit[]): string {
   return out + text.slice(pos);
 }
 
-/** Terapkan edit ke berkas: lewat editor bila terbuka, kalau tidak langsung ke disk. */
 export async function applyTextEdits(path: string, edits: WireEdit[]): Promise<boolean> {
   const d = docs.get(path);
   if (d) {
-    const cur = currentText(path);
-    if (cur == null) return false;
+    const cur = getDocText(d);
     const next = applyEditsToText(cur.replace(/\r\n/g, "\n"), edits);
     if (next !== cur) replaceAll(d, next);
     return true;
@@ -1253,41 +1182,63 @@ export async function applyTextEdits(path: string, edits: WireEdit[]): Promise<b
   }
 }
 
-export function setSelectionsAt(path: string, sels: { anchor: { l: number; c: number }; active: { l: number; c: number } }[]) {
+export function setSelectionsAt(path: string, sels: Selection0[]) {
   const g = shown.findIndex((p) => p === path);
   const v = g >= 0 ? views[g] : null;
-  if (!v || !sels.length) return;
-  const at = (p: { l: number; c: number }) => {
-    const line = v.state.doc.line(Math.min(Math.max(p.l + 1, 1), v.state.doc.lines));
-    return Math.min(line.from + p.c, line.to);
+  const model = v?.getModel();
+  if (!v || !model || !sels.length) return;
+  const clamp = (p: Pos0) => {
+    const ln = Math.min(Math.max(p.l + 1, 1), model.getLineCount());
+    const col = Math.min(Math.max(p.c + 1, 1), model.getLineMaxColumn(ln));
+    return { ln, col };
   };
-  v.dispatch({ selection: EditorSelection.create(sels.map((s) => EditorSelection.range(at(s.anchor), at(s.active)))) });
+  v.setSelections(
+    sels.map((s) => {
+      const a = clamp(s.anchor);
+      const b = clamp(s.active);
+      return {
+        selectionStartLineNumber: a.ln,
+        selectionStartColumn: a.col,
+        positionLineNumber: b.ln,
+        positionColumn: b.col,
+      };
+    })
+  );
 }
 
-/** Pilih rentang [from, to] (offset) di editor yang menampilkan berkas ini dan gulir ke sana. */
 export function selectRangeIn(path: string, from: number, to: number): boolean {
   const g = shown.findIndex((p) => p === path);
   const v = g >= 0 ? views[g] : null;
-  if (!v) return false;
-  const len = v.state.doc.length;
-  v.dispatch({ selection: { anchor: Math.min(from, len), head: Math.min(to, len) }, effects: EditorView.scrollIntoView(Math.min(from, len), { y: "center" }) });
+  const model = v?.getModel();
+  if (!v || !model) return false;
+  const len = model.getValueLength();
+  const a = model.getPositionAt(Math.max(0, Math.min(from, len)));
+  const b = model.getPositionAt(Math.max(0, Math.min(to, len)));
+  v.setSelection({
+    startLineNumber: a.lineNumber,
+    startColumn: a.column,
+    endLineNumber: b.lineNumber,
+    endColumn: b.column,
+  });
+  v.revealLineInCenter(a.lineNumber);
   return true;
 }
 
-/** Seleksi utama (dan posisinya) di editor yang menampilkan berkas ini. */
 export function selectionOf(path: string): { text: string; start: { line: number; character: number }; end: { line: number; character: number }; isEmpty: boolean } | null {
   const g = shown.findIndex((p) => p === path);
   const v = g >= 0 ? views[g] : null;
-  if (!v) return null;
-  const r = v.state.selection.main;
-  const pos = (o: number) => {
-    const l = v.state.doc.lineAt(o);
-    return { line: l.number - 1, character: o - l.from };
+  const model = v?.getModel();
+  const sel = v?.getSelection();
+  if (!v || !model || !sel) return null;
+  return {
+    text: model.getValueInRange(sel),
+    start: { line: sel.startLineNumber - 1, character: sel.startColumn - 1 },
+    end: { line: sel.endLineNumber - 1, character: sel.endColumn - 1 },
+    isEmpty: sel.isEmpty(),
   };
-  return { text: v.state.sliceDoc(r.from, r.to), start: pos(r.from), end: pos(r.to), isEmpty: r.empty };
 }
 
-// Sinkronkan diagnostik workspace (LSP/Lezer/ExtHost) ke backend agar tool BYOK GetDiagnostics selalu mutakhir.
+// Sync workspace diagnostics to backend so MCP/IDE diagnostic queries stay fresh.
 let diagSyncTimer: number | null = null;
 let lastProblemsRef: Record<string, Problem[]> | null = null;
 if (typeof window !== "undefined") {
@@ -1303,7 +1254,14 @@ if (typeof window !== "undefined") {
       const items: { file: string; line: number; col?: number; severity: "error" | "warning" | "info" | "hint"; message: string; source?: string }[] = [];
       for (const [file, list] of Object.entries(cur.problems)) {
         for (const p of list) {
-          items.push({ file, line: p.line, col: p.col, severity: p.severity === "error" || p.severity === "warning" || p.severity === "info" ? p.severity : "hint", message: p.message, source: p.source });
+          items.push({
+            file,
+            line: p.line,
+            col: p.col,
+            severity: p.severity === "error" || p.severity === "warning" || p.severity === "info" ? p.severity : "hint",
+            message: p.message,
+            source: p.source,
+          });
           if (items.length >= 200) break;
         }
         if (items.length >= 200) break;
@@ -1313,7 +1271,7 @@ if (typeof window !== "undefined") {
   });
 }
 
-// ---------- Sinkronisasi Live Share (CRDT / ChangeSet + Presence) ----------
+// ---------- Live Share sync ----------
 
 function toCollabPath(path: string): string {
   const root = getState().root;
@@ -1337,70 +1295,56 @@ function resolveCollabDoc(docPath: string): Doc | undefined {
 
 function applyRemoteDocText(doc: Doc, text: string) {
   const normalized = text.replace(/\r\n/g, "\n");
-  if (!anyState(doc)) stateFor(doc, 0);
-  for (let g = 0; g < doc.states.length; g++) {
-    const st = liveState(doc, g);
-    if (!st) continue;
-    const change = minimalChange(st.doc.toString(), normalized);
-    if (!change) continue;
-    const spec = {
-      changes: change,
-      annotations: [syncAnno.of(true), remoteCollabAnno.of(true), Transaction.addToHistory.of(false)],
-    };
-    const v = views[g];
-    if (v && shown[g] === doc.path) v.dispatch(spec);
-    else doc.states[g] = st.update(spec).state;
+  if (applyFullText(doc, normalized, { addToUndo: false, remote: true })) {
+    markDirty(doc, getDocText(doc));
+    emitDoc({ type: "replace", path: doc.path, text: normalized });
   }
-  const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-  if (latest) markDirty(doc, latest.doc);
-  emitDoc({ type: "replace", path: doc.path, text: normalized });
+}
+
+function applyChangeSetJson(base: string, json: unknown): string | null {
+  if (!Array.isArray(json)) return null;
+  let pos = 0;
+  let out = "";
+  for (const part of json) {
+    if (typeof part === "number") {
+      if (part < 0 || pos + part > base.length) return null;
+      out += base.slice(pos, pos + part);
+      pos += part;
+    } else if (Array.isArray(part) && typeof part[0] === "number") {
+      const delLen = part[0];
+      if (delLen < 0 || pos + delLen > base.length) return null;
+      pos += delLen;
+      if (part.length > 1) {
+        out += part.slice(1).map(String).join("\n");
+      }
+    } else {
+      return null;
+    }
+  }
+  return pos === base.length ? out : null;
 }
 
 function applyRemoteDocChanges(doc: Doc, changes: unknown, fallbackContent?: string) {
-  if (!anyState(doc)) stateFor(doc, 0);
-  let parsed: ChangeSet | null = null;
-  let editOps: { from: number; to: number; insert: string }[] | null = null;
+  const cur = getDocText(doc);
   if (Array.isArray(changes) && changes.length > 0 && typeof changes[0] === "object" && changes[0] !== null && !Array.isArray(changes[0]) && "from" in changes[0]) {
-    editOps = (changes as { from: number; to?: number; insert?: string }[]).map((op) => ({
-      from: op.from,
-      to: op.to ?? op.from,
-      insert: op.insert ?? "",
-    }));
-  } else if (Array.isArray(changes)) {
-    try {
-      parsed = ChangeSet.fromJSON(changes);
-    } catch {
-      parsed = null;
+    const ops = (changes as { from: number; to?: number; insert?: string }[])
+      .map((op) => ({ from: op.from, to: op.to ?? op.from, insert: op.insert ?? "" }))
+      .filter((op) => op.from >= 0 && op.to >= op.from && op.to <= cur.length)
+      .sort((a, b) => b.from - a.from);
+    if (ops.length > 0) {
+      let next = cur;
+      for (const op of ops) next = next.slice(0, op.from) + op.insert + next.slice(op.to);
+      applyRemoteDocText(doc, next);
+      return;
     }
   }
-
-  let applied = false;
-  for (let g = 0; g < doc.states.length; g++) {
-    const st = liveState(doc, g);
-    if (!st) continue;
-    let trChanges: ChangeSet | { from: number; to: number; insert: string }[] | { from: number; to: number; insert: string } | null = null;
-    if (editOps && editOps.every((op) => op.from >= 0 && op.to >= op.from && op.to <= st.doc.length)) {
-      trChanges = editOps;
-    } else if (parsed && parsed.length === st.doc.length) {
-      trChanges = parsed;
-    } else if (typeof fallbackContent === "string") {
-      trChanges = minimalChange(st.doc.toString(), fallbackContent.replace(/\r\n/g, "\n"));
-    }
-    if (!trChanges) continue;
-    const spec = {
-      changes: trChanges,
-      annotations: [syncAnno.of(true), remoteCollabAnno.of(true), Transaction.addToHistory.of(false)],
-    };
-    const v = views[g];
-    if (v && shown[g] === doc.path) v.dispatch(spec);
-    else doc.states[g] = st.update(spec).state;
-    applied = true;
+  const fromCs = applyChangeSetJson(cur, changes);
+  if (fromCs !== null) {
+    applyRemoteDocText(doc, fromCs);
+    return;
   }
-
-  const latest = liveState(doc, 0) ?? liveState(doc, 1) ?? anyState(doc);
-  if (latest) {
-    markDirty(doc, latest.doc);
-    if (applied) emitDoc({ type: "replace", path: doc.path, text: latest.doc.toString() });
+  if (typeof fallbackContent === "string") {
+    applyRemoteDocText(doc, fallbackContent);
   }
 }
 
@@ -1420,9 +1364,18 @@ useCollabStore.subscribe((st) => {
     for (const d of docs.values()) {
       const cp = toCollabPath(d.path);
       if (!hasLiveShareDoc(cp)) {
-        sendDocSnapshot(cp, currentText(d.path) ?? d.saved.toString());
+        sendDocSnapshot(cp, getDocText(d));
       }
     }
   }
   prevCollabConnected = st.connected;
 });
+
+/** Test-only helper to inspect or reset internal state cleanly. */
+export const _internal = {
+  createDocModel,
+  disposeDocModel,
+  setSuppressDocChange(v: boolean) {
+    suppressDocChange = v;
+  },
+};

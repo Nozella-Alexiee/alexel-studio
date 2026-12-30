@@ -1,7 +1,6 @@
 // Type Hierarchy Modal: displays LSP or local fallback supertypes and subtypes,
 // allowing instant navigation to any declaration.
 
-import { EditorView } from "@codemirror/view";
 import { GitFork, X } from "lucide-react";
 import { useRef } from "react";
 import * as A from "../app/actions";
@@ -26,12 +25,7 @@ export function TypeHierarchyView() {
       void A.openFile(n.path, { line: n.line, col: n.col });
       return;
     }
-    const v = docs.viewOf(getState().focusedGroup);
-    if (!v) return;
-    const line = Math.min(v.state.doc.lines, Math.max(1, n.line));
-    const pos = Math.min(v.state.doc.line(line).from + Math.max(0, n.col - 1), v.state.doc.length);
-    v.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
-    v.focus();
+    docs.revealPosition(getState().focusedGroup, n.line, n.col);
   };
 
   return (

@@ -1,11 +1,12 @@
-// Bantuan teks query: statement di posisi kursor (SQL: dipisah `;`; Mongo/Redis: dipisah baris kosong),
-// dan bahasa editor + autocomplete skema untuk tiap jenis database.
+// Query text helpers: statement at cursor (SQL separated by `;`; Mongo/Redis separated by blank lines),
+// Monaco language mapping, and schema-aware SQL completion registry.
 
-import type { Extension } from "@codemirror/state";
+import type * as Monaco from "monaco-editor";
 import type { DbKind, DbSchema } from "../../electron/db/types";
+import { uriToPath } from "../editor/lsp";
 import { completionSchema } from "./state";
 
-/** Rentang statement SQL (titik koma di luar string/komentar). */
+/** SQL statement ranges (semicolons outside strings/comments). */
 export function sqlRanges(text: string): { from: number; to: number }[] {
   const out: { from: number; to: number }[] = [];
   let start = 0;
@@ -37,7 +38,7 @@ export function sqlRanges(text: string): { from: number; to: number }[] {
   return out.filter((r) => text.slice(r.from, r.to).replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, "").replace(/;/g, "").trim());
 }
 
-/** Blok dipisah baris kosong (Mongo/Redis). */
+/** Blank-line-delimited blocks (Mongo/Redis). */
 function blockRanges(text: string): { from: number; to: number }[] {
   const out: { from: number; to: number }[] = [];
   const re = /\n\s*\n/g;
@@ -51,33 +52,105 @@ function blockRanges(text: string): { from: number; to: number }[] {
   return out.filter((r) => text.slice(r.from, r.to).trim());
 }
 
-/** Teks yang dijalankan "Run": seleksi, atau statement/blok di kursor. */
+/** Text executed by "Run": statement/block at cursor. */
 export function statementAt(text: string, pos: number, kind: DbKind): string {
   const ranges = kind === "mongodb" || kind === "redis" ? blockRanges(text) : sqlRanges(text);
   const hit = ranges.find((r) => pos >= r.from && pos <= r.to) ?? ranges.filter((r) => r.to <= pos).pop() ?? ranges[0];
   return hit ? text.slice(hit.from, hit.to).trim().replace(/;\s*$/, "") : "";
 }
 
-/** Bahasa editor + autocomplete untuk jenis database. */
-export async function queryLanguage(kind: DbKind, schema?: DbSchema[]): Promise<Extension> {
-  if (kind === "mongodb") return (await import("@codemirror/lang-javascript")).javascript();
-  if (kind === "redis") return [];
-  const m = await import("@codemirror/lang-sql");
-  const dialect = kind === "postgres" ? m.PostgreSQL : kind === "mysql" ? m.MySQL : m.SQLite;
-  const defaultSchema = kind === "postgres" ? "public" : undefined;
-  return m.sql({ dialect, schema: completionSchema(schema, kind), defaultSchema, upperCaseKeywords: true });
+/** Monaco language ID for each database kind. */
+export function queryMonacoLanguage(kind: DbKind): string {
+  if (kind === "mongodb") return "javascript";
+  if (kind === "redis") return "plaintext";
+  return "sql";
 }
 
-/**
- * Autocomplete skema untuk berkas .sql. Bahasa dokumen tetap SQL standar dari editor; sumber
- * completion dipasang pada bahasa itu (dialek lain = objek bahasa lain, datanya tidak terbaca).
- */
-export async function fileSchemaCompletion(kind: DbKind, schema?: DbSchema[]): Promise<Extension> {
-  const m = await import("@codemirror/lang-sql");
-  const dialect = kind === "postgres" ? m.PostgreSQL : kind === "mysql" ? m.MySQL : m.SQLite;
-  return m.StandardSQL.language.data.of({ autocomplete: m.schemaCompletionSource({ dialect, schema: completionSchema(schema, kind), defaultSchema: kind === "postgres" ? "public" : undefined }) });
+// ---- SQL schema completion registry ------------------------------------------------------
+
+const schemaRegistry = new Map<string, Record<string, string[]>>();
+
+function normalizeSchemaKey(key: string): string {
+  return key.startsWith("file://") ? uriToPath(key) : key;
 }
 
-/** Berkas yang dianggap berkas query database. */
+export function setSqlSchema(key: string, kind: DbKind, schemas?: DbSchema[]): void {
+  const norm = normalizeSchemaKey(key);
+  if (!schemas?.length || kind === "mongodb" || kind === "redis") {
+    schemaRegistry.delete(norm);
+    return;
+  }
+  schemaRegistry.set(norm, completionSchema(schemas, kind));
+}
+
+export function clearSqlSchema(key: string): void {
+  schemaRegistry.delete(normalizeSchemaKey(key));
+}
+
+export interface SqlSuggestion {
+  label: string;
+  kind: "table" | "column";
+  detail?: string;
+}
+
+/** Return table or `table.column` suggestions for the registered schema key. */
+export function sqlSchemaSuggestions(key: string, linePrefix: string): SqlSuggestion[] {
+  const map = schemaRegistry.get(normalizeSchemaKey(key));
+  if (!map) return [];
+  const qual = /([A-Za-z_][\w.]*)\.\w*$/.exec(linePrefix);
+  if (qual) {
+    const tbl = qual[1];
+    const cols = map[tbl] ?? map[tbl.toLowerCase()];
+    if (!cols) return [];
+    return cols.map((c) => ({ label: c, kind: "column", detail: tbl }));
+  }
+  const out: SqlSuggestion[] = [];
+  const seenCols = new Set<string>();
+  for (const [table, cols] of Object.entries(map)) {
+    out.push({ label: table, kind: "table", detail: "table" });
+    for (const col of cols) {
+      if (seenCols.has(col)) continue;
+      seenCols.add(col);
+      out.push({ label: col, kind: "column", detail: table });
+    }
+  }
+  return out;
+}
+
+/** Register one global Monaco SQL schema CompletionItemProvider (idempotent). */
+export function ensureSqlCompletionProvider(monacoApi: typeof Monaco): void {
+  const g = globalThis as Record<string, unknown>;
+  if (g.__alexelSqlCompletionProvider || typeof monacoApi.languages?.registerCompletionItemProvider !== "function") return;
+  g.__alexelSqlCompletionProvider = true;
+  const langs = monacoApi.languages;
+  langs.registerCompletionItemProvider("sql", {
+    triggerCharacters: ["."],
+    provideCompletionItems(model, position) {
+      const uriStr = model.uri.toString();
+      const key = model.uri.scheme === "file" ? uriToPath(uriStr) : uriStr;
+      const linePrefix = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
+      const items = sqlSchemaSuggestions(key, linePrefix);
+      if (!items.length) return { suggestions: [] };
+      const word = model.getWordUntilPosition(position);
+      const range: Monaco.IRange = {
+        startLineNumber: position.lineNumber,
+        endLineNumber: position.lineNumber,
+        startColumn: word.startColumn,
+        endColumn: word.endColumn,
+      };
+      return {
+        suggestions: items.map((it) => ({
+          label: it.label,
+          kind: it.kind === "table" ? langs.CompletionItemKind.Struct : langs.CompletionItemKind.Field,
+          detail: it.detail,
+          insertText: it.label,
+          range,
+        })),
+      };
+    },
+  });
+}
+
+/** Files treated as database query buffers. */
 export const isQueryFile = (path: string) => /\.(sql|psql|pgsql|mysql|sqlite|mongodb|mongo|redis)$/i.test(path);
 export const kindHint = (path: string): DbKind | null => (/\.(mongodb|mongo)$/i.test(path) ? "mongodb" : /\.redis$/i.test(path) ? "redis" : null);

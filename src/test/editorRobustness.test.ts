@@ -1,40 +1,5 @@
-// Drag minimap berakhir juga lewat pointercancel/lostpointercapture, dan galat perintah shortcut tidak hilang.
+// Uncaught global shortcut command errors and panel toastOnError behavior.
 import { describe, expect, it, vi } from "vitest";
-
-describe("trackPointerDrag (minimap)", () => {
-  const ev = (type: string, clientY = 0) => Object.assign(new Event(type), { clientY });
-
-  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    it(`${end} mengakhiri drag dan melepas semua listener`, async () => {
-      const { trackPointerDrag } = await import("../editor/minimap");
-      const el = new EventTarget();
-      const add = vi.spyOn(el, "addEventListener");
-      const remove = vi.spyOn(el, "removeEventListener");
-      const moves: number[] = [];
-      trackPointerDrag(el, (e) => moves.push(e.clientY));
-      el.dispatchEvent(ev("pointermove", 10));
-      el.dispatchEvent(ev(end));
-      el.dispatchEvent(ev("pointermove", 20));
-      expect(moves).toEqual([10]);
-      // Setiap listener yang dipasang dilepas lagi (tidak tertinggal).
-      expect(remove.mock.calls.map((c) => c[0]).sort()).toEqual(add.mock.calls.map((c) => c[0]).sort());
-      // Peristiwa akhir berikutnya tidak melepas dua kali.
-      el.dispatchEvent(ev("pointerup"));
-      expect(remove).toHaveBeenCalledTimes(add.mock.calls.length);
-    });
-  }
-
-  it("fungsi kembalian mengakhiri drag secara manual", async () => {
-    const { trackPointerDrag } = await import("../editor/minimap");
-    const el = new EventTarget();
-    const moves: number[] = [];
-    const stop = trackPointerDrag(el, (e) => moves.push(e.clientY));
-    stop();
-    stop();
-    el.dispatchEvent(ev("pointermove", 5));
-    expect(moves).toEqual([]);
-  });
-});
 
 describe("runCommandSafely (shortcut global)", () => {
   const lastToast = async () => {

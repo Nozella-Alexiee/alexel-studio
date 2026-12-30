@@ -86,9 +86,8 @@ async function builtinCommand(command: string, args: Any[]): Promise<unknown> {
     case "editor.action.referenceSearch.trigger":
       return E.references();
     case "editor.action.triggerSuggest": {
-      const { startCompletion } = await import("@codemirror/autocomplete");
       const v = docs.viewOf(getState().focusedGroup);
-      if (v) startCompletion(v);
+      if (v) v.trigger("exthost", "editor.action.triggerSuggest", {});
       return undefined;
     }
     case "workbench.action.newGroupRight":
@@ -199,15 +198,7 @@ export async function handleRequest(m: string, p: Any): Promise<unknown> {
       return null;
     case "ui/insertSnippet": {
       const path = pathOf(p.uri);
-      const g = [0, 1].find((i) => docs.shownPath(i) === path);
-      const v = g === undefined ? null : docs.viewOf(g);
-      if (!v) return false;
-      const { snippet } = await import("@codemirror/autocomplete");
-      const at = (pos: { l: number; c: number }) => Math.min(v.state.doc.line(Math.max(1, Math.min(pos.l + 1, v.state.doc.lines))).from + Math.max(0, pos.c), v.state.doc.length);
-      const from = p.range ? at(p.range.s) : v.state.selection.main.from;
-      const to = p.range ? Math.max(from, at(p.range.e)) : v.state.selection.main.to;
-      snippet(convertSnippetBody(p.snippet))(v, { label: "snippet" }, from, to);
-      return true;
+      return docs.insertSnippetIn(path, convertSnippetBody(p.snippet), p.range);
     }
     case "ui/executeCommand":
       return builtinCommand(String(p.command), p.args ?? []);

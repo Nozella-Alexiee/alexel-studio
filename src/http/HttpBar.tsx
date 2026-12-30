@@ -7,7 +7,7 @@ import * as docs from "../editor/documents";
 import { dirname } from "../lib/paths";
 import { toast } from "../state/store";
 import { tl } from "../i18n";
-import { httpLens, requestAt } from "./lens";
+import { registerHttpLensForPath, requestAt } from "./lens";
 import { toCurl, type ParsedRequest } from "./parse";
 import { loadEnvs, resolveRequest, send, setEnv, useHttp } from "./state";
 
@@ -18,9 +18,9 @@ function sendParsed(path: string, r: ParsedRequest, vars: Record<string, string>
 }
 
 export function sendAtCursor(path: string, group: number): boolean {
-  const v = docs.viewOf(group);
-  if (!v) return false;
-  const hit = requestAt(v.state.doc.toString(), v.state.selection.main.head);
+  const text = docs.currentText(path);
+  if (text == null) return false;
+  const hit = requestAt(text, docs.cursorOffset(group));
   if (!hit) return false;
   sendParsed(path, hit.req, hit.vars);
   return true;
@@ -33,20 +33,15 @@ export function HttpBar({ path, group }: { path: string; group: number }) {
     void loadEnvs();
   }, [path]);
   useEffect(() => {
-    docs.setAuxExtension(
-      path,
-      httpLens({
-        send: (r, vars) => sendParsed(path, r, vars),
-        curl: (r, vars) => void navigator.clipboard.writeText(toCurl(resolveRequest({ ...r, vars }))).then(() => toast(tl("Disalin sebagai cURL"), "success")),
-      })
-    );
-    return () => docs.setAuxExtension(path, null);
+    return registerHttpLensForPath(path, {
+      send: (r, vars) => sendParsed(path, r, vars),
+      curl: (r, vars) => void navigator.clipboard.writeText(toCurl(resolveRequest({ ...r, vars }))).then(() => toast(tl("Disalin sebagai cURL"), "success")),
+    });
   }, [path]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-      const v = docs.viewOf(group);
-      if (!v?.hasFocus || docs.shownPath(group) !== path) return;
+      if (!docs.hasEditorFocus(group) || docs.shownPath(group) !== path) return;
       if (sendAtCursor(path, group)) {
         e.preventDefault();
         e.stopPropagation();

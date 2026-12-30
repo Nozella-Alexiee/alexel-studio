@@ -1,31 +1,4 @@
-// Render potongan kode jadi gambar PNG ber-highlight sesuai desain aktif.
-// Digambar langsung di <canvas> (tanpa library screenshot) supaya ringan.
-
-import { syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
-import { highlightTree, tagHighlighter, tags as t } from "@lezer/highlight";
-
-const H = tagHighlighter([
-  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.modifier, t.operatorKeyword], class: "--syn-keyword" },
-  { tag: [t.processingInstruction, t.tagName, t.angleBracket], class: "--syn-tag" },
-  { tag: [t.string, t.special(t.string), t.character, t.attributeValue, t.docString], class: "--syn-string" },
-  { tag: [t.regexp, t.escape], class: "--syn-regexp" },
-  { tag: [t.number, t.integer, t.float], class: "--syn-number" },
-  { tag: [t.bool, t.null, t.atom], class: "--syn-atom" },
-  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], class: "--syn-function" },
-  { tag: [t.annotation, t.attributeName, t.meta], class: "--syn-attr" },
-  { tag: [t.typeName, t.className, t.standard(t.typeName)], class: "--syn-type" },
-  { tag: t.namespace, class: "--syn-namespace" },
-  { tag: [t.constant(t.variableName), t.standard(t.variableName)], class: "--syn-constant" },
-  { tag: [t.definition(t.variableName), t.definition(t.propertyName)], class: "--syn-definition" },
-  { tag: t.variableName, class: "--syn-variable" },
-  { tag: [t.propertyName, t.labelName], class: "--syn-property" },
-  { tag: [t.operator, t.derefOperator, t.definitionOperator, t.compareOperator, t.arithmeticOperator, t.logicOperator], class: "--syn-operator" },
-  { tag: [t.punctuation, t.separator, t.bracket, t.paren, t.brace, t.squareBracket], class: "--syn-punct" },
-  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], class: "--syn-comment" },
-  { tag: t.heading, class: "--syn-heading" },
-  { tag: [t.link, t.url], class: "--syn-link" },
-]);
+// Render syntax-highlighted code snippets to PNG using Monaco's tokenizer and a direct <canvas> painter.
 
 export interface SnapshotOptions {
   title: string;
@@ -46,65 +19,36 @@ function css(name: string, fallback: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-/** Baris yang akan dirender: seleksi (dibulatkan ke baris penuh) atau seluruh berkas (maks 400 baris). */
-export function snapshotRange(state: EditorState): { from: number; to: number; firstLine: number } {
-  const sel = state.selection.main;
-  if (!sel.empty) {
-    const a = state.doc.lineAt(sel.from);
-    let b = state.doc.lineAt(sel.to > sel.from && state.doc.lineAt(sel.to).from === sel.to ? sel.to - 1 : sel.to);
-    // Seleksi sangat panjang → kanvas melebihi batas ukuran browser (getContext null). Batasi 400 baris juga.
-    if (b.number - a.number >= 400) b = state.doc.line(a.number + 399);
-    return { from: a.from, to: b.to, firstLine: a.number };
-  }
-  const last = state.doc.line(Math.min(state.doc.lines, 400));
-  return { from: 0, to: last.to, firstLine: 1 };
+/** Clamp snapshot lines to at most 400 lines so canvas dimensions stay within browser limits. */
+export function clampSnapshotLines(
+  text: string,
+  selectionRange?: { startLine: number; endLine: number } | null
+): { lines: string[]; firstLine: number; endLine: number } {
+  const allLines = text.replace(/\r\n/g, "\n").split("\n");
+  const firstLine = selectionRange ? Math.max(1, Math.min(selectionRange.startLine, allLines.length)) : 1;
+  const rawEnd = selectionRange ? Math.max(firstLine, Math.min(allLines.length, selectionRange.endLine)) : allLines.length;
+  const endLine = Math.min(rawEnd, firstLine + 399);
+  return { lines: allLines.slice(firstLine - 1, endLine), firstLine, endLine };
 }
 
-function tokenize(state: EditorState, from: number, to: number): Span[][] {
-  const fg = css("--ed-fg", "#ddd");
-  const colors = new Map<string, string>();
-  const colorOf = (cls: string) => {
-    const k = cls.split(" ")[0];
-    if (!colors.has(k)) colors.set(k, css(k, fg));
-    return colors.get(k)!;
-  };
-  const text = state.sliceDoc(from, to);
-  const styles: (string | null)[] = new Array(text.length).fill(null);
-  highlightTree(
-    syntaxTree(state),
-    H,
-    (f, tt, cls) => {
-      const c = colorOf(cls);
-      for (let i = Math.max(f, from); i < Math.min(tt, to); i++) styles[i - from] = c;
-    },
-    from,
-    to
-  );
-  const lines: Span[][] = [[]];
-  let cur: Span | null = null;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "\n") {
-      lines.push([]);
-      cur = null;
-      continue;
-    }
-    const c = styles[i] ?? fg;
-    const line = lines[lines.length - 1];
-    if (cur && cur.color === c) cur.text += ch === "\t" ? "  " : ch;
-    else {
-      cur = { text: ch === "\t" ? "  " : ch, color: c };
-      line.push(cur);
-    }
-  }
-  return lines;
+function monacoTokenColor(type: string, fg: string): string {
+  const t0 = type.toLowerCase();
+  if (t0.includes("comment")) return css("--syn-comment", fg);
+  if (t0.includes("keyword")) return css("--syn-keyword", fg);
+  if (t0.includes("string")) return css("--syn-string", fg);
+  if (t0.includes("regexp")) return css("--syn-regexp", fg);
+  if (t0.includes("number")) return css("--syn-number", fg);
+  if (t0.includes("type") || t0.includes("class")) return css("--syn-type", fg);
+  if (t0.includes("function") || t0.includes("method")) return css("--syn-function", fg);
+  if (t0.includes("operator")) return css("--syn-operator", fg);
+  if (t0.includes("delimiter") || t0.includes("bracket")) return css("--syn-punct", fg);
+  if (t0.includes("tag")) return css("--syn-tag", fg);
+  if (t0.includes("attribute.name")) return css("--syn-attr", fg);
+  return fg;
 }
 
-export function renderSnapshot(state: EditorState, o: SnapshotOptions): HTMLCanvasElement {
-  const { from, to, firstLine } = snapshotRange(state);
-  const lines = tokenize(state, from, to);
+function drawSnapshotCanvas(lines: Span[][], firstLine: number, o: SnapshotOptions): HTMLCanvasElement {
   while (lines.length > 1 && !lines[lines.length - 1].some((sp) => sp.text.trim())) lines.pop();
-  // Buang indentasi bersama supaya potongan rapi.
   const indents = lines.filter((l) => l.map((s) => s.text).join("").trim()).map((l) => (l.map((s) => s.text).join("").match(/^ */)?.[0].length ?? 0));
   const common = indents.length ? Math.min(...indents) : 0;
   if (common > 0) {
@@ -200,4 +144,38 @@ export function renderSnapshot(state: EditorState, o: SnapshotOptions): HTMLCanv
     }
   });
   return canvas;
+}
+
+/** Render a syntax-highlighted PNG snapshot using Monaco's built-in tokenizer. */
+export async function renderMonacoSnapshot(
+  text: string,
+  monacoLangId: string,
+  selectionRange: { startLine: number; endLine: number } | null,
+  o: SnapshotOptions
+): Promise<HTMLCanvasElement> {
+  const { lines: rawSlice, firstLine } = clampSnapshotLines(text, selectionRange);
+  const slice = rawSlice.join("\n");
+  const fg = css("--ed-fg", "#ddd");
+  let lines: Span[][] = rawSlice.map((ln) => [{ text: ln.replace(/\t/g, "  "), color: fg }]);
+  try {
+    const { monaco } = await import("./monacoSetup");
+    const tokenized = monaco.editor.tokenize(slice, monacoLangId || "plaintext");
+    if (tokenized.length === rawSlice.length) {
+      lines = rawSlice.map((raw, i) => {
+        const toks = tokenized[i];
+        if (!toks.length) return [{ text: raw.replace(/\t/g, "  "), color: fg }];
+        const spans: Span[] = [];
+        for (let tIdx = 0; tIdx < toks.length; tIdx++) {
+          const from = toks[tIdx].offset;
+          const to = tIdx + 1 < toks.length ? toks[tIdx + 1].offset : raw.length;
+          if (to <= from) continue;
+          spans.push({ text: raw.slice(from, to).replace(/\t/g, "  "), color: monacoTokenColor(toks[tIdx].type, fg) });
+        }
+        return spans.length ? spans : [{ text: raw.replace(/\t/g, "  "), color: fg }];
+      });
+    }
+  } catch {
+    /* fallback to plain foreground color lines */
+  }
+  return drawSnapshotCanvas(lines, firstLine, o);
 }

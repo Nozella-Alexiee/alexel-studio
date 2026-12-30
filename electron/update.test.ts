@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: { getVersion: () => "1.0.0", getAppPath: () => process.cwd() } }));
 
-const { compareSemver, newerThan } = await import("./update");
+const { compareSemver, newerThan, stripChannelTag } = await import("./update");
 
 describe("compareSemver (presedensi semver 2.0)", () => {
   const sign = (a: string, b: string) => Math.sign(compareSemver(a, b));
@@ -56,5 +56,21 @@ describe("newerThan", () => {
     expect(newerThan("1.1.0-rc.1", "1.0.0")).toBe(false);
     expect(newerThan("1.0.0-rc.2", "1.0.0")).toBe(false);
     expect(newerThan("2.0.0-beta", "1.0.0")).toBe(false);
+  });
+});
+
+describe("stripChannelTag (isolasi kanal rilis Pro vs Stable)", () => {
+  it("kanal pro hanya menerima tag pro-v* dan menolak v5.6.2", () => {
+    expect(stripChannelTag("pro-v0.3.0-beta.2", "pro")).toBe("0.3.0-beta.2");
+    expect(stripChannelTag("pro-v1.0.0", "pro")).toBe("1.0.0");
+    expect(stripChannelTag("v5.6.2", "pro")).toBeNull();
+    expect(stripChannelTag("5.6.2", "pro")).toBeNull();
+    expect(stripChannelTag("pro-vnotsemver", "pro")).toBeNull();
+  });
+
+  it("kanal stable menolak tag pro-v* dan meneruskan tag rilis stabil", () => {
+    expect(stripChannelTag("pro-v0.3.0-beta.2", "stable")).toBeNull();
+    expect(stripChannelTag("v5.6.2", "stable")).toBe("v5.6.2");
+    expect(stripChannelTag("", "stable")).toBeNull();
   });
 });

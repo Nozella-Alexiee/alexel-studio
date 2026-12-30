@@ -10,7 +10,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { app, shell } from "electron";
 import { feedName, parseFeed, pickInstaller, safeName, updatePubKey, updaterSecurityStatus, verifyFeedSignature, type UpdateKind } from "./updateFeed";
-import { newerThan, repoSlug } from "./update";
+import { newerThan, releaseChannel, repoSlug, stripChannelTag } from "./update";
 import type { Ctx } from "./util";
 
 const HASH_CHUNK = 256 * 1024;
@@ -174,11 +174,25 @@ export function cleanupStaleUpdates(userData?: string): void {
 
 const UA = { "User-Agent": "Alexel-Studio", Accept: "application/vnd.github+json" };
 
-async function latestRelease(repo: string): Promise<{ tag: string; url: string; assets: { name: string; url: string }[] }> {
+async function latestRelease(repo: string): Promise<{ tag: string; rawTag: string; url: string; assets: { name: string; url: string }[] } | null> {
+  const channel = releaseChannel();
+  if (channel === "pro") {
+    const r = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=20`, { headers: UA, signal: AbortSignal.timeout(15_000) });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`GitHub menjawab ${r.status}.`);
+    const list = (await r.json()) as { tag_name: string; html_url: string; draft?: boolean; assets?: { name: string; browser_download_url: string }[] }[];
+    const match = Array.isArray(list) ? list.find((item) => !item.draft && item.tag_name && stripChannelTag(item.tag_name, "pro") !== null) : undefined;
+    if (!match) return null;
+    const stripped = stripChannelTag(match.tag_name, "pro")!;
+    return { tag: stripped, rawTag: match.tag_name, url: match.html_url, assets: (match.assets ?? []).map((a) => ({ name: a.name, url: a.browser_download_url })) };
+  }
   const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: UA, signal: AbortSignal.timeout(15_000) });
+  if (r.status === 404) return null;
   if (!r.ok) throw new Error(`GitHub menjawab ${r.status}.`);
   const j = (await r.json()) as { tag_name: string; html_url: string; assets: { name: string; browser_download_url: string }[] };
-  return { tag: j.tag_name, url: j.html_url, assets: (j.assets ?? []).map((a) => ({ name: a.name, url: a.browser_download_url })) };
+  const stripped = stripChannelTag(j.tag_name, "stable");
+  if (!stripped) return null;
+  return { tag: stripped, rawTag: j.tag_name, url: j.html_url, assets: (j.assets ?? []).map((a) => ({ name: a.name, url: a.browser_download_url })) };
 }
 
 export { updaterSecurityStatus };
@@ -222,6 +236,7 @@ export async function updateCheck(): Promise<UpdateOffer> {
   const repo = repoSlug();
   if (!repo) return { version: null, kind: null, manualReason: "no-repo", url: null };
   const rel = await latestRelease(repo);
+  if (!rel) return { version: null, kind: null, manualReason: null, url: `https://github.com/${repo}/releases` };
   if (!newerThan(rel.tag, app.getVersion())) return { version: null, kind: null, manualReason: null, url: rel.url };
   const version = rel.tag.replace(/^v/, "");
   if (!app.isPackaged) return { version, kind: null, manualReason: "dev", url: rel.url };
@@ -253,6 +268,7 @@ async function doPrepare(ctx: Ctx): Promise<{ version: string; kind: UpdateKind 
   const repo = repoSlug();
   if (!repo) throw new Error("Repositori tidak diketahui.");
   const rel = await latestRelease(repo);
+  if (!rel) throw new Error("Sudah versi terbaru.");
   const feedAsset = findFeedAsset(rel.assets);
   if (!feedAsset) throw new Error("Feed pembaruan tidak ada di rilis.");
   const allowedPrefix = `https://github.com/${repo}/releases/download/`;

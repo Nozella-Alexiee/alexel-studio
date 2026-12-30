@@ -1,11 +1,8 @@
-// Type Hierarchy via LSP (`textDocument/prepareTypeHierarchy` → supertypes / subtypes)
-// with local `extends` / `implements` fallback across the active document and open docs.
+// Type Hierarchy via Monaco LSP (`textDocument/prepareTypeHierarchy` → supertypes / subtypes)
+// with local `extends` / `implements` fallback across the active document.
 
-import { LSPPlugin } from "@codemirror/lsp-client";
-import type { EditorView } from "@codemirror/view";
 import { create } from "zustand";
 import { fileUriToPath } from "./codeActions";
-import { wordRangeAt } from "./occurrences";
 
 export interface TypeHierarchyNode {
   name: string;
@@ -103,49 +100,47 @@ export function scanLocalTypeEdges(text: string, path: string): {
   return { defs, parents, children };
 }
 
-export async function showTypeHierarchy(view: EditorView): Promise<boolean> {
-  const doc = view.state.doc;
-  const head = view.state.selection.main.head;
-  const plugin = LSPPlugin.get(view);
-  const caps = plugin?.client.serverCapabilities as Record<string, unknown> | null | undefined;
+/** Type-hierarchy entry point for the active Monaco editor (LSP first, local fallback). */
+export async function showTypeHierarchyForActive(): Promise<boolean> {
+  const [{ activeTab, getState }, docs, { fileUri }, { lspRequestForPath }] = await Promise.all([
+    import("../state/store"),
+    import("./documents"),
+    import("./lsp"),
+    import("./monacoLsp"),
+  ]);
+  const tab = activeTab();
+  if (!tab || tab.kind !== "text") return false;
+  const g = getState().focusedGroup;
+  const text = docs.currentText(tab.id) ?? "";
+  const pos = docs.cursorPosition(g);
   useTypeHierarchy.setState({ open: true, loading: true, supertypes: [], subtypes: [] });
 
-  if (plugin && (!caps || caps.typeHierarchyProvider)) {
-    try {
-      plugin.client.sync();
-      const prepared = await plugin.client.request<unknown, unknown[] | null>("textDocument/prepareTypeHierarchy", {
-        textDocument: { uri: plugin.uri },
-        position: plugin.toPosition(head, doc),
-      });
-      const first = Array.isArray(prepared) ? prepared[0] : null;
-      const rootNode = normItem(first);
-      if (rootNode) {
-        const [supRaw, subRaw] = await Promise.all([
-          plugin.client.request<unknown, unknown[] | null>("typeHierarchy/supertypes", { item: first }).catch(() => []),
-          plugin.client.request<unknown, unknown[] | null>("typeHierarchy/subtypes", { item: first }).catch(() => []),
-        ]);
-        const supertypes = (Array.isArray(supRaw) ? supRaw : []).map(normItem).filter((x): x is TypeHierarchyNode => !!x);
-        const subtypes = (Array.isArray(subRaw) ? subRaw : []).map(normItem).filter((x): x is TypeHierarchyNode => !!x);
-        useTypeHierarchy.setState({ open: true, loading: false, root: rootNode, supertypes, subtypes, source: "lsp" });
-        return true;
-      }
-    } catch {
-      /* fall through to local scan */
-    }
+  const prepared = await lspRequestForPath<unknown[] | null>(tab.id, "textDocument/prepareTypeHierarchy", {
+    textDocument: { uri: fileUri(tab.id) },
+    position: { line: Math.max(0, pos.line - 1), character: Math.max(0, pos.col - 1) },
+  });
+  const first = Array.isArray(prepared) ? prepared[0] : null;
+  const lspRoot = normItem(first);
+  if (lspRoot) {
+    const [supRaw, subRaw] = await Promise.all([
+      lspRequestForPath<unknown[] | null>(tab.id, "typeHierarchy/supertypes", { item: first }),
+      lspRequestForPath<unknown[] | null>(tab.id, "typeHierarchy/subtypes", { item: first }),
+    ]);
+    const supertypes = (Array.isArray(supRaw) ? supRaw : []).map(normItem).filter((x): x is TypeHierarchyNode => !!x);
+    const subtypes = (Array.isArray(subRaw) ? subRaw : []).map(normItem).filter((x): x is TypeHierarchyNode => !!x);
+    useTypeHierarchy.setState({ open: true, loading: false, root: lspRoot, supertypes, subtypes, source: "lsp" });
+    return true;
   }
 
-  // Local fallback across current document.
-  const line = doc.lineAt(head);
-  const word = wordRangeAt(line.text, head - line.from)?.word;
-  const currentPath = plugin ? fileUriToPath(plugin.uri) : "";
+  const word = docs.symbolAtCursor(g);
   if (!word) {
-    useTypeHierarchy.setState({ loading: false, root: null, supertypes: [], subtypes: [], source: "local" });
+    useTypeHierarchy.setState({ open: true, loading: false, root: null, supertypes: [], subtypes: [], source: "local" });
     return false;
   }
-  const { defs, parents, children } = scanLocalTypeEdges(doc.toString(), currentPath);
-  const rootNode = defs.get(word) ?? { name: word, kind: "type", path: currentPath, line: line.number, col: head - line.from + 1 };
-  const supertypes = (parents.get(word) ?? []).map((n) => defs.get(n) ?? { name: n, kind: "type", path: currentPath, line: 1, col: 1 });
-  const subtypes = (children.get(word) ?? []).map((n) => defs.get(n) ?? { name: n, kind: "type", path: currentPath, line: 1, col: 1 });
+  const { defs, parents, children } = scanLocalTypeEdges(text, tab.id);
+  const rootNode = defs.get(word) ?? { name: word, kind: "type", path: tab.id, line: pos.line, col: pos.col };
+  const supertypes = (parents.get(word) ?? []).map((n) => defs.get(n) ?? { name: n, kind: "type", path: tab.id, line: 1, col: 1 });
+  const subtypes = (children.get(word) ?? []).map((n) => defs.get(n) ?? { name: n, kind: "type", path: tab.id, line: 1, col: 1 });
   useTypeHierarchy.setState({ open: true, loading: false, root: rootNode, supertypes, subtypes, source: "local" });
   return true;
 }

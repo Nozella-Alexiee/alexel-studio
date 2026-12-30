@@ -1,6 +1,5 @@
 // Tab database: grid tabel (paginasi, urut, filter, edit sel, tambah/hapus baris), konsol query, dan diagram ER.
 
-import type { EditorView } from "@codemirror/view";
 import { ChevronLeft, ChevronRight, Download, History, Network, Play, Plus, RefreshCw, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DbSchema, QueryResult } from "../../electron/db/types";
@@ -13,7 +12,7 @@ import { MiniEditor, type MiniEditorApi } from "./MiniEditor";
 import { parseDbTab, type DbTabRef } from "./open";
 import { ResultGrid, showCell } from "./ResultGrid";
 import { ResultActions, ResultSummary } from "./ResultsPanel";
-import { queryLanguage, statementAt } from "./sqlText";
+import { clearSqlSchema, queryMonacoLanguage, setSqlSchema, statementAt } from "./sqlText";
 import { cancelQuery, connById, isSql, loadSchema, refreshConns, runQuery, useDb, type ResultEntry } from "./state";
 
 const PAGE = 200;
@@ -241,11 +240,11 @@ function ConsoleView({ r }: { r: DbTabRef; tabId: string }) {
   const conn = useConn(r.conn);
   const schemas = useDb((s) => s.schemas[r.conn]);
   const results = useDb((s) => s.results);
-  const [lang, setLang] = useState<Awaited<ReturnType<typeof queryLanguage>>>([]);
   const [resKey, setResKey] = useState<number | null>(null);
   const [hist, setHist] = useState<{ text: string; at: number; ok: boolean }[] | null>(null);
   const ed = useRef<MiniEditorApi | null>(null);
   const storeKey = `alexel.db.console.${r.conn}`;
+  const modelUri = `inmemory://db-console/${encodeURIComponent(r.conn)}`;
   const initial = useMemo(() => {
     try {
       return localStorage.getItem(storeKey) ?? "";
@@ -259,26 +258,23 @@ function ConsoleView({ r }: { r: DbTabRef; tabId: string }) {
   }, [r.conn]);
   const kind = conn?.kind;
   useEffect(() => {
-    if (kind) void queryLanguage(kind, schemas).then(setLang);
-  }, [kind, schemas]);
+    if (!kind) return;
+    setSqlSchema(modelUri, kind, schemas);
+    return () => clearSqlSchema(modelUri);
+  }, [modelUri, kind, schemas]);
   if (!conn) return <Empty title={tl("Koneksi tidak ditemukan")} />;
 
   const replace = (q: string) => {
-    const v = ed.current?.view;
-    if (!v) return;
-    const end = v.state.doc.length;
-    const insert = (end && !v.state.doc.toString().endsWith("\n") ? "\n\n" : end ? "\n" : "") + q + "\n";
-    v.dispatch({ changes: { from: end, insert }, selection: { anchor: end + insert.length - 1 - q.length, head: end + insert.length - 1 }, scrollIntoView: true });
-    v.focus();
+    ed.current?.appendAndSelect(q);
   };
-  const current = (v: EditorView) => {
-    const sel = v.state.selection.main;
-    return sel.empty ? statementAt(v.state.doc.toString(), sel.head, conn.kind) : v.state.sliceDoc(sel.from, sel.to);
+  const current = (apiRef: MiniEditorApi) => {
+    const sel = apiRef.getSelectionText();
+    return sel ? sel : statementAt(apiRef.getValue(), apiRef.getCursorOffset(), conn.kind);
   };
-  const run = async (v?: EditorView) => {
-    const view = v ?? ed.current?.view;
-    if (!view) return;
-    const q = current(view).trim();
+  const run = async (apiArg?: MiniEditorApi) => {
+    const target = apiArg ?? ed.current;
+    if (!target) return;
+    const q = current(target).trim();
     if (!q) return;
     const before = useDb.getState().results[0]?.key;
     const p = runQuery(conn.id, q, { showPanel: false });
@@ -328,8 +324,9 @@ function ConsoleView({ r }: { r: DbTabRef; tabId: string }) {
       <div className="db-console-split">
         <MiniEditor
           initial={initial || STARTER[conn.kind]}
-          language={lang}
-          onRun={(v) => void run(v)}
+          language={queryMonacoLanguage(conn.kind)}
+          modelUri={modelUri}
+          onRun={(target) => void run(target)}
           apiRef={ed}
           placeholder={tl("Tulis query… Mod+Enter untuk menjalankan")}
           onChange={(t) => {

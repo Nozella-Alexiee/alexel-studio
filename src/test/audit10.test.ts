@@ -65,15 +65,14 @@ describe("uriToPath: URI rusak dari server bahasa", () => {
   });
 });
 
-describe("snapshotRange: seleksi panjang dibatasi", () => {
+describe("clampSnapshotLines: seleksi panjang dibatasi", () => {
   it("maks 400 baris supaya kanvas tidak melebihi batas", async () => {
-    const { EditorState } = await import("@codemirror/state");
-    const { snapshotRange } = await import("../editor/snapshot");
+    const { clampSnapshotLines } = await import("../editor/snapshot");
     const doc = Array.from({ length: 2000 }, (_, i) => `baris ${i + 1}`).join("\n");
-    const st = EditorState.create({ doc, selection: { anchor: 0, head: doc.length } });
-    const r = snapshotRange(st);
+    const r = clampSnapshotLines(doc, { startLine: 1, endLine: 2000 });
     expect(r.firstLine).toBe(1);
-    expect(st.doc.lineAt(r.to).number).toBe(400);
+    expect(r.endLine).toBe(400);
+    expect(r.lines).toHaveLength(400);
   });
 });
 

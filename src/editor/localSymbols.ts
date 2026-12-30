@@ -1,10 +1,5 @@
-// Lightweight local symbol intelligence fallback (hover signature + JSDoc, go-to-definition,
-// peek locations, and type-hierarchy edges) used when no LSP server is attached.
-
-import { LSPPlugin } from "@codemirror/lsp-client";
-import { type Extension, type Text } from "@codemirror/state";
-import { hoverTooltip, type Tooltip } from "@codemirror/view";
-import { wordRangeAt } from "./occurrences";
+// Lightweight local symbol intelligence fallback (go-to-definition, peek, hover docs)
+// used when no LSP server is attached. Pure string-based with zero editor-framework imports.
 
 export interface LocalSymbolDef {
   name: string;
@@ -30,29 +25,43 @@ const DECL_PATTERNS: { kind: LocalSymbolDef["kind"]; re: RegExp }[] = [
   { kind: "function", re: /^\s*func\s+(?:\([^)]+\)\s*)?([A-Za-z_]\w*)/ },
 ];
 
-function extractJsDoc(doc: Text, line1: number): string | undefined {
-  let n = line1 - 1;
-  if (n < 1) return undefined;
-  const endText = doc.line(n).text.trim();
+const WORD_CHAR = /[A-Za-z0-9_$]/;
+
+function wordRangeAt(lineText: string, col: number): { from: number; to: number; word: string } | null {
+  if (!lineText) return null;
+  let pos = Math.max(0, Math.min(col, lineText.length));
+  if (!WORD_CHAR.test(lineText[pos] ?? "") && pos > 0 && WORD_CHAR.test(lineText[pos - 1])) pos--;
+  if (!WORD_CHAR.test(lineText[pos] ?? "")) return null;
+  let from = pos;
+  while (from > 0 && WORD_CHAR.test(lineText[from - 1])) from--;
+  let to = pos + 1;
+  while (to < lineText.length && WORD_CHAR.test(lineText[to])) to++;
+  return { from, to, word: lineText.slice(from, to) };
+}
+
+function extractJsDoc(lines: string[], line1: number): string | undefined {
+  let idx = line1 - 2;
+  if (idx < 0) return undefined;
+  const endText = lines[idx].trim();
   if (!endText) return undefined;
   if (endText.startsWith("//")) {
     const out: string[] = [];
-    while (n >= 1 && doc.line(n).text.trim().startsWith("//")) {
-      out.unshift(doc.line(n).text.trim().replace(/^\/\/\s?/, ""));
-      n--;
+    while (idx >= 0 && lines[idx].trim().startsWith("//")) {
+      out.unshift(lines[idx].trim().replace(/^\/\/\s?/, ""));
+      idx--;
       if (out.length >= 6) break;
     }
     return out.join("\n").trim() || undefined;
   }
   if (!endText.endsWith("*/")) return undefined;
-  const lines: string[] = [];
-  while (n >= 1 && lines.length < 12) {
-    const t = doc.line(n).text.trim();
-    lines.unshift(t);
+  const block: string[] = [];
+  while (idx >= 0 && block.length < 12) {
+    const t = lines[idx].trim();
+    block.unshift(t);
     if (t.startsWith("/**") || t.startsWith("/*")) break;
-    n--;
+    idx--;
   }
-  const cleaned = lines
+  const cleaned = block
     .map((l) => l.replace(/^\/\*\*?/, "").replace(/\*\/$/, "").replace(/^\*\s?/, "").trim())
     .filter(Boolean)
     .join("\n");
@@ -60,74 +69,35 @@ function extractJsDoc(doc: Text, line1: number): string | undefined {
 }
 
 /** Collect declarations matching `name` (or all declarations when `name` is omitted). */
-export function scanLocalSymbols(doc: Text, name?: string, maxResults = 200): LocalSymbolDef[] {
+export function scanLocalSymbols(text: string, name?: string, maxResults = 200): LocalSymbolDef[] {
+  const lines = text.split(/\r?\n/);
   const out: LocalSymbolDef[] = [];
-  const limit = Math.min(doc.lines, 5000);
-  for (let n = 1; n <= limit && out.length < maxResults; n++) {
-    const text = doc.line(n).text;
-    if (name && !text.includes(name)) continue;
+  const limit = Math.min(lines.length, 5000);
+  for (let i = 0; i < limit && out.length < maxResults; i++) {
+    const lineText = lines[i];
+    if (name && !lineText.includes(name)) continue;
     for (const p of DECL_PATTERNS) {
-      const m = p.re.exec(text);
+      const m = p.re.exec(lineText);
       if (!m) continue;
       const sym = m[1];
       if (name && sym !== name) continue;
-      const col = Math.max(1, text.indexOf(sym) + 1);
-      const signature = text.trim().replace(/\s*\{\s*$/, "").slice(0, 180);
-      out.push({ name: sym, kind: p.kind, line: n, col, signature, doc: extractJsDoc(doc, n) });
+      const col = Math.max(1, lineText.indexOf(sym) + 1);
+      const signature = lineText.trim().replace(/\s*\{\s*$/, "").slice(0, 180);
+      out.push({ name: sym, kind: p.kind, line: i + 1, col, signature, doc: extractJsDoc(lines, i + 1) });
       break;
     }
   }
   return out;
 }
 
-/** Find local definitions for symbol under `pos`. */
-export function findLocalDefinitions(doc: Text, pos: number): LocalSymbolDef[] {
-  const line = doc.lineAt(Math.max(0, Math.min(pos, doc.length)));
-  const rel = wordRangeAt(line.text, pos - line.from);
+/** Find local definitions for symbol under character `offset` in `text`. */
+export function findLocalDefinitions(text: string, offset: number): LocalSymbolDef[] {
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  const lineStart = text.lastIndexOf("\n", Math.max(0, clamped - 1)) + 1;
+  const nl = text.indexOf("\n", clamped);
+  const lineEnd = nl < 0 ? text.length : nl;
+  const lineText = text.slice(lineStart, lineEnd);
+  const rel = wordRangeAt(lineText, clamped - lineStart);
   if (!rel || rel.word.length < 2) return [];
-  return scanLocalSymbols(doc, rel.word, 20);
+  return scanLocalSymbols(text, rel.word, 20);
 }
-
-/** Hover tooltip showing declaration signature + leading comment/JSDoc when LSP is absent. */
-export const localHoverExtension: Extension = hoverTooltip(
-  (view, pos): Tooltip | null => {
-    // Yield to real LSP hover when attached.
-    if (LSPPlugin.get(view)) return null;
-    const line = view.state.doc.lineAt(pos);
-    const rel = wordRangeAt(line.text, pos - line.from);
-    if (!rel || rel.word.length < 2) return null;
-    const defs = scanLocalSymbols(view.state.doc, rel.word, 1);
-    if (!defs.length) return null;
-    const def = defs[0];
-    return {
-      pos: line.from + rel.from,
-      end: line.from + rel.to,
-      above: true,
-      create() {
-        const dom = document.createElement("div");
-        dom.className = "cm-local-hover";
-        const sig = document.createElement("div");
-        sig.className = "cm-local-hover-sig";
-        const badge = document.createElement("span");
-        badge.className = "cm-local-hover-kind";
-        badge.textContent = def.kind;
-        const code = document.createElement("code");
-        code.textContent = def.signature;
-        sig.append(badge, code);
-        dom.appendChild(sig);
-        if (def.doc) {
-          const docEl = document.createElement("div");
-          docEl.className = "cm-local-hover-doc";
-          docEl.textContent = def.doc;
-          dom.appendChild(docEl);
-        }
-        const loc = document.createElement("div");
-        loc.className = "cm-local-hover-loc";
-        loc.textContent = `Line ${def.line}`;
-        dom.appendChild(loc);
-        return { dom };
-      },
-    };
-  },
-  { hoverTime: 350 }
-);

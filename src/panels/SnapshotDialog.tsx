@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { IconButton, Segmented } from "../components/ui";
 import { useFocusTrap } from "../components/Overlays";
 import * as docs from "../editor/documents";
-import { renderSnapshot, type SnapshotOptions } from "../editor/snapshot";
+import { renderMonacoSnapshot, type SnapshotOptions } from "../editor/snapshot";
 import { api, call, errMsg, isNative, pickSavePath } from "../lib/ipc";
 import { basename, dirname, join } from "../lib/paths";
 import { activeTab, getState, setState, toast, useStore } from "../state/store";
@@ -21,17 +21,26 @@ export function SnapshotDialog() {
 
   useEffect(() => {
     if (!open || !stage.current) return;
+    let alive = true;
     const tab = activeTab();
-    const view = docs.viewOf(getState().focusedGroup);
-    if (!tab || tab.kind !== "text" || !view) {
+    const g = getState().focusedGroup;
+    const text = tab?.kind === "text" ? docs.currentText(tab.id) : null;
+    const doc = tab?.kind === "text" ? docs.getDoc(tab.id) : null;
+    if (!tab || tab.kind !== "text" || text == null || !doc) {
       setState({ snapshotOpen: false });
       return;
     }
-    const c = renderSnapshot(view.state, { ...o, title: tab.name, scale: 2 });
-    c.className = "snap-canvas";
-    c.style.width = `${c.width / 2}px`;
-    stage.current.replaceChildren(c);
-    canvasRef.current = c;
+    const sel = docs.selectionInfo(g);
+    void renderMonacoSnapshot(text, doc.monacoLangId, sel ? { startLine: sel.from, endLine: sel.to } : null, { ...o, title: tab.name, scale: 2 }).then((c) => {
+      if (!alive || !stage.current) return;
+      c.className = "snap-canvas";
+      c.style.width = `${c.width / 2}px`;
+      stage.current.replaceChildren(c);
+      canvasRef.current = c;
+    });
+    return () => {
+      alive = false;
+    };
   }, [open, o, design]);
 
   if (!open) return null;

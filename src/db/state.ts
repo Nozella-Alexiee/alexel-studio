@@ -185,7 +185,7 @@ export async function runQuery(id: string, text: string, o: { limit?: number; sh
 
 export const cancelQuery = (id: string) => api.dbCancel(id).catch(() => {});
 
-/** Nama tabel/kolom dari skema untuk autocomplete `@codemirror/lang-sql`. */
+/** Table/column map from schema metadata for Monaco SQL autocompletion. */
 export function completionSchema(schemas: DbSchema[] | undefined, kind: DbKind): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const s of schemas ?? []) {

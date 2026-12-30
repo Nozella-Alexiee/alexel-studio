@@ -1,4 +1,4 @@
-// @codemirror/lsp-client sudah menjawab semua request server→klien dengan MethodNotFound, sedangkan
+// Handles LSP server→client requests (workspace/configuration, workspaceFolders, dynamic registration, refresh).
 // banyak server (YAML, Prisma, Docker…) memintanya saat start: `workspace/configuration` yang dijawab
 // null membuat Prisma crash. Request itu dijawab di sini sebelum sampai ke klien; sisanya lewat biasa.
 

@@ -2,7 +2,6 @@
 // Manages session state, multi-cursor peer presence, follow-mode, shared terminal streams,
 // and collaborative AI diff reviews.
 
-import { ChangeSet, Text } from "@codemirror/state";
 import { create } from "zustand";
 
 export interface CollabPeer {
@@ -138,11 +137,11 @@ function emitTerminalEvent(ev: CollabTerminalEvent) {
   }
 }
 
-function applyChangesToContent(content: string, changes: unknown): string | null {
+/** Pure Live Share change applier supporting `{ from, to?, insert? }` ops and CM6 ChangeSet JSON arrays. */
+export function applyChangesToContent(content: string, changes: unknown): string | null {
   try {
     if (!Array.isArray(changes)) return null;
     if (changes.length === 0) return content;
-    const textDoc = Text.of(content.split("\n"));
     if (typeof changes[0] === "object" && changes[0] !== null && !Array.isArray(changes[0]) && "from" in changes[0]) {
       const ops: { from: number; to: number; insert: string }[] = [];
       for (const rawOp of changes) {
@@ -159,15 +158,47 @@ function applyChangesToContent(content: string, changes: unknown): string | null
           typeof insert !== "string" ||
           from < 0 ||
           to < from ||
-          to > textDoc.length
+          to > content.length
         ) {
           return null;
         }
         ops.push({ from, to, insert });
       }
-      return ChangeSet.of(ops, textDoc.length).apply(textDoc).toString();
+      ops.sort((a, b) => a.from - b.from || a.to - b.to);
+      let out = "";
+      let pos = 0;
+      for (const op of ops) {
+        if (op.from < pos) return null;
+        out += content.slice(pos, op.from) + op.insert;
+        pos = op.to;
+      }
+      return out + content.slice(pos);
     }
-    return ChangeSet.fromJSON(changes).apply(textDoc).toString();
+    // Serialized ChangeSet JSON: number = retain N chars; [delLen, ...lines] = replace delLen chars with lines.join("\n").
+    let pos = 0;
+    let out = "";
+    for (const part of changes) {
+      if (typeof part === "number") {
+        if (!Number.isInteger(part) || part < 0 || pos + part > content.length) return null;
+        out += content.slice(pos, pos + part);
+        pos += part;
+      } else if (Array.isArray(part) && part.length >= 1 && typeof part[0] === "number" && Number.isInteger(part[0]) && part[0] >= 0) {
+        const delLen = part[0];
+        if (pos + delLen > content.length) return null;
+        pos += delLen;
+        if (part.length > 1) {
+          const lines: string[] = [];
+          for (let i = 1; i < part.length; i++) {
+            if (typeof part[i] !== "string") return null;
+            lines.push(part[i] as string);
+          }
+          out += lines.join("\n");
+        }
+      } else {
+        return null;
+      }
+    }
+    return pos === content.length ? out : null;
   } catch {
     return null;
   }

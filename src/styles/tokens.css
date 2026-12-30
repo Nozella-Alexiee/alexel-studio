@@ -22,6 +22,11 @@
   --dur: 140ms;
   --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 9%, transparent);
+  --tab-active-bg: var(--surface-2);
+  --tree-active-bg: var(--accent-softer);
+  --statusbar-bg: var(--bg);
+  --statusbar-fg: var(--fg-muted);
+  --syn-escape: #d7ba7d;
   --scrim: rgba(5, 7, 12, 0.55);
   --wavy-danger: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 3 L1.5 0 L3 3 L4.5 0 L6 3' stroke='%23ff6b6b' fill='none' stroke-width='0.9'/%3E%3C/svg%3E");
   --wavy-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 3 L1.5 0 L3 3 L4.5 0 L6 3' stroke='%23febc2e' fill='none' stroke-width='0.9'/%3E%3C/svg%3E");
@@ -615,7 +620,12 @@
   --fg: #cccccc;
   --fg-strong: #e7e7e7;
   --fg-muted: #9d9d9d;
-  --fg-subtle: #878f9a;
+  --fg-subtle: #6e7681;
+  --tab-active-bg: #1f1f1f;
+  --tree-active-bg: #37373d;
+  --statusbar-bg: #181818;
+  --statusbar-fg: #9d9d9d;
+  --syn-escape: #d7ba7d;
   --success: #73c991;
   --warning: #cca700;
   --danger: #f14c4c;
@@ -692,6 +702,11 @@
   --fg-strong: #1f1f1f;
   --fg-muted: #696969;
   --fg-subtle: #68717a;
+  --tab-active-bg: #ffffff;
+  --tree-active-bg: #e4e6f1;
+  --statusbar-bg: #f8f8f8;
+  --statusbar-fg: #616161;
+  --syn-escape: #a31515;
   --success: #2c7429;
   --warning: #8f6200;
   --danger: #d11200;

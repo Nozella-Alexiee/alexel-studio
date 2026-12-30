@@ -948,8 +948,22 @@ button.status-item:hover {
   display: grid;
   place-items: center;
 }
+.shell-studio .ab-count {
+  background: var(--surface-3);
+  color: var(--fg-strong);
+  border: 1px solid var(--border-strong);
+}
 .shell-studio .sidebar {
   background: var(--surface-1);
+}
+.shell-studio .tree-row.is-active {
+  background: var(--tree-active-bg);
+  color: var(--fg-strong);
+}
+.shell-studio .tree-row.git-M .tree-git,
+.shell-studio .tree-row.git-U .tree-git,
+.shell-studio .tree-row.git-A .tree-git {
+  opacity: 0.72;
 }
 .st-main {
   background: var(--surface-2);
@@ -988,14 +1002,23 @@ button.status-item:hover {
   border-right: 1px solid var(--border);
 }
 .shell-studio .tab.is-active {
-  background: var(--surface-2);
+  background: var(--tab-active-bg);
+  border-bottom-color: transparent;
   box-shadow: inset 0 1px 0 var(--accent);
+  color: var(--fg-strong);
 }
 .shell-studio .statusbar {
-  background: var(--bg);
+  background: var(--statusbar-bg);
+  color: var(--statusbar-fg);
   border-top: 1px solid var(--border);
   padding: 0 4px;
   font-size: 12px;
+}
+.shell-studio .statusbar .sb-lang,
+.shell-studio .statusbar .sb-mem,
+.shell-studio .statusbar .tone-run {
+  color: var(--statusbar-fg);
+  font-weight: 500;
 }
 .shell-studio .status-item {
   border-radius: 0;

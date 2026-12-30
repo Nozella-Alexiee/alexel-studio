@@ -134,7 +134,7 @@ describe("liveShareClient [FE-F2-001]", () => {
     setState((s) => ({
       tabs: { ...s.tabs, "/ws/src/main.ts": { id: "/ws/src/main.ts", name: "main.ts", kind: "text", dirty: false, lang: "TypeScript", preview: "code" } },
     }));
-    docs.stateFor(doc, 0);
+    expect(doc.path).toBe("/ws/src/main.ts");
 
     const {
       connectLiveShare,

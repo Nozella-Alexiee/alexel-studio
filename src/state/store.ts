@@ -1,5 +1,5 @@
 // State global aplikasi (zustand). Isi dokumen TIDAK disimpan di sini —
-// itu ada di editor/documents.ts sebagai EditorState CodeMirror — supaya
+// itu ada di editor/documents.ts sebagai Monaco ITextModel — supaya
 // mengetik tidak memicu render ulang seluruh aplikasi.
 
 import type { PenguinMood } from "../components/PenguinMascot";
@@ -156,11 +156,11 @@ export const DEFAULT_SETTINGS: Settings = {
   colorSwatches: true,
   emmet: true,
   stickyScroll: true,
-  inlayHints: true,
+  inlayHints: false,
   occurrencesHighlight: true,
   showWhitespace: false,
   semanticHighlighting: true,
-  codeLens: true,
+  codeLens: false,
   multiCursorModifier: "alt",
   linkedEditing: true,
   quickFixLightbulb: true,
