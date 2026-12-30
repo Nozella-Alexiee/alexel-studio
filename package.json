@@ -1,10 +1,10 @@
 {
   "name": "alexel-studio",
   "private": true,
-  "version": "0.3.0-beta.1",
-  "releaseChannel": "pro",
+  "version": "5.7.0",
+  "releaseChannel": "stable",
   "type": "module",
-  "description": "Alexel Studio Pro (Monaco Edition Beta): a fast, local-first code editor & IDE powered by Monaco Editor, with a real terminal, language servers, debugger, Git, built-in dev tools, Open VSX/.vsix extension host, and decoupled MCP Hub.",
+  "description": "Alexel Studio: a fast, local-first code editor & IDE powered by Monaco Editor, with a real terminal, language servers, debugger, Git, built-in dev tools, Open VSX/.vsix extension host, and decoupled MCP Hub.",
   "author": {
     "name": "Alexel Studio contributors"
   },
@@ -87,14 +87,14 @@
     "electron@45.8.2": true
   },
   "build": {
-    "appId": "dev.alexel.studio.pro",
-    "productName": "Alexel Studio Pro",
+    "appId": "dev.alexel.studio",
+    "productName": "Alexel Studio",
     "copyright": "© Alexel Studio contributors",
     "protocols": [
       {
-        "name": "Alexel Studio Pro",
+        "name": "Alexel Studio",
         "schemes": [
-          "alexel-pro"
+          "alexel"
         ]
       }
     ],
@@ -144,11 +144,11 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "notarize": false,
-      "artifactName": "Alexel-Studio-Pro-mac-${arch}.${ext}"
+      "artifactName": "Alexel-Studio-mac-${arch}.${ext}"
     },
     "dmg": {
-      "title": "Alexel Studio Pro",
-      "artifactName": "Alexel-Studio-Pro-mac-${arch}.${ext}"
+      "title": "Alexel Studio",
+      "artifactName": "Alexel-Studio-mac-${arch}.${ext}"
     },
     "win": {
       "target": [
@@ -161,7 +161,7 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "Alexel-Studio-Pro-win-${arch}.${ext}"
+      "artifactName": "Alexel-Studio-win-${arch}.${ext}"
     },
     "fileAssociations": [
       {
@@ -192,8 +192,8 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "buildUniversalInstaller": false,
-      "artifactName": "Alexel-Studio-Pro-win-${arch}.${ext}",
-      "shortcutName": "Alexel Studio Pro"
+      "artifactName": "Alexel-Studio-win-${arch}.${ext}",
+      "shortcutName": "Alexel Studio"
     },
     "linux": {
       "target": [
@@ -220,16 +220,16 @@
       "category": "Development",
       "maintainer": "Alexel Studio contributors <noreply@alexel.dev>",
       "synopsis": "Minimalist, fast, local-first code editor & IDE with Open VSX/VSIX, live MCP, and CLI agents",
-      "executableName": "alexel-studio-pro"
+      "executableName": "alexel-studio"
     },
     "appImage": {
-      "artifactName": "Alexel-Studio-Pro-linux-${arch}.${ext}"
+      "artifactName": "Alexel-Studio-linux-${arch}.${ext}"
     },
     "deb": {
-      "artifactName": "Alexel-Studio-Pro-linux-${arch}.${ext}"
+      "artifactName": "Alexel-Studio-linux-${arch}.${ext}"
     },
     "rpm": {
-      "artifactName": "Alexel-Studio-Pro-linux-${arch}.${ext}"
+      "artifactName": "Alexel-Studio-linux-${arch}.${ext}"
     },
     "extraResources": [
       {

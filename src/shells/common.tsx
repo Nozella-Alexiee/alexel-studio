@@ -1,4 +1,4 @@
-import { AlertCircle, AlertTriangle, Cpu, GitBranch, Leaf, Palette, ArrowUp, ArrowDown, Play, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowDown, ArrowUp, Bell, Braces, ChevronsLeftRight, Cpu, GitBranch, Leaf, Palette, Play, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { trustCurrentWorkspace } from "../app/workspaceTrust";
 import { useDebug } from "../debug/state";
 import React, { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -14,8 +14,8 @@ import * as docs from "../editor/documents";
 import { api, isDemo } from "../lib/ipc";
 import { basename, dirname, shortenHome } from "../lib/paths";
 import type { Footprint } from "../lib/types";
-import { FileTree, ExplorerHeader } from "../panels/Explorer";
-import { activeTab, getState, isSaver, setLayout, setState, useLayout, useSaver, useStore, type Layout } from "../state/store";
+import { ExplorerHeader, ExplorerSidebar, FileTree } from "../panels/Explorer";
+import { activeTab, clearNotifications, getState, isSaver, markNotificationsRead, setLayout, setState, useLayout, useSaver, useStore, type Layout } from "../state/store";
 import { tl } from "../i18n";
 import { ExtStatusItems } from "../exthost/StatusItems";
 
@@ -83,17 +83,20 @@ export function EditorGroups({ tabs = true, breadcrumb = true }: { tabs?: boolea
   );
 }
 
-export function SideContent() {
+export function SideContent({ studio = false }: { studio?: boolean } = {}) {
   const layout = useLayout();
   return (
     <ErrorBoundary>
     <Suspense fallback={<Loading />}>
-      {layout.sideView === "files" && (
-        <>
-          <ExplorerHeader />
-          <FileTree />
-        </>
-      )}
+      {layout.sideView === "files" &&
+        (studio ? (
+          <ExplorerSidebar />
+        ) : (
+          <>
+            <ExplorerHeader />
+            <FileTree />
+          </>
+        ))}
       {layout.sideView === "search" && <SearchPanel />}
       {layout.sideView === "git" && <GitPanel />}
       {layout.sideView === "todo" && <TodoSide />}
@@ -362,6 +365,9 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
   const running = useStore((s) => s.terminals.filter((t) => t.kind !== "shell" && t.status === "running").length);
   const showRes = useStore((s) => s.settings.showResources);
   const demoDismissed = useStore((s) => s.demoRibbonDismissed);
+  const notifications = useStore((s) => s.notifications);
+  const notificationsUnread = useStore((s) => s.notificationsUnread);
+  const [notifOpen, setNotifOpen] = useState(false);
   const fp = useFootprint(showRes);
   useSyncExternalStore(docs.subscribeDocMeta, docs.getDocMetaVersion);
   const doc = tab?.kind === "text" ? docs.getDoc(tab.id) : null;
@@ -369,6 +375,17 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
 
   return (
     <footer className={`statusbar sb-${variant}`} role="contentinfo">
+      {variant === "studio" && (
+        <button
+          type="button"
+          className="status-item sb-remote"
+          onClick={() => A.toggleSidebar("remote")}
+          title="Remote SSH"
+          aria-label="Remote SSH"
+        >
+          <ChevronsLeftRight size={13} strokeWidth={1.6} aria-hidden />
+        </button>
+      )}
       <NoziStatus />
       {git?.is_repo && (
         <button
@@ -480,6 +497,7 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
             title={`${tl("Bahasa: {lang}", { lang: tab.lang })}${doc?.lspName ? ` · ${tl("server bahasa {name}", { name: doc.lspName })}` : ""}. ${tl("Klik untuk mengganti.")}`}
             onClick={(e) => openMenu(e, LANG_CHOICES.map(([label, ext]) => ({ label: tl(label), run: () => docs.setDocLanguage(tab.id, ext) })))}
           >
+            {variant === "studio" && <Braces size={12} strokeWidth={1.6} aria-hidden />}
             {tab.lang}
             {doc?.lspName && <span className="sb-lsp" aria-label={tl("Server bahasa aktif")} />}
           </button>
@@ -502,6 +520,48 @@ export function StatusBar({ variant }: { variant: "aurora" | "zen" | "control" |
             <X size={10} aria-hidden />
           </button>
         </span>
+      )}
+      {variant === "studio" && (
+        <>
+          <button
+            type="button"
+            className="status-item sb-notif"
+            title="Notifications"
+            aria-label="Notifications"
+            aria-expanded={notifOpen}
+            onClick={() => {
+              setNotifOpen((v) => !v);
+              markNotificationsRead();
+            }}
+          >
+            <Bell size={12} strokeWidth={1.6} aria-hidden />
+            {notificationsUnread > 0 && <span className="sb-notif-dot" aria-hidden />}
+          </button>
+          {notifOpen && (
+            <div className="sb-notif-pop" role="dialog" aria-label="Notifications">
+              <div className="sb-notif-head">
+                <span>Notifications</span>
+                {notifications.length > 0 && (
+                  <button type="button" className="sb-notif-clear" onClick={clearNotifications}>
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="sb-notif-list">
+                {notifications.length === 0 ? (
+                  <div className="sb-notif-empty">No new notifications.</div>
+                ) : (
+                  notifications.map((n) => (
+                    <div key={n.id} className="sb-notif-item">
+                      <span>{n.text}</span>
+                      <span className="sb-notif-time">{new Date(n.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </>
       )}
       {variant !== "studio" && <DesignButton compact={zen} />}
     </footer>

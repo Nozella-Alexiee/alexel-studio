@@ -37,6 +37,7 @@ import { flushPersist, persistSession, persistSettings, settingsFileSaved } from
 import { checkFolderTrust, isFolderTrusted } from "./workspaceTrust";
 import { isMac, setTitlebarOverlay } from "../lib/ipc";
 import { tl } from "../i18n";
+import { pushNav } from "./navHistory";
 
 export const SETTINGS_TAB = "alexel:settings";
 
@@ -302,6 +303,7 @@ function addTabToGroup(id: string, g: number) {
     const groups = s.groups.map((grp, i) => (i === g ? { tabs: grp.tabs.includes(id) ? grp.tabs : [...grp.tabs, id], active: id } : grp));
     return { groups, focusedGroup: g };
   });
+  pushNav(id, g);
 }
 
 const opening = new Map<string, Promise<boolean>>();
@@ -429,6 +431,7 @@ export async function openSettingsJson() {
 
 export function activateTab(id: string, g = getState().focusedGroup) {
   setState((s) => ({ groups: s.groups.map((grp, i) => (i === g ? { ...grp, active: id } : grp)), focusedGroup: g }));
+  pushNav(id, g);
   persistSession();
 }
 

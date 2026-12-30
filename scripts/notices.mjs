@@ -29,6 +29,7 @@ for (const name of names) {
 const { VERSION: RG } = await import("./ripgrep/targets.mjs");
 rows.push(`| ripgrep (binary) | ${RG} | MIT OR Unlicense | https://github.com/BurntSushi/ripgrep |`);
 rows.push(`| vscode-textmate-grammars (JS/TS/JSX/TSX/Python/HTML/CSS) | 1.0.0 | MIT | https://github.com/microsoft/vscode |`);
+rows.push(`| vscode-theme-seti (seti-ui) | 1.0.0 | MIT | https://github.com/jesseweed/seti-ui |`);
 
 const out = `# Third-party notices
 

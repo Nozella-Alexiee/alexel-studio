@@ -1,4 +1,4 @@
-import { ChevronRight, FilePlus2, FolderPlus, ListCollapse, RefreshCw } from "lucide-react";
+import { ChevronRight, FilePlus2, FolderPlus, GitCommitHorizontal, History, ListCollapse, MoreHorizontal, RefreshCw, X } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { FileIcon, FolderIcon } from "../components/FileIcon";
@@ -6,12 +6,14 @@ import { openMenu } from "../components/Overlays";
 import { IconButton } from "../components/ui";
 import { hostCall } from "../exthost/client";
 import { useExtHost } from "../exthost/state";
-import { basename, dirname, isInside } from "../lib/paths";
-import type { FileEntry } from "../lib/types";
-import { activeTabId, getState, setState, useStore } from "../state/store";
+import { api } from "../lib/ipc";
+import { basename, dirname, isInside, relative } from "../lib/paths";
+import type { Commit, FileEntry, Snapshot } from "../lib/types";
+import { activeTab, activeTabId, getState, isFileTab, setState, useStore } from "../state/store";
 import { fileManagerName } from "../lib/keys";
 import { isMac } from "../lib/ipc";
 import { tl } from "../i18n";
+import { Outline } from "./OutlinePanel";
 
 interface Row {
   entry: FileEntry;
@@ -66,6 +68,7 @@ function TreeRow({
   row,
   active,
   focused,
+  indentGuides = false,
   onFocusRow,
   renaming,
   onStartRename,
@@ -74,6 +77,7 @@ function TreeRow({
   row: Row;
   active: boolean;
   focused: boolean;
+  indentGuides?: boolean;
   onFocusRow: () => void;
   renaming: boolean;
   onStartRename: () => void;
@@ -213,7 +217,7 @@ function TreeRow({
       tabIndex={focused ? 0 : -1}
       data-path={entry.path}
       className={`tree-row ${row.root ? "is-root" : ""} ${active ? "is-active" : ""} ${dropOver ? "is-drop" : ""} ${mark ? `git-${mark}` : ""} ${errors ? "has-errors" : ""} ${renaming ? "is-renaming" : ""}`}
-      style={{ paddingLeft: 8 + depth * 14 }}
+      style={{ paddingLeft: 8 + depth * (indentGuides ? 12 : 14) }}
       onClick={activate}
       onContextMenu={menu}
       draggable={!row.root}
@@ -252,8 +256,11 @@ function TreeRow({
         }
       }}
     >
-      {entry.is_dir ? <ChevronRight size={13} className={`tree-chev ${open ? "is-open" : ""}`} aria-hidden /> : <span className="tree-chev-space" />}
-      {entry.is_dir ? <FolderIcon name={entry.name} open={open} /> : <FileIcon filename={entry.name} size={15} />}
+      {indentGuides && depth > 0 && Array.from({ length: depth }, (_, gi) => (
+        <span key={gi} className="tree-guide" style={{ left: 14 + gi * 12 }} aria-hidden />
+      ))}
+      {entry.is_dir ? <ChevronRight size={14} strokeWidth={1.6} className={`tree-chev ${open ? "is-open" : ""}`} aria-hidden /> : <span className="tree-chev-space" />}
+      {entry.is_dir ? <FolderIcon name={entry.name} open={open} /> : <FileIcon filename={entry.name} size={16} />}
       {renaming ? (
         <input
           ref={renameInput}
@@ -302,7 +309,7 @@ function TreeRow({
   );
 }
 
-export function FileTree() {
+export function FileTree({ indentGuides = false }: { indentGuides?: boolean } = {}) {
   const root = useStore((s) => s.root);
   const rows = useRows(root);
   const active = useStore((s) => activeTabId(s));
@@ -417,6 +424,7 @@ export function FileTree() {
         <TreeRow
           key={r.entry.path}
           row={r}
+          indentGuides={indentGuides}
           active={r.entry.path === (selectedTreePath ?? active)}
           focused={i === effectiveIdx}
           onFocusRow={() => {
@@ -454,6 +462,233 @@ export function ExplorerHeader({ title = "Explorer" }: { title?: string }) {
             <ListCollapse size={14} />
           </IconButton>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Relative parent folder for Open Editors, returning "" for root-level files (never "/"). */
+export function openEditorParentDir(root: string | null, tab: { kind: Parameters<typeof isFileTab>[0]; id: string }): string {
+  if (!root || !isFileTab(tab.kind) || !isInside(root, tab.id)) return "";
+  const rel = relative(root, tab.id);
+  return rel.includes("/") || rel.includes("\\") ? dirname(rel) : "";
+}
+
+function TimelineBody({ activePath, root, isRepo }: { activePath: string | null; root: string | null; isRepo: boolean }) {
+  const [commits, setCommits] = useState<Commit[]>([]);
+  const [snaps, setSnaps] = useState<Snapshot[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!activePath) {
+      setCommits([]);
+      setSnaps([]);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    const rel = root && isInside(root, activePath) ? relative(root, activePath) : "";
+    const pGit = isRepo && root && rel ? api.gitLogFiltered(root, { limit: 12, filePath: rel }).catch(() => [] as Commit[]) : Promise.resolve([] as Commit[]);
+    const pHist = api.historyList(activePath).catch(() => [] as Snapshot[]);
+    void Promise.all([pGit, pHist]).then(([c, h]) => {
+      if (!alive) return;
+      setCommits(Array.isArray(c) ? c : []);
+      setSnaps(Array.isArray(h) ? h.slice(0, 8) : []);
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activePath, root, isRepo]);
+
+  if (!activePath) return <div className="hint pad-x">{tl("Buka berkas untuk melihat strukturnya.")}</div>;
+  if (loading) return <div className="hint pad-x">Loading…</div>;
+  if (!commits.length && !snaps.length) return <div className="hint pad-x">No timeline entries.</div>;
+
+  return (
+    <div className="exp-timeline-body">
+      {commits.map((c) => (
+        <button
+          key={c.sha}
+          type="button"
+          className="exp-timeline-row"
+          title={`${c.subject}\n${c.author} · ${c.short}`}
+          onClick={() => A.toggleSidebar("git")}
+        >
+          <GitCommitHorizontal size={13} aria-hidden />
+          <span className="exp-timeline-label">{c.subject}</span>
+          <span className="exp-timeline-meta">{c.short}</span>
+        </button>
+      ))}
+      {snaps.map((s) => (
+        <button
+          key={s.id}
+          type="button"
+          className="exp-timeline-row"
+          title={`Local snapshot · ${new Date(s.time_ms).toLocaleString()}`}
+          onClick={() => {
+            setState({ historyFor: activePath });
+            A.togglePanel("history");
+          }}
+        >
+          <History size={12} aria-hidden />
+          <span className="exp-timeline-label">Local snapshot</span>
+          <span className="exp-timeline-meta">{new Date(s.time_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** VS Code-style Explorer sidebar with collapsible Open Editors, Workspace tree (hover actions), Outline, and Timeline. */
+export function ExplorerSidebar() {
+  const root = useStore((s) => s.root);
+  const gitIsRepo = useStore((s) => Boolean(s.git?.is_repo));
+  const selectedTreePath = useStore((s) => s.selectedTreePath);
+  const groups = useStore((s) => s.groups);
+  const tabs = useStore((s) => s.tabs);
+  const gitMarks = useStore((s) => s.gitMarks);
+  const activeId = useStore((s) => activeTabId(s));
+  const curTab = useStore((s) => activeTab(s));
+  const [showOpen, setShowOpen] = useState(true);
+  const [showOutline, setShowOutline] = useState(true);
+  const [showTimeline, setShowTimeline] = useState(true);
+  const [openExp, setOpenExp] = useState(true);
+  const [wsExp, setWsExp] = useState(true);
+  const [outlineExp, setOutlineExp] = useState(false);
+  const [timelineExp, setTimelineExp] = useState(false);
+
+  const openItems = useMemo(
+    () =>
+      groups.flatMap((g, gi) =>
+        g.tabs
+          .map((id) => tabs[id])
+          .filter((t): t is NonNullable<typeof t> => Boolean(t))
+          .map((tab) => ({ tab, group: gi, relDir: openEditorParentDir(root, tab) }))
+      ),
+    [groups, tabs, root]
+  );
+
+  return (
+    <div className="exp-sidebar">
+      <div className="side-head exp-top-head">
+        <span className="side-title">Explorer</span>
+        <div className="side-actions">
+          <IconButton
+            label="Explorer"
+            onClick={(e) =>
+              openMenu(e, [
+                { label: `${showOpen ? "✓ " : ""}Open Editors`, run: () => setShowOpen((v) => !v) },
+                { label: `${showOutline ? "✓ " : ""}Outline`, run: () => setShowOutline((v) => !v) },
+                { label: `${showTimeline ? "✓ " : ""}Timeline`, run: () => setShowTimeline((v) => !v) },
+                { label: "", separator: true },
+                { label: tl("Buka folder…"), run: () => void A.openProjectDialog() },
+              ])
+            }
+          >
+            <MoreHorizontal size={15} strokeWidth={1.5} />
+          </IconButton>
+        </div>
+      </div>
+
+      {showOpen && (
+        <section className={`exp-section ${openExp ? "is-open" : ""}`} aria-label="Open Editors">
+          <button type="button" className="exp-section-head" aria-expanded={openExp} onClick={() => setOpenExp((v) => !v)}>
+            <ChevronRight size={14} strokeWidth={1.7} className={`tree-chev ${openExp ? "is-open" : ""}`} aria-hidden />
+            <span className="exp-section-title">Open Editors</span>
+          </button>
+          {openExp && (
+            <div className="exp-open-list">
+              {openItems.map(({ tab, group, relDir }) => {
+                const mark = gitMarks[tab.id];
+                const isAct = tab.id === activeId;
+                return (
+                  <div
+                    key={`${group}:${tab.id}`}
+                    className={`tree-row exp-open-row ${isAct ? "is-active" : ""} ${mark ? `git-${mark}` : ""}`}
+                    onClick={() => A.activateTab(tab.id, group)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && A.activateTab(tab.id, group)}
+                    title={isFileTab(tab.kind) ? tab.id : tab.name}
+                  >
+                    <button
+                      type="button"
+                      className="exp-open-close"
+                      aria-label={tl("Tutup {name}", { name: tab.name })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void A.closeTab(tab.id, group);
+                      }}
+                    >
+                      <X size={13} aria-hidden />
+                    </button>
+                    <FileIcon filename={tab.name} size={15} />
+                    <span className="tree-name exp-open-name">{tab.name}</span>
+                    {relDir && <span className="exp-open-dir">{relDir}</span>}
+                    {mark && <span className="tree-git">{mark}</span>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className={`exp-section exp-section-ws ${wsExp ? "is-open" : ""}`} aria-label={root ? basename(root) : "Workspace"}>
+        <div className="exp-section-head">
+          <button type="button" className="exp-section-toggle" aria-expanded={wsExp} onClick={() => setWsExp((v) => !v)}>
+            <ChevronRight size={14} strokeWidth={1.7} className={`tree-chev ${wsExp ? "is-open" : ""}`} aria-hidden />
+            <span className="exp-section-title">{root ? basename(root) : "No Folder"}</span>
+          </button>
+          {root && (
+            <div className="exp-section-actions">
+              <IconButton label={tl("Berkas baru")} keys="Mod+N" onClick={() => void A.newFile(selectedTreePath)}>
+                <FilePlus2 size={14} strokeWidth={1.5} />
+              </IconButton>
+              <IconButton label={tl("Folder baru")} onClick={() => void A.newFolder(selectedTreePath)}>
+                <FolderPlus size={14} strokeWidth={1.5} />
+              </IconButton>
+              <IconButton label={tl("Muat ulang")} onClick={() => void A.refreshTree()}>
+                <RefreshCw size={13} strokeWidth={1.5} />
+              </IconButton>
+              <IconButton label={tl("Tutup semua folder")} onClick={() => setState({ expanded: Object.fromEntries(A.workspaceRoots().map((r) => [r, true])), selectedTreePath: null })}>
+                <ListCollapse size={14} strokeWidth={1.5} />
+              </IconButton>
+            </div>
+          )}
+        </div>
+        {wsExp && <FileTree indentGuides />}
+      </section>
+
+      {showOutline && (
+        <section className={`exp-section exp-section-outline ${outlineExp ? "is-open" : ""}`} aria-label="Outline">
+          <button type="button" className="exp-section-head" aria-expanded={outlineExp} onClick={() => setOutlineExp((v) => !v)}>
+            <ChevronRight size={14} strokeWidth={1.7} className={`tree-chev ${outlineExp ? "is-open" : ""}`} aria-hidden />
+            <span className="exp-section-title">Outline</span>
+          </button>
+          {outlineExp && (
+            <div className="exp-outline-body">
+              <Outline />
+            </div>
+          )}
+        </section>
+      )}
+
+      {showTimeline && (
+        <section className={`exp-section exp-section-timeline ${timelineExp ? "is-open" : ""}`} aria-label="Timeline">
+          <button type="button" className="exp-section-head" aria-expanded={timelineExp} onClick={() => setTimelineExp((v) => !v)}>
+            <ChevronRight size={14} strokeWidth={1.7} className={`tree-chev ${timelineExp ? "is-open" : ""}`} aria-hidden />
+            <span className="exp-section-title">Timeline</span>
+          </button>
+          {timelineExp && (
+            <TimelineBody
+              activePath={curTab && curTab.kind === "text" ? curTab.id : null}
+              root={root}
+              isRepo={gitIsRepo}
+            />
+          )}
+        </section>
       )}
     </div>
   );

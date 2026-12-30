@@ -216,7 +216,7 @@ export function iconIdFor(
 // Skema terang/gelap aktif (dari data-scheme di <html>), supaya varian "light" tema ikon ikut.
 const schemeListeners = new Set<() => void>();
 let schemeObserver: MutationObserver | null = null;
-function subscribeScheme(cb: () => void) {
+export const subscribeScheme = (cb: () => void) => {
   schemeListeners.add(cb);
   if (!schemeObserver && typeof MutationObserver !== "undefined") {
     schemeObserver = new MutationObserver(() =>
@@ -228,8 +228,8 @@ function subscribeScheme(cb: () => void) {
     });
   }
   return () => schemeListeners.delete(cb);
-}
-const getScheme = () =>
+};
+export const getScheme = () =>
   document.documentElement.dataset.scheme === "light" ? "light" : "dark";
 
 /** URL ikon dari tema ikon aktif, atau null bila tidak ada tema ikon / tidak ada ikon yang cocok. */

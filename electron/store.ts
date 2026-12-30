@@ -86,8 +86,7 @@ function carryOver(ctx: Ctx, old: string, marker: string) {
  * lalu dari versi Tauri lama bila masih ada, dan terapkan migrasi settings v4 -> v5.
  */
 export function migrateOldData(ctx: Ctx, appData: string) {
-  // Pro edition inherits themes, recents, and extensions once from stable Alexel Studio without modifying it.
-  for (const old of ["Alexel Studio", "alexel-studio", "Nozel Code", "nozel-code"]) carryOver(ctx, path.join(appData, old), `.migrated-from-${old.replace(/\W+/g, "-").toLowerCase()}`);
+  for (const old of ["Nozel Code", "nozel-code"]) carryOver(ctx, path.join(appData, old), `.migrated-from-${old.replace(/\W+/g, "-").toLowerCase()}`);
   if (process.platform === "darwin") carryOver(ctx, path.join(os.homedir(), "Library/Application Support/com.nozel.code"), ".migrated-from-tauri");
   migrateSettingsV4ToV5(ctx);
 }

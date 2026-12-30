@@ -44,3 +44,4 @@ of this package.
 | zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand |
 | ripgrep (binary) | 15.2.0 | MIT OR Unlicense | https://github.com/BurntSushi/ripgrep |
 | vscode-textmate-grammars (JS/TS/JSX/TSX/Python/HTML/CSS) | 1.0.0 | MIT | https://github.com/microsoft/vscode |
+| vscode-theme-seti (seti-ui) | 1.0.0 | MIT | https://github.com/jesseweed/seti-ui |

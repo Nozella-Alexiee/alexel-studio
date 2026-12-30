@@ -140,9 +140,9 @@ export function syncMonacoTheme(): void {
   const syn = (name: string, fb: string) => tokenHex(cssVar(st, name, fb), fb);
   const design = root.dataset.design || "";
   const isStudio = design === "studio" || design === "studio-light";
-  const gitAdd = toMonacoHex(cssVar(st, "--git-add", "#2ea043"), "#2ea043");
-  const gitMod = toMonacoHex(cssVar(st, "--git-mod", "#0078d4"), "#0078d4");
-  const gitDel = toMonacoHex(cssVar(st, "--git-del", "#f85149"), "#f85149");
+  const gitAdd = toMonacoHex(cssVar(st, "--git-gutter-add", cssVar(st, "--git-add", "#2ea043")), "#2ea043");
+  const gitMod = toMonacoHex(cssVar(st, "--git-gutter-mod", cssVar(st, "--git-mod", "#0078d4")), "#0078d4");
+  const gitDel = toMonacoHex(cssVar(st, "--git-gutter-del", cssVar(st, "--git-del", "#f85149")), "#f85149");
   const inlayFg = dark ? "#868d96" : "#6e7681";
   const inlayBg = dark ? "#ffffff0d" : "#0000000a";
   const escapeColor = syn("--syn-escape", dark ? "#d7ba7d" : "#a31515");

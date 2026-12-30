@@ -353,7 +353,7 @@ export function handleMcpOAuthUriCallback(rawUrl: string): boolean {
   } catch {
     return false;
   }
-  if (u.protocol !== "alexel:" && u.protocol !== "alexel-pro:") return false;
+  if (u.protocol !== "alexel:") return false;
   const host = u.hostname.toLowerCase();
   const pathname = u.pathname.replace(/\/+$/, "");
   if (host !== "oauth" || pathname !== "/mcp-callback") return false;

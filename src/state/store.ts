@@ -351,6 +351,13 @@ export interface PaletteState {
   initial: string;
 }
 
+export interface NotificationEntry {
+  id: number;
+  text: string;
+  kind: Toast["kind"];
+  at: number;
+}
+
 interface State {
   ready: boolean;
   settings: Settings;
@@ -393,6 +400,8 @@ interface State {
   quickPick: QuickPickRequest | null;
   ideDiff: IdeDiffRequest | null;
   toasts: Toast[];
+  notifications: NotificationEntry[];
+  notificationsUnread: number;
   dialog: DialogRequest | null;
   snapshotOpen: boolean;
   securityCenterOpen: boolean;
@@ -440,6 +449,8 @@ export const useStore = create<State>(() => ({
   quickPick: null,
   ideDiff: null,
   toasts: [],
+  notifications: [],
+  notificationsUnread: 0,
   dialog: null,
   snapshotOpen: false,
   securityCenterOpen: false,
@@ -526,7 +537,13 @@ export function toast(text: string, kind: Toast["kind"] = "info", action?: Toast
       }
     }
     const rest = s.toasts.filter((t) => !(t.kind === kind && t.text === display));
-    return { toasts: [...rest.slice(-3), { id, kind, text: display, action }] };
+    const entry: NotificationEntry = { id, kind, text: display, at: Date.now() };
+    const notifications = [entry, ...s.notifications].slice(0, 30);
+    return {
+      toasts: [...rest.slice(-3), { id, kind, text: display, action }],
+      notifications,
+      notificationsUnread: Math.min(99, s.notificationsUnread + 1),
+    };
   });
   const timer = setTimeout(() => {
     toastTimers.delete(id);
@@ -539,6 +556,14 @@ export function toast(text: string, kind: Toast["kind"] = "info", action?: Toast
  * Galat dari aksi yang dipicu pengguna ditampilkan sebagai toast galat, bukan unhandled rejection.
  * `message` menerima pesan galat dan mengembalikan teks toast.
  */
+export function clearNotifications() {
+  setState({ notifications: [], notificationsUnread: 0 });
+}
+
+export function markNotificationsRead() {
+  setState((s) => (s.notificationsUnread ? { notificationsUnread: 0 } : {}));
+}
+
 export function toastOnError<T>(p: Promise<T>, message: (error: string) => string): Promise<T | undefined> {
   return p.catch((e: unknown) => {
     toast(message(e instanceof Error ? e.message : String(e)), "error");

@@ -128,12 +128,12 @@ export interface RouteAlexelUriDeps {
 }
 
 const VALID_EXT_URI_ID_RE = /^[a-z0-9][a-z0-9_-]*\.[a-z0-9][a-z0-9._-]{0,120}$/i;
-const ALEXEL_URI_RE = /^alexel(?:-pro)?:\/\//i;
-const ALEXEL_OAUTH_URI_RE = /^alexel(?:-pro)?:\/\/oauth\b/i;
+const ALEXEL_URI_RE = /^alexel:\/\//i;
+const ALEXEL_OAUTH_URI_RE = /^alexel:\/\/oauth\b/i;
 
 /**
- * Centralized `alexel-pro://` / `alexel://` OS deep-link router (macOS `open-url` & Win/Linux `second-instance`).
- * Reserves `liveshare` and `oauth` prefixes before routing `<scheme>://<extId>/<path>?<query>#<fragment>`
+ * Centralized `alexel://` OS deep-link router (macOS `open-url` & Win/Linux `second-instance`).
+ * Reserves `liveshare` and `oauth` prefixes before routing `alexel://<extId>/<path>?<query>#<fragment>`
  * strictly to an active & trusted extension with a registered URI handler.
  */
 export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps): Promise<RouteAlexelUriResult> {
@@ -147,7 +147,7 @@ export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps):
     return { handled: false, target: "rejected", reason: "invalid-uri" };
   }
   const proto = parsed.protocol.toLowerCase();
-  if (proto !== "alexel-pro:" && proto !== "alexel:") {
+  if (proto !== "alexel:") {
     return { handled: false, target: "rejected", reason: "unsupported-scheme" };
   }
   const authority = (parsed.host || "").trim().toLowerCase();
@@ -240,9 +240,9 @@ export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps):
 function registerAlexelProtocolClient(): void {
   try {
     if (process.defaultApp && process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient("alexel-pro", process.execPath, [path.resolve(process.argv[1])]);
+      app.setAsDefaultProtocolClient("alexel", process.execPath, [path.resolve(process.argv[1])]);
     } else {
-      app.setAsDefaultProtocolClient("alexel-pro");
+      app.setAsDefaultProtocolClient("alexel");
     }
   } catch {
     /* ignore in restricted dev/test environments */
@@ -577,7 +577,7 @@ function setAppMenu(spec: MenuSpec[] | null) {
     return;
   }
   const fallback: MenuItemConstructorOptions[] = [
-    { label: "Alexel Studio Pro", submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
+    { label: "Alexel Studio", submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     {
       label: "Berkas",
       submenu: [
@@ -618,7 +618,7 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     minWidth: 760,
     minHeight: 520,
     show: false,
-    title: "Alexel Studio Pro",
+    title: "Alexel Studio",
     backgroundColor: "#0e1016",
     // Semua OS memakai title bar Alexel Studio sendiri. macOS: lampu lalu lintas; Windows/Linux:
     // tombol jendela OS ditumpangkan (overlay) di kanan title bar, warnanya mengikuti desain.
@@ -808,7 +808,7 @@ app.on("open-url", (e, url) => {
 });
 
 app.on("second-instance", (_e, argv, workingDirectory) => {
-  // Deep-link `alexel-pro://...` / `alexel://...` pada Windows/Linux tiba lewat argumen proses kedua.
+  // Deep-link `alexel://...` pada Windows/Linux tiba lewat argumen proses kedua.
   const uriArg = argv.slice(1).find((a) => ALEXEL_URI_RE.test(a));
   if (uriArg) {
     void routeAlexelUri(uriArg);

@@ -5,7 +5,7 @@ import { findLocalDefinitions, scanLocalSymbols } from "../editor/localSymbols";
 import { userSnippetsFor } from "../editor/snippets";
 import { scanLocalTypeEdges } from "../editor/typeHierarchy";
 
-describe("Alexel Studio Pro pure editor intelligence", () => {
+describe("Alexel Studio pure editor intelligence", () => {
   it("merges user snippets matching language, extension, and wildcard", () => {
     const entries = userSnippetsFor("tsx", [
       { id: "1", lang: "ts", prefix: "logx", body: "console.log(${1})", description: "Log" },

@@ -127,6 +127,17 @@ describe("Phase 3: TextMate & snippets on Monaco", () => {
     expect(snippetsFor("ts").every((s) => typeof s.body === "string")).toBe(true);
     expect(userSnippetsFor("py", [{ id: "u1", lang: "py", prefix: "pr", body: "print(${1})" }])[0]?.body).toBe("print(${1})");
   });
+
+  it("ignores empty renameDocument self-rename safely without disposing the model", async () => {
+    docs.registerMonaco(monaco);
+    vi.spyOn(api, "readText").mockResolvedValue({ content: "export const ok = true;\n", mtime_ms: 1, eol: "lf" });
+    const doc = await docs.openDocument("/ws/self-rename.ts");
+    const origModel = doc.model;
+    docs.renameDocument("/ws/self-rename.ts", "/ws/self-rename.ts");
+    expect(doc.model).toBe(origModel);
+    expect(doc.model?.isDisposed()).toBe(false);
+    docs.closeDocument("/ws/self-rename.ts");
+  });
 });
 
 describe("Phase 3: HTTP CodeLens & SQL completions", () => {

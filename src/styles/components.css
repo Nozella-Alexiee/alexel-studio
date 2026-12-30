@@ -413,16 +413,16 @@ button.crumb:hover {
   background: var(--accent-soft);
 }
 .monaco-git-add {
-  border-left: 3px solid var(--git-add);
-  margin-left: 3px;
+  border-left: 2px solid var(--git-gutter-add);
+  margin-left: 4px;
 }
 .monaco-git-mod {
-  border-left: 3px solid var(--git-mod);
-  margin-left: 3px;
+  border-left: 2px solid var(--git-gutter-mod);
+  margin-left: 4px;
 }
 .monaco-git-del {
-  border-left: 3px solid var(--git-del);
-  margin-left: 3px;
+  border-left: 2px solid var(--git-gutter-del);
+  margin-left: 4px;
 }
 .monaco-blame-inline {
   color: var(--fg-muted);

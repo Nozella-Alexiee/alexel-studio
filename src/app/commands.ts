@@ -7,6 +7,7 @@ import { normalizeKeys, prettyKeys } from "../lib/keys";
 
 export { normalizeKeys, prettyKeys };
 import { getState, setState, activeTab, setLayout, toast } from "../state/store";
+import { goBack, goForward } from "./navHistory";
 import * as A from "./actions";
 import * as E from "./editorCommands";
 import { isDebugging } from "../debug/state";
@@ -133,6 +134,8 @@ export const COMMANDS: Command[] = [
       A.openSideView("ext");
     },
   },
+  { id: "navBack", label: "Go Back", group: tl("Pergi"), keys: "Ctrl+-", run: () => void goBack() },
+  { id: "navForward", label: "Go Forward", group: tl("Pergi"), keys: "Ctrl+Shift+-", run: () => void goForward() },
   { id: "gotoLine", label: tl("Pergi ke baris…"), group: "Editor", keys: "Ctrl+G", run: () => openPalette(":"), when: hasText },
   { id: "gotoSymbol", label: tl("Pergi ke simbol di berkas…"), group: "Editor", keys: "Mod+Shift+O", run: () => openPalette("@"), when: hasText },
   { id: "workspaceSymbol", label: tl("Pergi ke simbol di project…"), group: "Editor", keys: "Mod+T", run: () => openPalette("#"), when: hasRoot },

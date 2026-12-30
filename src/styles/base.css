@@ -1,5 +1,27 @@
 /* Dasar: reset, tipografi, tombol, input, scrollbar, utilitas. */
 
+@font-face {
+  font-family: "Seti";
+  src: url("../assets/seti/seti.woff") format("woff");
+  font-weight: normal;
+  font-style: normal;
+  font-display: block;
+}
+
+.seti-icon {
+  font-family: "Seti";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex: none;
+  font-style: normal;
+  font-weight: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
 *,
 *::before,
 *::after {

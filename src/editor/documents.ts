@@ -23,6 +23,7 @@ import { clearProblemsOf, getState, isSaver, setState, toast, useStore, type Pro
 import { setCursor } from "./cursorStore";
 import { builtinTextmateFor } from "./builtinGrammars";
 import { monacoLanguageFor, type MonacoLangInfo } from "./monacoLanguages";
+import { pushNav } from "../app/navHistory";
 
 export type EditorInstance = Monaco.editor.IStandaloneCodeEditor;
 
@@ -189,7 +190,7 @@ export function editorOptionsFromSettings(s: Settings = getState().settings, sav
     fontSize: s.fontSize,
     tabSize: s.tabSize,
     wordWrap: s.wordWrap ? "on" : "off",
-    minimap: { enabled: Boolean(s.minimap && !saver) },
+    minimap: { enabled: Boolean(s.minimap && !saver), maxColumn: 80, renderCharacters: true, showSlider: "mouseover" },
     guides: { indentation: Boolean(s.indentGuides), bracketPairs: Boolean(s.bracketColors) },
     bracketPairColorization: { enabled: Boolean(s.bracketColors) },
     colorDecorators: Boolean(s.colorSwatches),
@@ -598,10 +599,12 @@ export function reattachLsp() {
 }
 
 export function redetectLanguages() {
+  let changed = false;
   for (const doc of docs.values()) {
     if (doc.langFile) continue;
     const info = monacoLanguageFor(basename(doc.path));
     if (info.id === doc.langId && info.name === doc.langName && info.monacoId === doc.monacoLangId) continue;
+    changed = true;
     doc.langId = info.id;
     doc.langName = info.name;
     doc.monacoLangId = info.monacoId;
@@ -614,6 +617,7 @@ export function redetectLanguages() {
     const tab = getState().tabs[doc.path];
     if (tab) setState((s) => (s.tabs[doc.path] ? { tabs: { ...s.tabs, [doc.path]: { ...s.tabs[doc.path], lang: info.name } } } : {}));
   }
+  if (changed) bumpDocMeta();
 }
 
 async function loadHead(doc: Doc) {
@@ -737,7 +741,7 @@ export function showInView(group: number, path: string) {
     d.lspGroup = group;
   }
   if (monacoApi && (!d.model || d.model.isDisposed())) {
-    d.model = createDocModel(d, getDocText(d));
+    d.model = createDocModel(d, getDocText(d), monacoLanguageFor(d.langFile ?? basename(d.path)));
   }
   if (!already && d.model && v.getModel() !== d.model) {
     v.setModel(d.model);
@@ -1011,6 +1015,7 @@ export function forgetGroupState(group: number, path: string) {
 }
 
 export function renameDocument(oldPath: string, newPath: string) {
+  if (oldPath === newPath) return;
   const d = docs.get(oldPath);
   if (!d) return;
   const curText = getDocText(d);
@@ -1040,7 +1045,6 @@ export function renameDocument(oldPath: string, newPath: string) {
   }
   // Recreate Monaco model at the new URI (URI is immutable on ITextModel).
   if (monacoApi) {
-    void import("./monacoLsp").then((m) => m.detachLspForPath(oldPath)).catch(() => {});
     disposeDocModel(d);
     buffers.set(d, { value: curText });
     d.model = createDocModel(d, curText, renameLangInfo);
@@ -1051,7 +1055,12 @@ export function renameDocument(oldPath: string, newPath: string) {
         if (m.viewState) v.restoreViewState(m.viewState);
       }
     }
-    void import("./monacoLsp").then((m) => m.attachLspForDoc(d)).catch(() => {});
+    void import("./monacoLsp")
+      .then((m) => {
+        m.detachLspForPath(oldPath);
+        return m.attachLspForDoc(d);
+      })
+      .catch(() => {});
   } else {
     buffers.set(d, { value: curText });
   }
@@ -1115,6 +1124,7 @@ export function revealPosition(group: number, line: number, col = 1, len = 0) {
   v.setSelection({ startLineNumber: ln, startColumn: startCol, endLineNumber: ln, endColumn: endCol });
   v.revealLineInCenter(ln);
   v.focus();
+  if (shown[group]) pushNav(shown[group]!, group, ln);
 }
 
 export function insertAtCursor(group: number, text: string) {

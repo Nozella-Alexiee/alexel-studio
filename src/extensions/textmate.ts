@@ -124,6 +124,7 @@ export function monacoTokenFor(scopes: string[]): string {
     if (s.startsWith("markup.underline.link")) return "string.link";
     if (s.startsWith("invalid")) return "invalid";
     if (s.startsWith("punctuation.definition.tag")) return "delimiter.tag";
+    if (s.startsWith("punctuation.section.embedded")) return "tag";
     if (s.startsWith("punctuation")) {
       const outer = scopes.slice(0, i).reverse().find((x) => x.startsWith("comment") || x.startsWith("string"));
       if (outer) return outer.startsWith("comment") ? "comment" : outer.startsWith("string.regexp") ? "regexp" : "string";
@@ -234,7 +235,10 @@ export async function registerTextmateLanguage(
   const next: Monaco.IDisposable[] = [];
   // Never overwrite Monaco's built-in language configuration with an empty object.
   if (config) {
-    next.push(langs.setLanguageConfiguration(langId, toMonacoLanguageConfiguration(config)));
+    const mc = toMonacoLanguageConfiguration(config);
+    if (Object.keys(mc).length > 0) {
+      next.push(langs.setLanguageConfiguration(langId, mc));
+    }
   }
   next.push(langs.setTokensProvider(langId, createTokensProvider(grammar, INITIAL)));
   registeredDisposables.set(langId, next);
