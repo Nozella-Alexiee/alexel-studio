@@ -1,5 +1,6 @@
 // Language detection mapping filenames to Alexel Studio IDs and Monaco language IDs.
 
+import type * as Monaco from "monaco-editor";
 import { extLanguageFor } from "../extensions/registry";
 import { tl } from "../i18n";
 
@@ -148,6 +149,9 @@ export function monacoLanguageFor(filename: string): MonacoLangInfo {
       return { name: "Elixir", id: "ex", monacoId: "elixir" };
     case "env":
       return { name: "Env", id: "env", monacoId: "ini" };
+    case "http":
+    case "rest":
+      return { name: "HTTP", id: "http", monacoId: "http" };
     case "diff":
     case "patch":
       return { name: "Diff", id: "diff", monacoId: "plaintext" };
@@ -174,4 +178,37 @@ export function monacoLanguageFor(filename: string): MonacoLangInfo {
   }
 
   return { name: ext ? ext.toUpperCase() : tl("Teks biasa"), id: ext || base, monacoId: "plaintext" };
+}
+
+/** Register lightweight main-thread Monarch tokenizers for built-in Alexel languages absent in Monaco. */
+export function registerBuiltinExtraLanguages(monacoApi: typeof Monaco): void {
+  const g = globalThis as Record<string, unknown>;
+  if (g.__alexelBuiltinExtraLangs || typeof monacoApi.languages?.register !== "function") return;
+  g.__alexelBuiltinExtraLangs = true;
+  if (!monacoApi.languages.getLanguages().some((l) => l.id === "http")) {
+    monacoApi.languages.register({ id: "http", extensions: [".http", ".rest"] });
+  }
+  monacoApi.languages.setLanguageConfiguration("http", {
+    comments: { lineComment: "#" },
+    brackets: [
+      ["{", "}"],
+      ["[", "]"],
+    ],
+  });
+  monacoApi.languages.setMonarchTokensProvider("http", {
+    tokenizer: {
+      root: [
+        [/^###.*$/, "comment"],
+        [/^\s*(?:#|\/\/).*$/, "comment"],
+        [/^\s*@[A-Za-z_][\w.-]*(?=\s*=)/, "variable"],
+        [/^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)(?=\s)/, "keyword"],
+        [/\{\{[^}]*\}\}/, "variable"],
+        [/https?:\/\/[^\s]+/, "string.link"],
+        [/^[A-Za-z][\w-]*(?=\s*:)/, "attribute.name"],
+        [/"(?:[^"\\]|\\.)*"/, "string"],
+        [/\b(?:true|false|null)\b/, "constant.language"],
+        [/-?\d+(?:\.\d+)?/, "number"],
+      ],
+    },
+  });
 }

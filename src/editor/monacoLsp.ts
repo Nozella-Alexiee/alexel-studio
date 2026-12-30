@@ -4,7 +4,7 @@
 
 import type * as Monaco from "monaco-editor";
 import { call, isNative, on } from "../lib/ipc";
-import { getState, setProblemsFrom, type Problem } from "../state/store";
+import { getState, setProblemsFrom, setState, type Problem } from "../state/store";
 import { fileUri, languageIdFor, rootForPath, serverStatus, uriToPath, type WorkspaceSymbol } from "./lsp";
 import { answerServerRequest } from "./lspShim";
 import { monaco } from "./monacoSetup";
@@ -65,18 +65,25 @@ interface LspDiagnostic {
   code?: string | number;
 }
 
+interface LspCommandRef {
+  title: string;
+  command: string;
+  arguments?: unknown[];
+}
+
 interface LspCodeAction {
   title: string;
   kind?: string;
   diagnostics?: LspDiagnostic[];
   isPreferred?: boolean;
   edit?: LspWorkspaceEdit;
+  command?: LspCommandRef;
   data?: unknown;
 }
 
 interface LspCodeLens {
   range: LspRange;
-  command?: { title: string; command: string; arguments?: unknown[] };
+  command?: LspCommandRef;
   data?: unknown;
 }
 
@@ -109,6 +116,52 @@ const DEFAULT_TOKEN_MODIFIERS = [
   "defaultLibrary",
   "local",
 ];
+
+/**
+ * Translate LSP relative semantic tokens encoded with a server's custom legend into the
+ * client legend advertised by `getLegend()`, preserving exact delta offsets even when
+ * unknown token types are skipped.
+ */
+export function translateSemanticTokensData(
+  rawData: number[],
+  serverLegend: { tokenTypes: string[]; tokenModifiers: string[] },
+  clientTypes: readonly string[] = SEMANTIC_TOKEN_TYPES,
+  clientModifiers: readonly string[] = DEFAULT_TOKEN_MODIFIERS
+): Uint32Array {
+  const typeMap = serverLegend.tokenTypes.map((name) => clientTypes.indexOf(name));
+  const modMap = serverLegend.tokenModifiers.map((name) => {
+    const idx = clientModifiers.indexOf(name);
+    return idx >= 0 && idx < 31 ? 1 << idx : 0;
+  });
+  const out: number[] = [];
+  let absLine = 0;
+  let absChar = 0;
+  let prevOutLine = 0;
+  let prevOutChar = 0;
+  const usable = rawData.length - (rawData.length % 5);
+  for (let i = 0; i < usable; i += 5) {
+    const dLine = rawData[i];
+    const dStart = rawData[i + 1];
+    const len = rawData[i + 2];
+    const sType = rawData[i + 3];
+    const sMod = rawData[i + 4];
+    absLine += dLine;
+    absChar = dLine === 0 ? absChar + dStart : dStart;
+    if (len <= 0) continue;
+    const mappedType = typeMap[sType] ?? -1;
+    if (mappedType < 0) continue;
+    let mappedMod = 0;
+    for (let bit = 0; bit < modMap.length; bit++) {
+      if (sMod & (1 << bit)) mappedMod |= modMap[bit];
+    }
+    const outDLine = absLine - prevOutLine;
+    const outDStart = outDLine === 0 ? absChar - prevOutChar : absChar;
+    out.push(outDLine, outDStart, len, mappedType, mappedMod);
+    prevOutLine = absLine;
+    prevOutChar = absChar;
+  }
+  return new Uint32Array(out);
+}
 
 const EXTRA_CLIENT_CAPABILITIES = {
   workspace: {
@@ -306,7 +359,7 @@ function mapWorkspaceEdit(edit: LspWorkspaceEdit | null | undefined): Monaco.lan
   return { edits };
 }
 
-function mapLocations(res: LspLocation | LspLocation[] | LspLocationLink[] | null | undefined): Monaco.languages.Location[] {
+function mapLocations(res: LspLocation | (LspLocation | LspLocationLink)[] | null | undefined): Monaco.languages.Location[] {
   if (!res) return [];
   const arr = Array.isArray(res) ? res : [res];
   const out: Monaco.languages.Location[] = [];
@@ -409,6 +462,7 @@ export class MonacoLspSession {
       settings: this.settings,
       rootUri: this.rootUri,
       rootName: this.rootName,
+      onRefresh: (kind) => fireLspRefresh(kind),
     });
     if (reply) {
       this.transport.send(reply);
@@ -571,10 +625,80 @@ const msgHandlers = new Map<string, Set<(msg: string) => void>>();
 const openByUri = new Map<string, OpenDocEntry>();
 const openByPath = new Map<string, OpenDocEntry>();
 const registeredLangs = new Set<string>();
-const codeActionRaw = new WeakMap<Monaco.languages.CodeAction, LspCodeAction>();
-const codeLensRaw = new WeakMap<Monaco.languages.CodeLens, LspCodeLens>();
+const codeActionRaw = new WeakMap<Monaco.languages.CodeAction, { session: MonacoLspSession; raw: LspCodeAction }>();
+const codeLensRaw = new WeakMap<Monaco.languages.CodeLens, { session: MonacoLspSession; raw: LspCodeLens; uri: string }>();
+const codeLensEmitters = new Set<{ emitter: Monaco.Emitter<Monaco.languages.CodeLensProvider>; provider: Monaco.languages.CodeLensProvider }>();
+const inlayHintEmitters = new Set<Monaco.Emitter<void>>();
+const semanticTokenEmitters = new Set<Monaco.Emitter<void>>();
 let ipcListenerReady = false;
 let stopEpoch = 0;
+
+function fireLspRefresh(kind: "codeLens" | "inlayHint" | "semanticTokens"): void {
+  if (kind === "codeLens") {
+    for (const item of codeLensEmitters) item.emitter.fire(item.provider);
+  } else if (kind === "inlayHint") {
+    for (const emitter of inlayHintEmitters) emitter.fire();
+  } else {
+    for (const emitter of semanticTokenEmitters) emitter.fire();
+  }
+}
+
+function wrapLspCommand(uri: string, cmd?: LspCommandRef): Monaco.languages.Command | undefined {
+  if (!cmd?.command) return undefined;
+  return {
+    id: "alexel.lsp.command",
+    title: cmd.title,
+    arguments: [uri, cmd.command, cmd.arguments ?? []],
+  };
+}
+
+function ensureLspCommandHandler(): void {
+  const g = globalThis as Record<string, unknown>;
+  if (g.__alexelLspCommand || typeof monaco.editor?.registerCommand !== "function") return;
+  g.__alexelLspCommand = true;
+  monaco.editor.registerCommand("alexel.lsp.command", (_acc, uriStr: string, commandId: string, args?: unknown[]) => {
+    const list = Array.isArray(args) ? args : [];
+    // Handle reference-lens commands (e.g. TypeScript / VS Code showReferences) locally in-editor.
+    if (commandId === "editor.action.showReferences" || commandId === "typescript.referencesCodeLens.show") {
+      const locsRaw = list.find((item) => Array.isArray(item)) as (LspLocation | LspLocationLink)[] | undefined;
+      const locs = locsRaw ? mapLocations(locsRaw) : [];
+      if (locs.length === 1) {
+        const target = locs[0];
+        void import("../app/actions").then((A) =>
+          A.openFile(uriToPath(target.uri.toString(true)), { line: target.range.startLineNumber, col: target.range.startColumn })
+        );
+        return;
+      }
+      if (locs.length > 1) {
+        const root = getState().root ?? "";
+        void new Promise<number[] | null>((resolve) =>
+          setState({
+            quickPick: {
+              items: locs.map((l) => {
+                const p = uriToPath(l.uri.toString(true));
+                return { label: `${root ? p.replace(root + "/", "") : p}:${l.range.startLineNumber}:${l.range.startColumn}`, description: "" };
+              }),
+              canPickMany: false,
+              placeHolder: `${locs.length} references`,
+              resolve,
+            },
+          })
+        ).then((picked) => {
+          if (!picked?.length) return;
+          const target = locs[picked[0]];
+          if (!target) return;
+          void import("../app/actions").then((A) =>
+            A.openFile(uriToPath(target.uri.toString(true)), { line: target.range.startLineNumber, col: target.range.startColumn })
+          );
+        });
+        return;
+      }
+    }
+    const entry = (uriStr ? openByUri.get(uriStr) : undefined) ?? (uriStr ? openByPath.get(uriToPath(uriStr)) : undefined);
+    if (!entry || !commandId) return;
+    void entry.session.request("workspace/executeCommand", { command: commandId, arguments: list }).catch(() => {});
+  });
+}
 
 function ensureIpcListener() {
   if (ipcListenerReady) return;
@@ -628,6 +752,7 @@ function ensureEditorOpener() {
 
 export function registerMonacoLspProviders(monacoLangId: string): void {
   ensureEditorOpener();
+  ensureLspCommandHandler();
   if (!monacoLangId || registeredLangs.has(monacoLangId)) return;
   registeredLangs.add(monacoLangId);
 
@@ -846,32 +971,38 @@ export function registerMonacoLspProviders(monacoLangId: string): void {
       for (const raw of res) {
         if (!raw || typeof raw.title !== "string") continue;
         const lspAction = raw as LspCodeAction;
-        if (!lspAction.edit && lspAction.data === undefined) continue;
+        if (!lspAction.edit && !lspAction.command && lspAction.data === undefined) continue;
         const action: Monaco.languages.CodeAction = {
           title: lspAction.title,
           kind: lspAction.kind,
           isPreferred: lspAction.isPreferred,
           edit: lspAction.edit ? mapWorkspaceEdit(lspAction.edit) : undefined,
+          command: wrapLspCommand(entry.uri, lspAction.command),
         };
-        codeActionRaw.set(action, lspAction);
+        codeActionRaw.set(action, { session: entry.session, raw: lspAction });
         actions.push(action);
       }
       return { actions, dispose() {} };
     },
     async resolveCodeAction(codeAction) {
-      const raw = codeActionRaw.get(codeAction);
-      if (!raw || codeAction.edit || raw.data === undefined) return codeAction;
-      const activeEntry = [...openByPath.values()][0];
-      if (!activeEntry) return codeAction;
-      const resolved = await activeEntry.session.request<LspCodeAction | null>("codeAction/resolve", raw).catch(() => null);
+      const stored = codeActionRaw.get(codeAction);
+      if (!stored || (codeAction.edit && codeAction.command) || stored.raw.data === undefined) return codeAction;
+      const resolved = await stored.session.request<LspCodeAction | null>("codeAction/resolve", stored.raw).catch(() => null);
       if (resolved?.edit) {
         codeAction.edit = mapWorkspaceEdit(resolved.edit);
+      }
+      if (resolved?.command && !codeAction.command) {
+        const entry = [...openByPath.values()].find((e) => e.session === stored.session);
+        codeAction.command = wrapLspCommand(entry?.uri ?? "", resolved.command);
       }
       return codeAction;
     },
   });
 
+  const inlayEmitter = typeof monaco.Emitter === "function" ? new monaco.Emitter<void>() : null;
+  if (inlayEmitter) inlayHintEmitters.add(inlayEmitter);
   monaco.languages.registerInlayHintsProvider(monacoLangId, {
+    onDidChangeInlayHints: inlayEmitter?.event,
     async provideInlayHints(model, range) {
       if (getState().settings.inlayHints === false) return null;
       const entry = entryForModel(model);
@@ -896,7 +1027,10 @@ export function registerMonacoLspProviders(monacoLangId: string): void {
     },
   });
 
+  const semEmitter = typeof monaco.Emitter === "function" ? new monaco.Emitter<void>() : null;
+  if (semEmitter) semanticTokenEmitters.add(semEmitter);
   monaco.languages.registerDocumentSemanticTokensProvider(monacoLangId, {
+    onDidChange: semEmitter?.event,
     getLegend() {
       return { tokenTypes: [...SEMANTIC_TOKEN_TYPES], tokenModifiers: DEFAULT_TOKEN_MODIFIERS };
     },
@@ -910,12 +1044,16 @@ export function registerMonacoLspProviders(monacoLangId: string): void {
         })
         .catch(() => null);
       if (!res?.data?.length) return null;
-      return { resultId: res.resultId, data: new Uint32Array(res.data) };
+      const data = translateSemanticTokensData(res.data, entry.session.semanticLegend);
+      if (!data.length) return null;
+      return { resultId: res.resultId, data };
     },
     releaseDocumentSemanticTokens() {},
   });
 
-  monaco.languages.registerCodeLensProvider(monacoLangId, {
+  const lensEmitter = typeof monaco.Emitter === "function" ? new monaco.Emitter<Monaco.languages.CodeLensProvider>() : null;
+  const lensProvider: Monaco.languages.CodeLensProvider = {
+    onDidChange: lensEmitter?.event,
     async provideCodeLenses(model) {
       if (getState().settings.codeLens === false) return null;
       const entry = entryForModel(model);
@@ -928,25 +1066,26 @@ export function registerMonacoLspProviders(monacoLangId: string): void {
         lenses: res.map((l) => {
           const lens: Monaco.languages.CodeLens = {
             range: toMonacoRange(l.range),
-            command: l.command ? { id: l.command.command, title: l.command.title, arguments: l.command.arguments } : undefined,
+            command: wrapLspCommand(entry.uri, l.command),
           };
-          codeLensRaw.set(lens, l);
+          codeLensRaw.set(lens, { session: entry.session, raw: l, uri: entry.uri });
           return lens;
         }),
         dispose() {},
       };
     },
-    async resolveCodeLens(model, codeLens) {
-      const raw = codeLensRaw.get(codeLens);
-      const entry = entryForModel(model);
-      if (!raw || !entry || codeLens.command?.title) return codeLens;
-      const resolved = await entry.session.request<LspCodeLens | null>("codeLens/resolve", raw).catch(() => null);
+    async resolveCodeLens(_model, codeLens) {
+      const stored = codeLensRaw.get(codeLens);
+      if (!stored || codeLens.command?.title) return codeLens;
+      const resolved = await stored.session.request<LspCodeLens | null>("codeLens/resolve", stored.raw).catch(() => null);
       if (resolved?.command) {
-        codeLens.command = { id: resolved.command.command, title: resolved.command.title, arguments: resolved.command.arguments };
+        codeLens.command = wrapLspCommand(stored.uri, resolved.command);
       }
       return codeLens;
     },
-  });
+  };
+  if (lensEmitter) codeLensEmitters.add({ emitter: lensEmitter, provider: lensProvider });
+  monaco.languages.registerCodeLensProvider(monacoLangId, lensProvider);
 
   monaco.languages.registerDocumentFormattingEditProvider(monacoLangId, {
     async provideDocumentFormattingEdits(model, options) {

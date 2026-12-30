@@ -229,7 +229,7 @@ function connectStdioMcp(server: McpServerConfig, fallbackCwd?: string | null, o
         {
           protocolVersion: MCP_LATEST_PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: "alexel_studio", version: "5.0.0" },
+          clientInfo: { name: "alexel_studio", version: "5.7.1" },
         },
         MCP_INIT_TIMEOUT_MS
       )

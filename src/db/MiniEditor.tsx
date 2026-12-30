@@ -148,6 +148,7 @@ export function MiniEditor({
       fontSize: 13,
       tabSize: 2,
       insertSpaces: true,
+      fixedOverflowWidgets: true,
       padding: { top: 8, bottom: 8 },
     });
     const api = makeApi(editor);

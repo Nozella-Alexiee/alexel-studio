@@ -1,14 +1,48 @@
 import { useEffect, useRef } from "react";
-import { attachHostDecorations, registerExtHostMonacoProviders } from "../exthost/features";
+import { attachHostDecorations, hostProviders, registerExtHostMonacoProviders } from "../exthost/features";
 import { errMsg } from "../lib/ipc";
 import { setState, toast } from "../state/store";
 import * as docs from "./documents";
+import { findLocalDefinitions } from "./localSymbols";
+import { uriToPath } from "./lsp";
 import { attachMonacoDecorations } from "./monacoDecorations";
 import { registerMonacoEmmet } from "./monacoEmmet";
 import { attachMonacoJsonLint } from "./monacoJsonLint";
 import { monaco } from "./monacoSetup";
 import { ALEXEL_MONACO_THEME, syncMonacoTheme } from "./monacoTheme";
 import { registerMonacoSnippets } from "./snippets";
+
+function registerLocalHoverFallback() {
+  const g = globalThis as Record<string, unknown>;
+  if (g.__alexelLocalHover || typeof monaco.languages?.registerHoverProvider !== "function") return;
+  g.__alexelLocalHover = true;
+  monaco.languages.registerHoverProvider("*", {
+    provideHover(model, position) {
+      if (model.uri.scheme !== "file") return null;
+      const filePath = uriToPath(model.uri.toString(true));
+      const doc = docs.getDoc(filePath);
+      if (!doc || doc.lsp || hostProviders("hover", filePath).length) return null;
+      const word = model.getWordAtPosition(position);
+      if (!word || word.word.length < 2) return null;
+      const offset = model.getOffsetAt(position);
+      const defs = findLocalDefinitions(model.getValue(), offset);
+      if (!defs.length) return null;
+      const d = defs[0];
+      const parts = [`\`\`\`${doc.monacoLangId || "text"}\n${d.signature}\n\`\`\``];
+      if (d.doc) parts.push(d.doc);
+      parts.push(`*${d.kind} · line ${d.line}*`);
+      return {
+        range: {
+          startLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endLineNumber: position.lineNumber,
+          endColumn: word.endColumn,
+        },
+        contents: [{ value: parts.join("\n\n"), isTrusted: false }],
+      };
+    },
+  });
+}
 
 /** One standalone Monaco editor instance per editor group. Switching tabs swaps the active ITextModel. */
 export function CodeEditor({ group, path, hidden }: { group: number; path: string; hidden?: boolean }) {
@@ -24,6 +58,7 @@ export function CodeEditor({ group, path, hidden }: { group: number; path: strin
     registerMonacoSnippets(monaco);
     registerMonacoEmmet(monaco);
     attachMonacoJsonLint(monaco);
+    registerLocalHoverFallback();
     syncMonacoTheme();
     const editor = monaco.editor.create(el, {
       model: null,

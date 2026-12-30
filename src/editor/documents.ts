@@ -172,7 +172,13 @@ export function subscribeDocMeta(cb: () => void) {
   };
 }
 
-export const getDoc = (path: string) => docs.get(path);
+const normDocPath = (p: string): string => {
+  if (!p) return p;
+  const slash = p.replace(/\\/g, "/").replace(/^([a-z]):\//, (_m, d: string) => `${d.toUpperCase()}:/`);
+  return normalizePath(slash);
+};
+
+export const getDoc = (path: string) => docs.get(normDocPath(path));
 export const openDocs = () => [...docs.values()];
 export const viewOf = (group: number) => views[group];
 export const viewsShowing = (path: string) => views.filter((v, g): v is EditorInstance => !!v && shown[g] === path);
@@ -213,6 +219,7 @@ export function editorOptionsFromSettings(s: Settings = getState().settings, sav
     smoothScrolling: !saver,
     glyphMargin: true,
     contextmenu: false,
+    fixedOverflowWidgets: true,
     padding: { top: 8, bottom: 8 },
   };
 }
@@ -642,7 +649,8 @@ export function refreshHeads() {
 
 // ---------- Open / view attach / settings ----------
 
-export function openDocument(path: string): Promise<Doc> {
+export function openDocument(rawPath: string): Promise<Doc> {
+  const path = normDocPath(rawPath);
   const existing = docs.get(path);
   if (existing) return Promise.resolve(existing);
   let p = opening.get(path);
@@ -799,7 +807,29 @@ async function formatBeforeSave(doc: Doc) {
     const out = await formatWithPrettier(before, targetPath, { tabWidth: s.settings.tabSize, useTabs: false }, await projectPrettierOptions(s.root));
     if (docs.get(doc.path) !== doc || out == null || out === before) return;
     if (getDocText(doc) !== before) return;
+    const savedViews = viewsShowing(doc.path).map((v) => ({ v, pos: v.getPosition(), sels: v.getSelections(), scrollTop: v.getScrollTop() }));
     applyFullText(doc, out, { addToUndo: true, remote: false });
+    for (const sv of savedViews) {
+      const model = sv.v.getModel();
+      if (!model || model.isDisposed()) continue;
+      if (sv.sels?.length) {
+        const clamped = sv.sels.map((sel) => {
+          const sl = Math.min(Math.max(1, sel.selectionStartLineNumber), model.getLineCount());
+          const el = Math.min(Math.max(1, sel.positionLineNumber), model.getLineCount());
+          return {
+            selectionStartLineNumber: sl,
+            selectionStartColumn: Math.min(Math.max(1, sel.selectionStartColumn), model.getLineMaxColumn(sl)),
+            positionLineNumber: el,
+            positionColumn: Math.min(Math.max(1, sel.positionColumn), model.getLineMaxColumn(el)),
+          };
+        });
+        sv.v.setSelections(clamped);
+      } else if (sv.pos) {
+        const ln = Math.min(Math.max(1, sv.pos.lineNumber), model.getLineCount());
+        sv.v.setPosition({ lineNumber: ln, column: Math.min(Math.max(1, sv.pos.column), model.getLineMaxColumn(ln)) });
+      }
+      sv.v.setScrollTop(sv.scrollTop);
+    }
   } catch {
     /* syntax error: save raw content */
   }
@@ -964,7 +994,8 @@ export async function reloadFromDisk(path: string) {
   setState((s) => (s.tabs[path] ? { tabs: { ...s.tabs, [path]: { ...s.tabs[path], conflict: false, missing: false } } } : {}));
 }
 
-export function closeDocument(path: string) {
+export function closeDocument(rawPath: string) {
+  const path = normDocPath(rawPath);
   openGen.set(path, (openGen.get(path) ?? 0) + 1);
   opening.delete(path);
   const d = docs.get(path);
@@ -1014,7 +1045,9 @@ export function forgetGroupState(group: number, path: string) {
   d.viewStates[group] = null;
 }
 
-export function renameDocument(oldPath: string, newPath: string) {
+export function renameDocument(rawOldPath: string, rawNewPath: string) {
+  const oldPath = normDocPath(rawOldPath);
+  const newPath = normDocPath(rawNewPath);
   if (oldPath === newPath) return;
   const d = docs.get(oldPath);
   if (!d) return;
@@ -1174,9 +1207,39 @@ export function applyEditsToText(text: string, edits: WireEdit[]): string {
   return out + text.slice(pos);
 }
 
-export async function applyTextEdits(path: string, edits: WireEdit[]): Promise<boolean> {
+export async function applyTextEdits(rawPath: string, edits: WireEdit[]): Promise<boolean> {
+  const path = normDocPath(rawPath);
   const d = docs.get(path);
   if (d) {
+    if (d.model && !d.model.isDisposed()) {
+      const model = d.model;
+      const lineCount = model.getLineCount();
+      const ops: Monaco.editor.IIdentifiedSingleEditOperation[] = [];
+      const sorted = [...edits].sort((a, b) => a.range.s.l - b.range.s.l || a.range.s.c - b.range.s.c || a.range.e.l - b.range.e.l || a.range.e.c - b.range.e.c);
+      let prevEndOff = -1;
+      for (const e of sorted) {
+        const sl = Math.min(Math.max(1, e.range.s.l + 1), lineCount);
+        const el = Math.min(Math.max(sl, e.range.e.l + 1), lineCount);
+        const sc = Math.min(Math.max(1, e.range.s.c + 1), model.getLineMaxColumn(sl));
+        const ec = Math.min(Math.max(el === sl ? sc : 1, e.range.e.c + 1), model.getLineMaxColumn(el));
+        const startOff = model.getOffsetAt({ lineNumber: sl, column: sc });
+        const endOff = model.getOffsetAt({ lineNumber: el, column: ec });
+        if (startOff < prevEndOff) continue;
+        prevEndOff = endOff;
+        ops.push({
+          range: { startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec },
+          text: e.newText.replace(/\r\n/g, "\n"),
+          forceMoveMarkers: true,
+        });
+      }
+      if (ops.length) {
+        const activeView = viewsShowing(path)[0];
+        const beforeSels = activeView?.getSelections() ?? [];
+        model.pushEditOperations(beforeSels, ops, () => null);
+        emitDoc({ type: "replace", path: d.path, text: model.getValue() });
+      }
+      return true;
+    }
     const cur = getDocText(d);
     const next = applyEditsToText(cur.replace(/\r\n/g, "\n"), edits);
     if (next !== cur) replaceAll(d, next);

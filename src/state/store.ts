@@ -406,6 +406,8 @@ interface State {
   snapshotOpen: boolean;
   securityCenterOpen: boolean;
   liveShareOpen: boolean;
+  ghDeviceCode: { userCode: string; verificationUri: string } | null;
+  ghWebLoginBusy: boolean;
   ecosystemTab: EcosystemTabId;
   ecosystemAction: EcosystemAction;
   historyFor: string | null;
@@ -455,6 +457,8 @@ export const useStore = create<State>(() => ({
   snapshotOpen: false,
   securityCenterOpen: false,
   liveShareOpen: false,
+  ghDeviceCode: null,
+  ghWebLoginBusy: false,
   ecosystemTab: "extensions",
   ecosystemAction: null,
   historyFor: null,

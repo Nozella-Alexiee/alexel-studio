@@ -7,7 +7,7 @@ import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
 import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
-import { augmentedPath, getExtCapabilities, hasExtCapability, isTrustedExtension, killTree, type Ctx } from "../util";
+import { augmentedPath, getExtCapabilities, hasExtCapability, isTrustedExtension, isTrustedWorkspace, killTree, type Ctx } from "../util";
 import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
@@ -279,12 +279,7 @@ export async function handleMainAuthGetSession(
     return null;
   }
 
-  const hasDiskSettings = !!ctx.userData && fs.existsSync(path.join(ctx.userData, "settings.json"));
-  const hasNetCap = hasDiskSettings
-    ? hasExtCapability(ctx, extId, "network")
-    : args.runningCapabilities
-      ? !!args.runningCapabilities.get(extId.toLowerCase())?.has("network")
-      : false;
+  const hasNetCap = hasExtCapability(ctx, extId, "network");
   if (!hasNetCap) {
     recordSecurityAudit(ctx, {
       category: "extension",
@@ -462,6 +457,7 @@ export class ExtHostManager {
   private generation = 0;
   private runningExtIds = new Set<string>();
   private runningCapabilities = new Map<string, Set<string>>();
+  private workspaceRoot: string | null = null;
   private extLmTools = new Map<string, ExtLmToolInfo>();
   private extMcpDefs = new Map<string, ExtMcpDefinitionInfo[]>();
   private chatParticipants = new Map<string, Record<string, unknown>>();
@@ -491,8 +487,8 @@ export class ExtHostManager {
 
   private async doStart(o: HostStart): Promise<{ count: number }> {
     await this.stop();
-    const hasDiskSettings = !!this.ctx.userData && fs.existsSync(path.join(this.ctx.userData, "settings.json"));
-    const trusted = hasDiskSettings ? o.trusted.filter((id) => isTrustedExtension(this.ctx, id)) : o.trusted;
+    // Fail-closed: always validate trusted extensions against authoritative disk settings.json.
+    const trusted = o.trusted.filter((id) => isTrustedExtension(this.ctx, id));
     const exts = runnableExtensions(this.ctx, trusted, o.disabled);
     if (!exts.length) return { count: 0 };
     if (!fs.existsSync(this.script)) throw new Error("Extension host tidak ditemukan di build ini.");
@@ -621,6 +617,7 @@ export class ExtHostManager {
       this.rpc = null;
       this.runningExtIds.clear();
       this.runningCapabilities.clear();
+      this.workspaceRoot = null;
       this.extLmTools.clear();
       this.extMcpDefs.clear();
       this.chatParticipants.clear();
@@ -633,6 +630,7 @@ export class ExtHostManager {
       throw e;
     }
     const capabilities: Record<string, string[]> = {};
+    this.workspaceRoot = o.root;
     this.runningExtIds = new Set(exts.map((e) => e.id.toLowerCase()));
     this.runningCapabilities = new Map();
     for (const e of exts) {
@@ -640,12 +638,14 @@ export class ExtHostManager {
       capabilities[e.id.toLowerCase()] = caps;
       this.runningCapabilities.set(e.id.toLowerCase(), new Set(caps));
     }
-    const networkAllowlist = hasDiskSettings ? readExtNetworkAllowlist(this.ctx) : o.networkAllowlist ?? {};
+    const networkAllowlist = readExtNetworkAllowlist(this.ctx);
+    const wsTrusted = !o.root || isTrustedWorkspace(this.ctx, o.root);
     await rpc.request("init", {
       extensions: exts.map((e) => ({ id: e.id, dir: e.dir, manifest: e.manifest, webviewHost: ownerHost(e.id, this.winId) })),
       webviewHostFallback: ownerHost(undefined, this.winId),
       root: o.root,
       folders: o.folders ?? [],
+      isTrusted: wsTrusted,
       userData: this.ctx.userData,
       settings: o.settings,
       core: o.core,
@@ -667,6 +667,7 @@ export class ExtHostManager {
     this.rpc = null;
     this.runningExtIds.clear();
     this.runningCapabilities.clear();
+    this.workspaceRoot = null;
     this.extLmTools.clear();
     this.extMcpDefs.clear();
     this.chatParticipants.clear();
@@ -740,8 +741,7 @@ export class ExtHostManager {
       });
       return { handled: false, reason: "extension-not-running" };
     }
-    const hasDiskSettings = !!this.ctx.userData && fs.existsSync(path.join(this.ctx.userData, "settings.json"));
-    if (hasDiskSettings && !isTrustedExtension(this.ctx, norm)) {
+    if (!isTrustedExtension(this.ctx, norm)) {
       recordSecurityAudit(this.ctx, {
         category: "extension",
         action: "extension.uri.denied",
@@ -951,6 +951,75 @@ export class ExtHostManager {
           filters,
         });
         return r.canceled || !r.filePath ? null : r.filePath;
+      }
+      case "ui/applyEdit": {
+        if (this.workspaceRoot && !isTrustedWorkspace(this.ctx, this.workspaceRoot)) {
+          recordSecurityAudit(this.ctx, {
+            category: "trust",
+            action: "extension.applyEdit.denied",
+            target: this.workspaceRoot,
+            decision: "denied",
+            detail: "ui/applyEdit blocked in untrusted workspace",
+          });
+          throw new Error("Workspace belum dipercaya: ui/applyEdit diblokir di mode terbatas.");
+        }
+        const anyFsCap = this.runningCapabilities.size === 0 || [...this.runningCapabilities.values()].some((s) => s.has("filesystem"));
+        if (!anyFsCap) {
+          throw new Error("Permission denied: no active extension has 'filesystem' capability for ui/applyEdit.");
+        }
+        if (Array.isArray(a.files)) {
+          for (const f of a.files as { uri?: unknown }[]) {
+            const rawUri = String(f?.uri ?? "");
+            let decoded = rawUri;
+            try {
+              decoded = decodeURIComponent(rawUri);
+            } catch {
+              /* keep raw */
+            }
+            const norm = decoded.replace(/\\/g, "/").toLowerCase();
+            if (/\/\.git\/(?:hooks|config)(?:\/|$)/.test(norm)) {
+              recordSecurityAudit(this.ctx, {
+                category: "extension",
+                action: "extension.applyEdit.denied",
+                target: rawUri,
+                decision: "denied",
+                detail: "Blocked extension edit targeting .git/hooks or .git/config",
+              });
+              throw new Error("Permission denied: extension cannot modify .git/hooks or .git/config.");
+            }
+          }
+        }
+        return new Promise((resolve, reject) => {
+          const id = ++this.seq;
+          this.pending.set(id, { resolve, reject });
+          this.ctx.emit("exthost-request", { id, m, p });
+        });
+      }
+      case "ui/runTask":
+      case "ui/terminalCreate":
+      case "ui/startDebugging": {
+        if (this.workspaceRoot && !isTrustedWorkspace(this.ctx, this.workspaceRoot)) {
+          recordSecurityAudit(this.ctx, {
+            category: "trust",
+            action: `extension.${m.slice(3)}.denied`,
+            target: this.workspaceRoot,
+            decision: "denied",
+            detail: `${m} blocked in untrusted workspace`,
+          });
+          throw new Error(`Workspace belum dipercaya: ${m} diblokir di mode terbatas.`);
+        }
+        const ownerId = typeof a.owner === "string" ? a.owner.toLowerCase() : "";
+        const hasTermCap = ownerId && this.runningCapabilities.has(ownerId)
+          ? !!this.runningCapabilities.get(ownerId)?.has("terminal")
+          : this.runningCapabilities.size === 0 || [...this.runningCapabilities.values()].some((s) => s.has("terminal"));
+        if (!hasTermCap) {
+          throw new Error(`Permission denied: missing 'terminal' capability for ${m}.`);
+        }
+        return new Promise((resolve, reject) => {
+          const id = ++this.seq;
+          this.pending.set(id, { resolve, reject });
+          this.ctx.emit("exthost-request", { id, m, p });
+        });
       }
       default:
         return new Promise((resolve, reject) => {

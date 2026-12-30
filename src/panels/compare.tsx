@@ -1,11 +1,11 @@
 // Side-by-side comparison modal powered by Monaco DiffEditor (git diff, disk conflict, time-travel).
 
-import { X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Columns2, Rows2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../components/Overlays";
 import { IconButton } from "../components/ui";
 import * as docs from "../editor/documents";
-import { mountMonacoDiff } from "../editor/monacoDiff";
+import { mountMonacoDiff, type MonacoDiffHandle } from "../editor/monacoDiff";
 import { syncMonacoTheme } from "../editor/monacoTheme";
 import { tl } from "../i18n";
 import { diffStats } from "../lib/diff";
@@ -45,7 +45,9 @@ export async function openDiskCompare(path: string) {
 export function CompareModal() {
   const req = useStore((s) => s.compare);
   const design = useStore((s) => s.settings.design);
+  const [sideBySide, setSideBySide] = useState(true);
   const host = useRef<HTMLDivElement>(null);
+  const diffRef = useRef<MonacoDiffHandle | null>(null);
 
   useEffect(() => {
     if (!req || !host.current) return;
@@ -53,10 +55,20 @@ export function CompareModal() {
       original: req.left,
       modified: req.right,
       filePath: req.filename ?? req.title.split(":")[0].trim(),
-      sideBySide: true,
+      sideBySide,
     });
-    return () => handle.dispose();
+    diffRef.current = handle;
+    return () => {
+      diffRef.current = null;
+      handle.dispose();
+    };
+    // Toggle layout via setSideBySide below without recreating diff models.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [req]);
+
+  useEffect(() => {
+    diffRef.current?.setSideBySide(sideBySide);
+  }, [sideBySide]);
 
   useEffect(() => {
     syncMonacoTheme();
@@ -76,6 +88,12 @@ export function CompareModal() {
             <span className="tone-success-fg">+{st.added}</span> <span className="tone-danger-fg">−{st.removed}</span>
           </span>
           <span className="spacer" />
+          <button type="button" className={`chip ${!sideBySide ? "is-on" : ""}`} onClick={() => setSideBySide(false)}>
+            <Rows2 size={11} aria-hidden /> {tl("Unified")}
+          </button>
+          <button type="button" className={`chip ${sideBySide ? "is-on" : ""}`} onClick={() => setSideBySide(true)}>
+            <Columns2 size={11} aria-hidden /> {tl("Side-by-Side")}
+          </button>
           {req.onAccept && (
             <button
               className="btn btn-primary"

@@ -3,13 +3,13 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
-  app: { getVersion: () => "5.7.0", getAppPath: () => process.cwd() },
+  app: { getVersion: () => "5.7.1", getAppPath: () => process.cwd() },
 }));
 
 const root = path.resolve(__dirname, "..");
 
-describe("Alexel Studio v5.7.0 — Monaco & Electron total audit invariants", () => {
-  it("uses stable v5.7.0 identity, releaseChannel, protocol, and allowScripts for Electron 45", () => {
+describe("Alexel Studio v5.7.1 — Monaco & Electron total audit invariants", () => {
+  it("uses stable v5.7.1 identity, releaseChannel, protocol, and allowScripts for Electron 45", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
       version: string;
       releaseChannel?: string;
@@ -20,7 +20,7 @@ describe("Alexel Studio v5.7.0 — Monaco & Electron total audit invariants", ()
     const installedElectron = JSON.parse(fs.readFileSync(path.join(root, "node_modules/electron/package.json"), "utf8")) as { version: string };
     const schemes = pkg.build.protocols.flatMap((p) => p.schemes);
 
-    expect(pkg.version).toBe("5.7.0");
+    expect(pkg.version).toBe("5.7.1");
     expect(pkg.releaseChannel).toBe("stable");
     expect(pkg.build.appId).toBe("dev.alexel.studio");
     expect(pkg.build.productName).toBe("Alexel Studio");
@@ -49,9 +49,9 @@ describe("Alexel Studio v5.7.0 — Monaco & Electron total audit invariants", ()
   it("runs stable update channel and rejects pro-v* cross-channel tags", async () => {
     const { releaseChannel, stripChannelTag } = await import("./update");
     expect(releaseChannel()).toBe("stable");
-    expect(stripChannelTag("v5.7.0", "stable")).toBe("v5.7.0");
+    expect(stripChannelTag("v5.7.1", "stable")).toBe("v5.7.1");
     expect(stripChannelTag("pro-v0.3.0-beta.2", "stable")).toBeNull();
-    expect(stripChannelTag("v5.7.0", "pro")).toBeNull();
+    expect(stripChannelTag("v5.7.1", "pro")).toBeNull();
     expect(stripChannelTag("pro-v0.3.0-beta.2", "pro")).toBe("0.3.0-beta.2");
   });
 });

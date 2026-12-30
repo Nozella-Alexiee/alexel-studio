@@ -289,7 +289,7 @@ function hardenedCreateRequire(filename: string | URL): NodeRequire {
     }
     tagSandboxWrapper(hostCreateRequireLoader, "hostCreateRequireLoader", registerWrapperName);
     const wrappedReq = hostCreateRequireLoader as NodeRequire;
-    Object.assign(wrappedReq, rawReq);
+    if (hasFullUnrestrictedCaps(hc, targetExt)) Object.assign(wrappedReq, rawReq);
     wrappedReq.resolve = rawReq.resolve;
     return wrappedReq;
   }
@@ -821,7 +821,7 @@ interface WireChange {
   text: string;
 }
 
-rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest; webviewHost?: string }[]; root: string | null; folders?: string[]; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]>; networkAllowlist?: Record<string, string[]>; webviewHostFallback?: string }) => {
+rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: ExtManifest; webviewHost?: string }[]; root: string | null; folders?: string[]; isTrusted?: boolean; userData: string; settings: Record<string, unknown>; core?: Record<string, unknown>; capabilities?: Record<string, string[]>; networkAllowlist?: Record<string, string[]>; webviewHostFallback?: string }) => {
   // Bersihkan cache API & registrasi lama bila host di-init ulang agar tidak menahan closure basi.
   clearHostApis(hc);
   for (const prev of hc.extensions.values()) {
@@ -870,6 +870,7 @@ rpc.requests.set("init", (p: { extensions: { id: string; dir: string; manifest: 
 
   hc.root = p.root;
   hc.extraFolders = (p.folders ?? []).filter((f) => f && f !== p.root);
+  hc.isTrusted = p.isTrusted !== false;
   hc.userData = p.userData;
   hc.settings = p.settings ?? {};
   hc.core = p.core ?? {};

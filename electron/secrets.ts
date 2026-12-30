@@ -49,11 +49,34 @@ export function setSecret(ctx: Ctx, key: string, value: string | null) {
     else memory.set(key, value);
     return;
   }
-  memory.delete(key);
-  const all = readAll(ctx);
-  if (value === null) delete all[key];
-  else all[key] = storage!.encryptString(value).toString("base64");
-  writeAll(ctx, all);
+  if (value === null) {
+    memory.delete(key);
+    try {
+      const all = readAll(ctx);
+      if (key in all) {
+        delete all[key];
+        writeAll(ctx, all);
+      }
+    } catch (e) {
+      console.warn(`[secrets] failed to delete '${key}' from encrypted store:`, e instanceof Error ? e.message : String(e));
+    }
+    return;
+  }
+  try {
+    const enc = storage!.encryptString(value);
+    // Verify round-trip decrypt immediately so ad-hoc signed macOS builds whose Keychain rejects
+    // the new CDHash fall back to in-memory session storage instead of silently losing the secret.
+    if (storage!.decryptString(enc) !== value) {
+      throw new Error("Keychain round-trip mismatch");
+    }
+    const all = readAll(ctx);
+    all[key] = enc.toString("base64");
+    writeAll(ctx, all);
+    memory.delete(key);
+  } catch (e) {
+    console.warn(`[secrets] OS Keychain unavailable for '${key}', falling back to session memory:`, e instanceof Error ? e.message : String(e));
+    memory.set(key, value);
+  }
 }
 
 export function getSecret(ctx: Ctx, key: string): string | null {
@@ -75,6 +98,9 @@ export const secretsPersistent = () => encrypted();
 /** Ringkasan jumlah kunci rahasia yang tersimpan (tanpa membuka nilainya). */
 export function secretSummary(ctx: Ctx): { persistent: boolean; count: number } {
   const persistent = encrypted();
-  const count = persistent ? Object.keys(readAll(ctx)).length : memory.size;
-  return { persistent, count };
+  const keys = new Set<string>(memory.keys());
+  if (persistent) {
+    for (const k of Object.keys(readAll(ctx))) keys.add(k);
+  }
+  return { persistent, count: keys.size };
 }

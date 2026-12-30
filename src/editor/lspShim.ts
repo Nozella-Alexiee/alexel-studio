@@ -7,6 +7,8 @@ export interface ShimContext {
   settings: Record<string, unknown> | null;
   rootUri: string;
   rootName: string;
+  /** Optional callback triggered when the server requests a Monaco feature refresh. */
+  onRefresh?: (kind: "codeLens" | "inlayHint" | "semanticTokens") => void;
 }
 
 const HANDLED = /"method"\s*:\s*"(workspace\/configuration|client\/registerCapability|client\/unregisterCapability|window\/workDoneProgress\/create|workspace\/workspaceFolders|workspace\/codeLens\/refresh|workspace\/inlayHint\/refresh|workspace\/semanticTokens\/refresh|workspace\/diagnostic\/refresh|workspace\/inlineValue\/refresh|workspace\/foldingRange\/refresh|window\/showDocument)"/;
@@ -25,8 +27,8 @@ function section(settings: Record<string, unknown> | null, name: string | undefi
 
 /** Balasan JSON-RPC untuk request server yang kita tangani, atau null bila bukan urusan kita. */
 export function answerServerRequest(message: string, ctx: ShimContext): string | null {
-  // Cek murah di awal pesan sebelum parse JSON penuh (notifikasi diagnostik bisa sangat besar).
-  if (!HANDLED.test(message.slice(0, 300))) return null;
+  // Cek murah di seluruh pesan sebelum parse JSON penuh (server dapat menaruh "params" sebelum "method").
+  if (!HANDLED.test(message)) return null;
   let m: { id?: number | string; method?: string; params?: { items?: { section?: string }[] } };
   try {
     m = JSON.parse(message);
@@ -41,6 +43,18 @@ export function answerServerRequest(message: string, ctx: ShimContext): string |
       break;
     case "workspace/workspaceFolders":
       result = [{ uri: ctx.rootUri, name: ctx.rootName }];
+      break;
+    case "workspace/codeLens/refresh":
+      ctx.onRefresh?.("codeLens");
+      result = null;
+      break;
+    case "workspace/inlayHint/refresh":
+      ctx.onRefresh?.("inlayHint");
+      result = null;
+      break;
+    case "workspace/semanticTokens/refresh":
+      ctx.onRefresh?.("semanticTokens");
+      result = null;
       break;
     default:
       result = null; // registerCapability, unregisterCapability, workDoneProgress/create, refresh, showDocument

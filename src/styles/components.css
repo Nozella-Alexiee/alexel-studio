@@ -400,6 +400,22 @@ button.crumb:hover {
 .code-host .monaco-editor {
   height: 100%;
 }
+/* Protect Monaco suggest-widget row layout and codicon font from global shell/utility classes. */
+.monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main > .right {
+  margin-left: 0;
+}
+.monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon {
+  flex: 0 0 auto;
+  width: auto;
+}
+.monaco-editor .codicon[class*="codicon-"] {
+  font-family: "codicon";
+}
 .monaco-editor .margin-view-overlays .monaco-bp-glyph,
 .monaco-bp-glyph {
   background: var(--danger);

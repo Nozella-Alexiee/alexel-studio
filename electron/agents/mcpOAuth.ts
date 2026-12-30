@@ -19,7 +19,7 @@ import {
 
 export type { McpOAuthMeta };
 
-const OAUTH_USER_AGENT = "AlexelStudio/5.0.0";
+const OAUTH_USER_AGENT = "AlexelStudio/5.7.1";
 const OAUTH_HTTP_TIMEOUT_MS = 15_000;
 const OAUTH_DEFAULT_FLOW_TIMEOUT_MS = 3 * 60_000;
 const OAUTH_REFRESH_BUFFER_MS = 60_000;

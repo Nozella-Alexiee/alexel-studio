@@ -431,6 +431,12 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
   };
 
   // MCP mock state
+  let mockGhAuth: {
+    authenticated: boolean;
+    method: "gh" | "token" | null;
+    ghInstalled: boolean;
+    user: { login: string; name: string | null; avatarUrl: string | null; htmlUrl: string } | null;
+  } = { authenticated: false, method: null, ghInstalled: true, user: null };
   let mcpGlobal: Record<string, unknown>[] = [
     {
       id: "filesystem",
@@ -1087,12 +1093,42 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
 
     set_workspace_diagnostics: () => null,
     git_pull_safe: () => ({ ok: true, output: "Already up to date." }),
-    gh_status: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
-    gh_login_web: () => ({ authenticated: true, method: "gh", ghInstalled: true, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
+    gh_status: () => ({
+      ...mockGhAuth,
+      repo: { nameWithOwner: "demo/alexel-demo", url: "https://github.com/demo/alexel-demo", defaultBranch: "main" },
+    }),
+    gh_login_web: () => {
+      mockGhAuth = {
+        authenticated: true,
+        method: "gh",
+        ghInstalled: true,
+        user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" },
+      };
+      return { ...mockGhAuth, repo: null };
+    },
     gh_login_cancel: () => true,
-    gh_login_token: () => ({ authenticated: true, method: "token", ghInstalled: false, user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" }, repo: null }),
-    gh_logout: () => ({ authenticated: false, method: null, ghInstalled: false, user: null, repo: null }),
-    gh_repos_list: () => [],
+    gh_login_token: () => {
+      mockGhAuth = {
+        authenticated: true,
+        method: "token",
+        ghInstalled: true,
+        user: { login: "demo", name: "Demo User", avatarUrl: null, htmlUrl: "https://github.com/demo" },
+      };
+      return { ...mockGhAuth, repo: null };
+    },
+    gh_logout: () => {
+      mockGhAuth = { authenticated: false, method: null, ghInstalled: true, user: null };
+      return { ...mockGhAuth, repo: null };
+    },
+    gh_repos_list: ({ query }) => {
+      if (!mockGhAuth.authenticated) return [];
+      const q = String(query ?? "").toLowerCase();
+      const sample = [
+        { nameWithOwner: "demo/alexel-demo", description: "Alexel Studio preview workspace", isPrivate: false, url: "https://github.com/demo/alexel-demo", cloneUrl: "https://github.com/demo/alexel-demo.git", defaultBranch: "main", updatedAt: new Date().toISOString() },
+        { nameWithOwner: "demo/toko-online", description: "E-commerce demo repo", isPrivate: true, url: "https://github.com/demo/toko-online", cloneUrl: "https://github.com/demo/toko-online.git", defaultBranch: "main", updatedAt: new Date().toISOString() },
+      ];
+      return sample.filter((r) => !q || r.nameWithOwner.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q));
+    },
     gh_clone_repo: ({ parentDir }) => ({ path: String(parentDir ?? "/tmp") }),
     gh_pr_list: () => [],
     gh_pr_view: () => ({ number: 1, title: "Demo PR", state: "open", author: "demo", headRefName: "feat", baseRefName: "main", url: "", updatedAt: new Date().toISOString() }),
@@ -1372,7 +1408,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
       { pid: 5170, process: "php", port: 8000, address: "127.0.0.1", command: "php artisan serve" },
     ],
     kill_process: () => undefined,
-    app_info: () => ({ version: "5.7.0", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
+    app_info: () => ({ version: "5.7.1", electron: "preview", chrome: "browser", node: "preview", platform: "darwin", arch: "arm64", home: "/Users/demo" }),
     app_repo: () => "Nozella-Alexiee/alexel-studio",
     security_status: ({ root }) => {
       let settings: { trustedFolders?: string[]; trustedExts?: string[] } = {};
@@ -1421,7 +1457,7 @@ export function createMockBackend(emit: (event: string, payload: unknown) => voi
     security_audit_clear: () => {
       securityAudit = [];
     },
-    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.7.0", latest: "5.7.0", url: null, newer: false }),
+    app_check_update: () => ({ repo: "Nozella-Alexiee/alexel-studio", current: "5.7.1", latest: "5.7.1", url: null, newer: false }),
     update_check: () => ({ version: null, kind: null, manualReason: null, url: null }),
     settings_path: () => toAbs("settings.json"),
     path_is_dir: ({ path }) => {

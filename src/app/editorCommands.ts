@@ -45,7 +45,11 @@ export function editAction(action: "undo" | "redo" | "cut" | "copy" | "paste" | 
     sel?.addRange(r);
     return;
   }
-  const inEditor = !!v && (v.hasTextFocus() || !(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement));
+  const inEditor =
+    !!v &&
+    (v.hasTextFocus() ||
+      (!active?.closest?.(".monaco-editor") &&
+        !(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active?.isContentEditable)));
   if (inEditor && v && (action === "undo" || action === "redo" || action === "selectAll")) {
     v.focus();
     if (action === "undo") v.trigger("alexel", "undo", {});
@@ -158,9 +162,7 @@ export const definition = () => {
         const d = defs[0];
         docs.revealPosition(group, d.line, d.col);
       } else {
-        const act = v.getAction("editor.action.revealDefinition");
-        if (act) void act.run();
-        else toast(tl("{what} butuh server bahasa untuk berkas ini. Lihat Pengaturan → Server bahasa.", { what: tl("Ke definisi") }));
+        toast(tl("{what} butuh server bahasa untuk berkas ini. Lihat Pengaturan → Server bahasa.", { what: tl("Ke definisi") }));
       }
     });
   };
@@ -171,6 +173,14 @@ export const definition = () => {
       .catch(() => false)
       .then((done) => !done && jumpLocal());
     return;
+  }
+  if (tab?.kind === "text" && docs.getDoc(tab.id)?.lsp) {
+    v.focus();
+    const act = v.getAction("editor.action.revealDefinition");
+    if (act) {
+      void act.run();
+      return;
+    }
   }
   jumpLocal();
 };

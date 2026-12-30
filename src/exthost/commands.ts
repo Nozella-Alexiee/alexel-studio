@@ -1,10 +1,13 @@
 // Perintah & shortcut dari ekstensi (contributes.commands / keybindings) di palette dan penangan tombol.
 
 import { setExtensionCommands, type Command } from "../app/commands";
+import * as docs from "../editor/documents";
+import { monacoLanguageFor } from "../editor/monacoLanguages";
 import { isMac } from "../lib/ipc";
 import { useExtensions } from "../extensions/registry";
 import { activeTab, getState, toast, useStore } from "../state/store";
 import { hostCall } from "./client";
+import { vscodeLanguageId } from "./lang";
 import { useExtHost } from "./state";
 
 const KEY_NAMES: Record<string, string> = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", enter: "Enter", return: "Enter", escape: "Escape", esc: "Escape", tab: "Tab", backspace: "Backspace", delete: "Delete", space: " ", pageup: "PageUp", pagedown: "PageDown", home: "Home", end: "End", insert: "Insert", "[": "[", "]": "]", "\\": "\\", "/": "/", ".": ".", ",": ",", ";": ";", "'": "'", "`": "`", "-": "-", "=": "=" };
@@ -204,8 +207,12 @@ export function evalWhen(expr: string | undefined, ctx: Record<string, unknown>)
 export function whenContext(): Record<string, unknown> {
   const st = getState();
   const tab = activeTab(st);
-  const ed = typeof document !== "undefined" ? document.activeElement?.closest?.(".cm-editor") : null;
+  const ed = typeof document !== "undefined" ? document.activeElement?.closest?.(".monaco-editor") : null;
   const path = tab?.kind === "text" ? tab.id : "";
+  const doc = path ? docs.getDoc(path) : undefined;
+  const langId = path ? vscodeLanguageId(path, doc ? doc.langId : monacoLanguageFor(path).id) : "";
+  const activeView = docs.viewOf(st.focusedGroup);
+  const hasSelection = Boolean(activeView && !(activeView.getSelection()?.isEmpty() ?? true));
   const extraCount = st.extraRoots?.length ?? 0;
   const folderCount = (st.root ? 1 : 0) + extraCount;
   const configCtx: Record<string, unknown> = {};
@@ -217,10 +224,10 @@ export function whenContext(): Record<string, unknown> {
     editorFocus: !!ed,
     textInputFocus: !!ed,
     editorIsOpen: tab?.kind === "text",
-    editorLangId: tab?.lang ?? "",
+    editorLangId: langId,
     resourceExtname: path.includes(".") ? "." + path.split(".").pop() : "",
     resourceFilename: path.split(/[\\/]/).pop() ?? "",
-    resourceLangId: tab?.lang ?? "",
+    resourceLangId: langId,
     isMac,
     isWindows: typeof navigator !== "undefined" && navigator.platform.startsWith("Win"),
     isLinux: typeof navigator !== "undefined" && !isMac && !navigator.platform.startsWith("Win"),
@@ -230,7 +237,7 @@ export function whenContext(): Record<string, unknown> {
     workbenchState: folderCount > 1 ? "workspace" : folderCount === 1 ? "folder" : "empty",
     workspaceFolderCount: folderCount,
     sideBarVisible: true,
-    editorHasSelection: false,
+    editorHasSelection: hasSelection,
   };
 }
 

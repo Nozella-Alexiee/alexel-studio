@@ -609,7 +609,8 @@ function SyncAndGitHubSettings() {
       /* ignore hydration error */
     }
   };
-  const [deviceCode, setDeviceCode] = useState<{ userCode: string; verificationUri: string } | null>(null);
+  const deviceCode = useStore((s) => s.ghDeviceCode);
+  const webLoginBusy = useStore((s) => s.ghWebLoginBusy);
   const [pat, setPat] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [gistId, setGistId] = useState("");
@@ -629,7 +630,7 @@ function SyncAndGitHubSettings() {
     load();
     window.addEventListener("alexel:gh-auth", load);
     const unsubCode = on<{ userCode: string; verificationUri: string }>("github-auth-code", (p) => {
-      if (aliveRef.current) setDeviceCode(p);
+      setState({ ghDeviceCode: p });
     });
     return () => {
       aliveRef.current = false;
@@ -667,8 +668,16 @@ function SyncAndGitHubSettings() {
     if (ghBusy || !pat.trim()) return;
     setGhBusy(true);
     try {
+      if (webLoginBusy) {
+        cancelRef.current = true;
+        await api.ghLoginCancel().catch(() => {});
+        setState({ ghDeviceCode: null, ghWebLoginBusy: false });
+      }
       await api.ghLoginToken(pat.trim());
-      if (!aliveRef.current) return;
+      if (!aliveRef.current) {
+        window.dispatchEvent(new Event("alexel:gh-auth"));
+        return;
+      }
       setPat("");
       await refreshGh();
       window.dispatchEvent(new Event("alexel:gh-auth"));
@@ -689,30 +698,29 @@ function SyncAndGitHubSettings() {
     } catch {
       /* abaikan */
     }
-    if (!aliveRef.current) return;
-    setDeviceCode(null);
-    setGhBusy(false);
+    setState({ ghDeviceCode: null, ghWebLoginBusy: false });
   };
 
   const ghLoginWeb = async () => {
-    if (ghBusy) return;
+    if (ghBusy || webLoginBusy) return;
     cancelRef.current = false;
-    setGhBusy(true);
+    setState({ ghWebLoginBusy: true });
     try {
       const st = await api.ghLoginWeb();
-      if (!aliveRef.current) return;
-      setDeviceCode(null);
-      setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null);
-      toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      setState({ ghDeviceCode: null, ghWebLoginBusy: false });
+      if (aliveRef.current) {
+        setGhUser(st.authenticated ? st.user?.login ?? "authenticated" : null);
+        toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
+      }
       window.dispatchEvent(new Event("alexel:gh-auth"));
     } catch (e) {
-      if (aliveRef.current) {
-        setDeviceCode(null);
-        if (!cancelRef.current) toast(errMsg(e), "error");
-      }
+      const wasCanceled = cancelRef.current;
+      cancelRef.current = false;
+      setState({ ghDeviceCode: null, ghWebLoginBusy: false });
+      if (aliveRef.current && !wasCanceled) toast(errMsg(e), "error");
     } finally {
       cancelRef.current = false;
-      if (aliveRef.current) setGhBusy(false);
+      setState({ ghWebLoginBusy: false });
     }
   };
 
@@ -730,10 +738,10 @@ function SyncAndGitHubSettings() {
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%", alignItems: "flex-end" }}>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end", width: "100%" }}>
-              <button type="button" className="btn btn-sm btn-primary" disabled={ghBusy} onClick={() => void ghLoginWeb()}>
-                {ghBusy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
+              <button type="button" className="btn btn-sm btn-primary" disabled={ghBusy || webLoginBusy} onClick={() => void ghLoginWeb()}>
+                {webLoginBusy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
               </button>
-              {ghBusy && (
+              {webLoginBusy && (
                 <button type="button" className="btn btn-sm" onClick={() => void cancelGhLogin()}>
                   {tl("Batal")}
                 </button>

@@ -294,7 +294,9 @@ export function workspaceApi(hc: HostCtx, ext: LoadedExt | null) {
       return hc.root ?? undefined;
     },
     workspaceFile: undefined,
-    isTrusted: true,
+    get isTrusted() {
+      return hc.isTrusted !== false;
+    },
     get textDocuments() {
       return [...hc.docs.values()].filter((d) => !d.isClosed && d.isOpenInEditor);
     },

@@ -1124,7 +1124,7 @@ function wrapModuleBuiltin<T extends object>(hc: HostCtx, ext: LoadedExt, rawMod
       }
       tagSandboxWrapper(sandboxedCreateRequireLoader, "sandboxedCreateRequireLoader", sandboxHooks.registerWrapperName);
       const wrappedReq = sandboxedCreateRequireLoader as NodeRequire;
-      Object.assign(wrappedReq, rawReq);
+      if (hasFullUnrestrictedCaps(hc, ext)) Object.assign(wrappedReq, rawReq);
       wrappedReq.resolve = rawReq.resolve;
       return wrappedReq;
     }

@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.7.1 — 2026-12-30
+
+Post-Monaco `0.58.0` stabilization, GitHub login resilience, LSP/Extension Host parity, and backend security hardening:
+
+- **Monaco Runtime, Highlighting & Diff Lifecycle**:
+  - Scoped global `.main` and `.right` CSS rules away from Monaco's `.suggest-widget` rows and restored `.monaco-editor .codicon` font-family so autocomplete icons and labels render cleanly across light and dark themes (zero `!important`).
+  - Restored JSON/JSONC synchronous main-thread tokenization (`modeConfiguration.tokens: true` with `json.worker` kept disabled) and registered a built-in Monarch highlighter for `.http`/`.rest` files.
+  - Enabled `fixedOverflowWidgets: true` on `MiniEditor` and main editor options so Database SQL console autocomplete extends past split dividers without clipping.
+  - Fixed `DiffEditorWidget` refcount leak (`"no diff result available"`) by explicitly creating and owning `IDiffEditorViewModel`, calling `setModel(null)` -> `viewModel.dispose()` -> `diffEditor.dispose()` -> synchronous model disposal, adding TSX/JSX fallback highlighting, and adding a **Unified / Side-by-Side** toggle in `CompareModal`.
+- **GitHub Login Resilience (All 4 Layers)**:
+  - Made browser-preview `mockGhAuth` stateful so login, repos, and logout persist consistently.
+  - Wrapped OS Keychain `safeStorage.encryptString()` / round-trip `decryptString()` in `electron/secrets.ts` with safe session-memory fallback for ad-hoc macOS rebuilds whose CDHash changes.
+  - Auto-answered `gh auth login --web` re-auth prompts, auto-copied device codes to clipboard, passed `childEnv()` to `gh` CLI calls, added transient network/5xx retry and `+500ms` polling buffer in Device Flow.
+  - Shared `ghDeviceCode`/`ghWebLoginBusy` in global store so closing Settings or switching tabs preserves active codes, and allowed PAT submission to cancel an in-flight browser login cleanly.
+- **LSP, Extension Host Bridge & `.cm-*` Cleanup**:
+  - Replaced remaining `.cm-editor`/`.cm-tooltip`/`.cm-content` selectors across `exthost/commands.ts`, `NotebookView.tsx`, `BrowserTab.tsx`, `ReviewMode.tsx`, `Tour.tsx`, and `database-client.css`.
+  - Added semantic tokens legend translation with delta preservation, accurate `codeAction/resolve` session routing, local `alexel.lsp.command` handling, `onRefresh` emitters (without `300`-char `lspShim` truncation), normalized doc paths, focus-safe `editAction()`, LSP-first Go to Definition, and idempotent local hover fallback.
+- **Backend & Extension Host Security Hardening**:
+  - Gated `Object.assign(wrappedReq, rawReq)` behind `hasFullUnrestrictedCaps(...)`, propagated workspace `isTrusted` into `api-workspace.ts` (replacing hardcoded `true`), removed fail-open `hasDiskSettings` fallbacks in `exthost/manager.ts`, and gated `ui/applyEdit` (blocking `/.git/(hooks|config)`), `ui/runTask`, `ui/terminalCreate`, and `ui/startDebugging`.
+  - Expanded SQL write/risk detection in `electron/db/risk.ts` to flag `REPLACE INTO`, `COPY ... FROM/TO [PROGRAM]`, and `CALL`/`EXEC`/`EXECUTE`.
+  - Updated hardcoded MCP version/user-agent strings to `5.7.1`.
+
 ## 5.6.2 — 2026-12-28
 
 Deep multi-round adversarial audit and hardening across Extension Host, webview CSP parsing, Electron backend/IPC/services, IDE UI/UX, and website:

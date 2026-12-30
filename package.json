@@ -1,7 +1,7 @@
 {
   "name": "alexel-studio",
   "private": true,
-  "version": "5.7.0",
+  "version": "5.7.1",
   "releaseChannel": "stable",
   "type": "module",
   "description": "Alexel Studio: a fast, local-first code editor & IDE powered by Monaco Editor, with a real terminal, language servers, debugger, Git, built-in dev tools, Open VSX/.vsix extension host, and decoupled MCP Hub.",

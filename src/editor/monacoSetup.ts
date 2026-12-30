@@ -4,6 +4,7 @@
 import "./monacoPolyfill";
 import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
+import { registerBuiltinExtraLanguages } from "./monacoLanguages";
 import { openExternal } from "../lib/ipc";
 
 const ALLOWED_LINK_SCHEMES = new Set(["http", "https"]);
@@ -82,13 +83,16 @@ for (const [ns, defaultsKeys] of [
       if (!target) continue;
       try {
         target.setDiagnosticsOptions?.(DISABLED_DIAG_CONFIG);
-        target.setModeConfiguration?.(DISABLED_MODE_CONFIG);
+        // Keep JSON's synchronous main-thread tokenizer enabled (json.worker remains disabled/stubbed).
+        target.setModeConfiguration?.(ns === "json" ? { ...DISABLED_MODE_CONFIG, tokens: true } : DISABLED_MODE_CONFIG);
       } catch {
         /* ignore version-specific readonly defaults */
       }
     }
   }
 }
+
+registerBuiltinExtraLanguages(monaco);
 
 if (!g.__alexelMonacoLinkOpener && typeof monaco.editor?.registerLinkOpener === "function") {
   g.__alexelMonacoLinkOpener = true;

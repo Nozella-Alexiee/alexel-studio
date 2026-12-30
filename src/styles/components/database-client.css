@@ -448,6 +448,8 @@
   overflow: hidden;
   border-bottom: 1px solid var(--border);
 }
+.db-mini-editor .mini-editor-host,
+.db-mini-editor .monaco-editor,
 .db-mini-editor .cm-editor {
   height: 100%;
 }

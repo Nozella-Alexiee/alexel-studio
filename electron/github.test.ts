@@ -19,7 +19,7 @@ import {
   validatePrOrIssueNumber,
   withGitAuthEnv,
 } from "./github";
-import { getSecret } from "./secrets";
+import { getSecret, setSafeStorage } from "./secrets";
 import type { Ctx } from "./util";
 
 // Hermetic: ghLogout() shells out to the real `gh auth logout`, which would wipe the developer's own
@@ -174,5 +174,34 @@ describe("GitHub integration & VS Code-style auth", () => {
       payload: { userCode: "ABCD-1234", verificationUri: "https://github.com/login/device" },
     });
     expect(fetchMock.mock.calls.some((c) => String(c[0]).endsWith("/login/device/code"))).toBe(true);
+  });
+
+  it("[v5.7.1] falls back to session memory if OS Keychain encryptString fails during GitHub login", async () => {
+    const ctx = makeCtx();
+    setSafeStorage({
+      isEncryptionAvailable: () => true,
+      encryptString: () => {
+        throw new Error("Keychain locked");
+      },
+      decryptString: () => {
+        throw new Error("Keychain locked");
+      },
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ login: "nozella", name: "Alex", avatar_url: null, html_url: "https://github.com/nozella" }), { status: 200 }))
+    );
+    try {
+      const st = await ghLoginToken(ctx, "ghp_keychainfallback12345");
+      expect(st.authenticated).toBe(true);
+      expect(st.user?.login).toBe("nozella");
+      expect(getSecret(ctx, "github:token")).toBe("ghp_keychainfallback12345");
+      expect(warnSpy).toHaveBeenCalled();
+      await ghLogout(ctx);
+      expect(getSecret(ctx, "github:token")).toBeNull();
+    } finally {
+      setSafeStorage(null);
+    }
   });
 });

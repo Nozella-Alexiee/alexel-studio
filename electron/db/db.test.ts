@@ -580,4 +580,12 @@ describe("V4-SEC-004, V4-BE-003/004 & V4-PERF-005 DB hardening and streaming", (
       await DB.disconnect(conn.id);
     }
   });
+
+  it("[v5.7.1] flags CALL/EXEC, COPY ... FROM/TO [PROGRAM], and REPLACE INTO as risky", () => {
+    expect(riskOf("CALL dangerous_proc()", "mysql")).toMatch(/CALL\/EXEC/);
+    expect(riskOf("EXECUTE my_stmt", "postgres")).toMatch(/CALL\/EXEC/);
+    expect(riskOf("COPY users TO PROGRAM 'sh'", "postgres")).toMatch(/PROGRAM/);
+    expect(riskOf("COPY users FROM '/tmp/x.csv'", "postgres")).toMatch(/COPY/);
+    expect(riskOf("REPLACE INTO users(id, name) VALUES (1, 'a')", "mysql")).toMatch(/REPLACE INTO/);
+  });
 });

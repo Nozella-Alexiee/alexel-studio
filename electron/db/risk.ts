@@ -240,6 +240,9 @@ function stmtRisk(s: string): string | null {
   if (/^SELECT\b/.test(s) && /\bINTO\s+(?:OUTFILE|DUMPFILE)\b/.test(s)) return "SELECT INTO OUTFILE/DUMPFILE menulis berkas di server database.";
   if (/^DELETE\b/.test(s) && !/\bWHERE\b/.test(s)) return "DELETE tanpa WHERE menghapus semua baris.";
   if (/^UPDATE\b/.test(s) && !/\bWHERE\b/.test(s)) return "UPDATE tanpa WHERE mengubah semua baris.";
+  if (/^REPLACE\s+INTO\b/.test(s)) return "REPLACE INTO dapat menghapus dan mengganti baris yang sudah ada.";
+  if (/^COPY\b/.test(s) && /\b(?:FROM|TO)\b/.test(s)) return /\bPROGRAM\b/.test(s) ? "COPY ... PROGRAM mengeksekusi perintah sistem di server database." : "COPY membaca atau menulis berkas melalui server database.";
+  if (/^(?:CALL|EXEC|EXECUTE)\b/.test(s)) return "Pemanggilan prosedur tersimpan (CALL/EXEC) dapat mengubah data atau menjalankan kode.";
   if (/^WITH\b/.test(s) && /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(s)) return "CTE menjalankan perintah tulis (INSERT/UPDATE/DELETE/MERGE).";
   if (/^DO\b/.test(s)) return "Blok DO menjalankan skrip yang dapat mengubah database.";
   return null;

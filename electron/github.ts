@@ -5,7 +5,7 @@
 //   token tidak pernah ditulis ke URL atau `.git/config`)
 // - Daftar/Detail/Diff/Buat PR & Issues bekerja baik lewat `gh` CLI maupun REST API GitHub langsung.
 
-import { shell } from "electron";
+import { clipboard, shell } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -175,9 +175,9 @@ export async function ghAuthStatus(ctx: Ctx, dir?: string | null): Promise<GitHu
   }
 
   if (!user && ghBin) {
-    const st = await runCapture(ghBin, ["auth", "status"], { timeoutMs: 8_000 }).catch(() => null);
+    const st = await runCapture(ghBin, ["auth", "status"], { env: childEnv(), timeoutMs: 8_000 }).catch(() => null);
     if (st?.success) {
-      const api = await runCapture(ghBin, ["api", "user", "--jq", ".login + \"\\n\" + (.name // \"\") + \"\\n\" + (.avatar_url // \"\") + \"\\n\" + .html_url"], { timeoutMs: 10_000 }).catch(() => null);
+      const api = await runCapture(ghBin, ["api", "user", "--jq", ".login + \"\\n\" + (.name // \"\") + \"\\n\" + (.avatar_url // \"\") + \"\\n\" + .html_url"], { env: childEnv(), timeoutMs: 10_000 }).catch(() => null);
       if (api?.success) {
         const [login, name, avatarUrl, htmlUrl] = api.stdout.trim().split("\n");
         if (login) {
@@ -259,6 +259,7 @@ async function runGhCliWebLogin(ctx: Ctx, ghBin: string, signal: AbortSignal): P
     );
     let out = "";
     let opened = false;
+    let reauthAnswered = false;
     let settled = false;
     const finish = (err?: Error) => {
       if (settled) return;
@@ -280,7 +281,7 @@ async function runGhCliWebLogin(ctx: Ctx, ghBin: string, signal: AbortSignal): P
     const onAbort = () => finish(new Error("Login GitHub dibatalkan."));
     signal.addEventListener("abort", onAbort, { once: true });
     const startupTimer = setTimeout(() => {
-      if (!opened) finish(new Error("GitHub CLI tidak merespons kode perangkat dalam 20 detik."));
+      if (!opened) finish(new Error("GitHub CLI tidak merespons kode perangkat dalam 20 detik. Gunakan Personal Access Token (PAT) atau jalankan `gh auth login --web` di terminal."));
     }, 20_000);
     const overallTimer = setTimeout(() => {
       finish(new Error("Waktu login GitHub habis. Silakan coba lagi."));
@@ -289,10 +290,19 @@ async function runGhCliWebLogin(ctx: Ctx, ghBin: string, signal: AbortSignal): P
     const handleChunk = (chunk: Buffer) => {
       out += chunk.toString("utf8");
       const clean = out.replace(ANSI_ESCAPE_RE, "");
+      if (!reauthAnswered && !opened && /re-authenticate|already logged into/i.test(clean)) {
+        reauthAnswered = true;
+        child.stdin?.write("y\n");
+      }
       const codeMatch = /one-time code:\s*([A-Z0-9-]{4,16})/i.exec(clean);
       if (codeMatch && !opened) {
         opened = true;
         clearTimeout(startupTimer);
+        try {
+          clipboard?.writeText?.(codeMatch[1]);
+        } catch {
+          /* unavailable in headless unit tests */
+        }
         ctx.emit("github-auth-code", { userCode: codeMatch[1], verificationUri: "https://github.com/login/device" });
         try {
           void shell.openExternal("https://github.com/login/device");
@@ -307,10 +317,13 @@ async function runGhCliWebLogin(ctx: Ctx, ghBin: string, signal: AbortSignal): P
     child.on("error", (err) => finish(err));
     child.on("close", (code) => {
       if (code === 0) finish();
-      else finish(new Error(out.replace(ANSI_ESCAPE_RE, "").trim() || `gh auth login gagal (kode ${code})`));
+      else {
+        const cleaned = out.replace(ANSI_ESCAPE_RE, "").trim();
+        finish(new Error(cleaned || `gh auth login gagal (kode ${code}). Jalankan \`gh auth login --web\` di terminal atau gunakan PAT.`));
+      }
     });
   });
-  await runCapture(ghBin, ["auth", "setup-git"], { timeoutMs: 10_000 }).catch(() => null);
+  await runCapture(ghBin, ["auth", "setup-git"], { env: childEnv(), timeoutMs: 10_000 }).catch(() => null);
   recordSecurityAudit(ctx, { category: "secret", action: "github.login.gh", target: "github.com", decision: "allowed" });
   return await ghAuthStatus(ctx);
 }
@@ -358,11 +371,23 @@ export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAut
     if (!devJson?.device_code || !devJson.user_code || !devJson.verification_uri) {
       const ghBin = findExecutable("gh");
       if (ghBin) {
-        return await runGhCliWebLogin(ctx, ghBin, ac.signal);
+        try {
+          return await runGhCliWebLogin(ctx, ghBin, ac.signal);
+        } catch (cliErr) {
+          if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.", { cause: cliErr });
+          const cliMsg = cliErr instanceof Error ? cliErr.message : String(cliErr);
+          const devMsg = deviceFlowErr ? `Device Flow: ${deviceFlowErr.message}. ` : "";
+          throw new Error(`${devMsg}GitHub CLI: ${cliMsg}`, { cause: cliErr });
+        }
       }
       throw deviceFlowErr ?? new Error("Gagal memulai login GitHub via browser. Coba lagi atau gunakan Personal Access Token (PAT).");
     }
 
+    try {
+      clipboard?.writeText?.(devJson.user_code);
+    } catch {
+      /* unavailable in headless unit tests */
+    }
     ctx.emit("github-auth-code", { userCode: devJson.user_code, verificationUri: devJson.verification_uri });
     try {
       void shell.openExternal(devJson.verification_uri);
@@ -371,27 +396,44 @@ export async function ghLoginWeb(ctx: Ctx, clientId?: string): Promise<GitHubAut
     }
 
     const deadline = Date.now() + (devJson.expires_in ?? 300) * 1000;
-    let intervalMs = Math.max(0, (devJson.interval ?? 5) * 1000);
+    const rawInterval = devJson.interval ?? 5;
+    let intervalMs = rawInterval < 1 ? Math.max(0, rawInterval * 1000) : Math.max(5000, rawInterval * 1000) + 500;
+    let transientErrors = 0;
     while (Date.now() < deadline) {
       await sleepWithAbort(intervalMs, ac.signal);
-      const tokRes = await fetch("https://github.com/login/oauth/access_token", {
-        method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Alexel-Studio" },
-        body: new URLSearchParams({
-          client_id: cid,
-          device_code: devJson.device_code,
-          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        }),
-        signal: AbortSignal.any([ac.signal, AbortSignal.timeout(15_000)]),
-      });
+      let tokRes: Response;
+      try {
+        tokRes = await fetch("https://github.com/login/oauth/access_token", {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Alexel-Studio" },
+          body: new URLSearchParams({
+            client_id: cid,
+            device_code: devJson.device_code,
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          }),
+          signal: AbortSignal.any([ac.signal, AbortSignal.timeout(15_000)]),
+        });
+      } catch (pollErr) {
+        if (ac.signal.aborted) throw new Error("Login GitHub dibatalkan.", { cause: pollErr });
+        if (++transientErrors <= 3) continue;
+        throw pollErr;
+      }
       if (!tokRes.ok) {
+        if (tokRes.status >= 500 && ++transientErrors <= 3) continue;
         throw new Error(`Gagal memverifikasi token GitHub (${tokRes.status}).`);
       }
+      transientErrors = 0;
       const tokJson = (await tokRes.json()) as { access_token?: string; error?: string; error_description?: string; interval?: number };
       if (tokJson.access_token) return await ghLoginToken(ctx, tokJson.access_token);
       if (tokJson.error === "authorization_pending") continue;
       if (tokJson.error === "slow_down") {
-        intervalMs = typeof tokJson.interval === "number" ? Math.max(intervalMs, tokJson.interval * 1000) : intervalMs + 5_000;
+        const nextSec = typeof tokJson.interval === "number" ? tokJson.interval : undefined;
+        intervalMs =
+          nextSec !== undefined
+            ? nextSec < 1
+              ? Math.max(intervalMs, nextSec * 1000)
+              : Math.max(intervalMs, nextSec * 1000 + 500)
+            : intervalMs + 5_000;
         continue;
       }
       if (tokJson.error) {

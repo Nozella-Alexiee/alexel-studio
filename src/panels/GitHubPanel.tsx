@@ -4,7 +4,7 @@ import * as A from "../app/actions";
 import { IconButton } from "../components/ui";
 import { tl } from "../i18n";
 import { api, errMsg, on, openExternal, pickFolder } from "../lib/ipc";
-import { confirmDialog, toast, useStore } from "../state/store";
+import { confirmDialog, setState, toast, useStore } from "../state/store";
 
 type GhTab = "prs" | "issues" | "repos";
 
@@ -24,7 +24,8 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
   const [repoQuery, setRepoQuery] = useState("");
   const [patInput, setPatInput] = useState("");
   const [showPat, setShowPat] = useState(false);
-  const [deviceCode, setDeviceCode] = useState<{ userCode: string; verificationUri: string } | null>(null);
+  const deviceCode = useStore((s) => s.ghDeviceCode);
+  const webLoginBusy = useStore((s) => s.ghWebLoginBusy);
   const [showCreatePr, setShowCreatePr] = useState(false);
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
@@ -129,7 +130,7 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
 
   useEffect(() => {
     const u = on<{ userCode: string; verificationUri: string }>("github-auth-code", (p) => {
-      setDeviceCode(p);
+      setState({ ghDeviceCode: p });
     });
     return () => {
       void u.then((fn) => fn());
@@ -143,32 +144,34 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
     } catch {
       /* abaikan */
     }
-    if (!aliveRef.current) return;
-    setDeviceCode(null);
-    setBusy(false);
+    setState({ ghDeviceCode: null, ghWebLoginBusy: false });
   };
 
   const loginWeb = async () => {
-    if (busy) return;
+    if (busy || webLoginBusy) return;
     cancelRef.current = false;
-    setBusy(true);
+    setState({ ghWebLoginBusy: true });
     try {
       const st = await api.ghLoginWeb();
-      if (!aliveRef.current) return;
-      setDeviceCode(null);
+      setState({ ghDeviceCode: null, ghWebLoginBusy: false });
+      if (!aliveRef.current) {
+        window.dispatchEvent(new Event("alexel:gh-auth"));
+        return;
+      }
       setStatus(st);
       toast(tl("Berhasil masuk ke GitHub sebagai @{user}", { user: st.user?.login ?? "" }), "success");
       window.dispatchEvent(new Event("alexel:gh-auth"));
       await refresh();
     } catch (e) {
-      if (!aliveRef.current) return;
-      setDeviceCode(null);
-      if (cancelRef.current) return;
+      const wasCanceled = cancelRef.current;
+      cancelRef.current = false;
+      setState({ ghDeviceCode: null, ghWebLoginBusy: false });
+      if (!aliveRef.current || wasCanceled) return;
       toast(errMsg(e), "error");
       setShowPat(true);
     } finally {
       cancelRef.current = false;
-      if (aliveRef.current) setBusy(false);
+      setState({ ghWebLoginBusy: false });
     }
   };
 
@@ -176,8 +179,16 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
     if (busy || !patInput.trim()) return;
     setBusy(true);
     try {
+      if (webLoginBusy) {
+        cancelRef.current = true;
+        await api.ghLoginCancel().catch(() => {});
+        setState({ ghDeviceCode: null, ghWebLoginBusy: false });
+      }
       const st = await api.ghLoginToken(patInput.trim());
-      if (!aliveRef.current) return;
+      if (!aliveRef.current) {
+        window.dispatchEvent(new Event("alexel:gh-auth"));
+        return;
+      }
       setPatInput("");
       setShowPat(false);
       setStatus(st);
@@ -269,10 +280,10 @@ export default function GitHubPanel({ onOpenPrReview }: { onOpenPrReview?: (num:
             <div className="gh-login-stack">
               <div className="gh-login-label">{tl("Belum masuk ke akun GitHub")}</div>
               <div className="gh-login-actions">
-                <button type="button" className="btn btn-xs btn-primary" disabled={busy} onClick={() => void loginWeb()}>
-                  <LogIn size={11} aria-hidden /> {busy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
+                <button type="button" className="btn btn-xs btn-primary" disabled={busy || webLoginBusy} onClick={() => void loginWeb()}>
+                  <LogIn size={11} aria-hidden /> {webLoginBusy ? tl("Menunggu otorisasi…") : tl("Masuk via Browser")}
                 </button>
-                {busy && (
+                {webLoginBusy && (
                   <button type="button" className="btn btn-xs" onClick={() => void cancelLogin()}>
                     {tl("Batal")}
                   </button>

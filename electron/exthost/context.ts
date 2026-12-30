@@ -127,6 +127,8 @@ export interface HostCtx {
   root: string | null;
   /** Folder workspace tambahan (multi-root) setelah `root`. */
   extraFolders: string[];
+  /** Authoritative workspace trust state forwarded by main process. */
+  isTrusted?: boolean;
   userData: string;
   extensions: Map<string, LoadedExt>;
   docs: Map<string, HostDocument>;

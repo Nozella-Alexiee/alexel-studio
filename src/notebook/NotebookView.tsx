@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { runInTerminal } from "../app/run";
 import { IconButton, Spinner } from "../components/ui";
-import { MiniEditor } from "../db/MiniEditor";
+import { MiniEditor, type MiniEditorApi } from "../db/MiniEditor";
 import * as docs from "../editor/documents";
 import { api, openExternal } from "../lib/ipc";
 
@@ -121,7 +121,7 @@ function Output({ o, restricted }: { o: NbOutput; restricted: boolean }) {
   return <div className="hint nb-stream">{tl("(output {types} tidak didukung)", { types: Object.keys(d).join(", ") })}</div>;
 }
 
-function Cell({ cell, index, selected, running, restricted, onSelect, onChange, onRun, onRunNext, onMove, onDelete, onToggle, onInsert }: {
+function Cell({ cell, index, selected, running, restricted, onSelect, onChange, onRun, onRunNext, onMove, onDelete, onToggle, onInsert, onEditorRef }: {
   cell: NbCell;
   index: number;
   selected: boolean;
@@ -135,10 +135,24 @@ function Cell({ cell, index, selected, running, restricted, onSelect, onChange, 
   onDelete: () => void;
   onToggle: () => void;
   onInsert: (type: "code" | "markdown") => void;
+  onEditorRef: (cellId: string, api: MiniEditorApi | null) => void;
 }) {
   const [editingMd, setEditingMd] = useState(!cell.source && cell.cell_type === "markdown");
   const isCode = cell.cell_type === "code";
   const showEditor = isCode || editingMd || cell.cell_type === "raw";
+  const editorRefProxy = useRef<React.MutableRefObject<MiniEditorApi | null> | null>(null);
+  if (!editorRefProxy.current) {
+    let val: MiniEditorApi | null = null;
+    editorRefProxy.current = {
+      get current() {
+        return val;
+      },
+      set current(api: MiniEditorApi | null) {
+        val = api;
+        onEditorRef(cell.id, api);
+      },
+    };
+  }
   return (
     <div className={`nb-cell ${selected ? "is-sel" : ""} is-${cell.cell_type}`} onMouseDown={onSelect} data-cell={cell.id}>
       <div className="nb-gutter">
@@ -177,6 +191,7 @@ function Cell({ cell, index, selected, running, restricted, onSelect, onChange, 
             numbers={false}
             autoHeight
             autoFocus={!isCode && editingMd}
+            apiRef={editorRefProxy.current}
             onFocus={onSelect}
             onChange={onChange}
             onRun={() => (isCode ? onRun() : setEditingMd(false))}
@@ -220,6 +235,16 @@ export default function NotebookView({ path }: { path: string }) {
   const writeTimer = useRef<number>(0);
   const pendingWrite = useRef<(() => void) | null>(null);
   const runTokens = useRef<Map<string, number>>(new Map());
+  const cellEditors = useRef<Map<string, MiniEditorApi>>(new Map());
+  const focusCell = (cellId: string) => {
+    const apiHandle = cellEditors.current.get(cellId);
+    if (apiHandle) {
+      apiHandle.focus();
+      return;
+    }
+    const el = document.querySelector(`[data-cell="${cellId}"] .monaco-editor .native-edit-context, [data-cell="${cellId}"] .monaco-editor textarea`) as HTMLElement | null;
+    el?.focus();
+  };
 
   const flushPendingWrite = () => {
     if (writeTimer.current) {
@@ -400,7 +425,7 @@ export default function NotebookView({ path }: { path: string }) {
     cells.splice(i, 0, cell);
     commit({ ...nb, cells }, true);
     setSel(i);
-    setTimeout(() => (document.querySelector(`[data-cell="${cell.id}"] .cm-content`) as HTMLElement | null)?.focus(), 50);
+    setTimeout(() => focusCell(cell.id), 50);
   };
   const missing = kernel?.status === "error" && kernel.error === "JUPYTER_MISSING";
   const installCmd = isWin ? "if not exist .venv py -m venv .venv & .venv\\Scripts\\python -m pip install jupyter_server ipykernel" : "[ -x .venv/bin/python ] || python3 -m venv .venv; .venv/bin/python -m pip install jupyter_server ipykernel";
@@ -490,7 +515,8 @@ export default function NotebookView({ path }: { path: string }) {
               if (idx === nbRef.current!.cells.length - 1) insertAt(idx + 1, "code");
               else {
                 setSel(idx + 1);
-                setTimeout(() => (document.querySelector(`[data-cell="${nbRef.current!.cells[idx + 1].id}"] .monaco-editor textarea`) as HTMLElement | null)?.focus(), 30);
+                const nextId = nbRef.current!.cells[idx + 1].id;
+                setTimeout(() => focusCell(nextId), 30);
               }
             }}
             onMove={(d) => {
@@ -504,6 +530,10 @@ export default function NotebookView({ path }: { path: string }) {
             onDelete={() => commit({ ...nb, cells: nb.cells.filter((x) => x.id !== c.id) }, true)}
             onToggle={() => patchCell(c.id, (x) => (x.cell_type === "code" ? { id: x.id, cell_type: "markdown", source: x.source, metadata: x.metadata } : { id: x.id, cell_type: "code", source: x.source, metadata: x.metadata, outputs: [], execution_count: null }))}
             onInsert={(t) => insertAt(i + 1, t)}
+            onEditorRef={(cid, handle) => {
+              if (handle) cellEditors.current.set(cid, handle);
+              else cellEditors.current.delete(cid);
+            }}
           />
         ))}
         {!nb.cells.length && (

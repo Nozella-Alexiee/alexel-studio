@@ -97,7 +97,7 @@ export default function ReviewMode() {
         el instanceof HTMLTextAreaElement ||
         el instanceof HTMLSelectElement ||
         el?.isContentEditable ||
-        el?.closest?.(".cm-editor, .xterm")
+        el?.closest?.(".monaco-editor, .xterm")
       ) {
         return;
       }

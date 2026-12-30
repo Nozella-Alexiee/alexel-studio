@@ -73,7 +73,7 @@ export function TourHost() {
     let timer = 0;
     const canShow = () => {
       const el = document.activeElement as HTMLElement | null;
-      return !(el && el.closest && el.closest(".cm-editor, input, textarea, select, [contenteditable='true']"));
+      return !(el && el.closest && el.closest(".monaco-editor, input, textarea, select, [contenteditable='true']"));
     };
     const schedule = () => {
       clearTimeout(timer);
