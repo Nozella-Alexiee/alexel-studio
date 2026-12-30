@@ -119,9 +119,9 @@ function useBackgroundTasks() {
       const el = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
       if (!el) return;
       // Main CodeEditor: custom IDE context menu (sync so currentTarget & live DOM stay valid).
-      const cmEditor = el.closest(".code-host .cm-editor");
-      if (cmEditor) {
-        if (openEditorMenu(e, cmEditor)) {
+      const editorEl = el.closest(".code-host .monaco-editor, .code-host .cm-editor");
+      if (editorEl) {
+        if (openEditorMenu(e, editorEl)) {
           e.preventDefault();
           return;
         }
@@ -131,7 +131,7 @@ function useBackgroundTasks() {
         e.preventDefault();
         return;
       }
-      if (!el.closest("input, textarea, .cm-content, .xterm, .md-preview, .chat-md")) e.preventDefault();
+      if (!el.closest("input, textarea, .monaco-editor, .cm-content, .xterm, .md-preview, .chat-md")) e.preventDefault();
     };
     window.addEventListener("contextmenu", onCtx);
     void import("./app/menus").then((m) => m.initMenus());

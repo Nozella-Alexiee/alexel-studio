@@ -46,11 +46,11 @@ void ensureI18n()
         import("./editor/documents"),
         import("./app/actions"),
         import("./state/store"),
-        import("@codemirror/lsp-client"),
-        import("@codemirror/autocomplete"),
+        import("./editor/monacoLsp"),
+        import("./editor/monacoSetup"),
         import("./terminal/terminals"),
-      ]).then(([docs, actions, store, lspClient, autocomplete, terminals]) => {
-        (window as unknown as { __alexel: unknown }).__alexel = { docs, actions, store, lspClient, autocomplete, terminals };
+      ]).then(([docs, actions, store, monacoLsp, monacoSetup, terminals]) => {
+        (window as unknown as { __alexel: unknown }).__alexel = { docs, actions, store, monacoLsp, monaco: monacoSetup.monaco, terminals };
       });
     }
     return Promise.all([import("./design/designs"), import("./App")]);

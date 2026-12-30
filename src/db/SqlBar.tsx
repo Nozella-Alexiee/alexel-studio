@@ -8,7 +8,7 @@ import { IconButton } from "../components/ui";
 import * as docs from "../editor/documents";
 import { getState } from "../state/store";
 import { tl } from "../i18n";
-import { fileSchemaCompletion, kindHint, statementAt } from "./sqlText";
+import { clearSqlSchema, kindHint, setSqlSchema, statementAt } from "./sqlText";
 import { cancelQuery, connById, isSql, loadSchema, refreshConns, runQuery, setFileConn, useDb } from "./state";
 
 /** Jalankan statement di kursor/seleksi berkas di grup ini. */
@@ -16,10 +16,10 @@ export function runFileQuery(path: string, group: number) {
   const id = useDb.getState().fileConn[path];
   const c = id ? connById(id) : undefined;
   if (!c) return false;
-  const v = docs.viewOf(group);
-  if (!v) return false;
-  const sel = v.state.selection.main;
-  const text = sel.empty ? statementAt(v.state.doc.toString(), sel.head, c.kind) : v.state.sliceDoc(sel.from, sel.to);
+  const full = docs.currentText(path);
+  if (full == null) return false;
+  const sel = docs.selectionText(group);
+  const text = sel ? sel : statementAt(full, docs.cursorOffset(group), c.kind);
   if (text.trim()) void runQuery(c.id, text.trim());
   return true;
 }
@@ -47,22 +47,19 @@ export function SqlBar({ path, group }: { path: string; group: number }) {
   const connId = conn?.id;
   const connKind = conn?.kind;
   useEffect(() => {
-    if (!connId || !connKind || connKind === "redis") return docs.setAuxExtension(path, null);
-    let alive = true;
-    // Mongo memakai bahasa JS; SQL: dialek + skema untuk autocomplete.
-    if (isSql(connKind)) void fileSchemaCompletion(connKind, schemas).then((ext) => alive && docs.setAuxExtension(path, ext));
-    return () => {
-      alive = false;
-    };
+    if (!connId || !connKind || !isSql(connKind)) {
+      clearSqlSchema(path);
+      return;
+    }
+    setSqlSchema(path, connKind, schemas);
   }, [connId, connKind, schemas, path]);
-  useEffect(() => () => docs.setAuxExtension(path, null), [path]);
+  useEffect(() => () => clearSqlSchema(path), [path]);
 
-  // Mod+Enter di editor berkas ini (fase capture: sebelum keymap CodeMirror).
+  // Mod+Enter in this file editor (capture phase: before Monaco keybindings).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-      const v = docs.viewOf(group);
-      if (!v?.hasFocus || docs.shownPath(group) !== path) return;
+      if (!docs.hasEditorFocus(group) || docs.shownPath(group) !== path) return;
       if (runFileQuery(path, group)) {
         e.preventDefault();
         e.stopPropagation();

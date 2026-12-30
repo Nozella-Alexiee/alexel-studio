@@ -7,7 +7,7 @@ import { applyDesign, DESIGNS, type DesignId } from "../design/designs";
 import * as docs from "../editor/documents";
 import { stopAllLsp } from "../editor/lsp";
 import { applySavedIconTheme, applySavedTheme, reapplyExtensions } from "../extensions/registry";
-import { languageFor } from "../editor/languages";
+import { monacoLanguageFor } from "../editor/monacoLanguages";
 import { api, call, errMsg, isDemo, openExternal, pickFile, pickFolder, pickSavePath, setTrafficLights, setWindowTitle } from "../lib/ipc";
 import { parseJsonc } from "../extensions/theme";
 import { basename, dirname, isImagePath, isInside, join, normalizePath, relative, validateName } from "../lib/paths";
@@ -872,7 +872,7 @@ function retargetTabs(oldPath: string, newPath: string) {
           ...t,
           id: np,
           name: isEnv ? `${basename(realNew)} · ${tl("tabel")}` : basename(np),
-          lang: t.kind === "text" ? languageFor(basename(np)).name : t.lang,
+          lang: t.kind === "text" ? monacoLanguageFor(basename(np)).name : t.lang,
         };
       }
       const groups = s.groups.map((g) => ({ tabs: g.tabs.map((x) => (x === p ? np : x)), active: g.active === p ? np : g.active }));

@@ -9,8 +9,8 @@ import * as docs from "../editor/documents";
 import { api, errMsg, isWindows } from "../lib/ipc";
 import { basename, dirname, isInside, join, relative } from "../lib/paths";
 import { activeTab, confirmDialog, getState, setLayout, toast } from "../state/store";
+import type * as Monaco from "monaco-editor";
 import { DapClient } from "./client";
-import { setBpsEffect, setDebugLineEffect } from "./editor";
 import { consoleLine, dbg, isDebugging, setDbg, type Breakpoint, type Frame } from "./state";
 import { tl } from "../i18n";
 
@@ -448,11 +448,45 @@ export async function debugCustomRequest(command: string, args?: unknown): Promi
 
 // ---------------- Breakpoint ----------------
 
+const debugDecos = new WeakMap<docs.EditorInstance, Monaco.editor.IEditorDecorationsCollection>();
+
+function syncDebugDecorations(v: docs.EditorInstance, path: string | null) {
+  const model = v.getModel();
+  if (!model || !path) {
+    debugDecos.get(v)?.clear();
+    return;
+  }
+  const bps = dbg().breakpoints[path] ?? [];
+  const lineCount = model.getLineCount();
+  const items: Monaco.editor.IModelDeltaDecoration[] = bps
+    .filter((b) => b.line >= 1 && b.line <= lineCount)
+    .map((b) => ({
+      range: { startLineNumber: b.line, startColumn: 1, endLineNumber: b.line, endColumn: 1 },
+      options: {
+        isWholeLine: false,
+        glyphMarginClassName: "monaco-bp-glyph",
+        glyphMarginHoverMessage: b.message ? { value: b.message } : undefined,
+      },
+    }));
+  if (shownLine && shownLine.path === path && shownLine.line >= 1 && shownLine.line <= lineCount) {
+    items.push({
+      range: { startLineNumber: shownLine.line, startColumn: 1, endLineNumber: shownLine.line, endColumn: 1 },
+      options: { isWholeLine: true, className: "monaco-debug-line" },
+    });
+  }
+  let col = debugDecos.get(v);
+  if (!col) {
+    col = v.createDecorationsCollection(items);
+    debugDecos.set(v, col);
+  } else {
+    col.set(items);
+  }
+}
+
 function refreshBreakpointViews(path: string) {
-  const list = dbg().breakpoints[path] ?? [];
   for (const g of [0, 1]) {
     const v = docs.viewOf(g);
-    if (v && docs.shownPath(g) === path) v.dispatch({ effects: setBpsEffect.of(list) });
+    if (v && docs.shownPath(g) === path) syncDebugDecorations(v, path);
   }
 }
 
@@ -539,8 +573,7 @@ function showDebugLine(path: string | null, line?: number) {
   for (const g of [0, 1]) {
     const v = docs.viewOf(g);
     if (!v) continue;
-    const here = shownLine && docs.shownPath(g) === shownLine.path;
-    v.dispatch({ effects: setDebugLineEffect.of(here ? shownLine!.line : null) });
+    syncDebugDecorations(v, docs.shownPath(g));
   }
 }
 
@@ -548,7 +581,7 @@ function showDebugLine(path: string | null, line?: number) {
 export function onEditorShown(group: number, path: string) {
   const v = docs.viewOf(group);
   if (!v) return;
-  v.dispatch({ effects: [setBpsEffect.of(dbg().breakpoints[path] ?? []), setDebugLineEffect.of(shownLine?.path === path ? shownLine.line : null)] });
+  syncDebugDecorations(v, path);
 }
 
 // ---------------- Evaluasi ----------------

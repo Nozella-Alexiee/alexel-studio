@@ -99,9 +99,9 @@ export function Welcome() {
   return (
     <div className="welcome welcome-v2">
       <header className="welcome-head">
-        <img className="welcome-logo" src="./icon.png" alt="Alexel Studio" onError={(e) => (e.currentTarget.style.display = "none")} />
+        <img className="welcome-logo" src="./icon.png" alt="Alexel Studio Pro" onError={(e) => (e.currentTarget.style.display = "none")} />
         <div>
-          <h1>Alexel Studio</h1>
+          <h1>Alexel Studio Pro</h1>
           <p className="hint">{tl("Editor kode open source untuk macOS, Windows, dan Linux.")}</p>
         </div>
       </header>

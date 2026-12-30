@@ -26,7 +26,7 @@ export interface Command {
   when?: () => boolean;
   /** Alias shortcut: tidak tampil di palette. */
   hidden?: boolean;
-  /** Shortcut yang ditangani editor sendiri (CodeMirror); hanya ditampilkan di menu & palette. */
+  /** Shortcut handled directly by Monaco Editor; shown in menus & command palette only. */
   shownKeys?: string;
 }
 
@@ -49,25 +49,7 @@ export function openCallHierarchyAtCursor(explicitSymbol?: string, explicitFileP
   let sym = explicitSymbol?.trim() ?? "";
 
   if (!sym && tab?.kind === "text") {
-    const view = docs.viewOf(s.focusedGroup);
-    if (view) {
-      const sel = view.state.selection.main;
-      if (!sel.empty && sel.to - sel.from <= 100) {
-        const picked = view.state.sliceDoc(sel.from, sel.to).trim();
-        if (/^[A-Za-z_]\w*$/.test(picked)) sym = picked;
-      }
-      if (!sym) {
-        const line = view.state.doc.lineAt(sel.head);
-        const col = sel.head - line.from;
-        const text = line.text;
-        let start = col;
-        let end = col;
-        while (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) start--;
-        while (end < text.length && /[A-Za-z0-9_]/.test(text[end])) end++;
-        const word = text.slice(start, end);
-        if (/^[A-Za-z_]\w*$/.test(word)) sym = word;
-      }
-    }
+    sym = docs.symbolAtCursor(s.focusedGroup);
   }
 
   setState({
@@ -168,8 +150,7 @@ export const COMMANDS: Command[] = [
     group: tl("Pergi"),
     keywords: ["type hierarchy", "extends", "implements"],
     run: () => {
-      const v = docs.viewOf(getState().focusedGroup);
-      if (v) void import("../editor/typeHierarchy").then((m) => m.showTypeHierarchy(v));
+      void import("../editor/typeHierarchy").then((m) => m.showTypeHierarchyForActive());
     },
     when: hasText,
   },
@@ -178,10 +159,7 @@ export const COMMANDS: Command[] = [
     label: tl("Perluas seleksi AST"),
     group: tl("Seleksi"),
     shownKeys: "Shift+Alt+Right",
-    run: () => {
-      const v = docs.viewOf(getState().focusedGroup);
-      if (v) void import("../editor/smartSelection").then((m) => m.expandSelection(v));
-    },
+    run: () => E.expandSelection(),
     when: hasText,
   },
   {
@@ -189,10 +167,7 @@ export const COMMANDS: Command[] = [
     label: tl("Perkecil seleksi AST"),
     group: tl("Seleksi"),
     shownKeys: "Shift+Alt+Left",
-    run: () => {
-      const v = docs.viewOf(getState().focusedGroup);
-      if (v) void import("../editor/smartSelection").then((m) => m.shrinkSelection(v));
-    },
+    run: () => E.shrinkSelection(),
     when: hasText,
   },
   {
@@ -494,7 +469,7 @@ export function recordCombo(e: KeyboardEvent): string | null {
  */
 const TERMINAL_SAFE = new Set(["palette", "splitTerminal", ...(isMac ? ["run", "runNoDebug", "sidebar", "panel", "newWindow"] : []), "stopRun", "runTarget", "debugRestart", "debugStart", "debugStop", "debugStepOver", "debugStepInto", "debugStepOut", "debugPause", "quickOpen", "palette2", "terminal", "newTerminal", "settings", "cycleDesign", "explorer", "search", "git", "extensions"]);
 
-/** Global key handler (fase capture, supaya didahulukan dari CodeMirror). */
+/** Global key handler (capture phase, taking precedence over Monaco Editor). */
 export function handleGlobalKey(e: KeyboardEvent) {
   if (e.isComposing) return;
   // Windows/Linux: AltGr dilaporkan sebagai Ctrl+Alt; itu karakter ([ { ś …), bukan shortcut.

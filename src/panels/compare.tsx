@@ -1,22 +1,17 @@
-// Jendela pembanding dua versi (MergeView CodeMirror), dipakai untuk: diff git,
-// konflik disk vs editor, time-travel, dan kode usulan Claude.
+// Side-by-side comparison modal powered by Monaco DiffEditor (git diff, disk conflict, time-travel).
 
-import { MergeView } from "@codemirror/merge";
-import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, lineNumbers } from "@codemirror/view";
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { designById } from "../design/designs";
+import { useFocusTrap } from "../components/Overlays";
+import { IconButton } from "../components/ui";
 import * as docs from "../editor/documents";
-import { languageFor } from "../editor/languages";
-import { alexelEditorThemeFor } from "../editor/theme";
+import { mountMonacoDiff } from "../editor/monacoDiff";
+import { syncMonacoTheme } from "../editor/monacoTheme";
+import { tl } from "../i18n";
+import { diffStats } from "../lib/diff";
 import { api, errMsg } from "../lib/ipc";
 import { basename } from "../lib/paths";
-import { diffStats } from "../lib/diff";
 import { getState, setState, toast, useStore, type CompareRequest } from "../state/store";
-import { IconButton } from "../components/ui";
-import { useFocusTrap } from "../components/Overlays";
-import { tl } from "../i18n";
 
 export function openCompare(req: CompareRequest) {
   setState({ compare: req });
@@ -50,36 +45,23 @@ export async function openDiskCompare(path: string) {
 export function CompareModal() {
   const req = useStore((s) => s.compare);
   const design = useStore((s) => s.settings.design);
-  const isDark = designById(design).scheme === "dark";
   const host = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!req || !host.current) return;
-    const langA = new Compartment();
-    const langB = new Compartment();
-    const ro = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), alexelEditorThemeFor(isDark)];
-    const mv = new MergeView({
-      a: { doc: req.left, extensions: [ro, langA.of([])] },
-      b: { doc: req.right, extensions: [ro, langB.of([])] },
-      parent: host.current,
-      highlightChanges: true,
-      gutter: true,
-      collapseUnchanged: { margin: 3, minSize: 6 },
+    const handle = mountMonacoDiff(host.current, {
+      original: req.left,
+      modified: req.right,
+      filePath: req.filename ?? req.title.split(":")[0].trim(),
+      sideBySide: true,
     });
-    // Bahasa (untuk warna sintaks) dimuat menyusul.
-    let alive = true;
-    void languageFor(req.filename ?? req.title.split(":")[0].trim())
-      .load()
-      .then((lang) => {
-        if (!alive) return;
-        mv.a.dispatch({ effects: langA.reconfigure(lang) });
-        mv.b.dispatch({ effects: langB.reconfigure(lang) });
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      mv.destroy();
-    };
-  }, [req, isDark]);
+    return () => handle.dispose();
+  }, [req]);
+
+  useEffect(() => {
+    syncMonacoTheme();
+  }, [design]);
+
   const boxRef = useRef<HTMLDivElement>(null);
   const close = () => setState({ compare: null });
   useFocusTrap(boxRef, close, Boolean(req));

@@ -1,4 +1,4 @@
-// Tampilan notebook .ipynb: sel kode (CodeMirror) & markdown, output (teks, HTML tersanitasi,
+// Tampilan notebook .ipynb: sel kode (Monaco) & markdown, output (teks, HTML tersanitasi,
 // gambar, error), jalankan lewat kernel Jupyter lokal. Isi notebook tetap dokumen teks biasa di
 // editor: setiap perubahan menulis ulang JSON (Mod+S menyimpan, Kode ⇄ Notebook lewat toggle).
 
@@ -106,11 +106,6 @@ const onLinkClick = (e: React.MouseEvent) => {
   if (/^(https?:|mailto:)/i.test(href)) void openExternal(href);
 };
 
-let pyLang: Promise<import("@codemirror/state").Extension> | null = null;
-const pythonLang = () => (pyLang ??= import("@codemirror/lang-python").then((m) => m.python()));
-let mdLang: Promise<import("@codemirror/state").Extension> | null = null;
-const markdownLang = () => (mdLang ??= import("@codemirror/lang-markdown").then((m) => m.markdown()));
-
 function Output({ o, restricted }: { o: NbOutput; restricted: boolean }) {
   if (o.output_type === "stream") return <pre className={`nb-stream ${o.name === "stderr" ? "is-err" : ""}`}>{stripAnsi(textOf(o.text))}</pre>;
   if (o.output_type === "error") return <pre className="nb-stream is-err">{stripAnsi((o.traceback ?? []).join("\n") || `${o.ename}: ${o.evalue}`)}</pre>;
@@ -126,14 +121,12 @@ function Output({ o, restricted }: { o: NbOutput; restricted: boolean }) {
   return <div className="hint nb-stream">{tl("(output {types} tidak didukung)", { types: Object.keys(d).join(", ") })}</div>;
 }
 
-function Cell({ cell, index, selected, running, restricted, lang, mdl, onSelect, onChange, onRun, onRunNext, onMove, onDelete, onToggle, onInsert }: {
+function Cell({ cell, index, selected, running, restricted, onSelect, onChange, onRun, onRunNext, onMove, onDelete, onToggle, onInsert }: {
   cell: NbCell;
   index: number;
   selected: boolean;
   running: boolean;
   restricted: boolean;
-  lang: import("@codemirror/state").Extension;
-  mdl: import("@codemirror/state").Extension;
   onSelect: () => void;
   onChange: (src: string) => void;
   onRun: () => void;
@@ -180,8 +173,9 @@ function Cell({ cell, index, selected, running, restricted, lang, mdl, onSelect,
             key={cell.id + (editingMd ? "e" : "")}
             className="nb-editor"
             initial={cell.source}
-            language={isCode ? lang : mdl}
+            language={isCode ? "python" : cell.cell_type === "markdown" ? "markdown" : "plaintext"}
             numbers={false}
+            autoHeight
             autoFocus={!isCode && editingMd}
             onFocus={onSelect}
             onChange={onChange}
@@ -220,8 +214,6 @@ export default function NotebookView({ path }: { path: string }) {
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const [running, setRunning] = useState<Set<string>>(new Set());
-  const [lang, setLang] = useState<import("@codemirror/state").Extension>([]);
-  const [mdl, setMdl] = useState<import("@codemirror/state").Extension>([]);
   const [specs, setSpecs] = useState<{ name: string; display: string }[]>([]);
   const nbRef = useRef<Notebook | null>(null);
   const lastText = useRef<string>("");
@@ -240,11 +232,6 @@ export default function NotebookView({ path }: { path: string }) {
       fn();
     }
   };
-
-  useEffect(() => {
-    void pythonLang().then(setLang);
-    void markdownLang().then(setMdl);
-  }, []);
   const load = () => {
     const text = docs.currentText(path) ?? "";
     if (text === lastText.current) return;
@@ -493,8 +480,6 @@ export default function NotebookView({ path }: { path: string }) {
             selected={sel === i}
             running={running.has(c.id)}
             restricted={restricted}
-            lang={lang}
-            mdl={mdl}
             onSelect={() => setSel(i)}
             onChange={(src) => patchCell(c.id, (x) => ({ ...x, source: src }), false)}
             onRun={() => void run(nbRef.current!.cells.find((x) => x.id === c.id)!)}
@@ -505,7 +490,7 @@ export default function NotebookView({ path }: { path: string }) {
               if (idx === nbRef.current!.cells.length - 1) insertAt(idx + 1, "code");
               else {
                 setSel(idx + 1);
-                setTimeout(() => (document.querySelector(`[data-cell="${nbRef.current!.cells[idx + 1].id}"] .cm-content`) as HTMLElement | null)?.focus(), 30);
+                setTimeout(() => (document.querySelector(`[data-cell="${nbRef.current!.cells[idx + 1].id}"] .monaco-editor textarea`) as HTMLElement | null)?.focus(), 30);
               }
             }}
             onMove={(d) => {

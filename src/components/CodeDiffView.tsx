@@ -1,11 +1,7 @@
-import { MergeView, unifiedMergeView } from "@codemirror/merge";
-import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, lineNumbers } from "@codemirror/view";
 import { Columns2, Rows2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { designById } from "../design/designs";
-import { languageFor } from "../editor/languages";
-import { alexelEditorThemeFor } from "../editor/theme";
+import { mountMonacoDiff, type MonacoDiffHandle } from "../editor/monacoDiff";
+import { syncMonacoTheme } from "../editor/monacoTheme";
 import { tl } from "../i18n";
 import { useStore } from "../state/store";
 
@@ -65,7 +61,7 @@ export interface ReconstructedDiff {
   isBinary: boolean;
 }
 
-/** Reconstruct before/after text buffers from a unified diff patch for @codemirror/merge rendering. */
+/** Reconstruct before/after text buffers from a unified diff patch for Monaco Diff rendering. */
 export function reconstructBeforeAfter(patch: string): ReconstructedDiff {
   if (!patch.trim()) return { original: "", modified: "", isBinary: false };
   if (/^(?:Binary files .* differ|GIT binary patch)$/m.test(patch)) {
@@ -130,8 +126,8 @@ export function CodeDiffView({
 }) {
   const [mode, setMode] = useState<"unified" | "split">(defaultMode);
   const design = useStore((s) => s.settings.design);
-  const isDark = designById(design).scheme === "dark";
   const hostRef = useRef<HTMLDivElement>(null);
+  const diffRef = useRef<MonacoDiffHandle | null>(null);
 
   const buffers = useMemo<ReconstructedDiff>(() => {
     if (original !== undefined && modified !== undefined) {
@@ -143,64 +139,29 @@ export function CodeDiffView({
   useEffect(() => {
     const el = hostRef.current;
     if (!el || buffers.isBinary) return;
-    el.innerHTML = "";
-    const langA = new Compartment();
-    const langB = new Compartment();
-    const baseExts = [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), alexelEditorThemeFor(isDark)];
-
-    let alive = true;
-    let destroy: () => void;
-
-    if (mode === "split") {
-      const mv = new MergeView({
-        a: { doc: buffers.original, extensions: [...baseExts, langA.of([])] },
-        b: { doc: buffers.modified, extensions: [...baseExts, langB.of([])] },
-        parent: el,
-        highlightChanges: true,
-        gutter: true,
-        collapseUnchanged: { margin: 3, minSize: 6 },
-      });
-      void languageFor(filePath)
-        .load()
-        .then((lang) => {
-          if (!alive) return;
-          mv.a.dispatch({ effects: langA.reconfigure(lang) });
-          mv.b.dispatch({ effects: langB.reconfigure(lang) });
-        })
-        .catch(() => {});
-      destroy = () => mv.destroy();
-    } else {
-      const view = new EditorView({
-        state: EditorState.create({
-          doc: buffers.modified,
-          extensions: [
-            ...baseExts,
-            langA.of([]),
-            unifiedMergeView({
-              original: buffers.original,
-              highlightChanges: true,
-              gutter: true,
-              mergeControls: false,
-            }),
-          ],
-        }),
-        parent: el,
-      });
-      void languageFor(filePath)
-        .load()
-        .then((lang) => {
-          if (!alive) return;
-          view.dispatch({ effects: langA.reconfigure(lang) });
-        })
-        .catch(() => {});
-      destroy = () => view.destroy();
-    }
-
+    const handle = mountMonacoDiff(el, {
+      original: buffers.original,
+      modified: buffers.modified,
+      filePath,
+      sideBySide: mode === "split",
+      fontSize: 12,
+    });
+    diffRef.current = handle;
     return () => {
-      alive = false;
-      destroy();
+      diffRef.current = null;
+      handle.dispose();
     };
-  }, [buffers, filePath, mode, isDark]);
+    // Toggle mode via setSideBySide below without recreating models.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buffers, filePath]);
+
+  useEffect(() => {
+    diffRef.current?.setSideBySide(mode === "split");
+  }, [mode]);
+
+  useEffect(() => {
+    syncMonacoTheme();
+  }, [design]);
 
   if (buffers.isBinary) {
     return <div className="hint pad">{tl("(berkas biner atau kosong)")}</div>;

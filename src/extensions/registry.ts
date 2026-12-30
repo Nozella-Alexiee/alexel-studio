@@ -3,7 +3,6 @@
 import * as A from "../app/actions";
 import * as docs from "../editor/documents";
 import { applyDesign } from "../design/designs";
-import { snippetCompletion, type Completion } from "@codemirror/autocomplete";
 import { create } from "zustand";
 import { call, isNative } from "../lib/ipc";
 import { getState, toast } from "../state/store";
@@ -88,12 +87,21 @@ const LANG_MAP: Record<string, string> = {
 };
 export const mapLang = (vs: string) => LANG_MAP[vs] ?? vs;
 
-const snippetCache = new Map<string, Completion[]>();
-export function extSnippetsFor(langId: string): Completion[] {
+export interface SnippetEntry {
+  label: string;
+  body: string;
+  detail?: string;
+  info?: string;
+  type?: string;
+  boost?: number;
+}
+
+const snippetCache = new Map<string, SnippetEntry[]>();
+export function extSnippetsFor(langId: string): SnippetEntry[] {
   return snippetCache.get(langId) ?? [];
 }
 
-/** Body snippet VS Code ($1, ${1:x}, ${1|a,b|}, $TM_FILENAME) → sintaks snippet CodeMirror. */
+/** VS Code snippet body ($1, ${1:x}, ${1|a,b|}, $TM_FILENAME) → normalized Monaco/TextMate snippet syntax. */
 export function convertSnippetBody(body: string | string[]): string {
   const text = Array.isArray(body) ? body.join("\n") : body;
   return text
@@ -115,7 +123,7 @@ async function loadSnippets(list: InstalledExt[]) {
         for (const [name, s] of Object.entries(json)) {
           if (!s?.prefix || !s.body) continue;
           for (const prefix of Array.isArray(s.prefix) ? s.prefix : [s.prefix]) {
-            arr.push(snippetCompletion(convertSnippetBody(s.body), { label: prefix, detail: s.description || name, type: "text", boost: -1 }));
+            arr.push({ label: prefix, body: convertSnippetBody(s.body), detail: s.description || name, type: "text", boost: -1 });
           }
         }
         snippetCache.set(lang, arr.slice(0, 2000));
@@ -219,7 +227,7 @@ export function requestBuiltinGrammar(name: string, opts?: { registryId?: string
 
 async function grammarReader(scopeName: string) {
   // Local-first: tidak pernah mengunduh ekstensi di latar belakang saat membuka berkas;
-  // bila grammar embedded belum terpasang, kembalikan null agar fallback CodeMirror bawaan bekerja mulus.
+  // bila grammar embedded belum terpasang, kembalikan null agar fallback Monaco bawaan bekerja mulus.
   const hit = findGrammar(scopeName);
   if (!hit) return null;
   return { content: await call<string>("ext_read_file", { id: hit.ext.id, path: hit.g.path }), path: hit.g.path };
