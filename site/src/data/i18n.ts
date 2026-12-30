@@ -49,7 +49,7 @@ const EN = {
   "priv.c3.d": "Editor, terminal, Git, SQL, Docker, notebooks, and .vsix extensions run offline.",
   "priv.c4.t": "MIT licensed",
   "priv.c4.d": "Every Electron main file, sandbox rule, and release workflow is public.",
-  "status.now": "Shipped in v5.7.0",
+  "status.now": "Shipped in v5.7.2",
   "status.wip": "Honest limitations",
 
   // Author
@@ -131,7 +131,7 @@ const EN = {
   "footer.resources": "Resources",
   "footer.openSource": "Open source",
   "footer.bottomLeft": "© 2026 Alexel Studio · Built by Alexander",
-  "footer.bottomRight": "v5.7.0 · MIT · Zero telemetry",
+  "footer.bottomRight": "v5.7.2 · MIT · Zero telemetry",
 
   // Command Palette
   "cmd.placeholder": "Jump to page, workbench mode, or theme...",
@@ -189,7 +189,7 @@ const ID: Record<TranslationKey, string> = {
   "priv.c3.d": "Editor, terminal, Git, SQL, Docker, notebook, dan ekstensi .vsix berjalan offline.",
   "priv.c4.t": "Lisensi MIT",
   "priv.c4.d": "Seluruh kode Electron, aturan sandbox, dan workflow rilis terbuka di publik.",
-  "status.now": "Tersedia di v5.7.0",
+  "status.now": "Tersedia di v5.7.2",
   "status.wip": "Keterbatasan jujur",
 
   // Author
@@ -271,7 +271,7 @@ const ID: Record<TranslationKey, string> = {
   "footer.resources": "Sumber daya",
   "footer.openSource": "Open source",
   "footer.bottomLeft": "© 2026 Alexel Studio · Built by Alexander",
-  "footer.bottomRight": "v5.7.0 · MIT · Nol telemetri",
+  "footer.bottomRight": "v5.7.2 · MIT · Nol telemetri",
 
   // Command Palette
   "cmd.placeholder": "Lompat ke halaman, mode workbench, atau tema...",

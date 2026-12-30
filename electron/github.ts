@@ -90,16 +90,34 @@ export function validateGhState(state?: string): "open" | "closed" | "all" {
   return STATE_SET.has(s) ? (s as "open" | "closed" | "all") : "open";
 }
 
+function isTransientNetError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const code = (err.cause as { code?: unknown } | undefined)?.code ?? (err as { code?: unknown }).code;
+  if (typeof code === "string" && ["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET"].includes(code)) return true;
+  return /fetch failed|ECONNRESET|broken pipe|connection reset/i.test(err.message);
+}
+
 async function fetchGitHubApi<T>(token: string, apiPath: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`https://api.github.com${apiPath}`, {
-    ...init,
-    headers: {
-      ...GH_UA,
-      Authorization: `Bearer ${token}`,
-      ...(init?.headers ?? {}),
-    },
-    signal: AbortSignal.timeout(15_000),
-  });
+  const method = (init?.method ?? "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
+  let res!: Response;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(`https://api.github.com${apiPath}`, {
+        ...init,
+        headers: {
+          ...GH_UA,
+          Authorization: `Bearer ${token}`,
+          ...(init?.headers ?? {}),
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+      break;
+    } catch (err) {
+      if (!canRetry || attempt >= 2 || !isTransientNetError(err)) throw err;
+      await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+    }
+  }
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
     throw new Error(`GitHub API ${res.status}: ${txt.slice(0, 200)}`);

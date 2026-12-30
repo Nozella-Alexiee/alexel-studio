@@ -13,9 +13,13 @@ import { destroyAll as destroyAllBrowsers, destroyWindowBrowsers } from "./brows
 import { stopAllJupyter, stopWindowJupyter } from "./jupyter";
 import { remoteForwardCleanupAll } from "./remote";
 import { stopAllBuiltInTests } from "./testRunner";
+import dns from "node:dns";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+// Prefer direct IPv4 over broken NAT64/DNS64 IPv6 routes (e.g. 64:ff9b:: resets on mobile/ISP hotspots).
+dns.setDefaultResultOrder("ipv4first");
 import { stopBuiltinMcpHttpServer } from "./agents/builtinMcp";
 import { handleMcpOAuthUriCallback } from "./agents/mcpOAuth";
 import { killAllDap, killWindowDap } from "./dap";

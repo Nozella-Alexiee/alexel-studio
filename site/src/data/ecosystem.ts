@@ -44,13 +44,13 @@ export const ECOSYSTEM_ITEMS: readonly EcosystemItem[] = [
     id: "vscode-api-host",
     category: "ext",
     name: "VS Code Compat API Surface",
-    badge: "v5.7.0 Hardened",
+    badge: "v5.7.2 Hardened",
     descEn: "Native vscode.diff, window.terminals, and un-hidden ExtContainerTabs inside the Extension Host.",
     descId: "Dukungan native vscode.diff, window.terminals, dan ExtContainerTabs terbuka di Extension Host.",
     detailsEn:
-      "v5.7.0 runs on Electron 45.8.2 with hardened Extension Host sandboxing and webview theming so official Open VSX / .vsix extensions (such as Claude Code, Codex, and Cline) activate and render cleanly inside sidebar container tabs, diffs, and terminals.",
+      "v5.7.2 runs on Electron 45.8.2 with IPv4-first DNS, hardened Extension Host sandboxing, and webview theming so official Open VSX / .vsix extensions (such as GitHub Actions, Claude Code, Codex, and Cline) connect and render cleanly.",
     detailsId:
-      "v5.7.0 berjalan di atas Electron 45.8.2 dengan sandbox Extension Host dan tema webview yang diperkeras agar ekstensi Open VSX / .vsix resmi (seperti Claude Code, Codex, dan Cline) aktif dan tampil rapi di sidebar, diff, dan terminal.",
+      "v5.7.2 berjalan di atas Electron 45.8.2 dengan DNS IPv4-first, sandbox Extension Host, dan tema webview yang diperkeras agar ekstensi Open VSX / .vsix resmi (seperti GitHub Actions, Claude Code, Codex, dan Cline) terhubung dan tampil rapi.",
     uri: "Ecosystem Hub → Extensions (ExtHost)",
   },
   {
@@ -148,8 +148,8 @@ export const DESIGN_THEMES: readonly DesignEntry[] = [
     id: "studio",
     label: "Studio Dark",
     src: "/img/v5/v5-editor.webp",
-    captionEn: "Studio Dark — Default v5.7.0 Dark Modern shell with Monaco Editor 0.58.0 and real terminal",
-    captionId: "Studio Dark — Shell default Dark Modern v5.7.0 dengan Monaco Editor 0.58.0 dan terminal nyata",
+    captionEn: "Studio Dark — Default v5.7.2 Dark Modern shell with Monaco Editor 0.58.0 and real terminal",
+    captionId: "Studio Dark — Shell default Dark Modern v5.7.2 dengan Monaco Editor 0.58.0 dan terminal nyata",
   },
   {
     id: "antartika",
@@ -226,7 +226,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Bundled MIT TextMate grammars, sticky scroll, minimap, multi-location Peek Definition, and Seti file icons.",
     descId: "Bundel grammar TextMate MIT, sticky scroll, minimap, Peek Definition multi-lokasi, dan ikon file Seti.",
     src: "/img/v5/v5-editor.webp",
-    alt: "Alexel Studio v5.7.0 Monaco Editor 0.58.0 workspace",
+    alt: "Alexel Studio v5.7.2 Monaco Editor 0.58.0 workspace",
   },
   {
     id: "merge",
@@ -238,7 +238,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Resolve conflicts side-by-side in the Antartika shell with pre-push secret scanning built in.",
     descId: "Selesaikan konflik berdampingan di shell Antartika lengkap dengan pemindai rahasia pra-push.",
     src: "/img/v5/v5-antartika.webp",
-    alt: "Alexel Studio v5.7.0 Git workflow in the Antartika shell",
+    alt: "Alexel Studio v5.7.2 Git workflow in the Antartika shell",
   },
   {
     id: "db",
@@ -250,7 +250,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Native .http client with Keychain secrets plus PostgreSQL, MySQL, SQLite, Redis, and MongoDB.",
     descId: "Klien .http native dengan rahasia Keychain plus PostgreSQL, MySQL, SQLite, Redis, dan MongoDB.",
     src: "/img/v5/v5-http.webp",
-    alt: "Alexel Studio v5.7.0 built-in HTTP and database client",
+    alt: "Alexel Studio v5.7.2 built-in HTTP and database client",
   },
   {
     id: "debug",
@@ -262,7 +262,7 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Multi-language breakpoints, Smart Run presets, watch expressions, and AST workspace symbols.",
     descId: "Breakpoint multi-bahasa, preset Smart Run, watch, dan pencarian simbol AST.",
     src: "/img/v5/v5-debug.webp",
-    alt: "Alexel Studio v5.7.0 run and debug workspace",
+    alt: "Alexel Studio v5.7.2 run and debug workspace",
   },
   {
     id: "ext",
@@ -274,6 +274,6 @@ export const KEYCAP_SLIDES: readonly KeycapSlide[] = [
     descEn: "Sandboxed Open VSX / offline .vsix extensions alongside live MCP Registry and Tool Playground.",
     descId: "Ekstensi Open VSX / .vsix ter-sandbox bersama live MCP Registry dan Tool Playground.",
     src: "/img/v5/v5-mcp.webp",
-    alt: "Alexel Studio v5.7.0 Open VSX and MCP Ecosystem Hub",
+    alt: "Alexel Studio v5.7.2 Open VSX and MCP Ecosystem Hub",
   },
 ];

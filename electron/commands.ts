@@ -2,7 +2,7 @@
 // (lihat src/lib/ipc.ts), jadi frontend tidak perlu berubah.
 
 import { ideServer, stopIde } from "./ide";
-import { hostManager, readExtNetworkAllowlist, stopAllExtHostsAndWait } from "./exthost/manager";
+import { hostManager, notifyAllExtHostsAuthChanged, readExtNetworkAllowlist, stopAllExtHostsAndWait } from "./exthost/manager";
 import { setWebviewTheme } from "./exthost/webviews";
 import { managedInstall as installManaged, managedRemove } from "./managedServers";
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, powerMonitor, shell } from "electron";
@@ -237,10 +237,22 @@ export function buildCommands(defaultCtx: Ctx, hooks: CommandHooks): Record<stri
     test_cancel: (a) => TR.cancelBuiltInTests(String(a.root ?? "")),
     test_last_failures: (a) => TR.getLastTestFailures(String(a.root ?? "")),
     gh_status: (a, w) => GH.ghAuthStatus(ctxOf(w), typeof a.dir === "string" ? a.dir : null),
-    gh_login_web: (a, w) => GH.ghLoginWeb(ctxOf(w), typeof a.clientId === "string" ? a.clientId : undefined),
+    gh_login_web: async (a, w) => {
+      const st = await GH.ghLoginWeb(ctxOf(w), typeof a.clientId === "string" ? a.clientId : undefined);
+      notifyAllExtHostsAuthChanged("github", "GitHub");
+      return st;
+    },
     gh_login_cancel: () => GH.ghCancelWebLogin(),
-    gh_login_token: (a, w) => GH.ghLoginToken(ctxOf(w), String(a.token ?? "")),
-    gh_logout: (_a, w) => GH.ghLogout(ctxOf(w)),
+    gh_login_token: async (a, w) => {
+      const st = await GH.ghLoginToken(ctxOf(w), String(a.token ?? ""));
+      notifyAllExtHostsAuthChanged("github", "GitHub");
+      return st;
+    },
+    gh_logout: async (_a, w) => {
+      const st = await GH.ghLogout(ctxOf(w));
+      notifyAllExtHostsAuthChanged("github", "GitHub");
+      return st;
+    },
     gh_repos_list: (a, w) => GH.ghReposList(ctxOf(w), typeof a.query === "string" ? a.query : undefined),
     gh_clone_repo: (a, w) => GH.ghCloneRepo(ctxOf(w), String(a.repoOrUrl ?? ""), String(a.parentDir ?? "")),
     gh_pr_list: (a, w) => GH.ghPrList(ctxOf(w), String(a.dir ?? ""), typeof a.state === "string" ? a.state : undefined),

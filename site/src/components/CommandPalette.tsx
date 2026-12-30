@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../lib/appContext";
 import { useRouter } from "../lib/router";
-import { RELEASE_VERSION } from "../data/releases";
+import { RELEASE_TAG_URL, RELEASE_VERSION } from "../data/releases";
 
 export interface PaletteCommand {
   readonly id: string;
@@ -63,7 +63,7 @@ export function CommandPalette() {
         id: "go-changelog",
         label: "Changelog",
         badge: "Page",
-        keywords: "changelog updates releases v5.7.0",
+        keywords: "changelog updates releases v5.7.2",
         run: () => navigate("/changelog"),
       },
       {
@@ -132,10 +132,15 @@ export function CommandPalette() {
       },
       {
         id: "copy-sha",
-        label: `Copy SHA-256 (${platform.asset.filename})`,
+        label: platform.asset.sha256
+          ? `Copy SHA-256 (${platform.asset.filename})`
+          : `Open checksums on GitHub (${RELEASE_VERSION})`,
         badge: "Action",
         keywords: "sha256 hash checksum verify",
-        run: () => copyText(platform.asset.sha256, "SHA-256 copied"),
+        run: () =>
+          platform.asset.sha256
+            ? copyText(platform.asset.sha256, "SHA-256 copied")
+            : window.open(`${RELEASE_TAG_URL}`, "_blank", "noreferrer"),
       },
       {
         id: "copy-xattr",

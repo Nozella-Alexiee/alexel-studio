@@ -3,7 +3,11 @@
 // menjembatani fitur bahasa/UI ke editor lewat RPC. Lihat SECURITY.md soal model kepercayaan.
 
 import { randomBytes } from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
+
+// Prefer direct IPv4 over broken NAT64/DNS64 IPv6 routes for extension HTTP/fetch calls (e.g. GitHub API).
+dns.setDefaultResultOrder("ipv4first");
 import Module from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1591,6 +1595,9 @@ rpc.requests.set("tests/resolve", (p: { key?: string | null; ctl?: string }) => 
 rpc.requests.set("tests/refresh", (p: { ctl: string }) => Tests.refreshTests(p.ctl));
 rpc.requests.set("tests/run", (p: { ctl: string; keys?: string[]; kind?: number }) => Tests.runTests(p.ctl, p.keys ?? [], p.kind ?? 1));
 rpc.events.set("tests/cancel", () => Tests.cancelRuns());
+rpc.events.set("auth/sessionsChanged", (p: { providerId?: string; label?: string }) => {
+  hc.events.authSessionsChanged?.fire({ provider: { id: p?.providerId ?? "github", label: p?.label ?? "GitHub" } });
+});
 
 // ---- TreeView (panel Ekstensi di sidebar) -------------------------------------------------
 

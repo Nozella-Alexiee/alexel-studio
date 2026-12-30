@@ -7,7 +7,7 @@ import path from "node:path";
 import { app, clipboard, dialog, shell, BrowserWindow } from "electron";
 import { getSecret, setSecret } from "../secrets";
 import { recordSecurityAudit } from "../security";
-import { augmentedPath, getExtCapabilities, hasExtCapability, isTrustedExtension, isTrustedWorkspace, killTree, type Ctx } from "../util";
+import { augmentedPath, childEnv, findExecutable, getExtCapabilities, hasExtCapability, isTrustedExtension, isTrustedWorkspace, killTree, runCapture, type Ctx } from "../util";
 import { forkIpcWorker, type IpcWorkerHandle } from "../worker";
 import { extCodeDir, extList, type InstalledExt } from "../extensions";
 import { Rpc, type Msg } from "./rpc";
@@ -291,7 +291,15 @@ export async function handleMainAuthGetSession(
     return null;
   }
 
-  const token = getSecret(ctx, "github:token");
+  let token = getSecret(ctx, "github:token");
+  if (!token) {
+    const ghBin = findExecutable("gh");
+    if (ghBin) {
+      const r = await runCapture(ghBin, ["auth", "token", "--hostname", "github.com"], { env: childEnv(), timeoutMs: 5_000 }).catch(() => null);
+      const t = r?.success ? r.stdout.trim() : "";
+      if (t) token = t;
+    }
+  }
   if (!token) return null;
 
   const scopes = Array.isArray(args.scopes)
@@ -433,6 +441,12 @@ export const stopAllExtHostsAndWait = async (timeoutMs = 1500): Promise<void> =>
     Promise.all(running.map((m) => m.stop(true).catch(() => {}))),
     new Promise<void>((res) => setTimeout(res, timeoutMs)),
   ]);
+};
+/** Notify all running Extension Hosts that built-in auth sessions (e.g. GitHub) changed. */
+export const notifyAllExtHostsAuthChanged = (providerId = "github", label = "GitHub"): void => {
+  for (const m of managers.values()) {
+    if (m.running) m.notify("auth/sessionsChanged", { providerId, label });
+  }
 };
 export const stopExtHost = (winId?: number, forceImmediate = false, keepManager = false) => {
   if (winId === undefined) {

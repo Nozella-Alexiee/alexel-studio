@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.7.2 — 2026-12-30
+
+GitHub API connectivity resilience (NAT64/IPv6 bypass) and Extension Host auth bridge sync:
+
+- **IPv4-First DNS Ordering (`main.ts` & `exthost/host.ts`)**: Set `dns.setDefaultResultOrder("ipv4first")` in both Electron main process and Extension Host so GitHub API, Device Flow, Open VSX, and VS Code extensions (including `GitHub.vscode-github-actions`) prefer direct IPv4 over flaky NAT64/DNS64 IPv6 routes that trigger `ECONNRESET` / `Broken pipe`.
+- **Transient Retry on Idempotent GitHub API Calls (`electron/github.ts`)**: Added up to 2 automatic retries (250ms/500ms backoff) on `GET`/`HEAD` requests hit by transient socket errors (`ECONNRESET`, `EPIPE`, `ETIMEDOUT`, `EAI_AGAIN`, `UND_ERR_SOCKET`).
+- **Extension Host Auth Bridge Fallback & Live Session Sync (`electron/exthost/manager.ts`, `host.ts`, `commands.ts`)**: Added `gh auth token --hostname github.com` fallback in `handleMainAuthGetSession` (strictly after capability + consent checks) when `github:token` is absent from OS Keychain, and broadcast `auth/sessionsChanged` to running Extension Hosts on login/logout.
+
 ## 5.7.1 — 2026-12-30
 
 Post-Monaco `0.58.0` stabilization, GitHub login resilience, LSP/Extension Host parity, and backend security hardening:

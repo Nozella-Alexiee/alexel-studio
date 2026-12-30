@@ -34,8 +34,8 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
     group: "start",
     titleEn: "Quickstart",
     titleId: "Mulai cepat",
-    summaryEn: "Install Alexel Studio v5.7.0, verify checksums, and open your first project locally.",
-    summaryId: "Pasang Alexel Studio v5.7.0, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
+    summaryEn: "Install Alexel Studio v5.7.2, verify checksums, and open your first project locally.",
+    summaryId: "Pasang Alexel Studio v5.7.2, verifikasi checksum, dan buka proyek pertama Anda secara lokal.",
     sections: [
       {
         id: "install",
@@ -127,7 +127,7 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
           "Define requests inside .http files with environment profiles and {{$secret NAME}} Keychain interpolation. Sensitive cross-origin Authorization headers are stripped automatically.",
         bodyId:
           "Tulis request dalam berkas .http lengkap dengan profil environment dan interpolasi Keychain {{$secret NAME}}. Header Authorization lintas origin dibersihkan secara otomatis demi keamanan.",
-        code: "GET https://api.local.dev/v1/releases/v5.7.0\nAuthorization: Bearer {{$secret RELEASE_TOKEN}}\nAccept: application/json",
+        code: "GET https://api.local.dev/v1/releases/v5.7.2\nAuthorization: Bearer {{$secret RELEASE_TOKEN}}\nAccept: application/json",
       },
       {
         id: "browser-docker",
@@ -182,9 +182,9 @@ export const DOCS_ARTICLES: readonly DocArticle[] = [
         titleEn: "Official Open VSX & .vsix extension host",
         titleId: "Host ekstensi Open VSX & .vsix resmi",
         bodyEn:
-          "Since v5.6.0 (upgraded in v5.7.0 with Monaco 0.58.0 & Electron 45.8.2), custom built-in agent panels are replaced by standard VS Code-compatible extensions. Native vscode.diff, window.terminals, un-hidden ExtContainerTabs, and isolated Extension Host sandboxing let official tools integrate cleanly.",
+          "Since v5.6.0 (upgraded in v5.7.2 with Monaco 0.58.0 & Electron 45.8.2), custom built-in agent panels are replaced by standard VS Code-compatible extensions. Native vscode.diff, window.terminals, un-hidden ExtContainerTabs, and isolated Extension Host sandboxing let official tools integrate cleanly.",
         bodyId:
-          "Sejak v5.6.0 (ditingkatkan di v5.7.0 dengan Monaco 0.58.0 & Electron 45.8.2), panel agen bawaan digantikan oleh ekstensi kompatibel VS Code standar. API vscode.diff, window.terminals, ExtContainerTabs terbuka, serta sandbox Extension Host memungkinkan perkakas resmi menyatu rapi.",
+          "Sejak v5.6.0 (ditingkatkan di v5.7.2 dengan Monaco 0.58.0 & Electron 45.8.2), panel agen bawaan digantikan oleh ekstensi kompatibel VS Code standar. API vscode.diff, window.terminals, ExtContainerTabs terbuka, serta sandbox Extension Host memungkinkan perkakas resmi menyatu rapi.",
       },
       {
         id: "mcp-json",

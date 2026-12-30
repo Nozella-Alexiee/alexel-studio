@@ -14,10 +14,48 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
-    version: "v5.7.0",
+    version: "v5.7.2",
     dateEn: "Dec 30, 2026",
     dateId: "30 Des 2026",
     latest: true,
+    tags: ["editor", "security"],
+    titleEn: "IPv4-First GitHub API Resilience & Extension Host Auth Sync",
+    titleId: "Resiliensi API GitHub IPv4-First & Sinkronisasi Auth Extension Host",
+    itemsEn: [
+      "Enabled dns.setDefaultResultOrder('ipv4first') in both Electron main process and Extension Host so GitHub API, Device Flow, Open VSX, and extensions such as GitHub Actions avoid flaky NAT64/DNS64 IPv6 connection resets.",
+      "Added automatic retries (up to 2 transient attempts) for idempotent GET/HEAD requests in the GitHub API client.",
+      "Added gh auth token fallback in handleMainAuthGetSession (strictly after capability and consent checks) when github:token is absent, and broadcast auth/sessionsChanged to running Extension Hosts on sign-in and sign-out.",
+    ],
+    itemsId: [
+      "Mengaktifkan dns.setDefaultResultOrder('ipv4first') di main process Electron dan Extension Host agar API GitHub, Device Flow, Open VSX, serta ekstensi seperti GitHub Actions terhindar dari reset koneksi NAT64/DNS64 IPv6.",
+      "Menambahkan retry otomatis (maks 2 percobaan transient) untuk request GET/HEAD idempoten pada klien API GitHub.",
+      "Menambahkan fallback gh auth token di handleMainAuthGetSession (tetap di belakang cek kapabilitas dan izin) saat github:token kosong, serta menyiarkan auth/sessionsChanged ke Extension Host aktif saat login/logout.",
+    ],
+  },
+  {
+    version: "v5.7.1",
+    dateEn: "Dec 30, 2026",
+    dateId: "30 Des 2026",
+    tags: ["editor", "security", "mcp"],
+    titleEn: "Post-Monaco 0.58.0 Stabilization, GitHub Auth Fixes & Sandbox Hardening",
+    titleId: "Stabilisasi Pasca-Monaco 0.58.0, Perbaikan Login GitHub & Penguatan Sandbox",
+    itemsEn: [
+      "Scoped global .main/.right CSS away from Monaco suggest-widget rows, restored JSON/JSONC highlighting and .http Monarch grammar, enabled fixedOverflowWidgets on MiniEditor SQL consoles, and added Unified/Side-by-Side toggle in CompareModal.",
+      "Fixed the DiffEditorWidget refcount leak ('no diff result available') with explicit IDiffEditorViewModel ownership and synchronous disposal.",
+      "Strengthened GitHub login across mock preview, Keychain round-trip fallback for ad-hoc macOS builds, gh CLI re-auth prompts, clipboard device-code copy, and shared UI state.",
+      "Migrated remaining .cm-* selectors to Monaco, hardened Extension Host sandbox/workspace-trust/applyEdit checks, and expanded SQL write risk detection.",
+    ],
+    itemsId: [
+      "Men-scope CSS global .main/.right dari baris suggest-widget Monaco, memulihkan highlighting JSON/JSONC dan grammar Monarch .http, mengaktifkan fixedOverflowWidgets di konsol SQL MiniEditor, serta menambah toggle Unified/Side-by-Side di CompareModal.",
+      "Memperbaiki kebocoran refcount DiffEditorWidget ('no diff result available') dengan kepemilikan eksplisit IDiffEditorViewModel dan dispose sinkron.",
+      "Memperkuat login GitHub di mock preview, fallback memori Keychain untuk build ad-hoc macOS, prompt re-auth gh CLI, salin kode clipboard, dan state UI bersama.",
+      "Memigrasikan sisa selektor .cm-* ke Monaco, memperkeras cek sandbox/workspace-trust/applyEdit di Extension Host, dan memperluas deteksi risiko tulis SQL.",
+    ],
+  },
+  {
+    version: "v5.7.0",
+    dateEn: "Dec 30, 2026",
+    dateId: "30 Des 2026",
     tags: ["editor", "security", "mcp"],
     titleEn: "Full Monaco Editor 0.58.0, Electron 45.8.2, Dark Modern UI & Seti Icons",
     titleId: "Monaco Editor 0.58.0 Penuh, Electron 45.8.2, UI Dark Modern & Ikon Seti",

@@ -58,13 +58,24 @@ export function DownloadPage() {
               >
                 {t("dl.btn")} ({rec.sizeLabel})
               </a>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => copyText(rec.sha256, "SHA-256 copied")}
-              >
-                {t("dl.copySha")}
-              </button>
+              {rec.sha256 ? (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => copyText(rec.sha256, "SHA-256 copied")}
+                >
+                  {t("dl.copySha")}
+                </button>
+              ) : (
+                <a
+                  href={`${RELEASES_URL}/tag/${RELEASE_VERSION}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-ghost"
+                >
+                  {RELEASE_VERSION} Release
+                </a>
+              )}
             </div>
           </div>
 
@@ -119,17 +130,19 @@ export function DownloadPage() {
                   {isOpen && (
                     <div className="sha-panel">
                       <div className="sha-label">SHA-256</div>
-                      <div className="sha-val">{asset.sha256}</div>
+                      <div className="sha-val">{asset.sha256 || "Pending CI build — check GitHub Release page for digest"}</div>
                       <div className="sha-label gap">Command</div>
                       <div className="sha-cmd">{asset.verifyCmd}</div>
                       <div className="dl-actions g-btn-gap">
-                        <button
-                          type="button"
-                          className="btn-ghost sm"
-                          onClick={() => copyText(asset.sha256, "SHA-256 copied")}
-                        >
-                          {t("dl.copySha")}
-                        </button>
+                        {asset.sha256 && (
+                          <button
+                            type="button"
+                            className="btn-ghost sm"
+                            onClick={() => copyText(asset.sha256, "SHA-256 copied")}
+                          >
+                            {t("dl.copySha")}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-ghost sm"
