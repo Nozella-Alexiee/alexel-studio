@@ -1,6 +1,6 @@
 name: Alexel Studio Website (Pages Fallback)
 
-# Vercel (vercel.json -> https://alexel-studio.vercel.app/) is the primary auto-deploy.
+# Vercel (vercel.json -> https://alexelstudio.my.id/) is the primary auto-deploy.
 # This GitHub Pages workflow remains a manual fallback (workflow_dispatch).
 on:
   workflow_dispatch:
