@@ -1,18 +1,17 @@
-import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Database, GitMerge, Globe, KeyRound, NotebookPen, Send, Columns2, Code2, Eye, Pin, Play, Puzzle, Settings as Cog, Sparkle, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Database, GitMerge, Globe, KeyRound, NotebookPen, Send, Columns2, Code2, Eye, Pin, Play, Puzzle, Settings as Cog, Sparkle, X } from "lucide-react";
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import * as A from "../app/actions";
 import { runActiveFile } from "../app/run";
 import { FileIcon } from "../components/FileIcon";
 import { openMenu } from "../components/Overlays";
 import { IconButton, Segmented } from "../components/ui";
-import { errMsg } from "../lib/ipc";
 import { basename, isInside, relative } from "../lib/paths";
-import { activeTabId, getState, isFileTab, setState, toast, useStore, type Tab } from "../state/store";
+import { activeTabId, getState, isFileTab, setState, useStore, type Tab } from "../state/store";
 import { sendPresence, useCollabStore } from "../collab/liveShareClient";
 import { CodeEditor } from "./CodeEditor";
 import { getCursor, subscribeCursor } from "./cursorStore";
 import * as docs from "./documents";
-import { findMergeConflicts, nextConflictLine, prevConflictLine, resolveAllConflicts, resolveAllConflictsWithAi } from "./mergeConflict";
+import { findMergeConflicts, nextConflictLine, prevConflictLine, resolveAllConflictsText } from "./mergeConflict";
 import { useWebviews, webviewIdOf } from "../exthost/webviewState";
 import { HtmlPreview, ImageViewer, MarkdownPreview } from "./Previews";
 import { tl } from "../i18n";
@@ -330,7 +329,6 @@ function ConflictBar({ tab }: { tab: Tab }) {
 /** Bar navigasi konflik merge Git mengambang di atas editor bila berkas berisi marker konflik. */
 function MergeConflictNavBar({ path, group }: { path: string; group: number }) {
   const [count, setCount] = useState(() => findMergeConflicts(docs.currentText(path) ?? "").length);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const sync = () => setCount(findMergeConflicts(docs.currentText(path) ?? "").length);
@@ -349,11 +347,7 @@ function MergeConflictNavBar({ path, group }: { path: string; group: number }) {
 
   if (count === 0) return null;
 
-  const currentLine = () => {
-    const view = docs.viewOf(group);
-    if (!view) return 1;
-    return view.state.doc.lineAt(view.state.selection.main.head).number;
-  };
+  const currentLine = () => docs.cursorPosition(group).line;
 
   const jump = (dir: "prev" | "next") => {
     const text = docs.currentText(path) ?? "";
@@ -362,24 +356,11 @@ function MergeConflictNavBar({ path, group }: { path: string; group: number }) {
   };
 
   const resolveAll = (choice: "current" | "incoming") => {
-    const view = docs.viewOf(group);
-    if (!view) return;
-    const n = resolveAllConflicts(view, choice);
-    if (n > 0) setCount(findMergeConflicts(view.state.doc).length);
-  };
-
-  const resolveAllAi = async () => {
-    const view = docs.viewOf(group);
-    if (!view || busy) return;
-    setBusy(true);
-    try {
-      const n = await resolveAllConflictsWithAi(view);
-      setCount(findMergeConflicts(view.state.doc).length);
-      if (n > 0) toast(tl("{n} konflik merge diselesaikan dengan AI", { n }), "success");
-    } catch (e) {
-      toast(errMsg(e), "error");
-    } finally {
-      setBusy(false);
+    const text = docs.currentText(path) ?? "";
+    const res = resolveAllConflictsText(text, choice);
+    if (res.count > 0) {
+      docs.editDocumentText(path, res.text);
+      setCount(findMergeConflicts(res.text).length);
     }
   };
 
@@ -401,9 +382,6 @@ function MergeConflictNavBar({ path, group }: { path: string; group: number }) {
         </button>
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => resolveAll("incoming")}>
           {tl("Semua Incoming")}
-        </button>
-        <button type="button" className="btn btn-sm btn-primary conflict-nav-ai" onClick={() => void resolveAllAi()} disabled={busy}>
-          <Sparkles size={12} aria-hidden /> {busy ? tl("Menyelesaikan…") : tl("Selesaikan Semua dengan AI")}
         </button>
       </div>
     </div>

@@ -67,7 +67,7 @@ if (TEST && CDP_PORT_ENV) {
 }
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, corsEnabled: true, stream: true } },
   { scheme: "alexelpreview", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
   { scheme: "alexelext", privileges: { standard: true, secure: true, corsEnabled: true } },
   { scheme: "alexelweb", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -128,10 +128,12 @@ export interface RouteAlexelUriDeps {
 }
 
 const VALID_EXT_URI_ID_RE = /^[a-z0-9][a-z0-9_-]*\.[a-z0-9][a-z0-9._-]{0,120}$/i;
+const ALEXEL_URI_RE = /^alexel(?:-pro)?:\/\//i;
+const ALEXEL_OAUTH_URI_RE = /^alexel(?:-pro)?:\/\/oauth\b/i;
 
 /**
- * Centralized `alexel://` OS deep-link router (macOS `open-url` & Win/Linux `second-instance`).
- * Reserves `liveshare` and `oauth` prefixes before routing `alexel://<extId>/<path>?<query>#<fragment>`
+ * Centralized `alexel-pro://` / `alexel://` OS deep-link router (macOS `open-url` & Win/Linux `second-instance`).
+ * Reserves `liveshare` and `oauth` prefixes before routing `<scheme>://<extId>/<path>?<query>#<fragment>`
  * strictly to an active & trusted extension with a registered URI handler.
  */
 export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps): Promise<RouteAlexelUriResult> {
@@ -144,7 +146,8 @@ export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps):
   } catch {
     return { handled: false, target: "rejected", reason: "invalid-uri" };
   }
-  if (parsed.protocol.toLowerCase() !== "alexel:") {
+  const proto = parsed.protocol.toLowerCase();
+  if (proto !== "alexel-pro:" && proto !== "alexel:") {
     return { handled: false, target: "rejected", reason: "unsupported-scheme" };
   }
   const authority = (parsed.host || "").trim().toLowerCase();
@@ -237,9 +240,9 @@ export async function routeAlexelUri(rawUrl: string, deps?: RouteAlexelUriDeps):
 function registerAlexelProtocolClient(): void {
   try {
     if (process.defaultApp && process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient("alexel", process.execPath, [path.resolve(process.argv[1])]);
+      app.setAsDefaultProtocolClient("alexel-pro", process.execPath, [path.resolve(process.argv[1])]);
     } else {
-      app.setAsDefaultProtocolClient("alexel");
+      app.setAsDefaultProtocolClient("alexel-pro");
     }
   } catch {
     /* ignore in restricted dev/test environments */
@@ -426,7 +429,16 @@ function serveApp() {
     if (pathname.includes("\0")) return new Response("Bad request", { status: 400 });
     let file = path.normalize(path.join(RENDERER_DIR, pathname));
     if (file !== RENDERER_DIR && !file.startsWith(RENDERER_DIR + path.sep)) return new Response("Forbidden", { status: 403 });
-    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(RENDERER_DIR, "index.html");
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      if (pathname === "/" || pathname === "/index.html" || !path.extname(pathname)) {
+        file = path.join(RENDERER_DIR, "index.html");
+      } else {
+        return new Response("Not found", {
+          status: 404,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+        });
+      }
+    }
     const res = await net.fetch(pathToFileURL(file).toString());
     const headers = new Headers(res.headers);
     headers.set("X-Content-Type-Options", "nosniff");
@@ -565,7 +577,7 @@ function setAppMenu(spec: MenuSpec[] | null) {
     return;
   }
   const fallback: MenuItemConstructorOptions[] = [
-    { label: "Alexel Studio", submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
+    { label: "Alexel Studio Pro", submenu: [{ role: "about" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     {
       label: "Berkas",
       submenu: [
@@ -606,7 +618,7 @@ function createWindow(opts: { initialPath?: string; empty?: boolean; noRestore?:
     minWidth: 760,
     minHeight: 520,
     show: false,
-    title: "Alexel Studio",
+    title: "Alexel Studio Pro",
     backgroundColor: "#0e1016",
     // Semua OS memakai title bar Alexel Studio sendiri. macOS: lampu lalu lintas; Windows/Linux:
     // tombol jendela OS ditumpangkan (overlay) di kanan title bar, warnanya mengikuti desain.
@@ -779,7 +791,7 @@ app.on("open-file", (e, p) => {
 
 app.on("open-url", (e, url) => {
   e.preventDefault();
-  if (/^alexel:\/\/oauth\b/i.test(url)) {
+  if (ALEXEL_OAUTH_URI_RE.test(url)) {
     if (app.isReady()) {
       void routeAlexelUri(url);
     } else {
@@ -796,15 +808,15 @@ app.on("open-url", (e, url) => {
 });
 
 app.on("second-instance", (_e, argv, workingDirectory) => {
-  // Deep-link `alexel://...` pada Windows/Linux tiba lewat argumen proses kedua.
-  const uriArg = argv.slice(1).find((a) => /^alexel:\/\//i.test(a));
+  // Deep-link `alexel-pro://...` / `alexel://...` pada Windows/Linux tiba lewat argumen proses kedua.
+  const uriArg = argv.slice(1).find((a) => ALEXEL_URI_RE.test(a));
   if (uriArg) {
     void routeAlexelUri(uriArg);
     return;
   }
   // Path relatif (mis. `alexel .`) dihitung dari folder terminal pemanggil, bukan folder instance pertama.
   const newWin = argv.includes("--new-window") || argv.includes("-n");
-  const p = argv.slice(1).filter((a) => !a.startsWith("-") && !/^alexel:\/\//i.test(a)).map((a) => path.resolve(workingDirectory || process.cwd(), a)).find((a) => fs.existsSync(a));
+  const p = argv.slice(1).filter((a) => !a.startsWith("-") && !ALEXEL_URI_RE.test(a)).map((a) => path.resolve(workingDirectory || process.cwd(), a)).find((a) => fs.existsSync(a));
   const target = newWin ? null : targetWindow();
   if (target) {
     if (target.win.isMinimized()) target.win.restore();
@@ -886,9 +898,9 @@ if (gotSingleInstanceLock) {
     registerAlexelProtocolClient();
     registerOAuthCallbackHandler((_url, rawUrl) => handleMcpOAuthUriCallback(rawUrl));
     buildMenu();
-    const cliUri = process.argv.slice(DEV_URL ? 2 : 1).find((a) => /^alexel:\/\//i.test(a));
+    const cliUri = process.argv.slice(DEV_URL ? 2 : 1).find((a) => ALEXEL_URI_RE.test(a));
     if (cliUri) earlyUris.push(cliUri);
-    const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && !/^alexel:\/\//i.test(a) && fs.existsSync(a));
+    const cliPath = process.argv.slice(DEV_URL ? 2 : 1).find((a) => !a.startsWith("-") && !ALEXEL_URI_RE.test(a) && fs.existsSync(a));
     const initialPath = cliPath ? path.resolve(cliPath) : earlyOpen.shift();
     const initialDirOrWs = !!initialPath && safeIsDirOrWs(initialPath);
     if (windows.size === 0) {

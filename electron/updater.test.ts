@@ -53,14 +53,14 @@ describe.skipIf(process.platform !== "darwin")("ganti bundel .app saat pembaruan
 describe("unduh & verifikasi pembaruan", () => {
   const plat = process.platform;
   const arch = process.arch;
-  const asset = plat === "win32" ? `Alexel-Studio-win-${arch}.exe` : plat === "darwin" ? `Alexel-Studio-mac-${arch}.zip` : "Alexel-Studio-linux-x86_64.AppImage";
+  const asset = plat === "win32" ? `Alexel-Studio-Pro-win-${arch}.exe` : plat === "darwin" ? `Alexel-Studio-Pro-mac-${arch}.zip` : "Alexel-Studio-Pro-linux-x86_64.AppImage";
   const feed = plat === "win32" ? "latest.yml" : plat === "darwin" ? "latest-mac.yml" : "latest-linux.yml";
   const supported = (plat === "win32" || plat === "darwin" || (plat === "linux" && arch === "x64")) && !(plat === "win32" && arch !== "x64" && arch !== "arm64");
 
   const payload = async () => {
     if (plat !== "darwin") return new TextEncoder().encode("isi pemasang palsu");
     const { zipSync, strToU8 } = await import("fflate");
-    return zipSync({ "Alexel Studio.app/Contents/Info.plist": strToU8("x") });
+    return zipSync({ "Alexel Studio Pro.app/Contents/Info.plist": strToU8("x") });
   };
 
   async function run(tamper: boolean) {
@@ -68,12 +68,12 @@ describe("unduh & verifikasi pembaruan", () => {
     const data = await payload();
     const sha = createHash("sha512").update(data).digest("base64");
     const repo = "Nozella-Alexiee/alexel-studio";
-    const base = `https://github.com/${repo}/releases/download/v9.9.9`;
+    const base = `https://github.com/${repo}/releases/download/pro-v9.9.9`;
     const feedText = `version: 9.9.9\nfiles:\n  - url: ${asset}\n    sha512: ${sha}\n    size: ${data.length}\npath: ${asset}\n`;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url.includes("api.github.com")) return new Response(JSON.stringify({ tag_name: "v9.9.9", html_url: "x", assets: [{ name: feed, browser_download_url: `${base}/${feed}` }, { name: asset, browser_download_url: `${base}/${asset}` }] }));
+        if (url.includes("api.github.com")) return new Response(JSON.stringify([{ tag_name: "pro-v9.9.9", html_url: "x", draft: false, assets: [{ name: feed, browser_download_url: `${base}/${feed}` }, { name: asset, browser_download_url: `${base}/${asset}` }] }]));
         if (url.endsWith(feed)) return new Response(feedText);
         const body = tamper ? Uint8Array.from(data, (b, i) => (i === data.length - 1 ? b ^ 0xff : b)) : data;
         return new Response(new Blob([body as Uint8Array<ArrayBuffer>]));
@@ -111,14 +111,14 @@ describe("unduh & verifikasi pembaruan", () => {
 describe("pembaruan: respons feed/berkas yang buruk ditolak", () => {
   const plat = process.platform;
   const supported = plat === "win32" || plat === "darwin" || (plat === "linux" && process.arch === "x64");
-  const asset = plat === "win32" ? `Alexel-Studio-win-${process.arch}.exe` : plat === "darwin" ? `Alexel-Studio-mac-${process.arch}.zip` : "Alexel-Studio-linux-x86_64.AppImage";
+  const asset = plat === "win32" ? `Alexel-Studio-Pro-win-${process.arch}.exe` : plat === "darwin" ? `Alexel-Studio-Pro-mac-${process.arch}.zip` : "Alexel-Studio-Pro-linux-x86_64.AppImage";
   const feedName = plat === "win32" ? "latest.yml" : plat === "darwin" ? "latest-mac.yml" : "latest-linux.yml";
-  const base = "https://github.com/Nozella-Alexiee/alexel-studio/releases/download/v9.9.9";
+  const base = "https://github.com/Nozella-Alexiee/alexel-studio/releases/download/pro-v9.9.9";
   const stub = (feed: Response | string, body?: Uint8Array) =>
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        if (url.includes("api.github.com")) return new Response(JSON.stringify({ tag_name: "v9.9.9", html_url: "x", assets: [{ name: feedName, browser_download_url: `${base}/${feedName}` }, { name: asset, browser_download_url: `${base}/${asset}` }] }));
+        if (url.includes("api.github.com")) return new Response(JSON.stringify([{ tag_name: "pro-v9.9.9", html_url: "x", draft: false, assets: [{ name: feedName, browser_download_url: `${base}/${feedName}` }, { name: asset, browser_download_url: `${base}/${asset}` }] }]));
         if (url.endsWith(feedName)) return typeof feed === "string" ? new Response(feed) : feed;
         return new Response(new Blob([(body ?? new Uint8Array(1)) as Uint8Array<ArrayBuffer>]));
       })

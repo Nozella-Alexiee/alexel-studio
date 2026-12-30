@@ -58,14 +58,52 @@ export function newerThan(latest: string, current: string): boolean {
   return compareSemver(latest, current) > 0;
 }
 
+export type ReleaseChannel = "pro" | "stable";
+
+/** Read releaseChannel from package.json ("pro" for Alexel Studio Pro, "stable" otherwise). */
+export function releaseChannel(): ReleaseChannel {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), "package.json"), "utf8")) as { releaseChannel?: unknown };
+    return pkg.releaseChannel === "pro" ? "pro" : "stable";
+  } catch {
+    return "stable";
+  }
+}
+
+/**
+ * Filter and normalize a GitHub release tag for the active release channel.
+ * Prevents cross-channel overwrites (e.g. `v5.6.2` on stable must never match Pro `0.3.0-beta.1`).
+ */
+export function stripChannelTag(tag: string, channel: ReleaseChannel = releaseChannel()): string | null {
+  const trimmed = tag.trim();
+  if (!trimmed) return null;
+  if (channel === "pro") {
+    const m = /^pro-v(\d+\.\d+\.\d+(?:[-+.\w]*)?)$/i.exec(trimmed);
+    return m ? m[1] : null;
+  }
+  if (/^pro-v/i.test(trimmed)) return null;
+  return trimmed;
+}
+
 export async function checkUpdate(): Promise<{ repo: string | null; current: string; latest: string | null; url: string | null; newer: boolean }> {
   const current = app.getVersion();
   const repo = repoSlug();
   if (!repo) return { repo: null, current, latest: null, url: null, newer: false };
-  const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "Alexel-Studio" }, signal: AbortSignal.timeout(10_000) });
+  const channel = releaseChannel();
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "Alexel-Studio" };
+  if (channel === "pro") {
+    const r = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=20`, { headers, signal: AbortSignal.timeout(10_000) });
+    if (r.status === 404) return { repo, current, latest: null, url: `https://github.com/${repo}/releases`, newer: false };
+    if (!r.ok) throw new Error(`GitHub menjawab ${r.status}.`);
+    const list = (await r.json()) as { tag_name?: string; html_url?: string; draft?: boolean }[];
+    const hit = Array.isArray(list) ? list.find((item) => !item.draft && item.tag_name && stripChannelTag(item.tag_name, "pro") !== null) : undefined;
+    const latest = hit?.tag_name ? stripChannelTag(hit.tag_name, "pro") : null;
+    return { repo, current, latest, url: hit?.html_url ?? `https://github.com/${repo}/releases`, newer: !!latest && newerThan(latest, current) };
+  }
+  const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers, signal: AbortSignal.timeout(10_000) });
   if (r.status === 404) return { repo, current, latest: null, url: `https://github.com/${repo}/releases`, newer: false };
   if (!r.ok) throw new Error(`GitHub menjawab ${r.status}.`);
   const j = (await r.json()) as { tag_name?: string; html_url?: string };
-  const latest = j.tag_name ?? null;
+  const latest = j.tag_name ? stripChannelTag(j.tag_name, "stable") : null;
   return { repo, current, latest, url: j.html_url ?? `https://github.com/${repo}/releases`, newer: !!latest && newerThan(latest, current) };
 }
