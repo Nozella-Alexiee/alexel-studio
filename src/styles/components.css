@@ -390,9 +390,74 @@ button.crumb:hover {
 }
 .code-host {
   flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+.code-host .monaco-editor {
+  height: 100%;
+}
+.monaco-editor .margin-view-overlays .monaco-bp-glyph,
+.monaco-bp-glyph {
+  background: var(--danger);
+  border-radius: 999px;
+  width: 10px;
+  height: 10px;
+  margin-left: 4px;
+  margin-top: 4px;
+}
+.monaco-debug-line {
+  background: var(--accent-soft);
+}
+.monaco-git-add {
+  border-left: 3px solid var(--git-add);
+  margin-left: 3px;
+}
+.monaco-git-mod {
+  border-left: 3px solid var(--git-mod);
+  margin-left: 3px;
+}
+.monaco-git-del {
+  border-left: 3px solid var(--git-del);
+  margin-left: 3px;
+}
+.monaco-blame-inline {
+  color: var(--fg-muted);
+  opacity: 0.65;
+  font-style: italic;
+  font-size: 0.9em;
+}
+.monaco-test-play-glyph::before {
+  content: "▶";
+  color: var(--success);
+  font-size: 10px;
+  cursor: pointer;
+  display: inline-block;
+  margin-left: 4px;
+}
+.monaco-mc-current {
+  background: color-mix(in srgb, var(--git-add) 14%, transparent);
+}
+.monaco-mc-current-marker {
+  background: color-mix(in srgb, var(--git-add) 26%, transparent);
+  font-weight: 600;
+}
+.monaco-mc-base {
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.monaco-mc-base-marker,
+.monaco-mc-sep-marker {
+  background: color-mix(in srgb, var(--fg-subtle) 16%, transparent);
+}
+.monaco-mc-incoming {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.monaco-mc-incoming-marker {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  font-weight: 600;
 }
 .code-host .cm-editor {
   height: 100%;
@@ -3208,10 +3273,14 @@ button.ext-link:not(:disabled):hover {
 }
 .ide-diff-body {
   height: min(62vh, 640px);
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   margin: 8px 0 12px;
+}
+.ide-diff-body .monaco-diff-editor {
+  width: 100%;
+  height: 100%;
 }
 .ide-diff-body .cm-mergeView {
   height: 100%;
@@ -4314,20 +4383,43 @@ button.ext-link:not(:disabled):hover {
   min-width: 0;
   position: relative;
 }
+.mini-editor-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.mini-editor-host {
+  width: 100%;
+  height: 100%;
+  min-height: 42px;
+}
+.db-mini-editor {
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+}
+.mini-editor-placeholder {
+  position: absolute;
+  top: 8px;
+  left: 16px;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  pointer-events: none;
+  user-select: none;
+}
 .nb-editor {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-1);
   overflow: hidden;
+  min-height: 42px;
 }
 .nb-cell.is-sel .nb-editor {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
-.nb-editor .cm-editor {
+.nb-editor .monaco-editor {
   background: transparent;
-}
-.nb-editor .cm-content {
-  padding: 8px 4px;
 }
 .nb-cell-tools {
   position: absolute;
@@ -4611,7 +4703,7 @@ button.ext-link:not(:disabled):hover {
   opacity: 0.6;
 }
 
-/* AI Ghost-Text Autocomplete (CodeMirror 6 FIM) */
+/* AI Ghost-Text Autocomplete (legacy class kept for extension previews) */
 .cm-ghost-text {
   color: var(--fg-subtle);
   opacity: 0.62;

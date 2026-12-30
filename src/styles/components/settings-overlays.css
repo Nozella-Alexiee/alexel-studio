@@ -567,8 +567,12 @@
 .compare-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   background: var(--ed-bg);
+}
+.compare-body .monaco-diff-editor {
+  width: 100%;
+  height: 100%;
 }
 .compare-body .cm-mergeView {
   height: 100%;

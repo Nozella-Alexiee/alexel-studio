@@ -28,6 +28,7 @@ for (const name of names) {
 // Biner yang dibundel dari luar npm (lihat scripts/ripgrep/targets.mjs).
 const { VERSION: RG } = await import("./ripgrep/targets.mjs");
 rows.push(`| ripgrep (binary) | ${RG} | MIT OR Unlicense | https://github.com/BurntSushi/ripgrep |`);
+rows.push(`| vscode-textmate-grammars (JS/TS/JSX/TSX/Python/HTML/CSS) | 1.0.0 | MIT | https://github.com/microsoft/vscode |`);
 
 const out = `# Third-party notices
 

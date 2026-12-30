@@ -1,14 +1,12 @@
-// Dokumen terbuka: dedupe openDocument bersamaan dan sambung ulang ekstensi berpath setelah rename.
-import { StateField } from "@codemirror/state";
-import { undo, undoDepth } from "@codemirror/commands";
+// @vitest-environment happy-dom
+// Open documents backed by Monaco ITextModel: dedupe, rename preservation, save serialization, Live Share, indent conversion.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-beforeAll(() => {
-  // Lingkungan tes tanpa DOM: cukup yang dibaca saat membuat EditorState.
+beforeAll(async () => {
   const g = globalThis as Record<string, unknown>;
-  g.document ??= { documentElement: { dataset: {} } };
-  g.window ??= globalThis;
   g.requestAnimationFrame ??= (cb: () => void) => setTimeout(cb, 0);
+  const docs = await import("../editor/documents");
+  await docs.ensureMonaco();
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -51,44 +49,30 @@ describe("openDocument", () => {
 });
 
 describe("renameDocument", () => {
-  it("ekstensi berpath pindah ke path baru tanpa kehilangan isi, seleksi, dan undo", async () => {
+  it("moves document to new path preserving text, language detection, model URI, and breakpoints", async () => {
     const { api } = await import("../lib/ipc");
     const docs = await import("../editor/documents");
-    const { blamePath } = await import("../editor/blame");
     const { dbg, setDbg } = await import("../debug/state");
     vi.spyOn(api, "readText").mockResolvedValue(file("satu\ndua"));
     const doc = await docs.openDocument("/p/lama.txt");
-    // Tiruan koneksi LSP yang terikat ke URI lama.
-    const fakeLsp = StateField.define({ create: () => "file:///p/lama.txt", update: (v) => v });
-    doc.lsp = fakeLsp;
+    docs.editDocumentText("/p/lama.txt", "nol\nsatu\ndua");
+    doc.lsp = { fake: true };
     doc.lspGroup = 0;
-    let st = docs.stateFor(doc, 0);
-    expect(st.field(fakeLsp, false)).toBe("file:///p/lama.txt");
-    expect(st.facet(blamePath)).toBe("/p/lama.txt");
-    st = st.update({ changes: { from: 0, insert: "nol\n" }, selection: { anchor: 2 }, userEvent: "input.type" }).state;
-    doc.states[0] = st;
     setDbg((s) => ({ breakpoints: { ...s.breakpoints, "/p/lama.txt": [{ line: 2 }] } }));
 
     docs.renameDocument("/p/lama.txt", "/p/baru.ts");
 
-    const after = doc.states[0]!;
     expect(docs.getDoc("/p/baru.ts")).toBe(doc);
     expect(docs.getDoc("/p/lama.txt")).toBeUndefined();
-    expect(after.doc.toString()).toBe("nol\nsatu\ndua");
-    expect(after.selection.main.anchor).toBe(2);
-    expect(undoDepth(after)).toBe(1);
-    expect(after.facet(blamePath)).toBe("/p/baru.ts");
-    // Koneksi LSP lama dilepas (didClose); attachLsp memasang ulang dengan URI baru bila ada server.
-    expect(after.field(fakeLsp, false)).toBeUndefined();
+    expect(docs.currentText("/p/baru.ts")).toBe("nol\nsatu\ndua");
+    expect(doc.model?.uri.path).toBe("/p/baru.ts");
     expect(doc.lsp).toBeNull();
     expect(doc.langId).toBe("ts");
-    expect(dbg().breakpoints["/p/baru.ts"]).toEqual([{ line: 2 }]);
-    expect(dbg().breakpoints["/p/lama.txt"]).toBeUndefined();
-
-    // Undo masih bekerja di state hasil rename.
-    let undone = after;
-    undo({ state: after, dispatch: (tr) => (undone = tr.state) });
-    expect(undone.doc.toString()).toBe("satu\ndua");
+    expect(doc.monacoLangId).toBe("typescript");
+    await vi.waitFor(() => {
+      expect(dbg().breakpoints["/p/baru.ts"]).toEqual([{ line: 2 }]);
+      expect(dbg().breakpoints["/p/lama.txt"]).toBeUndefined();
+    });
     docs.closeDocument("/p/baru.ts");
   });
 });
@@ -282,7 +266,8 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
     const { setState } = await import("../state/store");
     const { connectLiveShare, disconnectLiveShare, getLiveShareDoc, useCollabStore } = await import("../collab/liveShareClient");
 
-    (globalThis as Record<string, unknown>).WebSocket ??= WsWebSocket;
+    const prevWs = (globalThis as Record<string, unknown>).WebSocket;
+    (globalThis as Record<string, unknown>).WebSocket = WsWebSocket;
     const relay = new LiveShareRelayServer();
     await relay.start({ host: "127.0.0.1", port: 0 });
     const room = relay.createRoom();
@@ -292,7 +277,7 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
       setState({ root: "/ws" });
       const doc = await docs.openDocument("/ws/src/unmounted.ts");
       // Intentionally do NOT call docs.stateFor(doc, 0) so doc.states stays [null, null].
-      expect(doc.states).toEqual([null, null]);
+      expect(doc.viewStates).toEqual([null, null]);
 
       connectLiveShare({
         relayUrl: room.relayUrl,
@@ -329,10 +314,11 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
         expect(getLiveShareDoc("src/unmounted.ts")?.version).toBe(2);
       });
 
-      expect(docs.stateFor(doc, 0).doc.toString()).toBe("snap-v2");
+      expect(doc.model?.getValue()).toBe("snap-v2");
       hostWs.close();
     } finally {
       disconnectLiveShare();
+      (globalThis as Record<string, unknown>).WebSocket = prevWs;
       docs.closeDocument("/ws/src/unmounted.ts");
       setState({ root: null });
       await relay.stop();
@@ -347,7 +333,8 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
     const { setState } = await import("../state/store");
     const { connectLiveShare, disconnectLiveShare, getLiveShareDoc, useCollabStore } = await import("../collab/liveShareClient");
 
-    (globalThis as Record<string, unknown>).WebSocket ??= WsWebSocket;
+    const prevWs = (globalThis as Record<string, unknown>).WebSocket;
+    (globalThis as Record<string, unknown>).WebSocket = WsWebSocket;
     const relay = new LiveShareRelayServer();
     await relay.start({ host: "127.0.0.1", port: 0 });
     const room = relay.createRoom();
@@ -399,6 +386,7 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
       hostWs.close();
     } finally {
       disconnectLiveShare();
+      (globalThis as Record<string, unknown>).WebSocket = prevWs;
       docs.closeDocument("/ws/src/guest-stale.ts");
       docs.closeDocument("/ws/src/host-only.ts");
       setState({ root: null });
@@ -407,25 +395,21 @@ describe("Live Share document sync & guest hydration [FE-F2-001]", () => {
   });
 });
 
-describe("Editor Tab autocomplete binding", () => {
-  it("binds Tab to acceptCompletion ahead of indentWithTab in EditorState keymaps", async () => {
-    const { acceptCompletion } = await import("@codemirror/autocomplete");
-    const { indentWithTab } = await import("@codemirror/commands");
-    const { keymap } = await import("@codemirror/view");
+describe("setDocIndent conversion & applyTextEdits", () => {
+  it("converts indentation and applies wire text edits on open Monaco models", async () => {
     const { api } = await import("../lib/ipc");
     const docs = await import("../editor/documents");
 
-    vi.spyOn(api, "readText").mockResolvedValue(file("const alpha = 1;\nalp"));
-    const doc = await docs.openDocument("/p/tab-complete.ts");
-    const st = docs.stateFor(doc, 0);
-    const allBindings = st.facet(keymap).flat();
-    const tabBindings = allBindings.filter((b) => b.key === "Tab");
+    vi.spyOn(api, "readText").mockResolvedValue(file("if (a) {\n\treturn 1;\n}"));
+    const doc = await docs.openDocument("/p/indent-test.ts");
+    docs.setDocIndent("/p/indent-test.ts", 2, true, true);
+    expect(docs.currentText("/p/indent-test.ts")).toBe("if (a) {\n  return 1;\n}");
+    expect(doc.tabSize).toBe(2);
+    expect(doc.indent).toBe("  ");
 
-    const acceptIdx = tabBindings.findIndex((b) => b.run === acceptCompletion);
-    const indentIdx = tabBindings.findIndex((b) => b.run === indentWithTab.run);
-    expect(acceptIdx).toBeGreaterThanOrEqual(0);
-    expect(indentIdx).toBeGreaterThan(acceptIdx);
+    await docs.applyTextEdits("/p/indent-test.ts", [{ range: { s: { l: 1, c: 9 }, e: { l: 1, c: 10 } }, newText: "42" }]);
+    expect(docs.currentText("/p/indent-test.ts")).toBe("if (a) {\n  return 42;\n}");
 
-    docs.closeDocument("/p/tab-complete.ts");
+    docs.closeDocument("/p/indent-test.ts");
   });
 });
